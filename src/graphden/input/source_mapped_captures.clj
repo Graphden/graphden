@@ -45,34 +45,80 @@
          (verify (or reader-id slot) (:origin-fn-id writer) field (:binding-id writer) (get-in writer [:expression :fn-id])))))
 
 
+(defn- rebase
+  [[root prefix] [[_ path] fields]]
+  [[root (into prefix path)] fields])
+
+
+(defn- local-value-writer?
+  [snapshot original after use-scope [scope [slot] :as address]]
+  (let [{:keys [binding-id origin-fn-id expression reference]} (reads/binding-at original address)
+        current (reads/binding-at after (rebase use-scope address))
+        row (get-in snapshot [:bindings binding-id])]
+    (and (uuid? origin-fn-id) (uuid? binding-id) (uuid? slot)
+         (= binding-id (:binding-id current) (:id row))
+         (= origin-fn-id (:origin-fn-id current) (:fn-id row))
+         (some #{origin-fn-id} (get-in original [:scopes (second scope) :declaration-order]))
+         (= [] (:scope-path row)) (= [slot] (:target-path row))
+         (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row))
+         (= {:kind :ref :fn-id (:ref-fn-id row)} expression (:expression current))
+         (= :value (:mode reference) (get-in current [:reference :mode])))))
+
+
+(defn- local-projection-writer?
+  [snapshot original after use-scope [[_ path] fields :as address]]
+  (let [{:keys [binding-id origin-fn-id expression reference]} (reads/binding-at original address)
+        current (reads/binding-at after (rebase use-scope address))
+        row (get-in snapshot [:bindings binding-id])
+        [[source-root source-path] source-fields :as source] (:source reference)
+        replayed-source (when (vector? source-path) (rebase use-scope source))]
+    (and (uuid? binding-id) (= binding-id (:id row) (:binding-id current))
+         (= origin-fn-id (:fn-id row) (:origin-fn-id current))
+         (= "projection" (:expression-kind row)) (= fields (:target-path row))
+         (= [] (:projection-scope-path row)) (= source-fields (:projection-path row))
+         (= (:fn-id original) source-root) replayed-source (= path (into source-path (:scope-path row)))
+         (some #{origin-fn-id} (get-in original [:scopes source-path :declaration-order]))
+         (= {:kind :projection :scope (first source) :path source-fields} expression)
+         (= :projection (:mode reference) (get-in current [:reference :mode]))
+         (= replayed-source (get-in current [:reference :source]))
+         (= {:kind :projection :scope (first replayed-source) :path source-fields} (:expression current))
+         (local-value-writer? snapshot original after use-scope source))))
+
+
 (defn- writers-complete?
-  [snapshot after use-scope {:keys [captured writes-captured-slot?]}]
+  [snapshot original after [_ prefix :as use-scope] {:keys [captured writes-captured-slot?]}]
   (let [occurrences (for [[scope contract] (get-in after [:public-input :scope-contracts])
                           :when (nested? use-scope scope)
                           {:keys [id name]} (:fields contract)
                           :when (contains? captured id)]
                       [scope [id] name])]
     (and (= (set (keys captured)) (into #{} (map (comp first second)) occurrences))
-         (every? (fn [[scope [slot :as fields] name]]
-                   (and (= name (get captured slot)) (projected-writer? snapshot writes-captured-slot? after [scope fields])))
+         (every? (fn [[[_ path :as scope] [slot :as fields] name]]
+                   (let [original-address [[(:fn-id original) (subvec path (count prefix))] fields]]
+                     (and (= name (get captured slot))
+                          (or (projected-writer? snapshot writes-captured-slot? after [scope fields])
+                              ;; A bound value inside the callback keeps its local producer.
+                              ;; The legacy surface can also enumerate that same native slot by name.
+                              (local-value-writer? snapshot original after use-scope original-address)
+                              (local-projection-writer? snapshot original after use-scope original-address)))))
                  occurrences))))
 
 
 (defn original-routes?
-  [snapshot original after [root prefix :as use-scope] witness {:keys [call-sites external-captures]}]
+  [snapshot original after [_ prefix :as use-scope] witness {:keys [call-sites external-captures]}]
   (let [leaves (for [[names route] (get-in original [:public-input :routes]) :when (= :input-field (:kind route))] (assoc route :names names))
-        rebase (fn [{[[_ path] fields] :address}] [[root (into prefix path)] fields])
+        rebase-route (comp (partial rebase use-scope) :address)
         params (:positional witness)
         positional (filter #(= (:name %) (get params (:origin-field-id %))) leaves)
         residual (remove (set positional) leaves)
         sites (into {} (map (juxt :target :parameter)) call-sites)]
     (and (= (:fn-id original) (get-in after [:scopes prefix :fn-id]))
          (= (count sites) (count call-sites))
-         (= sites (into {} (map (juxt rebase :name)) positional))
-         (= (frequencies external-captures) (frequencies (map #(hash-map :target (rebase %) :value-path (subvec (:names %) 1)) residual)))
+         (= sites (into {} (map (juxt rebase-route :name)) positional))
+         (= (frequencies external-captures) (frequencies (map #(hash-map :target (rebase-route %) :value-path (subvec (:names %) 1)) residual)))
          (every? #(and (= :tail (:name %)) (false? (:required %)) (false? (:required-now? %))
                        (original-tail? snapshot original (:address %))) residual)
-         (writers-complete? snapshot after use-scope witness))))
+         (writers-complete? snapshot original after use-scope witness))))
 
 
 (defn lookup-parameter

@@ -487,6 +487,42 @@
       (is (not (prove snapshot (assoc-in graph [:scopes (second nested) :bindings loc :origin-fn-id] (random-uuid))))))))
 
 
+(deftest mapped-callback-can-replay-an-already-bound-local-reader
+  (let [[root target use-id reader-use captured local producer projection-id] (repeatedly 8 random-uuid)
+        scope [root [use-id]]
+        writer-id (ids/binding-id target local)
+        writer-row {:id writer-id :fn-id target :scope-path [] :target-path [local]
+                    :expression-kind "ref" :ref-fn-id producer}
+        projection-row {:id projection-id :fn-id target :scope-path [reader-use] :target-path [captured]
+                        :expression-kind "projection" :projection-scope-path [] :projection-path [local]}
+        snapshot {:bindings {writer-id writer-row projection-id projection-row}}
+        bind-frame (fn [owner path]
+                     (let [source [[owner path] [local]]
+                           nested (conj path reader-use)]
+                       {:scopes
+                        {path {:fn-id target :declaration-order [target]
+                               :bindings {source {:binding-id writer-id :origin-fn-id target
+                                                  :expression {:kind :ref :fn-id producer}
+                                                  :reference {:mode :value}}}}
+                         nested {:bindings {[[owner nested] [captured]]
+                                            {:binding-id projection-id :origin-fn-id target
+                                             :expression {:kind :projection :scope (first source) :path [local]}
+                                             :reference {:mode :projection :source source}}}}}
+                        :public-input {:scope-contracts {[owner nested] {:fields [{:id captured :name :internal}]}}}}))
+        original (assoc (bind-frame target []) :fn-id target)
+        after (bind-frame root [use-id])
+        witness {:captured {captured :internal}}
+        verify (fn [ctx graph]
+                 (mapped-captures/original-routes? ctx original graph scope witness
+                                                   {:call-sites [] :external-captures []}))
+        nested [use-id reader-use]
+        address [[root nested] [captured]]]
+    (is (verify snapshot after))
+    (is (not (verify (update snapshot :bindings dissoc writer-id) after)))
+    (is (not (verify (assoc-in snapshot [:bindings projection-id :scope-path] []) after)))
+    (is (not (verify snapshot (assoc-in after [:scopes nested :bindings address :reference :source] [[root []] [local]]))))))
+
+
 (deftest forwarded-reader-coverage-keeps-unproved-same-name-readers-blocked
   (let [[owner read-use callback-use owner-slot reader-slot private-slot] (repeatedly 6 random-uuid)
         source [[owner []] [owner-slot]]

@@ -369,6 +369,11 @@
     (assoc-in records [kind id] row)))
 
 
+(defn- contract-fields
+  [entry]
+  (rest (tree-seq :fields :fields (:contract entry))))
+
+
 (defn- source-field-types
   [entries]
   (reduce (fn [witnesses {:keys [id type-id type]}]
@@ -376,7 +381,7 @@
               (when (and (contains? witnesses key) (not= (get witnesses key) type))
                 (reject! :conflicting-source-field-type id))
               (assoc witnesses key type)))
-          {} (into [] (comp (mapcat #(get-in % [:contract :fields])) (remove (comp keyword? :type))) (vals entries))))
+          {} (into [] (comp (mapcat contract-fields) (remove (comp keyword? :type))) (vals entries))))
 
 
 (defn- exact-projection-pin?
@@ -389,6 +394,7 @@
          (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (:type-id source))
          (= type (:type source))
          (or (descriptor/stored-source-type? type type-override-fn-id type-ids)
+             (rich/inline-record-return? type-rows type-override-fn-id type type-ids)
              (and type-rows (= type-override-fn-id (rich/projected-callable-id (:fn-id row) target-path (:projection-path row)
                                                                                contract type-rows type type-ids)))))))
 
@@ -472,6 +478,9 @@
         (reduce merge-record {} (concat (mapcat val (:type-rows named))
                                         (mapcat #(concat (:declaration-records %) (:bindings %)) (vals entries))))
         inputs (into {} (map (fn [{:keys [input-type-id contract]}] [input-type-id (:type contract)])) (vals entries))
+        inline-inputs (into {} (comp (mapcat contract-fields)
+                                     (filter #(and (uuid? (:type-id %)) (types/record-type? (:type %)) (seq (:fields %))))
+                                     (map (juxt :type-id :type))) (vals entries))
         record-returns (into {} (keep (fn [{:keys [owner source]}]
                                         (let [type (:return-type source)]
                                           (when (types/record-type? type) [(:return-type-fn-id owner) type])))) (vals entries))
@@ -502,7 +511,7 @@
              (into {} (map (juxt :reference-binding-id identity))
                    (mapcat #(vals (get-in % [:origin-ledger :mapping :occupied-reference-aliases])) (vals entries)))
              :members (merge (zipmap (keys inputs) (repeat [])) (group-by :fn-id (vals members)))
-             :type-bodies (merge (:type-bodies named) inputs record-returns)
+             :type-bodies (merge (:type-bodies named) inputs inline-inputs record-returns)
              :source-return-types
              (into {} (keep (fn [[id {:keys [owner source list-implementation]}]]
                               (let [type-id (:return-type-fn-id owner)
@@ -570,7 +579,8 @@
                                            (every? #{:type :required :description :value} (keys declaration))))
                                   (or (descriptor/stored-source-type? type type-id named-ids)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
-                                      (rich/callable-field? type-rows type-id type named-ids))))
+                                      (rich/callable-field? type-rows type-id type named-ids)
+                                      (rich/inline-record-return? type-rows type-id type type-ids))))
                            (:fields contract)))
       (reject! :rich-type-source-required (:id owner)))))
 

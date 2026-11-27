@@ -547,7 +547,9 @@
 (defn configuration-type?
   "Type assertions can retain inline records nested in collection values."
   [type]
-  (collection-with-record-leaves? keyword? type))
+  (or (collection-with-record-leaves? keyword? type)
+      (and (map? type) (seq type) (every? simple-keyword? (keys type))
+           (every? (partial collection-with-record-leaves? keyword?) (vals type)))))
 
 
 (defn projection-input-type?
@@ -556,7 +558,7 @@
    require a separate source witness."
   [type]
   (let [value-type? (partial collection-with-record-leaves? #(or (keyword? %) (simple-symbol? %)))]
-    (or (value-type? type) (callable-input-type? value-type? type))))
+    (or (value-type? type) (configuration-type? type) (callable-input-type? value-type? type))))
 
 
 (defn require-v2!

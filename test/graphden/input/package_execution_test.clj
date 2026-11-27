@@ -2080,3 +2080,18 @@
         (is (= :blocked (:status (select-owner (source/verify-module wrong-type prepared)))))
         (doseq [color ["#ABC" "#AbCdEf08"]]
           (is (= color (legacy {:value color}) (canonical {:value color}))))))))
+
+
+(deftest a-renamed-inline-record-keeps-its-authored-field-type
+  (let [originals (into (declarations "packages/core/collections/fns.edn" #{:get})
+                        (declarations "packages/registry/marketplace/fns.edn" #{:_mkv-package-name}))
+        owner (ids/fn-id "app.marketplace" :_mkv-package-name)
+        record-id (ids/anonymous-fn-id (ids/shape-hash {:package-name :text}))]
+    (binding [types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! originals)
+      (let [{:keys [legacy canonical analysis]} (runtimes originals owner)
+            field (get-in analysis [:public-input :routes [:item :package-name]])]
+        (is (= (ids/slot-id record-id :package-name) (:origin-field-id field)))
+        (is (= :text (:completion-type field)))
+        (doseq [item [{:package-name "demo"} {:package-name "" "extra" 17 1 :other}]]
+          (is (= (:package-name item) (legacy {:item item}) (canonical {:item item}))))))))

@@ -243,6 +243,11 @@
     links))
 
 
+(defn- alias-record-rows
+  [names aliases]
+  (into [] (mapcat #(parse/inline-record-rows-for-return-type (get-in % [:declaration :type]) names)) aliases))
+
+
 (defn- declared-input
   [source-environment own binding-origins]
   (let [{:keys [owner]} own
@@ -262,7 +267,9 @@
                                                           (map (juxt :alias :declaration)) aliases)
                                               checked-links (when (not= (:id owner) (get-in own [:owner :id]))
                                                               (get-in source-environment [:context ::forwarded-parent-links (:id owner)]))
-                                              sources (into (merge checked-links links) (map (juxt :alias-id :field-id)) aliases)]
+                                              sources (into (merge checked-links links) (map (juxt :alias-id :field-id)) aliases)
+                                              extra (alias-record-rows (get-in source-environment [:context :name->id]) aliases)
+                                              records (merge-with into records (group-by :kind extra))]
                                           (remove (comp hidden :id) (fields records (:id owner) specs [:input] sources)))))
                            ordered)
         members (into [] (mapcat #(memberships (:records %) (get-in % [:owner :id]))) ordered)
@@ -316,7 +323,12 @@
                                                               :target-path [(:field-id origin)]
                                                               :binding-id (ids/binding-id id (:field-id origin))}]))))
                                    (:args original))
-        common {:fn-id id :declaration-records (into [] (filter #(contains? #{:fn :slot :fn-slot} (:kind %))) records)
+        record-aliases (keep (fn [[field spec]]
+                               (when (and (:as spec) (map? (:type spec)))
+                                 (rename/origin (:context source-environment) definition owner grouped field spec)))
+                             (:args definition))
+        extra (alias-record-rows (get-in source-environment [:context :name->id]) record-aliases)
+        common {:fn-id id :declaration-records (into extra (filter #(contains? #{:fn :slot :fn-slot} (:kind %))) records)
                 :field-annotations field-annotations
                 :named-projection-type-id (get-in source-environment [:context ::rename/named-type-id])
                 :binding-descriptions binding-descriptions

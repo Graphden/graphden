@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.checking :as checking]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -38,3 +39,36 @@
     (is (= :keyword (solve [literal (reference [:union :keyword variable])])))
     (is (= :keyword (solve [literal (reference :text)])))
     (is (= :keyword (solve [literal (assoc-in (reference union) [:address 1] [(random-uuid)])])))))
+
+
+(deftest comparing-a-json-lookup-to-text-retains-the-json-domain
+  (let [[root binding producer] (repeatedly 3 random-uuid)
+        scope [root []]
+        target-scope [root [binding]]
+        abi (fn [module name args result]
+              (let [id (ids/fn-id module name)]
+                {:base-fn-id id :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))
+                 :root-entry {:fn-id id :namespace module :name name :args args :return result :effects #{}}}))
+        equality (abi "core.logic" :equal? '{:a a :b a} :bool)
+        getter (abi "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        variable (variables/type-in-scope scope 'a)
+        source (fn [field] [target-scope (get-in getter [:argument-paths field])])
+        literal (fn [t v] {:reference {:mode :literal :actual-type t} :expression {:kind :value :value v}})
+        value-ref (fn [id t] {:reference {:mode :value :actual-type t} :expression {:kind :ref :fn-id id} :binding-id id})
+        data (value-ref producer :jsonb)
+        get-node {:fn-id binding :signature-source getter :signature {:return :any}
+                  :bindings {(source :coll) data (source :key) (literal :keyword :event) (source :default) (literal :null nil)}}
+        graph {:scopes {[] {:signature-source equality :signature {:return :bool}}
+                        [binding] get-node [binding producer] {:fn-id producer :signature {:return :jsonb}}}}
+        left (assoc (value-ref binding :any) :address [scope (get-in equality [:argument-paths :a])] :expected-type variable)
+        right (assoc (literal :text "step") :address [scope (get-in equality [:argument-paths :b])] :expected-type variable)
+        solve (fn [g] (#'checking/equality-union {variable :text} [left right] g))]
+    (is (= [variable :jsonb] (solve graph)))
+    (doseq [changed [(assoc-in graph [:scopes [] :metadata-proofs binding] {:type :text})
+                     (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:db})
+                     (assoc-in graph [:scopes [] :configured-contract :fields] [{:id (random-uuid) :type variable}])
+                     (assoc-in graph [:scopes [binding] :bindings (source :default)] (literal :text ""))
+                     (assoc-in graph [:scopes [binding] :bindings (source :key)] (literal :text "event"))
+                     (assoc-in graph [:scopes [binding producer] :signature :return] :any)
+                     (assoc-in graph [:scopes [binding] :metadata-proofs binding] {:type :text})]]
+      (is (nil? (solve changed))))))

@@ -30,6 +30,33 @@
         (select-keys lookup [:argument :path])))))
 
 
+(defn json-field?
+  "A native get of a literal key from a checked JSON producer falls back
+   to null. Its caller can validate the selected value at the JSON boundary."
+  [graph {[[root path]] :address :keys [binding-id reference expression]}]
+  (let [child-path (conj path binding-id)
+        node (get-in graph [:scopes child-path])
+        {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
+        args (into {} (map (fn [[name field]] [name (get-in node [:bindings [[root child-path] field]])])) argument-paths)
+        coll (:coll args)
+        key (:key args)
+        default (:default args)
+        producer (get-in graph [:scopes (conj child-path (:binding-id coll))])]
+    (and (uuid? binding-id) (uuid? (:fn-id node)) (uuid? (:binding-id coll)) (uuid? (:fn-id producer))
+         (= :value (:mode reference)) (= :any (:actual-type reference) (get-in node [:signature :return]))
+         (= {:kind :ref :fn-id (:fn-id node)} expression)
+         (= base-fn-id (:fn-id root-entry) (ids/fn-id "core.collections" :get))
+         (collection-argument root-entry 'a) (= #{} (:effects root-entry))
+         (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id base-fn-id name)]])) [:coll :key :default]))
+         (empty? (:metadata-proofs node))
+         (= {:mode :value :actual-type :jsonb} (select-keys (:reference coll) [:mode :actual-type]))
+         (= {:kind :ref :fn-id (:fn-id producer)} (:expression coll))
+         (= :jsonb (get-in producer [:signature :return]))
+         (= {:mode :literal :actual-type :keyword} (:reference key))
+         (= :value (get-in key [:expression :kind])) (keyword? (get-in key [:expression :value]))
+         (= {:mode :literal :actual-type :null} (:reference default)) (= {:kind :value :value nil} (:expression default)))))
+
+
 (def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private value-path [(ids/slot-id const-id :value)])
 
@@ -188,6 +215,17 @@
   "Reify the private map-key binder at the sole projection of a native lookup."
   [analysis expressions scopes]
   (single-reader-inputs expressions (partial projected-collection-domain analysis scopes)))
+
+
+(defn projected-read-type
+  "At a native lookup's materializing read, retain the domain proved for
+   its sole supplied collection source."
+  [analysis expressions scopes address expected]
+  (let [{:keys [op source]} (get expressions address)
+        supplied (get expressions source)]
+    (when (and (= :read op) (= :supplied (:op supplied)) (some? expected) (= expected (:declared-collection-type supplied))
+               (= (:type supplied) (projected-collection-domain analysis scopes source expected address)))
+      (:type supplied))))
 
 
 (def ^:private collection-returns

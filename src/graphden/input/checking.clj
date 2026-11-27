@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.lookup-abi :as lookup]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -106,8 +107,26 @@
     #{[(ids/slot-id owner :a)] [(ids/slot-id owner :b)]}))
 
 
+(defn- json-comparison?
+  [graph variable literal value]
+  (let [[scope] (:address literal)
+        owner (ids/fn-id "core.logic" :equal?)
+        node (get-in graph [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)]
+    (and (= :text (get-in literal [:reference :actual-type]))
+         (= :value (get-in literal [:expression :kind])) (string? (get-in literal [:expression :value]))
+         (= owner base-fn-id (:fn-id root-entry))
+         (= ["core.logic" :equal? '{:a a :b a} :bool #{}] ((juxt :namespace :name :args :return :effects) root-entry))
+         (= {:a [(ids/slot-id owner :a)] :b [(ids/slot-id owner :b)]} argument-paths)
+         (= variable (variables/type-in-scope scope 'a)) (= :bool (get-in node [:signature :return]))
+         (empty? (:metadata-proofs node))
+         (not-any? #(and (not (equality-fields [(:id %)])) (types/type-any? #{variable} (:type %)))
+                   (get-in node [:configured-contract :fields]))
+         (lookup/json-field? graph value))))
+
+
 (defn- equality-union
-  [solution pair]
+  [solution pair graph]
   (when (and (= 2 (count pair)) (= equality-fields (set (map (comp second :address) pair))))
     (let [by-mode (into {} (map (juxt (comp :mode :reference) identity)) pair)
           actual #(some->> (get-in by-mode [% :reference :actual-type]) (types/resolve solution))
@@ -116,21 +135,22 @@
           broad (actual :value)]
       (when (and (keyword? narrow) (not= :any narrow)
                  (or (nil? (get solution variable)) (= narrow (get solution variable)))
-                 (some #{narrow} (types/union-members broad))
                  (not (types/type-any? #{variable} broad)))
-        [variable broad]))))
+        (cond
+          (some #{narrow} (types/union-members broad)) [variable broad]
+          (and (= :any broad) (json-comparison? graph variable (:literal by-mode) (:value by-mode))) [variable :jsonb])))))
 
 
 (defn- equality-solution
   "A literal can bind the shared operand variable locally before the other
-   referenced operand has a signature. Retain an existing union if the
-   literal's exact primitive type is already an arm of that operand."
-  [initial entries]
+   referenced operand has a signature. Keep its known union or the JSON
+   domain of a checked lookup with a null default."
+  [initial entries graph]
   (let [operands (filter #(and (types/type-var? (:expected-type %))
                                (contains? equality-fields (second (:address %)))) entries)
         pairs (vals (group-by (juxt (comp first :address) :expected-type) operands))]
     (reduce (fn [solution pair]
-              (if-let [entry (equality-union solution pair)]
+              (if-let [entry (equality-union solution pair graph)]
                 (conj solution entry)
                 solution))
             initial pairs)))
@@ -165,7 +185,7 @@
                               :expression {:kind :value :value value}
                               :reference {:mode :literal :actual-type actual-type}}))
                       (:resolver-arguments graph))
-        initial (nullable-operands/reconcile (equality-solution initial entries) entries graph)
+        initial (nullable-operands/reconcile (equality-solution initial entries graph) entries graph)
         first-pass (check-entries entries check-expression initial)
         final-pass (check-entries entries check-expression (:substitution first-pass))
         solution (:substitution final-pass)

@@ -179,6 +179,31 @@
     (is (nil? (domain (assoc-in graph [:scopes [] :bindings input :reference :mode] :value))))))
 
 
+(deftest materialized-lookup-uses-the-domain-of-its-sole-projected-input
+  (let [id (ids/fn-id "core.collections" :get)
+        scope [(random-uuid) []]
+        input [scope [(random-uuid)]]
+        path [(ids/slot-id id :coll)]
+        reader [scope path]
+        args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}
+        declared (variables/type-in-scope scope (:coll args))
+        domain [:union :null [:list :any] [:map :any :any]]
+        implementation {:base-fn-id id :argument-paths {:coll path}
+                        :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any}}
+        graph {:scopes {[] {:bindings {reader {:expression {:kind :projection :scope scope :path (second input)}
+                                                :reference {:mode :projection :source input :actual-type declared}
+                                                :expected-type declared}}}}}
+        expressions {reader {:op :read :source input} input {:op :supplied :type declared}}
+        read-domain (fn [g e scopes]
+                      (lookup/projected-read-type g (lookup/single-collection-inputs g e scopes) scopes reader declared))]
+    (is (= domain (read-domain graph expressions {scope implementation})))
+    (is (nil? (read-domain graph (assoc expressions [scope [(random-uuid)]] {:op :read :source input}) {scope implementation})))
+    (is (nil? (read-domain graph expressions {scope (assoc implementation :base-fn-id (random-uuid))})))
+    (is (nil? (read-domain (assoc-in graph [:scopes [] :signature :return] (variables/type-in-scope scope 'a))
+                           expressions {scope implementation})))
+    (is (nil? (lookup/projected-read-type graph expressions {scope implementation} reader declared)))))
+
+
 (deftest computed-assoc-input-keeps-its-checked-key-domain
   (let [native (ids/fn-id "core.collections" :assoc)
         scope [(random-uuid) []]

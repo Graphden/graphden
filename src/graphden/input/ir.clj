@@ -214,6 +214,7 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or (field-read-type analysis address expected-type op)
+                      (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (= :invoke op)
                         (let [node (get-in analysis [:scopes (second (first address))])
                               binding (get-in node [:bindings address])]

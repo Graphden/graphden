@@ -401,6 +401,36 @@
       (reject! :reference-use-drift public-path))))
 
 
+(defn with-scoped-references
+  "Keep named ancestors' checked ref addresses with their original parser rows.
+   The descendant must replay each complete original row against its own package."
+  [context {owner :identity :keys [legacy v2 verification]}]
+  (let [refs (when (and (uuid? owner) (= :authored-source-equivalent verification))
+               (filter #(and (seq (get-in % [:row :scope-path])) (= "ref" (get-in % [:row :expression-kind])))
+                       (keep :scope-certificate (:arguments legacy))))]
+    (if (seq refs)
+      (let [bindings (into {} (comp (filter #(= :binding (:kind %))) (map (juxt :id identity))) (:records legacy))]
+        (reduce (fn [context {:keys [address public-path row] :as certificate}]
+                  (let [binding (get bindings (:id row))]
+                    (if (and (uuid? (:id row)) (= owner (:fn-id row) (:fn-id binding))
+                             (uuid? (:ref-fn-id row)) (= (:ref-fn-id row) (:ref-fn-id binding))
+                             (= address [[owner (:scope-path row)] (:target-path row)])
+                             (= row (get-in v2 [:scoped-inputs public-path :row])))
+                      (assoc-in context [::verified-scoped-references owner (:id row)]
+                                {:certificate (select-keys certificate [:address :row :snapshot-id :edges])
+                                 :original binding})
+                      context))) context refs))
+      context)))
+
+
+(defn- dependency-scoped-reference
+  [env owner binding-id]
+  (when-let [{:keys [certificate original]} (get-in env [:context ::verified-scoped-references owner binding-id])]
+    (when-let [definition (get-in env [:definition-by-id owner])]
+      (when (some #{original} ((:records-of env) definition))
+        certificate))))
+
+
 (defn- scoped-origin
   [env edges {:keys [from origin-fn-id binding-id target-fn-id source-scope-path]} public-path]
   (let [[[root path] field-path] from
@@ -408,6 +438,7 @@
         owner (when (<= 0 start) (if (zero? start) root (:target-fn-id (get edges (dec start)))))
         certificates (keep :scope-certificate (get-in env [:inline-proofs origin-fn-id :arguments]))
         [certificate & more] (filter #(= binding-id (get-in % [:row :id])) certificates)
+        certificate (or certificate (dependency-scoped-reference env origin-fn-id binding-id))
         row (:row certificate)]
     (when-not (and owner (seq source-scope-path) (= source-scope-path (subvec path start)) (uuid? (:snapshot-id certificate))
                    (= (:address certificate) [[origin-fn-id source-scope-path] field-path]) (empty? more)

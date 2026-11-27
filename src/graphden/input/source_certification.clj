@@ -6,6 +6,7 @@
     [graphden.input.query-lookup-package :as query]
     [graphden.input.response-signature :as response-signature]
     [graphden.input.source :as source]
+    [graphden.input.source-context :as source-context]
     [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-origins :as origins]
     [graphden.input.source-reader-writers :as writers]
@@ -109,9 +110,9 @@
 (defn- shared-forwarding
   [prepared baselines]
   (reduce (fn [context entry]
-            (if (some :source-names (vals (get-in entry [:v2 :scoped-inputs])))
-              (source/with-forwarded-parent context entry)
-              context))
+            (cond-> (source-context/with-scoped-references context entry)
+              (some :source-names (vals (get-in entry [:v2 :scoped-inputs])))
+              (source/with-forwarded-parent entry)))
           prepared
           (vals baselines)))
 

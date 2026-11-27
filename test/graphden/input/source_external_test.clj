@@ -70,3 +70,25 @@
                      (assoc-in after [:closures from :captures] [{:from supplied :source other}])
                      (assoc-in after [:public-input :bindings from :reference :capture-resolved?] false)]]
       (is (not (external/preserves-capture-inputs? before changed certs (constantly false)))))))
+
+
+(deftest explicit-nullary-handler-keeps-the-same-open-argument-and-result
+  (let [[owner id field capture target] (repeatedly 5 random-uuid)
+        from [[owner []] [field]]
+        to [owner [id]]
+        address [to [capture]]
+        edge {:from from :to to :mode :graph-callable :target-fn-id target}
+        actual [:fn {:arg 'b} :text #{} #{:jvm-server}]
+        expected [:fn {:arg 'b} :text :any :unknown]
+        bound {:expected-type expected :reference {:mode :graph-callable :callable-type actual :capture-resolved? true}}
+        reader {:target address :value-path [:fragment]}
+        closure {:parameters [] :captures [] :call-sites [] :external-captures [reader] :callable-type actual}
+        graph {:scopes {(second to) {:fn-id target}} :closures {from closure} :public-input {:bindings {from bound}}}
+        prove (fn [g params] (external/captured-input? g {:fns {target {:lambda-params params}}} edge address))]
+    (is (prove graph []))
+    (is (not (prove graph ["arg"])))
+    (doseq [drift [(assoc-in graph [:public-input :bindings from :expected-type 1 :arg] 'other)
+                   (assoc-in graph [:public-input :bindings from :expected-type 2] :keyword)
+                   (assoc-in graph [:public-input :bindings from :expected-type 4] #{:browser-main})
+                   (assoc-in graph [:closures from :external-captures] [reader reader])]]
+      (is (not (prove drift []))))))

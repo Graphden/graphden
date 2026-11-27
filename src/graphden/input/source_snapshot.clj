@@ -1099,7 +1099,8 @@
     (-> package
         (assoc-in [:closure-baselines owner] result)
         (assoc-in [:prepared ::readers/frozen-roots] roots)
-        (update :prepared source/with-forwarded-parent result))))
+        (update :prepared source/with-forwarded-parent result)
+        (update :prepared source-context/with-scoped-references result))))
 
 
 (defn with-migrated-bindings
@@ -1110,7 +1111,9 @@
             (let [{:keys [verification] :as result} (migrate-binding package owner roots)]
               (when-not (= :authored-source-equivalent verification)
                 (reject! :unverified-scoped-declaration owner))
-              (assoc-in package [:closure-baselines owner] result)))
+              (-> package
+                  (assoc-in [:closure-baselines owner] result)
+                  (update :prepared source-context/with-scoped-references result))))
           package owners))
 
 
@@ -1152,7 +1155,8 @@
     (-> package
         (assoc-in [:closure-baselines owner] result)
         (assoc-in [:prepared ::readers/frozen-roots] roots)
-        (update :prepared source/with-forwarded-parent result))))
+        (update :prepared source/with-forwarded-parent result)
+        (update :prepared source-context/with-scoped-references result))))
 
 
 (defn- inherited-candidate?

@@ -1505,7 +1505,7 @@
 
 
 (deftest original-query-lookup-preserves-ring-middleware-fields
-  (let [source (into (declarations "packages/core/refinements/fns.edn" #{:path-segment :text-map})
+  (let [source (into (declarations "packages/core/refinements/fns.edn" #{:nullable-text :path-segment :text-map})
                      (concat (declarations "packages/core/collections/fns.edn" #{:get-in})
                              (declarations "packages/web/ring-adapter/fns.edn" #{:ring-request-shape})
                              (declarations "packages/web/crud-delete/fns.edn" #{:_query-param-string-key})))

@@ -289,7 +289,7 @@
     (mapv (fn [entry]
             (if (seq (:scoped-inputs entry))
               (assoc entry :original-projection-links (original-projection-links (or implicit-legacy legacy) entry)
-                           :original-mapped-bindings (original-mapped-bindings (or implicit-legacy legacy) entry))
+                     :original-mapped-bindings (original-mapped-bindings (or implicit-legacy legacy) entry))
               entry))
           (verified-entry-tree package v2 resolve-named))))
 
@@ -871,7 +871,7 @@
 (defn- with-callback-readers
   [context package owner roots]
   (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots)
-                 :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)))
+         :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)))
 
 
 (defn- scope-evidence

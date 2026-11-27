@@ -1380,8 +1380,8 @@
         prove lazy-list/delayed-producer
         witness (atom nil)
         {:keys [legacy canonical analysis]} (with-redefs [lazy-list/delayed-producer
-                                                         (fn [& args] (reset! witness args) (apply prove args))]
-                                             (runtimes source root execution/compile-package natives))]
+                                                          (fn [& args] (reset! witness args) (apply prove args))]
+                                              (runtimes source root execution/compile-package natives))]
     (is (contains? (get-in analysis [:scopes [] :signature :effects]) :time))
     (doseq [invoke [legacy canonical] failed [false true]]
       (reset! events [])
@@ -1800,7 +1800,7 @@
              (canonical {:where {:asset-path "a" :keys {:tail [:extra]} :vals {:tail [false]}}})))
       (reset! calls [])
       (is (thrown? clojure.lang.ExceptionInfo
-                   (canonical {:where {:asset-path "a" :keys {:tail ["invalid"]} :vals {:tail ["paired"]}}})))
+            (canonical {:where {:asset-path "a" :keys {:tail ["invalid"]} :vals {:tail ["paired"]}}})))
       (is (empty? @calls)))))
 
 
@@ -2073,7 +2073,7 @@
             verified (select-owner (source/verify-module planned prepared))
             wrong-type (update planned :definitions
                                (partial mapv #(cond-> % (= root (:identity %))
-                                                (assoc-in [:proposed :configure [:value] :type] :core.refinements/url))))
+                                                      (assoc-in [:proposed :configure [:value] :type] :core.refinements/url))))
             {:keys [legacy canonical]} (runtimes originals root)]
         (is (= :authored-source-equivalent (:verification verified)))
         (is (= {[:value] {:type :core.refinements/color}} (get-in verified [:proposed :configure])))

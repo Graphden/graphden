@@ -402,6 +402,7 @@
                            :expression-kind "projection"
                            :projection-scope-path source-scope :projection-path source-path))))))
 
+
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
   (let [addresses (occurrences before slot-id)
@@ -428,6 +429,7 @@
                 (lookup-abi/collection-argument native 'a) (reader-witness field binding))
            (assoc :verified-literal-reader? true))]))))
 
+
 (defn- verified-shared-projection?
   [after binding added {:keys [row shared-source]}]
   (let [[source-scope source-path] (:address shared-source)
@@ -437,6 +439,7 @@
          (= (:id binding) (:binding-id source))
          (= :value (get-in source [:reference :mode]))
          (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression source)))))
+
 
 (defn- verified-addition?
   [before after binding {:keys [address row public-path repeated-occurrences shared-source] :as certificate}]
@@ -459,6 +462,7 @@
                        (migration/same-edn? expression (:expression added))))
                 (migration/same-edn? (meaning binding)
                                      (meaning (migration/legacy-binding (assoc row :scope-path [] :id (:id binding))))))))))
+
 
 (defn- nested-field-check
   [target [root prefix] {:keys [id address scope path kind trigger] :as check}]
@@ -595,8 +599,8 @@
           checked-value (some certificate [:checked-list :checked-open :checked-lookup])]
       (when (or callable-type (some #{edge} (:dependencies after)))
         (let [checks (nested-field-checks (or (:external-graph certificate) (:graph checked-value)
-                                             (checked-graph analyze snapshot target true))
-                                         after use-scope)
+                                              (checked-graph analyze snapshot target true))
+                                          after use-scope)
               checks (if repeated-occurrences
                        (mapv #(update % :expected-type (partial types/resolve (:substitution after))) checks)
                        checks)]

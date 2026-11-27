@@ -57,7 +57,7 @@
          (= :ref (:kind writer)) (false? (:is-fn writer)) (false? (:produces-callable? writer))
          (= [writer-id captured]
             (lookups/env-binding-route-ids owner writer (bindings/collect-bindings owner graph)
-                                          (lookups/fn-owned-slot-ids owner graph) graph)))))
+                                           (lookups/fn-owned-slot-ids owner graph) graph)))))
 
 
 (defn- callback-reader
@@ -185,7 +185,7 @@
                   routes (if value-present
                            #{slot-id}
                            (set (lookups/env-binding-route-ids owner writer (bindings/collect-bindings owner original)
-                                                             (lookups/fn-owned-slot-ids owner original) original)))]
+                                                               (lookups/fn-owned-slot-ids owner original) original)))]
               (and (= #{slot-id} installed)
                    (unshadowed-env-readers? free field routes)))))))))
 

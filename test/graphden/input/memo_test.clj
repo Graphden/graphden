@@ -129,13 +129,13 @@
         plan {:parameters [:item] :scope scope :call-sites [{:name :item :address item}]}
         make-callback (fn [mapped?]
                         (#'frames/lexical-callable
-                          {:ir {:closures {callback (assoc plan :original-mapped-callback? mapped?)}
-                                :scopes {scope {:argument-paths {:item [:item]}}}
-                                :expressions {item {:op :supplied :type :text}}
-                                :frame-layouts {scope {:scopes [scope] :parameters #{item}
-                                                       :presence-program [{:address item :kind :supplied}]}}}
-                           :lifetime {:thread (Thread/currentThread) :open? (volatile! true)}}
-                          callback :reader {}))]
+                         {:ir {:closures {callback (assoc plan :original-mapped-callback? mapped?)}
+                               :scopes {scope {:argument-paths {:item [:item]}}}
+                               :expressions {item {:op :supplied :type :text}}
+                               :frame-layouts {scope {:scopes [scope] :parameters #{item}
+                                                      :presence-program [{:address item :kind :supplied}]}}}
+                          :lifetime {:thread (Thread/currentThread) :open? (volatile! true)}}
+                         callback :reader {}))]
     (with-redefs [frames/invoke-scope (fn [local scope _] (get-in local [:input-keys scope]))]
       (let [mapped (make-callback true) ordinary (make-callback false) first-key (mapped "a")]
         (is (= {:item [:value :text "a"]} (second first-key)))

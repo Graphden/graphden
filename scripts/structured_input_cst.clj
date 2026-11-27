@@ -986,6 +986,16 @@
                [:query-lookup-header :args (:args source) (:input proposed)]
                [:query-lookup-bind :args (:args source) (:bind proposed)]]))
 
+      :query-lookup-coercion
+      (do
+        (when-not (and (= (dissoc source :parent :args) (dissoc proposed :parent :bind)) (map? (:bind proposed)))
+          (refuse :planner-ledger-mismatch {:definition (:name source)}))
+        (conj (rename :rename-bind)
+              {:op :query-lookup-parent :definition (:name source) :path [:parent]
+               :from (:parent source) :to (:parent proposed)}
+              {:op :query-lookup-bind :definition (:name source) :path [:args]
+               :from (:args source) :to (:bind proposed)}))
+
       (:query-lookup-inline :response-signature-test)
       (do
         (when-not (and (= (dissoc source :args) (dissoc proposed :bind)) (map? (:bind proposed)))

@@ -1,5 +1,5 @@
 (ns graphden.input.source-reader-writers
-  "Prove that every statically linked caller reaches a single inherited environment writer."
+  "Recover the physical values that statically linked callers can supply to legacy readers."
   (:require
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
@@ -74,24 +74,41 @@
                    (renames/compute-rename-aliases owner graph)))))
 
 
+(defn- uniform-routing?
+  [routes field targets]
+  (let [used (select-keys routes targets)]
+    (or (empty? used) (= used (zipmap targets (repeat field))))))
+
+
+(defn- uniform-callback?
+  [{:keys [field targets] :as companion} parameters slots captures]
+  (or (nil? companion)
+      (and (uniform-routing? slots field targets)
+           (uniform-routing? captures field targets)
+           (or (not (some #{field} parameters)) (every? slots targets)))))
+
+
 (defn- preserves-frame?
-  [graph field targets {:keys [kind target owner row]}]
+  [graph field targets companion {:keys [kind target owner row]}]
   (case kind
     (:parent :list) true
     :ref-fn-id
     (let [sid (:slot-id row)
           [reader & others] (filter #(and (= sid (:slot-id %)) (= target (:ref-id %)))
                                     (concat (bindings/collect-bindings owner graph)
-                                            (bindings/collect-env-bindings owner graph)))]
+                                            (bindings/collect-env-bindings owner graph)))
+          translations (renames/build-ref-renames target owner graph)]
       (and (= :ref (:kind reader)) (empty? others)
-           (not (contains? (renames/build-ref-renames target owner graph) field))
+           (not (contains? translations field))
+           (or (nil? companion) (not (contains? translations (:field companion))))
            (or (not (:is-fn reader)) (:produces-callable? reader)
                (let [parameters (renames/hof-lambda-params target sid row owner graph)
                      slots (renames/hof-lambda-slot-routes target parameters graph)
-                     captures (select-keys (renames/build-hof-translation target parameters graph) targets)]
+                     captures (renames/build-hof-translation target parameters graph)]
                  (and (not-any? #{field} parameters)
                       (not-any? targets (keys slots))
-                      (every? #{field} (vals captures)))))))
+                      (every? #{field} (vals (select-keys captures targets)))
+                      (uniform-callback? companion parameters slots captures))))))
     false))
 
 
@@ -113,8 +130,43 @@
               (when (and (get-in graph [:fn-map id])
                          (independent-source? graph id field targets)
                          (= (if writer [writer] []) writes)
-                         (every? #(preserves-frame? graph field targets %) edges))
+                         (every? #(preserves-frame? graph field targets nil %) edges))
                 (recur (into (pop pending)
                              (map (fn [{:keys [owner kind]}] [owner (when (= :parent kind) writer)])) edges)
                        (conj seen state)))))
+          true)))))
+
+
+(defn- uniform-input?
+  [graph owner field targets]
+  (let [{:keys [accepted]} (surface/surface-names owner graph)
+        entries (surface/surface-entries owner graph)]
+    (and (not-any? #(= field (:chain-name %)) (renames/compute-rename-aliases owner graph))
+         (empty? (environment-writes graph owner field targets))
+         (every? (fn [name]
+                   (let [hits (select-keys (surface/translate-arguments entries {name true}) targets)]
+                     (or (empty? hits) (and (= field name) (= targets (set (keys hits)))))))
+                 accepted))))
+
+
+(defn closed-literal?
+  "Check all original incoming frames of an exact lexical literal writer.
+   Its other physical readers must enter unbound. Each named/positional
+   route of the companion field must supply the same value to all readers."
+  [graph {:keys [owner-id field written prefer-incoming value write-mask slot-id]} companion]
+  (let [incoming (::incoming graph)
+        targets (set (concat written prefer-incoming))]
+    (when (and incoming (seq written) (seq prefer-incoming) (seq (:targets companion)))
+      (loop [todo [owner-id] seen #{}]
+        (if-let [id (peek todo)]
+          (if (seen id) (recur (pop todo) seen)
+              (let [edges (get @incoming id)
+                    writes (environment-writes graph id field targets)]
+                (when (and (get-in graph [:fn-map id])
+                           (independent-source? graph id field targets)
+                           (uniform-input? graph id (:field companion) (:targets companion))
+                           (= (if (= id owner-id) [{:kind :value :env-name field :value value :slot-id slot-id :routes write-mask}] [])
+                              writes)
+                           (every? #(preserves-frame? graph field targets companion %) edges))
+                  (recur (into (pop todo) (map :owner) edges) (conj seen id)))))
           true)))))

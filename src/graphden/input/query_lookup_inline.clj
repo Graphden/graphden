@@ -23,7 +23,7 @@
 (defn- query-site
   [{:keys [args]}]
   (let [[field & others] (keep (fn [[field body]]
-                                 (when (and (map? body) (#{:query-param :web.crud/query-param} (:parent body)))
+                                 (when (and (map? body) (#{:query-param :web.crud/query-param :_mkq-param :app.marketplace/_mkq-param} (:parent body)))
                                    field))
                                args)]
     (when (and (simple-keyword? field) (empty? others))
@@ -59,9 +59,8 @@
 
 
 (defn- public-subtree?
-  [checked prefix]
+  [checked prefix request-path]
   (let [routes (get-in checked [:public-input :routes])
-        request-path (conj prefix :request)
         depth (count request-path)]
     (and (= :reference-inputs (get-in routes [prefix :kind]))
          (every? (fn [[path {:keys [kind]}]]
@@ -107,22 +106,24 @@
 
 
 (defn- checked-wrapper
-  [normalized owner child prefix proof roots origin]
+  [normalized owner child prefix {:keys [proof request-path result-type]} roots origin]
   (when-let [normalized (retain-wrapper-binding (snapshot/with-certified-owner normalized owner roots) owner origin)]
     (let [entry (get-in normalized [:closure-baselines owner])
           {:keys [context options]} (snapshot/freeze-source-analysis normalized [owner] roots)
           checked (analysis/analyze-effective-input context owner options)
-          input (get-in checked [:public-input :routes (conj prefix :request)])]
-      (when (and (= :checked (:status checked)) (public-subtree? checked prefix)
+          request-path (into prefix request-path)
+          input (get-in checked [:public-input :routes request-path])]
+      (when (and (= :checked (:status checked)) (public-subtree? checked prefix request-path)
                  (= :input-field (:kind input)) (true? (:required input))
                  (= (:request-type-id proof) (get-in context [:fields (:origin-field-id input) :type-fn-id]))
                  (= :authored-source-equivalent (:verification entry))
                  (some (fn [{:keys [from to target-fn-id mode]}]
                          (let [node (get-in checked [:scopes (second to)])]
                            (and (= child target-fn-id (:fn-id node)) (= [owner []] (first from))
-                                (= :value mode) (= [:union :null :text] (get-in node [:signature :return])))))
+                                (= :value mode) (= result-type (get-in node [:signature :return])))))
                        (:dependencies checked)))
         {:proposed (:proposed entry) :entry entry :package normalized
+         :request-path request-path :result-type (get-in checked [:scopes [] :signature :return])
          :visibility (set (keys (:declarations normalized)))}))))
 
 
@@ -152,13 +153,13 @@
                          (cond-> (simple-keyword? reference)
                            (update :prepared source-plan/with-local-reference child reference))
                          (assoc :legacy-graph (readers/owner-index prepared child))
-                         (snapshot/with-certified-owner child native)
+                         (as-> context (reduce #(snapshot/with-certified-owner %1 %2 native) context (concat (:certify-first expanded) [child])))
                          (assoc :legacy-graph (readers/owner-index prepared owner)))
           graph (:legacy-graph package)
           origin (wrapper-origin graph owner child (peek site) prior (original-rows normalized owner))]
       (when (and origin (same-public-readers? graph owner origin proof))
-        (when-let [wrapper (checked-wrapper normalized owner child [(peek site)] proof native origin)]
-          (-> (merge expanded wrapper {:original source :expanded outer :wrapper-origin origin :inline-site site})
+        (when-let [wrapper (checked-wrapper normalized owner child [(peek site)] expanded native origin)]
+          (-> (merge expanded wrapper {:original source :expanded outer :kind :query-lookup-inline :wrapper-origin origin :inline-site site})
               (update :generated-ids conj child)
               (update :donors into (get-in graph [:fn-map owner :parent-ids]))))))))
 

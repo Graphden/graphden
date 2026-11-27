@@ -5,14 +5,17 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.surface :as surface]
     [graphden.executor.interface :as executor]
     [graphden.executor.registry.core :as registry]
     [graphden.input.generated-source :as generated]
     [graphden.input.legacy-literal-routes :as literal]
     [graphden.input.package-execution :as execution]
     [graphden.input.query-lookup-inline :as inline]
+    [graphden.input.query-lookup-package :as normalized]
     [graphden.input.query-lookup-source :as query]
     [graphden.input.source-origins :as origins]
+    [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.staged-module :as staged]
     [graphden.packages.loader :as loader]
@@ -146,3 +149,57 @@
           (let [request (merge request fields)]
             (is (= expected (executor/execute old-context owner {:request request})
                    ((:invoke runtime) {:a {:request request}} {})))))))))
+
+
+(deftest lexical-query-coercion-requires-all-incoming-writes-to-preserve-its-readers
+  (let [extra (concat (definitions "core/strings" #{:str-trim :to-str})
+                      (definitions "registry/marketplace" #{:_mkq-param :_mkq-kind-raw :_mkq-mine?}))
+        forms (query-definitions extra)
+        prepared (parse/prepare-module forms {} {})
+        graph (lookups/build-lookups (legacy-rows prepared))
+        incoming (writers/incoming-uses graph)
+        package (assoc (snapshot/package-index prepared forms)
+                       :legacy-graph (assoc graph ::writers/incoming (delay incoming)))
+        owner (ids/fn-id "app.marketplace" :_mkq-kind-raw)
+        wrapper (ids/fn-id "app.marketplace" :_mkq-mine?)
+        original (first (get-in package [:originals owner]))
+        visible (set (keys (:declarations package)))]
+    (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+              types/*type-aliases-override* (atom {})]
+      (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+            _ (sync/register-type-aliases! fn-defs)
+            _ (doseq [[n d] base-fn-defs]
+                (registry/record-rich-types! (ids/fn-id (:namespace d) n) n d))
+            roots (:by-id @registry/*rich-types-override*)
+            implementations (into {} (map (fn [[n d]] [(ids/fn-id (:namespace d) n) (:impl d)])) base-fn-defs)
+            {:keys [proof]} (normalized/prepare package owner roots)
+            checked (:legacy-graph package)
+            check #(query/coerced-expansion %1 owner original %2 visible)
+            untrusted (update incoming owner conj {:target owner :owner wrapper :kind :resolver-fn-id})
+            request {:request-method :get :uri "/" :query-string "kind=+test+&mine=1"
+                     :headers {} :body nil :async-channel nil}]
+        (is (= "kind" (:value proof)))
+        (is (= 3 (count (:reads proof))))
+        (is (nil? (check graph roots)))
+        (is (nil? (check (assoc checked ::writers/incoming (delay untrusted)) roots)))
+        (is (nil? (check checked (assoc-in roots [(ids/fn-id "core.strings" :str-trim) :return] :any))))
+        (let [legacy ((eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map base-fn-defs))) owner)
+              raw-request (assoc request :query-string "other=overridden")
+              incoming (surface/translate-arguments (surface/surface-entries owner graph) {:request raw-request})
+              fallback-name-id (last (:prefer-incoming proof))
+              reader (get-in proof [:reads 1 :request])]
+          (is (= "" (legacy incoming {})))
+          (is (= "overridden" (legacy (assoc incoming fallback-name-id "other") {})))
+          (is (= "independent" (legacy (assoc incoming reader (assoc raw-request :query-params {:kind "independent"})) {}))))
+        (doseq [[field value] [[:request {:value {}}] [:param-name {:value "overridden"}]]]
+          (let [caller {:name :overrides :namespace "fixture" :parent :core.logic/const
+                        :args {:value :app.marketplace/_mkq-kind-raw field value}}
+                linked (lookups/build-lookups (legacy-rows (parse/prepare-module (conj forms caller) {} {})))]
+            (is (nil? (check (assoc linked ::writers/incoming (delay (writers/incoming-uses linked))) roots)))))
+        (let [artifact (generated/emit package [owner wrapper] roots)
+              installed (generated/install package [owner wrapper] roots visible artifact)]
+          (doseq [[id path expected] [[owner [:string :value :request] "test"]
+                                      [wrapper [:a :string :value :request] true]]]
+            (let [run (execution/compile-package installed id roots implementations)]
+              (is (= (:sha256 artifact) (get-in run [:generated-source :sha256])))
+              (is (= expected ((:invoke run) (assoc-in {} path request) {}))))))))))

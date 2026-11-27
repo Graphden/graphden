@@ -45,7 +45,7 @@
         expansion (query/cached package owner roots)
         {:keys [generated-ids]} expansion
         kind (get-in package [:closure-baselines owner :kind])]
-    (when-not (and (#{:query-lookup :query-lookup-inline :response-signature-test} kind)
+    (when-not (and (#{:query-lookup :query-lookup-coercion :query-lookup-inline :response-signature-test} kind)
                    (seq generated-ids) (every? uuid? generated-ids)
                    (= (count generated-ids) (count (set generated-ids))))
       (reject! :generated-source-owner-required))

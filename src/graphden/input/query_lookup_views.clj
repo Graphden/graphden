@@ -16,10 +16,10 @@
      ["core.logic" :const '{:value a} 'a portable]]))
 
 
-(defn donors
+(defn- verified-donors
   "Only visible original native functions and their complete unmodified
    signatures can be used. No native view or implementation is generated."
-  [roots visible]
+  [roots visible declarations]
   (let [ids (mapv (fn [[module name args return execution]]
                     (let [id (ids/fn-id module name)
                           expected {:fn-id id :namespace module :name name :args args :return return
@@ -28,5 +28,20 @@
                       (when (and (contains? visible id) (= expected (select-keys actual (keys expected)))
                                  (signatures/local-type-rules? actual))
                         id)))
-                  signatures)]
+                  declarations)]
     (when (every? uuid? ids) ids)))
+
+
+(defn donors
+  "Frozen query operation signatures."
+  [roots visible]
+  (verified-donors roots visible signatures))
+
+
+(defn coercion-donors
+  "Freeze the two outer native coercions along with their lookup program."
+  [roots visible]
+  (verified-donors roots visible
+                   (into signatures
+                         [["core.strings" :str-trim {:string :text} :text #{:jvm-server :browser-main}]
+                          ["core.strings" :to-str '{:value a} :text #{:jvm-server}]])))

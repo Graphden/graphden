@@ -68,6 +68,24 @@
         :any))))
 
 
+(defn nullable-lookup-domain
+  "A nullable dictionary fits both lookup forms when the wider reader also
+   accepts a list. Retain the narrower reader's own key binder. Callers must
+   establish that the readers take the same positional value."
+  [reader-types]
+  (let [narrow (some (fn [t] (when (and (types/union-type? t)
+                                        (= 2 (count (types/union-members t)))
+                                        (some #{:null} (types/union-members t))) t)) reader-types)
+        dictionary (some #(when (types/map-type? %) %) (types/union-members narrow))
+        canonical (canonical-value-binders dictionary)
+        narrow-arms #{:null canonical}
+        wide-arms (conj narrow-arms [:list :any])
+        arms (map #(set (types/union-members (canonical-value-binders %))) reader-types)]
+    (when (and dictionary (= :any (types/map-val dictionary))
+               (= #{narrow-arms wide-arms} (set arms)))
+      narrow)))
+
+
 (defn map-descriptor-types
   [f node]
   (cond-> (update node :type f)

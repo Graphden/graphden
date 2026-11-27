@@ -17,6 +17,7 @@
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-joint :as joint]
     [graphden.input.source-literal-checks :as literal-checks]
+    [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-read-checks :as reads]
@@ -403,6 +404,16 @@
                            :projection-scope-path source-scope :projection-path source-path))))))
 
 
+(defn- original-parameters
+  [snapshot {:keys [row]} type]
+  (when (and (types/fn-type? type) (= 1 (count (get-in snapshot [:fns (:ref-fn-id row) :lambda-params]))))
+    (when-let [readers (:source-env-callback-readers snapshot)]
+      (let [{:keys [parameters positional] :as witness} (readers (first (:target-path row)) (:ref-fn-id row) (:id row))]
+        (when (and (= 1 (count parameters)) (< 1 (count positional))
+                   (every? uuid? (keys positional)) (every? (set parameters) (vals positional)))
+          (select-keys witness [:parameters :positional]))))))
+
+
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
   (let [addresses (occurrences before slot-id)
@@ -420,11 +431,13 @@
         (into [primary] (map (partial repeated-binding-certificate primary value-present)) others))
       (let [certificate (binding-certificate snapshot before origin (occurrence before slot-id))
             type (get-in before [:public-input :routes (:public-path certificate) :completion-type])
+            parameters (original-parameters snapshot certificate type)
             scope (second (first (:address certificate)))
             native (get-in before [:scopes scope :signature-source :root-entry])]
         ;; One old environment name may supply distinct renamed lookup slots.
         ;; A unique occurrence of the stored UUID alone misses that second read.
         [(cond-> certificate
+           parameters (assoc :original-parameters parameters)
            (and reader-witness value-present (map? (:value binding)) (types/type-any? types/type-var? type)
                 (lookup-abi/collection-argument native 'a) (reader-witness field binding))
            (assoc :verified-literal-reader? true))]))))
@@ -522,18 +535,21 @@
         {:keys [parameters captures external-captures call-sites callable-type]} (get-in after [:closures address])
         target-node (get-in after [:scopes (second use-scope)])
         signature (:signature target-node)
-        nested (when (and external-graph (= 1 (count parameters)) (= [] captures external-captures))
-                 (external/nested-record-parameter snapshot external-graph use-scope row (first (second address)) (first parameters) call-sites))
+        lookup (when external-graph (mapped-captures/lookup-parameter snapshot external-graph after address row))
+        nested (or lookup
+                   (when (and external-graph (= 1 (count parameters)) (= [] captures external-captures))
+                     (external/nested-record-parameter snapshot external-graph use-scope row (first (second address))
+                                                       (first parameters) call-sites)))
         raw (if nested (reference/callable-contract (update signature :args merge nested)) (:actual-type reference))]
     (when (and target (= target (:fn-id target-node)) (some #{edge} (:dependencies after))
                (= :graph-callable (:mode reference)) (true? (:capture-resolved? reference))
                (vector? parameters) (<= (count parameters) 1) (map? (:args signature))
                (= parameters (mapv keyword (:lambda-params signature))) (= [] captures)
                (if (seq external-captures)
-                 (and (= [] parameters (:lambda-params signature) call-sites)
-                      (= target (:fn-id external-graph))
-                      (external/same-inputs? external-graph after use-scope public-path external-captures
-                                             (partial type-at-use (nested-binders external-graph after use-scope))))
+                 (or lookup
+                     (and (= [] parameters (:lambda-params signature) call-sites) (= target (:fn-id external-graph))
+                          (external/same-inputs? external-graph after use-scope public-path external-captures
+                                                 (partial type-at-use (nested-binders external-graph after use-scope)))))
                  (and (= [] external-captures) (or nested (= parameters (vec (keys (:args signature)))))))
                (types/fn-type? original) (= original dispatch-type)
                (= expected-type (types/resolve (:substitution after) original)) (types/fn-type? expected-type)
@@ -651,7 +667,8 @@
           signature (get-in after [:scopes (conj (second (first address)) (:id row)) :signature])
           checked (cond-> certificate
                     (and target (= [] captures)
-                         (or (and (= [] parameters call-sites) (seq external-captures))
+                         (or (:original-parameters (get-in after [:closures address]))
+                             (and (= [] parameters call-sites) (seq external-captures))
                              (and (= 1 (count parameters)) (= parameters (mapv keyword (:lambda-params signature)))
                                   (not (contains? (:args signature) (first parameters)))
                                   (= [] external-captures) (seq call-sites) (every? #(seq (:value-path %)) call-sites))))
@@ -720,7 +737,8 @@
                        (comp (remove mapped-removed) (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
                              (map #(if (current %) % (specialize-generated-read before after %))))
                        (literal-checks/replay before after certificates))
-        certificates (if (= current original)
+        uses-positional? #(some? (get-in after [:closures (:address %) :original-parameters]))
+        certificates (if (and (= current original) (not-any? uses-positional? certificates))
                        certificates
                        (mapv (partial reference-certificate snapshot analyze before after) certificates))
         alias-references (callable-alias-reference-addresses snapshot after certificates)
@@ -753,16 +771,17 @@
                                   (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check)))
                                   (get by-id (:id check))
                                   :else (or (projected-check snapshot analyze before after by-address by-id check) check)))) prior)]
-    (or (= prior current)
-        (and (every? current prior)
-             (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
-                   annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
-               (and (every? current ref-checks)
-                    (every? (fn [check]
-                              (or (ref-checks check) (annotations check)
-                                  (and (empty? (:additional-types check))
-                                       (or (shared-value-read? after by-address check)
-                                           (some #(reads/literal-read? snapshot after % check) certificates))))) current)))))))
+    (and (every? :checked-callable (filter uses-positional? certificates))
+         (or (= prior current)
+             (and (every? current prior)
+                 (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
+                       annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
+                   (and (every? current ref-checks)
+                        (every? (fn [check]
+                                  (or (ref-checks check) (annotations check)
+                                      (and (empty? (:additional-types check))
+                                           (or (shared-value-read? after by-address check)
+                                               (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
 
 
 (defn- preserves-projection-readers?
@@ -798,9 +817,9 @@
       (assoc :snapshot-id (random-uuid))
       (update :bindings into (map (comp (juxt :id identity) :row) certificates))
       (update :source-scoped-references (fnil into {})
-              (keep (fn [{:keys [address row]}]
+              (keep (fn [{:keys [row] :as certificate}]
                       (when (= "ref" (:expression-kind row))
-                        [(:id row) {:row row :address address}]))) certificates)
+                        [(:id row) (select-keys certificate [:row :address :original-parameters])]))) certificates)
       (update :source-binding-types (fnil into {})
               (keep (fn [{:keys [row configuration]}]
                       (when (and (= "ref" (:expression-kind row)) (:type configuration))
@@ -847,7 +866,10 @@
                      (external/preserves-capture-inputs? before after certificates (partial replacement-inputs? snapshot analyze after))
                      (preserves-scoped-checks? snapshot analyze before after certificates))
         (reject! :scope-replay-mismatch))
-      (mapv #(assoc (dissoc % ::mapped-checks) :obligations (:obligations after)) certificates))))
+      (mapv (fn [{:keys [address] :as certificate}]
+              (cond-> (assoc (dissoc certificate ::mapped-checks) :obligations (:obligations after))
+                (nil? (get-in after [:closures address :original-parameters])) (dissoc :original-parameters)))
+            certificates))))
 
 
 (defn verify-bindings

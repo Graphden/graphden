@@ -268,15 +268,31 @@
                          [(first (:projection-path row)) source-slot-id])))) (:arguments legacy))))
 
 
-(defn- original-mapped-bindings
+(defn- original-inherited-readers
   [legacy entry]
-  (into #{} (keep (fn [{:keys [kind origin scope-certificate]}]
-                    (let [{:keys [row public-path original-mapped-callback?]} scope-certificate]
-                      (when (and (= :binding kind) original-mapped-callback?
-                                 (= (:binding-id origin) (:id row))
-                                 (= (:id (:owner entry)) (:fn-id row))
-                                 (= row (get-in entry [:scoped-inputs public-path :row])))
-                        (:id row))))) (:arguments legacy)))
+  (let [owner (get-in entry [:owner :id])
+        origins (into {} (for [{:keys [kind source-path source-slot-id]} (:arguments legacy)
+                               :let [[_ field] source-path]
+                               :when (and (= :declaration kind) (= [:args field] source-path)
+                                          (simple-keyword? field) (uuid? source-slot-id))]
+                           [(ids/slot-id owner field) source-slot-id]))]
+    (into {} (for [{:keys [address row named-leaf? inherited-reader-slot]} (vals (:scoped-inputs entry))
+                   :let [[field] (:projection-path row)]
+                   :when (and named-leaf? (uuid? inherited-reader-slot) (= inherited-reader-slot (get origins field))
+                              (= owner (:fn-id row)) (= "projection" (:expression-kind row))
+                              (= [field] (:projection-path row)) (= [] (:projection-scope-path row))
+                              (= address [[owner (:scope-path row)] (:target-path row)]))]
+               [(:id row) {:row row :reader inherited-reader-slot}]))))
+
+
+(defn- original-callback-bindings
+  [legacy entry]
+  (into {} (for [{:keys [kind origin scope-certificate]} (:arguments legacy)
+                 :let [{:keys [row public-path original-mapped-callback? original-parameters]} scope-certificate]
+                 :when (and (= :binding kind) (or original-mapped-callback? original-parameters)
+                            (= (:binding-id origin) (:id row)) (= (:id (:owner entry)) (:fn-id row))
+                            (= row (get-in entry [:scoped-inputs public-path :row])))]
+             [(:id row) (select-keys scope-certificate [:original-mapped-callback? :original-parameters])])))
 
 
 (defn- closure-entries
@@ -290,7 +306,8 @@
     (mapv (fn [entry]
             (if (seq (:scoped-inputs entry))
               (assoc entry :original-projection-links (original-projection-links (or implicit-legacy legacy) entry)
-                     :original-mapped-bindings (original-mapped-bindings (or implicit-legacy legacy) entry))
+                     :original-callback-bindings (original-callback-bindings (or implicit-legacy legacy) entry)
+                     :original-inherited-readers (original-inherited-readers (or implicit-legacy legacy) entry))
               entry))
           (verified-entry-tree package v2 resolve-named))))
 
@@ -508,13 +525,13 @@
              :source-optional-renames (optional-rename-bindings entries fields roots)
              :source-legacy-reference-slots (into {} (keep :legacy-reference-slot) (vals entries))
              :source-scoped-references
-             (into {} (for [[owner {mapped :original-mapped-bindings :keys [scoped-inputs]}] entries
+             (into {} (for [[owner {callbacks :original-callback-bindings :keys [scoped-inputs]}] entries
                             {:keys [address row expression]} (vals scoped-inputs)
                             :when (and (= :ref (:kind expression)) (= owner (:fn-id row)) (seq (:scope-path row))
                                        (= address [[owner (:scope-path row)] (:target-path row)])
                                        (= expression {:kind :ref :fn-id (:ref-fn-id row)}))]
-                        [(:id row) (cond-> {:address address :row row}
-                                     (contains? mapped (:id row)) (assoc :original-mapped-callback? true))]))
+                        [(:id row) (merge {:address address :row row} (get callbacks (:id row)))]))
+             :source-inherited-readers (into {} (mapcat :original-inherited-readers) (vals entries))
              :source-reference-aliases
              (into {} (map (juxt :reference-binding-id identity))
                    (mapcat #(vals (get-in % [:origin-ledger :mapping :occupied-reference-aliases])) (vals entries)))

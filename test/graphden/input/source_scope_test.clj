@@ -467,4 +467,21 @@
     (is (not (valid? after (assoc witness :writes-captured-slot? (constantly false)) closure)))
     (is (not (valid? (assoc-in after [:scopes prefix :bindings source :expression :fn-id] (random-uuid))
                      witness closure)))
-    (is (not (valid? after witness (assoc closure :call-sites []))))))
+    (is (not (valid? after witness (assoc closure :call-sites []))))
+    (let [other (random-uuid) projection (random-uuid) source-owner (random-uuid)
+          path [(peek (second nested))]
+          row {:id projection :fn-id source-owner :target-path [other] :projection-path [local]
+               :scope-path path :projection-scope-path [] :expression-kind "projection"}
+          loc [nested [other]]
+          graph (-> after
+                    (update-in [:public-input :scope-contracts nested :fields] conj {:id other :name :internal})
+                    (assoc-in [:scopes (second nested) :bindings loc]
+                              (assoc (get-in after [:scopes (second nested) :bindings shadowed])
+                                     :origin-fn-id source-owner :binding-id projection)))
+          snapshot {:bindings {projection row} :source-inherited-readers {projection {:row row :reader captured}}}
+          evidence (assoc-in witness [:captured other] :internal)
+          prove (fn [ctx data] (mapped-captures/original-routes? ctx original data scope evidence closure))]
+      (is (prove snapshot graph))
+      (is (not (prove (assoc-in snapshot [:source-inherited-readers projection :reader] (random-uuid)) graph)))
+      (is (not (prove (assoc-in snapshot [:bindings projection :fn-id] (random-uuid)) graph)))
+      (is (not (prove snapshot (assoc-in graph [:scopes (second nested) :bindings loc :origin-fn-id] (random-uuid))))))))

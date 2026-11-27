@@ -94,8 +94,19 @@
   (and (matching-parameter-readers? fields) (not (contains? (first fields) :fields))))
 
 
+(defn- lookup-domain
+  [ctx edge declared matches]
+  (let [original (get-in ctx [:source-scoped-references (:binding-id edge)])
+        ids (into #{} (map (comp first second :address)) matches)]
+    (when (and (= 1 (count declared)) (every? whole-parameter-field? matches) (not-any? :fields matches)
+               (= (:target-fn-id edge) (get-in original [:row :ref-fn-id]))
+               (= {:parameters declared :positional (zipmap ids (repeat (first declared)))} (:original-parameters original))
+               (< 1 (count ids)))
+      (variables/nullable-lookup-domain (map :type matches)))))
+
+
 (defn- explicit-parameter-fields
-  [direct nested params target]
+  [direct nested params target lookup-type]
   (into []
         (mapcat (fn [param]
                   (if-let [field (get direct param)]
@@ -104,7 +115,7 @@
                       (when-not (and (seq matches)
                                      (every? whole-parameter-field? matches)
                                      (or (= 1 (count matches))
-                                         (and (= 1 (count params)) (matching-parameter-readers? matches))))
+                                         (and (= 1 (count params)) (or lookup-type (matching-parameter-readers? matches)))))
                         (context/reject! :invalid-lambda-params {:fn-id target}))
                       matches))))
         params))
@@ -158,13 +169,15 @@
 
 
 (defn- callable-plan
-  [ctx graph {:keys [from to binding-id target-fn-id]} fields]
+  [ctx graph {:keys [from to binding-id target-fn-id] :as edge} fields]
   (let [entry (get-in graph [:scopes (second (first from)) :bindings from])
         expected (reference/expected-callable (:expected-type entry))
         lexical (into [] (mapcat #(lexical-routes graph % :capture binding-id)) fields)
         declared (declared-params ctx target-fn-id)
         direct (into {} (map (juxt :name identity)) fields)
         nested (delay (nested-parameter-fields fields))
+        lookup-type (when (and (= 1 (count declared)) (not (contains? direct (first declared))))
+                      (lookup-domain ctx edge declared (get @nested (first declared))))
         structural-names (when (types/fn-type? expected) (mapv key (types/fn-args expected)))
         structural-readers (when-not declared (nested-structural-readers ctx graph (second to) direct nested structural-names))
         params (reference/select-call-site-params
@@ -175,7 +188,7 @@
                   :own-names (into #{} (comp (filter #(= :input-field (:kind %))) (map :name)) fields)})
         selected (set params)
         parameter-fields (cond
-                           declared (explicit-parameter-fields direct nested declared target-fn-id)
+                           declared (explicit-parameter-fields direct nested declared target-fn-id lookup-type)
                            structural-readers structural-readers
                            :else (filter #(contains? selected (:name %)) fields))
         captured-fields (remove (set parameter-fields) fields)
@@ -189,18 +202,19 @@
                         (variables/signature-in-scope to (get-in ctx [:signatures target-fn-id])))
         parameter-types (into {} (map (fn [[name readers]]
                                         [name (if (next readers)
-                                                (variables/shared-value-domain (map :type readers))
+                                                (or lookup-type (variables/shared-value-domain (map :type readers)))
                                                 (:type (first readers)))]))
                               (group-by :name parameter-fields))
         raw (reference/callable-contract (assoc target-info :args (into (into {} (map (juxt :name :type)) fields)
                                                                         parameter-types)))
         callable (if (types/fn-type? expected)
                    (reference/call-site-contract expected raw (assoc target-info :lambda-params params)) raw)]
-    {:parameters params :call-sites call-sites :captures captures :callable-type callable
-     :external-captures (into [] (comp (mapcat #(direct-routes % []))
-                                       (remove #(or (parameter-addresses (:target %))
-                                                    (supplied-by? (:target %) captures)))) captured-fields)
-     :hidden (into parameter-addresses (keep :address) parameter-fields)}))
+    (cond-> {:parameters params :call-sites call-sites :captures captures :callable-type callable
+             :external-captures (into [] (comp (mapcat #(direct-routes % []))
+                                               (remove #(or (parameter-addresses (:target %))
+                                                            (supplied-by? (:target %) captures)))) captured-fields)
+             :hidden (into parameter-addresses (keep :address) parameter-fields)}
+      lookup-type (assoc :original-parameters (get-in ctx [:source-scoped-references binding-id :original-parameters])))))
 
 
 (defn prepare-edge

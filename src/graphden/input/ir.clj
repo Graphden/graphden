@@ -597,8 +597,20 @@
          (= [] parameters call-sites (get-in node [:signature :lambda-params]) (:lambda-params declaration)))))
 
 
+(defn- original-unary-sites?
+  [analysis scope binding-id parameters call-sites]
+  (let [node (get-in analysis [:scopes (second scope)])
+        declaration (get (::declarations analysis) (:fn-id node))
+        {:keys [row original-parameters]} (get (::scoped-references analysis) binding-id)
+        positional (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) call-sites)]
+    (and (= (:id row) binding-id) (= (:fn-id node) (:id declaration) (:ref-fn-id row))
+         (= 1 (count parameters)) (= parameters (mapv keyword (:lambda-params declaration)))
+         (< 1 (count positional)) (every? (fn [{:keys [target value-path]}] (and (= 1 (count (second target))) (= [] value-path))) call-sites)
+         (= {:parameters parameters :positional positional} original-parameters))))
+
+
 (defn- callback-parameters!
-  [analysis contract scope expressions parameters call-sites callable-type]
+  [analysis contract scope expressions parameters call-sites callable-type original-unary?]
   (let [by-name (into {} (map (juxt :name identity)) (:fields contract))
         nodes (into [] (mapcat (fn [name]
                                  (if-let [field (get by-name name)]
@@ -621,7 +633,8 @@
                                    reader-types (map :type readers)]
                                (or (every? #{type} reader-types)
                                    (and (next readers) (not-any? :fields readers)
-                                        (= type (variables/shared-value-domain (cons type reader-types)))))))
+                                        (or (= type (variables/shared-value-domain (cons type reader-types)))
+                                            (and original-unary? (= type (variables/nullable-lookup-domain reader-types))))))))
                            (group-by :name nodes)))
       (reject! :callback-parameter-type-mismatch {:scope scope}))
     {:call-sites (into [] (comp (remove :fields) (map #(select-keys % [:name :address :required?]))) tree)
@@ -721,11 +734,13 @@
 
 
 (defn- checked-closure-subtype?
-  [actual expected]
+  [actual expected original-unary?]
   (and (types/fn-type? actual) (types/fn-type? expected)
        ;; Equal scoped argument and result expressions stay equal under every
        ;; substitution. The ordinary subtype check still bounds effects and targets.
-       (or (and (= (types/fn-args actual) (types/fn-args expected))
+       (or (and (or (= (types/fn-args actual) (types/fn-args expected))
+                    (and original-unary? (= 1 (count (types/fn-args expected)))
+                         (= (vals (types/fn-args actual)) (vals (types/fn-args expected)))))
                 (or (= (types/fn-ret actual) (types/fn-ret expected)) (= :any (types/fn-ret expected))))
            (not-any? #(types/type-any? types/type-var? %) [actual expected]))
        (types/subtype? actual expected)))
@@ -753,28 +768,31 @@
     (when-not (= addresses (set (keys plans)))
       (reject! :closure-plan-mismatch {}))
     (into {}
-          (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type]}]]
+          (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type original-parameters]}]]
                  (let [{:keys [scope binding-id type]} (get expressions address)
                        owner (first address)
                        contract (get-in analysis [:scopes (second scope) :configured-contract])
                        reference (get-in analysis [:scopes (second owner) :bindings address :reference])
+                       original-unary? (and original-parameters
+                                            (= original-parameters (get-in analysis [::scoped-references binding-id :original-parameters]))
+                                            (original-unary-sites? analysis scope binding-id parameters call-sites))
                        detachable? (and detached-closures? (empty? captures) (not (contains? root-dependent scope))
                                         (or (empty? external-captures)
-                                            (and (declared-nullary? analysis scope parameters call-sites)
+                                            (and (or original-unary? (declared-nullary? analysis scope parameters call-sites))
                                                  (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))))]
                    (when-not (and (:capture-resolved? reference)
                                   (or (nil? external-captures) (vector? external-captures)) (vector? parameters)
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
                      (reject! :unsupported-closure-scope {:address address}))
                    (when-not (and (= callable-type (:callable-type reference))
-                                  (checked-closure-subtype? callable-type type))
+                                  (checked-closure-subtype? callable-type type original-unary?))
                      (reject! :unproved-closure-contract {:address address}))
                    (doseq [{:keys [from source role via] :as capture} captures]
                      (when-not (and (= :capture role) (= binding-id via) (= owner (first source))
                                     (= (select-keys capture route-keys)
                                        (select-keys (get routes from) route-keys)))
                        (reject! :closure-capture-route-mismatch {:address address})))
-                   (let [plan (callback-parameters! analysis contract scope expressions parameters call-sites callable-type)
+                   (let [plan (callback-parameters! analysis contract scope expressions parameters call-sites callable-type original-unary?)
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external-captures)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))

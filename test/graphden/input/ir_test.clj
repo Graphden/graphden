@@ -339,8 +339,12 @@
 (deftest polymorphic-closure-contract-must-agree-for-every-substitution
   (let [actual '[:fn {:value b} [:union :null a b] #{} #{:jvm-server}]
         expected (assoc actual 3 :any 4 :unknown)
-        fits? #'ir/checked-closure-subtype?]
+        fits? (fn [a b] (#'ir/checked-closure-subtype? a b false))]
     (is (fits? actual expected))
+    (let [renamed (assoc expected 1 {:item 'b})]
+      (is (not (fits? actual renamed)))
+      (is (#'ir/checked-closure-subtype? actual renamed true))
+      (is (not (#'ir/checked-closure-subtype? actual (assoc renamed 1 {:item 'a}) true))))
     (is (not (fits? actual (assoc-in expected [1 :value] 'a))))
     (is (not (fits? actual (assoc expected 2 'w))))
     (is (not (fits? (assoc actual 3 #{:io}) (assoc expected 3 #{}))))

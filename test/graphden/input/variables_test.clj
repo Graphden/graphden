@@ -24,6 +24,18 @@
     (is (nil? (variables/shared-value-domain [[:map :keyword :any] [:map :text :any]])))))
 
 
+(deftest witnessed-nullable-lookup-domains-retain-the-narrow-reader
+  (let [wide '[:union :null [:list :any] [:map k :any]]
+        narrow '[:union :null [:map named :any]]]
+    (doseq [types [[wide narrow wide] [narrow wide]]]
+      (is (= narrow (variables/nullable-lookup-domain types))))
+    (doseq [types [[narrow] [wide] [narrow '[:union :null :bool [:map k :any]]]
+                   [narrow '[:union :null [:list :any] [:map k :text]]]
+                   [[:union :null [:map :text :any]] [:union :null [:list :any] [:map :keyword :any]]]
+                   [narrow {:id :uuid}] [nil narrow]]]
+      (is (nil? (variables/nullable-lookup-domain types))))))
+
+
 (deftest constructor-input-and-return-use-the-same-derived-variable-test
   (let [scope [(random-uuid) [(random-uuid)]]
         descriptor {:type {:configuration 'a}

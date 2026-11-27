@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.analysis :as analysis]
+    [graphden.input.captures :as captures]
     [graphden.input.context :as context]
     [graphden.packages.records.ids :as ids]))
 
@@ -116,3 +117,22 @@
     (is (= [:self] (get-in graph [:closures [[owner []] [body]] :parameters])))
     (is (= [[[owner [edge]] [config]]] (:required-addresses graph)))
     (is (= {:body {:config :text}} (get-in graph [:public-input :root :type])))))
+
+
+(deftest nullable-lookup-parameters-need-every-original-reader
+  (let [[root use target body headers] (repeatedly 5 random-uuid)
+        wide '[:union :null [:list :any] [:map a :any]]
+        narrow '[:union :null [:map b :any]]
+        field (fn [scope id type] {:address [[root [scope]] [id]] :type type :name :request :whole-bindable? true})
+        matches [(field (random-uuid) body wide) (field (random-uuid) headers narrow) (field (random-uuid) body wide)]
+        params {:parameters [:request] :positional {body :request headers :request}}
+        row {:id use :ref-fn-id target}
+        domain (fn [evidence fields]
+                 (#'captures/lookup-domain {:source-scoped-references {use {:row row :original-parameters evidence}}}
+                                           {:target-fn-id target :binding-id use} [:request] fields))]
+    (is (= narrow (domain params matches)))
+    (doseq [evidence [nil (assoc params :parameters [:other])
+                      (update params :positional dissoc headers) (assoc-in params [:positional (random-uuid)] :request)]]
+      (is (nil? (domain evidence matches))))
+    (is (nil? (domain params (assoc-in matches [1 :whole-bindable?] false))))
+    (is (nil? (domain params (assoc-in matches [1 :fields] [{:name :extra}]))))))

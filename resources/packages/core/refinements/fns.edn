@@ -154,9 +154,7 @@
   ;; Used at 12 sites before this alias landed.
   {:name :text-map :map {:key :text :value :text}}
 
-  ;; Raw JDBC rows, layout expansion maps — string-keyed but values
-  ;; are heterogeneous. The `:Storage :query` return-element shape,
-  ;; `:pg-query` return element, `:decode-row :row` arg. 4 sites.
+  ;; Layout expansion maps use string keys and heterogeneous values.
   {:name :text-keyed-map :map {:key :text :value :any}}
 
   ;; A path-item for `:get-in` / `:assoc-in` / `:update-in` — each

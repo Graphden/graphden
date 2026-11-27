@@ -2,7 +2,8 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.frame :as frames]
-    [graphden.input.memo :as memo])
+    [graphden.input.memo :as memo]
+    [graphden.input.runtime :as input])
   (:import
     (java.io
       ByteArrayInputStream)))
@@ -104,6 +105,20 @@
     (is (= [:read :any (:body first-key)] (:copy first-key)))
     (is (not= first-key (get (memo/scope-keys (make-frame)) scope)))
     (is (= 2 (ByteArrayInputStream/.available stream)))))
+
+
+(deftest forwarding-a-record-view-does-not-force-its-fields
+  (let [scope [:root []]
+        request [scope [:request]]
+        model (frame {request {:op :supplied :type :any}} {scope {:request [:request]}})
+        new-record #(input/record-view {:body (input/field-cell (fn [] (throw (AssertionError. "Forced request body"))))})
+        supplied (new-record)
+        key-for #(get (memo/scope-keys (assoc-in model [:supplied request] %)) scope)
+        first-key (key-for supplied)]
+    (is (= [:record-input :any (input/cache-token supplied)] (:request first-key)))
+    (is (= first-key (key-for supplied)))
+    (is (not= first-key (key-for (new-record))))
+    (is (number? (hash first-key)))))
 
 
 (deftest only-the-original-scoped-map-callback-shares-its-item-memo

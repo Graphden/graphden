@@ -3,7 +3,8 @@
    computation provenance relative to one memoized target, never result values."
   (:require
     [graphden.input.capture :as capture]
-    [graphden.input.ir :as ir])
+    [graphden.input.ir :as ir]
+    [graphden.input.runtime :as input])
   (:import
     (java.io
       InputStream)
@@ -79,6 +80,8 @@
                                     (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))
                                   [:cell type (get cells address)])
                                 (contains? input-sources address) [:cell type (get input-sources address)]
+                                (and (= :supplied op) (input/record-view? known))
+                                [:record-input type (input/cache-token known)]
                                 ;; Ring handles have mutable identity. Two reads of the same
                                 ;; cell share a key within this invocation.
                                 (and (= :supplied op) (or (instance? InputStream known) (instance? AsyncChannel known))

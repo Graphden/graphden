@@ -29,6 +29,16 @@
     (is (not (rich/callable-field? {(:id row) [row]} (:id row) type)))))
 
 
+(deftest callback-with-a-callable-argument-requires-both-physical-type-rows
+  (let [type [:fn {:input :any :self [:fn {:arg :any} :any]} :any]
+        [outer inner :as rows] (records/inline-fn-type-rows-from-form type)
+        stored (group-by :id rows)]
+    (is (rich/callable-field? stored (:id outer) type))
+    (is (not (rich/callable-field? (dissoc stored (:id inner)) (:id outer) type)))
+    (is (not (rich/callable-field? (assoc-in stored [(:id inner) 0 :constraint] [:fn {:wrong :any} :any])
+                                   (:id outer) type)))))
+
+
 (deftest collection-return-shape-must-match-the-physical-return-fk
   (is (rich/erased-return? (ids/primitive-fn-id :sequence) [:list 'b]))
   (is (rich/erased-return? (ids/primitive-fn-id :jsonb) [:map 'k 'v]))

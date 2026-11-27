@@ -22,17 +22,28 @@
        (supported-value-type? (types/fn-ret type))))
 
 
+(defn- callable-leaves?
+  [leaf? type]
+  (letfn [(nested?
+            [value]
+            (or (leaf? value)
+                (and (types/fn-type? value) (map? (types/fn-args value))
+                     (every? (partial format/collection-type? nested?)
+                             (conj (vec (vals (types/fn-args value))) (types/fn-ret value))))))]
+    (and (types/fn-type? type) (nested? type))))
+
+
 (defn authored-callable-field?
   "Prove the authored anonymous callable row and its exact FK. This is only
    origin evidence: named leaves still require a frozen declaration closure."
   [rows-by-id type-id type]
-  (when (and (types/fn-type? type) (map? (types/fn-args type))
-             (every? #(format/collection-type? (fn [leaf] (or (keyword? leaf) (types/type-var? leaf))) %)
-                     (conj (vec (vals (types/fn-args type))) (types/fn-ret type))))
-    (let [[row & more] (records/inline-fn-type-rows-from-form type)
-          stored (get rows-by-id type-id)]
-      (and (empty? more) (= type-id (:id row)) (seq stored)
-           (every? #(migration/same-edn? row %) stored)))))
+  (when (callable-leaves? #(or (keyword? %) (types/type-var? %)) type)
+    (let [[top :as rows] (records/inline-fn-type-rows-from-form type)]
+      (and (= type-id (:id top))
+           (every? (fn [{:keys [id] :as row}]
+                     (let [stored (get rows-by-id id)]
+                       (and (seq stored) (every? #(migration/same-edn? row %) stored))))
+                   rows)))))
 
 
 (defn callable-field?
@@ -41,10 +52,8 @@
   ([rows-by-id type-id type] (callable-field? rows-by-id type-id type {}))
   ([rows-by-id type-id type named-ids]
    (and (authored-callable-field? rows-by-id type-id type)
-        (every? #(format/collection-type? (fn [leaf]
-                                            (or (types/primitive? leaf) (types/type-var? leaf)
-                                                (and named-ids (uuid? (named-ids leaf))))) %)
-                (conj (vec (vals (types/fn-args type))) (types/fn-ret type))))))
+        (callable-leaves? #(or (types/primitive? %) (types/type-var? %)
+                               (and named-ids (uuid? (named-ids %)))) type))))
 
 
 (defn closed-callable-shape?

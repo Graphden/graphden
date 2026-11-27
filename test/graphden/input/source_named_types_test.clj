@@ -138,7 +138,7 @@
 
 (deftest shipped-request-retains-its-erased-union-and-field-identities
   (let [[package entries] (package-entries
-                            (into (declarations "packages/core/refinements/fns.edn" #{:http-status :text-map})
+                            (into (declarations "packages/core/refinements/fns.edn" #{:http-status :nullable-text :text-map})
                                   (concat (declarations "packages/core/system/fns.edn" #{:ring-response-shape})
                                           (declarations "packages/web/ring-adapter/fns.edn" #{:ring-request-shape}))))
         type [:fn {:arg :ring-request-shape} :ring-response-shape]

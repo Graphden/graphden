@@ -928,18 +928,19 @@
           ;; belong to the frozen closure before the aggregate overlay runs.
           targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
           {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
-          context (with-callback-readers context package owner roots)]
-      {:baseline baseline :paths paths :context context
-       :analyze #(analysis/analyze-effective-input %1 %2 options)})))
+          context (with-callback-readers context package owner roots)
+          analyze #(analysis/analyze-effective-input %1 %2 options)
+          original (delay (analyze context owner))]
+      {:baseline baseline :paths paths :context context :entry entry
+       :analyze (fn [candidate id]
+                  (if (and (identical? context candidate) (= id owner))
+                    @original
+                    (analyze candidate id)))})))
 
 
-(defn- scope-evidence
-  [package owner roots]
-  (let [entry (plan-entry package owner)
-        {:keys [baseline paths context analyze]} (scoped-analysis package owner roots entry)
-        witness (readers/scoped-reader-witness (:prepared package) owner roots)]
-    {:entry entry :baseline baseline
-     :certificates (scope/verify-bindings entry paths context analyze witness)}))
+(defn- scoped-certificates
+  [package owner roots {:keys [entry paths context analyze]}]
+  (scope/verify-bindings entry paths context analyze (readers/scoped-reader-witness (:prepared package) owner roots)))
 
 
 (defn- captured-input-candidate?
@@ -955,11 +956,8 @@
 
 
 (defn- migrate-captured-inputs
-  [package owner roots]
-  (let [entry (plan-entry package owner)
-        _ (when-not (captured-input-candidate? entry) (reject! :unproved-captured-input owner))
-        {:keys [baseline paths context analyze]} (scoped-analysis package owner roots entry)
-        baseline-entry (plan-entry baseline owner)
+  [package owner roots {:keys [entry baseline paths context analyze]}]
+  (let [baseline-entry (plan-entry baseline owner)
         prepared (:prepared package)
         {:keys [anchors readers before] :as capture}
         (scope/captured-inputs entry paths context analyze
@@ -981,7 +979,8 @@
   "Certify a single legacy flat binding when its native reference use can
    be identified uniquely. Returns private evidence for source replay."
   [package owner roots]
-  (let [[certificate & more] (:certificates (scope-evidence package owner roots))]
+  (let [scoped (scoped-analysis package owner roots (plan-entry package owner))
+        [certificate & more] (scoped-certificates package owner roots scoped)]
     (when (seq more) (reject! :single-scope-source-required owner))
     certificate))
 
@@ -998,12 +997,11 @@
       configuration (assoc-in [:configure path] configuration))))
 
 
-(defn- migrate-scoped-binding
+(defn- replay-scoped-forms
   "Write the checked reference inputs as explicit public paths in :bind and
    compare the complete v2 declaration with the original legacy source."
-  [package owner roots]
-  (let [{:keys [entry baseline certificates]} (scope-evidence package owner roots)
-        by-path (group-by :source-path certificates)
+  [package owner {:keys [entry baseline]} certificates]
+  (let [by-path (group-by :source-path certificates)
         arguments (mapv (fn [{:keys [source-path] :as arg}]
                           (let [[primary & copies] (get by-path source-path)]
                             (cond-> arg
@@ -1027,6 +1025,22 @@
       (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared package)))))))
 
 
+(defn- migrate-scoped-binding
+  [package owner roots]
+  (let [scoped (scoped-analysis package owner roots (plan-entry package owner))]
+    (try
+      (replay-scoped-forms package owner scoped (scoped-certificates package owner roots scoped))
+      (catch clojure.lang.ExceptionInfo failure
+        (if (and (= :nonunique-reference-input (:code (ex-data failure)))
+                 (captured-input-candidate? (:entry scoped)))
+          (try (migrate-captured-inputs package owner roots scoped)
+               (catch clojure.lang.ExceptionInfo capture-error
+                 (if (= :unproved-captured-input (:code (ex-data capture-error)))
+                   (throw failure)
+                   (throw capture-error))))
+          (throw failure))))))
+
+
 (defn migrate-binding
   "Prefer an existing reference-use proof. A legacy initializer that creates
    its own use needs whole-corpus evidence that the owner has no inheritors."
@@ -1034,21 +1048,12 @@
   (try
     (migrate-scoped-binding package owner roots)
     (catch clojure.lang.ExceptionInfo failure
-      (cond
-        (= :nonunique-reference-input (:code (ex-data failure)))
-        (try (migrate-captured-inputs package owner roots)
-             (catch clojure.lang.ExceptionInfo capture-error
-               (if (= :unproved-captured-input (:code (ex-data capture-error)))
-                 (throw failure)
-                 (throw capture-error))))
-
-        (and legacy-graph
-             (or (= :missing-reference-use (:code (ex-data failure)))
-                 (and (= :unavailable-reference-input (:code (ex-data failure)))
-                      (legacy-use/select-binding legacy-graph owner))))
+      (if (and legacy-graph
+               (or (= :missing-reference-use (:code (ex-data failure)))
+                   (and (= :unavailable-reference-input (:code (ex-data failure)))
+                        (legacy-use/select-binding legacy-graph owner))))
         (migrate-legacy-leaf package legacy-graph owner roots)
-
-        :else (throw failure)))))
+        (throw failure)))))
 
 
 (defn migrate-forwarded-fields

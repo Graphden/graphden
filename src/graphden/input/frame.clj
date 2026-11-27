@@ -60,7 +60,13 @@
 
 (defn- lexical-callable
   [frame address target-id ctx]
-  (let [{:keys [scope parameters detachable? original-mapped-callback?] :as plan} (get-in frame [:ir :closures address])
+  (let [{:keys [scope parameters detachable? external-addresses original-mapped-callback?] :as plan}
+        (get-in frame [:ir :closures address])
+        ;; These are checked, supplied outer leaves. Keep only their cells and
+        ;; presence so a detached invocation can create its own lifetime and memo.
+        external (when (and detachable? (seq external-addresses))
+                   (update-vals (select-keys frame [:cells :present :input-sources :supplied])
+                                #(select-keys % external-addresses)))
         group (when original-mapped-callback? (Object.))]
     (eager/tagged-callable
       target-id parameters
@@ -77,7 +83,7 @@
                                             [address (input/value-cell value)]))) supplied)
               parent (when active? (assoc frame ::callback-group group))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
-              local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent ctx)]
+              local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent external ctx)]
           (if parent (invoke-scope local scope ctx) (invoke-frame local scope ctx)))))))
 
 
@@ -118,9 +124,10 @@
 
 
 (defn- instantiate-frame
-  [ir validators scope supplied input-sources parent ctx]
+  [ir validators scope supplied input-sources parent external ctx]
   (when-not (map? supplied) (ir/reject! :address-map-required {}))
-  (let [{:keys [scopes parameters record-inputs presence-program required-addresses]} (get-in ir [:frame-layouts scope])
+  (let [inherited (or parent external)
+        {:keys [scopes parameters record-inputs presence-program required-addresses]} (get-in ir [:frame-layouts scope])
         _ (when-not (every? (fn [[address value]]
                               (or (contains? parameters address)
                                   (and (contains? record-inputs address)
@@ -132,7 +139,7 @@
                                                           (get-in ir [:expressions address :fields])))))))
                             supplied)
             (ir/reject! :unknown-supplied-address {}))
-        present (ir/present-addresses presence-program supplied (:present parent {}))
+        present (ir/present-addresses presence-program supplied (:present inherited {}))
         required (into required-addresses (required-on-entry presence-program supplied))
         missing (filterv #(not (get present %)) required)]
     (when (seq missing) (ir/reject! :missing-required-input {:addresses missing}))
@@ -143,9 +150,9 @@
                                     (let [value (resolve-expression @frozen address ctx)]
                                       (if-let [check (get validators address)] (check value) value)))]
                    [address (input/field-cell read-value)]))
-          cells (into (:cells parent {}) (map cell) presence-program)
-          frame {:ir ir :validators validators :supplied (into (:supplied parent {}) supplied)
-                 :input-sources (into (:input-sources parent {}) input-sources)
+          cells (into (:cells inherited {}) (map cell) presence-program)
+          frame {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
+                 :input-sources (into (:input-sources inherited {}) input-sources)
                  :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
                  :lifetime (if parent (:lifetime parent)
                                (when (seq (:closures ir))
@@ -160,7 +167,7 @@
    allocated only when the tagged callable is actually invoked."
   ([ir validators supplied ctx] (instantiate ir validators supplied nil ctx))
   ([ir validators supplied sources ctx]
-   (instantiate-frame ir validators (:root-scope ir) supplied sources nil ctx)))
+   (instantiate-frame ir validators (:root-scope ir) supplied sources nil nil ctx)))
 
 
 (defn- invoke-frame

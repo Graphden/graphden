@@ -1747,6 +1747,35 @@
                                      (staged-options legacy staged (set (keys (:declarations package)))))))
 
 
+(deftest a-declared-nullary-handler-retains-its-supplied-list-tail-after-return
+  (let [originals (vec (concat (declarations "packages/core/collections/fns.edn" #{:assoc :assoc-fn :assoc-empty})
+                               (declarations "packages/app-base/common/fns.edn" #{:method-map :assoc-handler})
+                               (declarations "packages/core/strings/fns.edn" #{:str-join})
+                               [{:namespace "callback-proof" :name :body :parent :str-join :lambda-params []
+                                 :args {:coll ["prefix"] :separator ","}}
+                                {:namespace "callback-proof" :name :route :parent :app.common/method-map
+                                 :args {:method "GET" :handler :body}}]))
+        root (ids/fn-id "callback-proof" :route)
+        body (ids/fn-id "callback-proof" :body)
+        replay #(runtimes originals root (partial compile-certified-staged originals))
+        {:keys [canonical legacy analysis]} (replay)
+        tail [:value :handler :coll :tail]
+        handler (fn [run supplied] (get-in (run supplied) ["GET" "handler"]))
+        lower ir/lower-checked]
+    (is (contains? (get-in analysis [:public-input :routes]) tail))
+    (doseq [run [legacy canonical]]
+      (let [get-response (handler run {})]
+        (is (= [] (:graphden.executor/lambda-params (meta get-response))))
+        (is (= "prefix" (get-response {:uri "/"})))))
+    (let [first-handler (handler canonical (assoc-in {} tail ["first"]))
+          second-handler (handler canonical (assoc-in {} tail ["second"]))]
+      (is (= ["prefix,first" "prefix,second" "prefix,first"]
+             (mapv (fn [f] @(future (f {:uri "/"}))) [first-handler second-handler first-handler]))))
+    (with-redefs [ir/lower-checked (fn [checked options]
+                                     (lower checked (update-in options [:declarations body] dissoc :lambda-params)))]
+      (is (= :callback-parameter-type-mismatch (rejection-code replay))))))
+
+
 (deftest staged-map-specializes-its-renamed-reader-from-the-forwarded-list
   (let [source (into (vec (concat (declarations "packages/core/system/fns.edn" #{:concat-resources :_concat-resources-list})
                                   (declarations "packages/core/hof/fns.edn" #{:map})

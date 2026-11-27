@@ -4,11 +4,13 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lazy-list-abi :as lazy-list]
+    [graphden.input.list-builder :as lists]
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.obligations :as obligations]
     [graphden.input.variables :as variables]
+    [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]))
@@ -586,6 +588,14 @@
     nodes))
 
 
+(defn- declared-nullary?
+  [analysis scope parameters call-sites]
+  (let [node (get-in analysis [:scopes (second scope)])
+        declaration (get (::declarations analysis) (:fn-id node))]
+    (and (= (:fn-id node) (:id declaration))
+         (= [] parameters call-sites (get-in node [:signature :lambda-params]) (:lambda-params declaration)))))
+
+
 (defn- callback-parameters!
   [analysis contract scope expressions parameters call-sites callable-type]
   (let [by-name (into {} (map (juxt :name identity)) (:fields contract))
@@ -603,7 +613,8 @@
         record-addresses (into #{} (comp (filter :fields) (map :address)) tree)]
     (when-not (= (frequencies call-sites) (frequencies routes))
       (reject! :callback-parameter-shape-required {:scope scope}))
-    (when-not (and (= (set (keys (types/fn-args callable-type))) (set (map :name nodes)))
+    (when-not (and (or (= (set (keys (types/fn-args callable-type))) (set (map :name nodes)))
+                       (declared-nullary? analysis scope parameters call-sites))
                    (every? (fn [[name readers]]
                              (let [type (get (types/fn-args callable-type) name)
                                    reader-types (map :type readers)]
@@ -618,15 +629,43 @@
      :parameter-surface (when (seq record-addresses) {:root {:fields nodes}})}))
 
 
+(defn- optional-list-tail?
+  [analysis expressions [scope path :as address]]
+  (let [node (get-in analysis [:scopes (second scope)])
+        {:keys [generated-list argument-paths]} (:signature-source node)
+        [tail] path
+        owner (:owner-id generated-list)
+        binding-id (peek (second scope))
+        parent (when (seq (second scope)) (pop (second scope)))
+        parent-node (get-in analysis [:scopes parent])
+        child (get expressions address)
+        field (descriptor/find-node (:configured-contract node) path)]
+    (and (= :supplied (:op child)) (not (contains? child :default))
+         (= :tail (:name field)) (false? (:required field)) (= [tail] path (:tail argument-paths))
+         (uuid? owner) (some #{owner} (:declaration-order parent-node))
+         (some (fn [[[_ [slot]] bound]]
+                 (when (= binding-id (:binding-id bound))
+                   (let [origin (lists/origin owner slot)]
+                     (and (= (:builder-id origin) (:fn-id node))
+                          (= binding-id (:binding-id origin)) (= tail (:tail-id origin))))))
+               (:bindings parent-node)))))
+
+
 (defn- external-reader-scope
-  "Follow only value references below the callback's public input group."
-  [routes expressions group-path leaf-path scope]
+  "An optional generated tail may cross a nested callback that exposes its exact route."
+  [analysis routes expressions group-path leaf-path scope target]
   (reduce (fn [[root path :as parent] depth]
             (let [{:keys [kind result-address input-scope reference-mode reference-binding-id target-fn-id]}
                   (get routes (subvec leaf-path 0 depth))
-                  edge (get expressions result-address)]
-              (if (and (= :reference-inputs kind) (= :value reference-mode)
-                       (= parent (first result-address)) (= :invoke (:op edge))
+                  edge (get expressions result-address)
+                  through? (case reference-mode
+                             :value (= :invoke (:op edge))
+                             :graph-callable (and (= :closure (:op edge)) (optional-list-tail? analysis expressions target)
+                                                  (some #{{:target target :value-path (subvec leaf-path (inc depth))}}
+                                                        (get-in analysis [:closures result-address :external-captures])))
+                             false)]
+              (if (and (= :reference-inputs kind) through?
+                       (= parent (first result-address))
                        (= target-fn-id (:target-id edge)) (= reference-binding-id (:binding-id edge))
                        (= [root (conj path reference-binding-id)] input-scope (:scope edge)))
                 input-scope
@@ -652,13 +691,16 @@
                        (= (:target-fn-id group) (get-in expressions [address :target-id]))
                        (> (count leaf-path) depth) (= group-path (subvec leaf-path 0 depth))
                        (= value-path (subvec leaf-path (inc depth))) (not (parameters (nth leaf-path depth)))
-                       (= target-scope (external-reader-scope routes expressions group-path leaf-path scope))
+                       (= target-scope (external-reader-scope analysis routes expressions group-path leaf-path scope target))
                        (= 1 (count path)) field (not (:fields field)) (= (:id field) (:origin-field-id route))
                        (= (:name field) (:name route) (peek leaf-path)) (empty? siblings)
                        (= :supplied (get-in expressions [target :op]))
                        (= :input-field (:kind route)) (:whole-bindable? route)
-                       (= (:type field) (:completion-type route)
-                          (or (get-in expressions [target :declared-collection-type]) (get-in expressions [target :type]))))
+                       (= (:type field) (:completion-type route))
+                       (let [expression (get expressions target)]
+                         (or (= (:type field) (or (:declared-collection-type expression) (:type expression)))
+                             (when-let [domain (zipmap-abi/read-type expression (:type field))]
+                               (= (:type expression) domain)))))
           (reject! :unsupported-closure-scope {:scope scope}))))
     targets))
 
@@ -715,8 +757,10 @@
                        owner (first address)
                        contract (get-in analysis [:scopes (second scope) :configured-contract])
                        reference (get-in analysis [:scopes (second owner) :bindings address :reference])
-                       detachable? (and detached-closures? (empty? captures) (empty? external-captures)
-                                        (not (contains? root-dependent scope)))]
+                       detachable? (and detached-closures? (empty? captures) (not (contains? root-dependent scope))
+                                        (or (empty? external-captures)
+                                            (and (declared-nullary? analysis scope parameters call-sites)
+                                                 (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))))]
                    (when-not (and (:capture-resolved? reference)
                                   (or (nil? external-captures) (vector? external-captures)) (vector? parameters)
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
@@ -861,10 +905,10 @@
    Context checking does not discover a composed function's base output.
    Public and callback-local leaves have separate frames. Unsupported
    closures and obligations fail closed."
-  [analysis {:keys [snapshot-id implementations target-names detached-closures? original-projections scoped-references]}]
+  [analysis {:keys [snapshot-id implementations target-names declarations detached-closures? original-projections scoped-references]}]
   (checked-plan! analysis snapshot-id)
   (let [analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
-        analysis (assoc analysis ::scoped-references scoped-references
+        analysis (assoc analysis ::declarations declarations ::scoped-references scoped-references
                         ::callback-scopes (into #{} (comp (filter #(= :graph-callable (:mode %))) (map :to))
                                                 (:dependencies analysis)))
         root (:root-scope analysis)

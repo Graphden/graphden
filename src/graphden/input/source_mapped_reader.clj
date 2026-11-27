@@ -1,6 +1,7 @@
 (ns graphden.input.source-mapped-reader
   "Replay a generic native map whose renamed callback is bound by a legacy environment writer."
   (:require
+    [graphden.input.source-mapped-captures :as captures]
     [graphden.input.source-read-checks :as reads]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -28,19 +29,22 @@
 
 
 (defn- checked-call-sites?
-  [readers after {:keys [address row]}]
+  [snapshot after {:keys [address row]} original]
   (let [[scope [slot]] address
         target (:ref-fn-id row)
         target-path (conj (second scope) (:id row))
         installed (reads/binding-at after address)
         {:keys [parameters call-sites captures external-captures callable-type]} (get-in after [:closures address])
-        witness (when readers (readers slot target (:id row)))
+        witness (when-let [readers (:source-env-callback-readers snapshot)] (readers slot target (:id row)))
         sites (into {} (map (fn [{[_ [field]] :target parameter :parameter}] [field parameter])) call-sites)]
     (and (= :graph-callable (get-in installed [:reference :mode])) (= (:id row) (:binding-id installed))
          (= {:kind :ref :fn-id target} (:expression installed))
-         (= [] captures external-captures) (= {} (:captured witness))
+         (= [] captures)
+         (if (or (seq external-captures) (seq (:captured witness)))
+           (and original (captures/original-routes? snapshot original after [(first scope) target-path] witness (get-in after [:closures address])))
+           (= (count sites) (count call-sites)))
          (= parameters (:parameters witness)) (= 1 (count parameters))
-         (seq call-sites) (= (count sites) (count call-sites)) (= sites (:positional witness))
+         (seq call-sites) (= sites (:positional witness))
          (every? (fn [{[[owner path] fields] :target :keys [value-path]}]
                    (and (= [] value-path) (= 1 (count fields)) (= owner (first scope))
                         (<= (count target-path) (count path)) (= target-path (subvec path 0 (count target-path)))))
@@ -50,7 +54,7 @@
 
 (defn discharged
   "Verify the two reads refined by this exact closed callback. Preserve all other obligations."
-  [snapshot before after {:keys [address public-path] :as certificate}]
+  [snapshot independent before after {:keys [address public-path] :as certificate}]
   (let [[scope] address
         {:keys [func coll]} (ports after scope)
         prior (reads/binding-at before func)
@@ -62,7 +66,7 @@
         checks (into {} (map (juxt :address identity)) (:obligations before))
         kept [:binding-id :origin-fn-id :expression]]
     (when (and func (= (ports before scope) (ports after scope))
-               (checked-call-sites? (:source-env-callback-readers snapshot) after certificate)
+               (checked-call-sites? snapshot after certificate (when (seq (get-in after [:closures address :external-captures])) (independent)))
                (= address (get-in prior [:reference :source]) (get-in current [:reference :source]))
                (= :projection (get-in prior [:reference :mode]) (get-in current [:reference :mode]))
                (= (select-keys prior kept) (select-keys current kept))

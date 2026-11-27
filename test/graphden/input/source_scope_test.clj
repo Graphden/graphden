@@ -8,6 +8,7 @@
     [graphden.input.source :as source]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-external :as external]
+    [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-scope :as scope]
     [graphden.input.variables :as variables]
@@ -419,3 +420,27 @@
     (let [extra (assoc-in graph [:public-input :scope-contracts [owner [use-id (random-uuid)]]]
                           {:fields [{:id (random-uuid) :name :paths}]})]
       (is (= :unproved-forwarded-readers (code #(verify extra)))))))
+
+
+(deftest mapped-callback-accounts-for-the-captured-readers-local-writer
+  (let [root (random-uuid) target (random-uuid) prefix [(random-uuid)]
+        scope [root prefix] nested [root (conj prefix (random-uuid))]
+        field (random-uuid) captured (random-uuid) local (random-uuid)
+        producer (random-uuid) writer-owner (random-uuid) writer-id (random-uuid)
+        required [scope [field]] shadowed [nested [captured]] source [scope [local]]
+        witness {:parameters [:item] :positional {field :item} :captured {captured :internal}
+                 :writes-captured-slot? (fn [& row] (= [captured writer-owner local writer-id producer] row))}
+        original {:fn-id target :public-input {:routes {[:item] {:kind :input-field :name :item
+                                                                 :origin-field-id field :address [[target []] [field]]}}}}
+        after {:public-input {:scope-contracts {nested {:fields [{:id captured :name :internal}]}}}
+               :scopes {prefix {:fn-id target :bindings {source {:binding-id writer-id :origin-fn-id writer-owner
+                                                                 :expression {:kind :ref :fn-id producer} :reference {:mode :value}}}}
+                        (second nested) {:bindings {shadowed {:expression {:kind :projection :scope scope :path [local]}
+                                                              :reference {:mode :projection :source source}}}}}}
+        closure {:call-sites [{:target required :value-path [] :parameter :item}] :external-captures []}
+        valid? (fn [graph evidence data] (mapped-captures/original-routes? {} original graph scope evidence data))]
+    (is (valid? after witness closure))
+    (is (not (valid? after (assoc witness :writes-captured-slot? (constantly false)) closure)))
+    (is (not (valid? (assoc-in after [:scopes prefix :bindings source :expression :fn-id] (random-uuid))
+                     witness closure)))
+    (is (not (valid? after witness (assoc closure :call-sites []))))))

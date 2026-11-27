@@ -60,7 +60,8 @@
 
 (defn- lexical-callable
   [frame address target-id ctx]
-  (let [{:keys [scope parameters detachable?] :as plan} (get-in frame [:ir :closures address])]
+  (let [{:keys [scope parameters detachable? original-mapped-callback?] :as plan} (get-in frame [:ir :closures address])
+        group (when original-mapped-callback? (Object.))]
     (eager/tagged-callable
       target-id parameters
       (fn [args]
@@ -74,7 +75,7 @@
                                   (keep (fn [[address value]]
                                           (when (instance? Exception value)
                                             [address (input/value-cell value)]))) supplied)
-              parent (when active? frame)
+              parent (when active? (assoc frame ::callback-group group))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent ctx)]
           (if parent (invoke-scope local scope ctx) (invoke-frame local scope ctx)))))))
@@ -145,7 +146,7 @@
           cells (into (:cells parent {}) (map cell) presence-program)
           frame {:ir ir :validators validators :supplied (into (:supplied parent {}) supplied)
                  :input-sources (into (:input-sources parent {}) input-sources)
-                 :present present :cells cells :scopes scopes :invocation-key (when parent (Object.))
+                 :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
                  :lifetime (if parent (:lifetime parent)
                                (when (seq (:closures ir))
                                  {:thread (Thread/currentThread) :open? (volatile! true)}))}

@@ -1775,6 +1775,35 @@
         (is (= :scope-replay-mismatch (rejection-code #(runtimes source id compile-source natives))))))))
 
 
+(deftest staged-query-filters-check-the-zipped-map-after-truncation
+  (binding [types/*type-aliases-override* (atom {})]
+    (let [query (declarations "packages/web/crud/fns.edn" #{:_storage-where-map :query-entities})
+          source (into (vec (concat query
+                                    (declarations "packages/core/refinements/fns.edn" #{:keyword-map})
+                                    (declarations "packages/core/collections/fns.edn" #{:zipmap})
+                                    (declarations "packages/app/editor/fns.edn" #{:_ro-where})))
+                       [{:namespace "mapped" :name :filter-query :parent :query-entities
+                         :args {:entity-type {:value "resource-override"} :where :_ro-where}}])
+          root (ids/fn-id "mapped" :filter-query)
+          donor (some #(when (= :query-entities (:name %)) %) query)
+          calls (atom [])
+          observe (fn [args _]
+                    (let [where (runtime/resolve-arg args :where)]
+                      (swap! calls conj where)
+                      [where]))
+          natives (assoc @loaded :query-entities (assoc donor :impl observe))
+          _ (sync/register-type-aliases! source)
+          {:keys [legacy canonical]} (runtimes source root (partial compile-certified-staged source) natives)]
+      (is (= [{:path "a"}] (legacy {:asset-path "a"}) (canonical {:where {:asset-path "a"}})))
+      (is (= [{:path "a"}] (canonical {:where {:asset-path "a" :keys {:tail ["unpaired"]}}})))
+      (is (= [{:path "a" :extra false}]
+             (canonical {:where {:asset-path "a" :keys {:tail [:extra]} :vals {:tail [false]}}})))
+      (reset! calls [])
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (canonical {:where {:asset-path "a" :keys {:tail ["invalid"]} :vals {:tail ["paired"]}}})))
+      (is (empty? @calls)))))
+
+
 (deftest staged-json-envelope-preserves-status-headers-and-public-input
   (let [root (ids/fn-id "web.errors" :json-envelope-response)
         originals (vec (concat (declarations "packages/core/refinements/fns.edn"

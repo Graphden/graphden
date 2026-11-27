@@ -17,6 +17,32 @@
        (= prefix (subvec path 0 (count prefix)))))
 
 
+(defn with-original-map-callbacks
+  "A proved environment callback shares the outer request memo across its items.
+   Use the source binding, lexical scope and physical reader to match its use."
+  [plan analysis evidence]
+  (update plan :closures
+          (fn [closures]
+            (reduce-kv
+              (fn [result [[root path] fields :as address] closure]
+                (let [{:keys [op binding-id target-id]} (get-in plan [:expressions address])
+                      {original :address :keys [row original-mapped-callback?]} (get evidence binding-id)
+                      installed (get-in analysis [:scopes path :bindings address])
+                      local (:scope-path row)
+                      prefix (when (and local (<= (count local) (count path))) (- (count path) (count local)))]
+                  (if (and (true? original-mapped-callback?) (= :closure op) (seq local) prefix
+                           (= [[(:fn-id row) local] fields] original)
+                           (= (:fn-id row) (:origin-fn-id installed))
+                           (some #{(:fn-id row)} (get-in analysis [:scopes (subvec path 0 prefix) :declaration-order]))
+                           (= :graph-callable (get-in installed [:reference :mode]))
+                           (= (:target-path row) fields) (= (:id row) binding-id (:binding-id installed))
+                           (= (:ref-fn-id row) target-id) (= local (subvec path prefix))
+                           (= root (first (:scope closure))))
+                    (assoc result address (assoc closure :original-mapped-callback? true))
+                    result)))
+              closures closures))))
+
+
 (defn scope-keys
   "For target S, local computations use authored binding identity plus their
    inputs. Computed captures OUTSIDE S use their invocation-local source cell.

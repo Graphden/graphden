@@ -267,6 +267,17 @@
                          [(first (:projection-path row)) source-slot-id])))) (:arguments legacy))))
 
 
+(defn- original-mapped-bindings
+  [legacy entry]
+  (into #{} (keep (fn [{:keys [kind origin scope-certificate]}]
+                    (let [{:keys [row public-path original-mapped-callback?]} scope-certificate]
+                      (when (and (= :binding kind) original-mapped-callback?
+                                 (= (:binding-id origin) (:id row))
+                                 (= (:id (:owner entry)) (:fn-id row))
+                                 (= row (get-in entry [:scoped-inputs public-path :row])))
+                        (:id row))))) (:arguments legacy)))
+
+
 (defn- closure-entries
   [package id resolve-named]
   (let [{:keys [verification blockers v2 legacy implicit-legacy]} (plan-entry package id)]
@@ -277,7 +288,8 @@
     (when-not (:input-type-id v2) (reject! :unsupported-scope-declaration id))
     (mapv (fn [entry]
             (if (seq (:scoped-inputs entry))
-              (assoc entry :original-projection-links (original-projection-links (or implicit-legacy legacy) entry))
+              (assoc entry :original-projection-links (original-projection-links (or implicit-legacy legacy) entry)
+                           :original-mapped-bindings (original-mapped-bindings (or implicit-legacy legacy) entry))
               entry))
           (verified-entry-tree package v2 resolve-named))))
 
@@ -479,12 +491,13 @@
              :source-optional-renames (optional-rename-bindings entries fields)
              :source-legacy-reference-slots (into {} (keep :legacy-reference-slot) (vals entries))
              :source-scoped-references
-             (into {} (for [[owner {:keys [scoped-inputs]}] entries
+             (into {} (for [[owner {mapped :original-mapped-bindings :keys [scoped-inputs]}] entries
                             {:keys [address row expression]} (vals scoped-inputs)
                             :when (and (= :ref (:kind expression)) (= owner (:fn-id row)) (seq (:scope-path row))
                                        (= address [[owner (:scope-path row)] (:target-path row)])
                                        (= expression {:kind :ref :fn-id (:ref-fn-id row)}))]
-                        [(:id row) {:address address :row row}]))
+                        [(:id row) (cond-> {:address address :row row}
+                                     (contains? mapped (:id row)) (assoc :original-mapped-callback? true))]))
              :source-reference-aliases
              (into {} (map (juxt :reference-binding-id identity))
                    (mapcat #(vals (get-in % [:origin-ledger :mapping :occupied-reference-aliases])) (vals entries)))

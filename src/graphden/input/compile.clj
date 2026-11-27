@@ -9,6 +9,7 @@
     [graphden.input.context :as context]
     [graphden.input.frame :as frame]
     [graphden.input.ir :as ir]
+    [graphden.input.memo :as memo]
     [graphden.input.stored-implementations :as stored]
     [graphden.types.check :as check]
     [graphden.types.validator :as validator]))
@@ -39,6 +40,7 @@
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations
                                          :detached-closures? detached-closures?})
+        plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
         checks (merge-with into
                            (into {} (keep (fn [[address {:keys [op type optional-native-read?]}]]
                                             (when (and (= :supplied op) (not optional-native-read?)) [address [type]])))

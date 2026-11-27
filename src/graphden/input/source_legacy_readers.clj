@@ -48,6 +48,18 @@
   (index-rows (owner-rows prepared owner)))
 
 
+(defn- writes-captured-slot?
+  [graph captured owner writer-id binding-id target]
+  (let [row (get-in graph [:binding-by-fn-slot [owner writer-id]])
+        [writer & more] (filter #(= writer-id (:slot-id %)) (bindings/collect-env-bindings owner graph))]
+    (and (empty? more) (= captured (get-in graph [:slot-map writer-id :source-slot-id]))
+         (= binding-id (:id row)) (= owner (:fn-id row)) (= target (:ref-id writer) (:ref-fn-id row))
+         (= :ref (:kind writer)) (false? (:is-fn writer)) (false? (:produces-callable? writer))
+         (= [writer-id captured]
+            (lookups/env-binding-route-ids owner writer (bindings/collect-bindings owner graph)
+                                          (lookups/fn-owned-slot-ids owner graph) graph)))))
+
+
 (defn- callback-reader
   [graph owner roots slot target binding-id mode]
   (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
@@ -68,9 +80,10 @@
                  (empty? others) (= :ref (:kind reader)) (true? (:is-fn reader)) compatible?)
         (let [argument (if (= :environment mode) reader row)
               parameters (renames/hof-lambda-params target slot argument owner graph)]
-          {:parameters (mapv keyword parameters)
-           :positional (renames/hof-lambda-slot-routes target parameters graph)
-           :captured (renames/build-hof-translation target parameters graph)})))))
+          (cond-> {:parameters (mapv keyword parameters)
+                   :positional (renames/hof-lambda-slot-routes target parameters graph)
+                   :captured (renames/build-hof-translation target parameters graph)}
+            (= :environment mode) (assoc :writes-captured-slot? (partial writes-captured-slot? graph))))))))
 
 
 (defn callback-readers

@@ -1,6 +1,7 @@
 (ns graphden.input.memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.frame :as frames]
     [graphden.input.memo :as memo])
   (:import
     (java.io
@@ -103,3 +104,42 @@
     (is (= [:read :any (:body first-key)] (:copy first-key)))
     (is (not= first-key (get (memo/scope-keys (make-frame)) scope)))
     (is (= 2 (ByteArrayInputStream/.available stream)))))
+
+
+(deftest only-the-original-scoped-map-callback-shares-its-item-memo
+  (let [root (random-uuid) declarer (random-uuid) ref (random-uuid) edge (random-uuid)
+        field [(random-uuid)] path [(random-uuid)] address [[root path] field]
+        row {:fn-id declarer :scope-path path :target-path field :id edge :ref-fn-id ref}
+        proof {edge {:address [[declarer path] field] :row row :original-mapped-callback? true}}
+        analysis {:scopes {[] {:declaration-order [declarer root]}
+                           path {:bindings {address {:binding-id edge :origin-fn-id declarer :reference {:mode :graph-callable}}}}}}
+        plan {:expressions {address {:op :closure :binding-id edge :target-id ref}}
+              :closures {address {:scope [root (conj path edge)]}}}
+        marked? (fn [graph evidence]
+                  (true? (get-in (memo/with-original-map-callbacks plan graph evidence)
+                                 [:closures address :original-mapped-callback?])))]
+    (is (marked? analysis proof))
+    (is (not (marked? analysis (assoc-in proof [edge :row :ref-fn-id] (random-uuid)))))
+    (is (not (marked? (assoc-in analysis [:scopes [] :declaration-order] [root]) proof)))
+    (is (not (marked? analysis {})))))
+
+
+(deftest mapped-item-memo-lives-for-one-lexical-callback
+  (let [scope [:root [:map]] callback [[:root []] [:reader]] item [scope [:item]]
+        plan {:parameters [:item] :scope scope :call-sites [{:name :item :address item}]}
+        make-callback (fn [mapped?]
+                        (#'frames/lexical-callable
+                          {:ir {:closures {callback (assoc plan :original-mapped-callback? mapped?)}
+                                :scopes {scope {:argument-paths {:item [:item]}}}
+                                :expressions {item {:op :supplied :type :text}}
+                                :frame-layouts {scope {:scopes [scope] :parameters #{item}
+                                                       :presence-program [{:address item :kind :supplied}]}}}
+                           :lifetime {:thread (Thread/currentThread) :open? (volatile! true)}}
+                          callback :reader {}))]
+    (with-redefs [frames/invoke-scope (fn [local scope _] (get-in local [:input-keys scope]))]
+      (let [mapped (make-callback true) ordinary (make-callback false) first-key (mapped "a")]
+        (is (= {:item [:value :text "a"]} (second first-key)))
+        (is (= first-key (mapped "a")))
+        (is (not= first-key (mapped "b")))
+        (is (not= first-key ((make-callback true) "a")))
+        (is (not= (ordinary "a") (ordinary "a")))))))

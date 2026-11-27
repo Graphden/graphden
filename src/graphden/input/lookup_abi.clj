@@ -3,6 +3,7 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.variables :as variables]
+    [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -222,7 +223,7 @@
       [:list domain])))
 
 
-(defn lookup-item-list-type
+(defn- retained-item-list-type
   "Follow native operations that retain element values to a key or
    predicate callback. Reuse the runtime domain proved for its
    native lookup readers, retaining the list and per-element checks."
@@ -254,14 +255,21 @@
                 (recur child (get-in next-abi [:paths :coll]))))))))))
 
 
+(defn lookup-item-list-type
+  [analysis expressions scopes closures address expected]
+  (or (zipmap-abi/read-type (get expressions address) expected)
+      (retained-item-list-type analysis expressions scopes closures address expected)))
+
+
 (defn single-list-inputs
   "A list supplied directly to a single native filter has the same item
    domain as that filter's positional lookup reader."
   [analysis expressions scopes closures]
-  (if (seq closures)
-    (single-reader-inputs
-      expressions
-      (fn [[scope] type [reader-scope :as address]]
-        (when (and (= scope reader-scope) (types/list-type? type) (= type (get-in expressions [address :type])))
-          (lookup-item-list-type analysis expressions scopes closures address type))))
-    expressions))
+  (let [expressions (zipmap-abi/with-list-domains analysis expressions scopes)]
+    (if (seq closures)
+      (single-reader-inputs
+        expressions
+        (fn [[scope] type [reader-scope :as address]]
+          (when (and (= scope reader-scope) (types/list-type? type) (= type (get-in expressions [address :type])))
+            (lookup-item-list-type analysis expressions scopes closures address type))))
+      expressions)))

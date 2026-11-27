@@ -708,9 +708,11 @@
 (defn- preserves-scoped-checks?
   [snapshot analyze before after certificates]
   (let [current (set (:obligations after))
-        mapped-checks (into #{} (mapcat #(mapped-reader/discharged snapshot before after %)) certificates)
+        mapped-checks (keep ::mapped-checks certificates)
+        mapped-removed (into #{} (mapcat :removed) mapped-checks)
+        mapped-nested (into #{} (mapcat :nested) mapped-checks)
         original (into #{}
-                       (comp (remove mapped-checks) (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
+                       (comp (remove mapped-removed) (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
                              (map #(if (current %) % (specialize-generated-read before after %))))
                        (literal-checks/replay before after certificates))
         certificates (if (= current original)
@@ -748,7 +750,7 @@
                                   :else (or (projected-check snapshot analyze before after by-address by-id check) check)))) prior)]
     (or (= prior current)
         (and (every? current prior)
-             (let [ref-checks (into prior (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
+             (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
                    annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
                (and (every? current ref-checks)
                     (every? (fn [check]
@@ -801,6 +803,19 @@
               certificates)))
 
 
+(defn- mapped-certificate
+  [snapshot analyze before after {:keys [address row] :as certificate}]
+  (let [graph (delay (checked-graph analyze snapshot (:ref-fn-id row) true))
+        removed (mapped-reader/discharged snapshot #(deref graph) before after certificate)]
+    (if (seq removed)
+      (let [[owner path] (first address)
+            nested (when (realized? graph)
+                     (nested-field-checks @graph after [owner (conj path (:id row))]))]
+        (cond-> (assoc certificate ::mapped-checks {:removed removed :nested nested})
+          (seq nested) (assoc :original-mapped-callback? true)))
+      certificate)))
+
+
 (defn- verify-bindings*
   "Check a group of legacy bindings whose complete omitted set is known.
    Resolve all addresses in one frozen baseline. Replay all rows together so
@@ -817,6 +832,7 @@
       (reject! :scope-replay-mismatch))
     (let [updated (with-certificate-rows snapshot certificates)
           after (checked-graph analyze updated owner true)
+          certificates (mapv (partial mapped-certificate snapshot analyze before after) certificates)
           prior (get-in before [:public-input :bindings])
           current (get-in after [:public-input :bindings])]
       (when-not (and (every? true? (map (fn [[_ binding] group]
@@ -826,7 +842,7 @@
                      (external/preserves-capture-inputs? before after certificates (partial replacement-inputs? snapshot analyze after))
                      (preserves-scoped-checks? snapshot analyze before after certificates))
         (reject! :scope-replay-mismatch))
-      (mapv #(assoc % :obligations (:obligations after)) certificates))))
+      (mapv #(assoc (dissoc % ::mapped-checks) :obligations (:obligations after)) certificates))))
 
 
 (defn verify-bindings

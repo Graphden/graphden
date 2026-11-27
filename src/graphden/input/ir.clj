@@ -173,13 +173,17 @@
         ;; A checked literal or producer can select a concrete arm without
         ;; interpreting variables in the other arms. Keep the check at the read.
         (types/union-type? expected)
-        (let [{:keys [mode actual-type]} (get-in analysis [:scopes scope :bindings address :reference])]
+        (let [{:keys [expression reference]} (get-in analysis [:scopes scope :bindings address])
+              {:keys [mode actual-type]} reference]
           (when (#{[:invoke :value] [:literal :literal]} [op mode])
             (let [arm (cond
                         (= :null actual-type) :null
                         (= [:map :keyword :any] actual-type) actual-type
                         (types/list-type? actual-type) [:list :any])]
               (or (when (some #{arm} (types/union-members expected)) arm)
+                  (when (and (= :literal op) (= :empty-map actual-type)
+                             (= {:kind :value :value {}} expression) (types/subtype? :empty-map expected))
+                    [:refine [:map :any :any] [:= {}]])
                   (literal-lookup/keyword-map-read-type analysis address expected actual-type))))))
       (open-map-read analysis address expected op)
       (generated-merge-read analysis address expected op)

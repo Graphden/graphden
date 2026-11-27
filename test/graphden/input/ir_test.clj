@@ -10,6 +10,21 @@
     [graphden.types.validator :as validator]))
 
 
+(deftest a-literal-empty-map-can-inhabit-an-open-map-arm-without-binding-its-key-type
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        expected '[:union :null [:list :any] [:map k$fixture :any]]
+        original {:expression {:kind :value :value {}} :reference {:mode :literal :actual-type :empty-map}}
+        read-type (fn [binding domain op]
+                    (#'ir/field-read-type {:scopes {[] {:bindings {address binding}}}} address domain op))
+        check (read-type original expected :literal)]
+    (is (= [:refine [:map :any :any] [:= {}]] check))
+    (is (= {} (validator/validate! check {})))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check {"extra" 7})))
+    (is (nil? (read-type (assoc-in original [:expression :value] {:key :value}) expected :literal)))
+    (is (nil? (read-type original expected :supplied)))
+    (is (nil? (read-type original '[:union :null {:id :uuid}] :literal)))))
+
+
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity
   (let [owner (random-uuid)
         native (ids/fn-id "fixture" :inspect)

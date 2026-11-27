@@ -50,6 +50,36 @@
   (and (seq captures) (matching-inputs? original after use-scope public-path captures rename-type #(subvec % 1))))
 
 
+(defn nested-record-parameter
+  "Match one whole positional record in the independently checked target.
+   The legacy environment writer must dispatch to its exact physical UUID.
+   Rebase every leaf of the record to the actual checked callback scope."
+  [snapshot original [owner prefix] row slot parameter call-sites]
+  (let [target (:fn-id original)
+        routes (get-in original [:public-input :routes])
+        [[path record] & others] (filter (fn [[_ r]] (and (= parameter (:name r)) (= :input-field (:kind r)))) routes)
+        inputs (leaves routes)
+        [original-scope field] (:address record)
+        id (:origin-field-id record)
+        type (:completion-type record)
+        leaf-sites (mapv (fn [[leaf {:keys [address name origin-field-id kind whole-bindable? completion-type]}]]
+                           (let [[scope fields] address]
+                             (when (and (= path (pop leaf)) (= name (peek leaf)) (= :input-field kind) whole-bindable?
+                                        (uuid? origin-field-id) (= original-scope scope) (= fields [id origin-field-id])
+                                        (= (get type name) completion-type))
+                               {:target [[owner (into prefix (second scope))] fields] :value-path [name] :parameter parameter})))
+                         inputs)
+        read (:source-callback-readers snapshot)]
+    (when (and read record (empty? others) (= target (:ref-fn-id row) (first original-scope))
+               (seq (second original-scope)) (= field [id]) (uuid? id)
+               (= type (:type record)) (types/record-type? type) (:whole-bindable? record)
+               (= (set (keys type)) (set (map (comp peek key) inputs)))
+               (every? some? leaf-sites) (= (frequencies call-sites) (frequencies leaf-sites))
+               (= {:parameters [parameter] :positional {id parameter} :captured {}}
+                  (read slot target (:id row) :environment)))
+      {parameter type})))
+
+
 (defn- original-call-site?
   [graph snapshot {:keys [from to binding-id target-fn-id]} address {:keys [parameters call-sites external-captures]}]
   (when-let [readers (:source-callback-readers snapshot)]

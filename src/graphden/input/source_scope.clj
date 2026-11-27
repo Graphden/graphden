@@ -507,7 +507,10 @@
         original (get-in before [:public-input :routes public-path :completion-type])
         {:keys [parameters captures external-captures call-sites callable-type]} (get-in after [:closures address])
         target-node (get-in after [:scopes (second use-scope)])
-        signature (:signature target-node)]
+        signature (:signature target-node)
+        nested (when (and external-graph (= 1 (count parameters)) (= [] captures external-captures))
+                 (external/nested-record-parameter snapshot external-graph use-scope row (first (second address)) (first parameters) call-sites))
+        raw (if nested (reference/callable-contract (update signature :args merge nested)) (:actual-type reference))]
     (when (and target (= target (:fn-id target-node)) (some #{edge} (:dependencies after))
                (= :graph-callable (:mode reference)) (true? (:capture-resolved? reference))
                (vector? parameters) (<= (count parameters) 1) (map? (:args signature))
@@ -517,13 +520,13 @@
                       (= target (:fn-id external-graph))
                       (external/same-inputs? external-graph after use-scope public-path external-captures
                                              (partial type-at-use (nested-binders external-graph after use-scope))))
-                 (and (= [] external-captures) (= parameters (vec (keys (:args signature))))))
+                 (and (= [] external-captures) (or nested (= parameters (vec (keys (:args signature)))))))
                (types/fn-type? original) (= original dispatch-type)
                (= expected-type (types/resolve (:substitution after) original)) (types/fn-type? expected-type)
                (= 1 (count (types/fn-args expected-type)))
                (= (:actual-type reference) (reference/callable-contract signature))
                (= callable-type (:callable-type reference)
-                  (reference/call-site-contract expected-type (:actual-type reference) (assoc signature :lambda-params parameters)))
+                  (reference/call-site-contract expected-type raw (assoc signature :lambda-params parameters)))
                (types/fn-type? callable-type)
                (= (vals (types/fn-args expected-type)) (vals (types/fn-args callable-type)))
                (= (types/fn-ret expected-type) (types/fn-ret callable-type))
@@ -630,8 +633,14 @@
     (assoc certificate proof result)
     (let [{:keys [parameters call-sites captures external-captures]} (get-in after [:closures address])
           target (:ref-fn-id row)
+          signature (get-in after [:scopes (conj (second (first address)) (:id row)) :signature])
           checked (cond-> certificate
-                    (and target (= [] parameters call-sites captures) (seq external-captures)) (assoc :external-graph (checked-graph analyze snapshot target true)))]
+                    (and target (= [] captures)
+                         (or (and (= [] parameters call-sites) (seq external-captures))
+                             (and (= 1 (count parameters)) (= parameters (mapv keyword (:lambda-params signature)))
+                                  (not (contains? (:args signature) (first parameters)))
+                                  (= [] external-captures) (seq call-sites) (every? #(seq (:value-path %)) call-sites))))
+                    (assoc :external-graph (checked-graph analyze snapshot target true)))]
       (if-let [callable (scoped-unary-callable snapshot before after checked)]
         (assoc checked :checked-callable callable)
         certificate))))

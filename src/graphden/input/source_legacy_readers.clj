@@ -48,36 +48,48 @@
   (index-rows (owner-rows prepared owner)))
 
 
-(defn- callable-readers
-  [prepared owner roots environment?]
-  (let [compiler (delay (owner-index prepared owner))
-        bindings (if environment? bindings/collect-env-bindings bindings/collect-bindings)]
-    (fn [slot target binding-id]
-      (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
-                registry/*per-org-rich-override* (atom {})]
-        (let [graph @compiler
-              row (some #(get-in graph [:binding-by-fn-slot [% slot]]) (lookups/inheritance-chain* owner graph))
-              [reader & others] (filter #(= slot (:slot-id %)) (bindings owner graph))]
-          (when (and (= binding-id (:id row)) (= target (:ref-fn-id row) (:ref-id reader))
-                     (empty? others) (= :ref (:kind reader)) (true? (:is-fn reader))
-                     (or (not environment?) (false? (:produces-callable? reader))))
-            (let [parameters (renames/hof-lambda-params target slot (if environment? reader row) owner graph)]
-              {:parameters (mapv keyword parameters)
-               :positional (renames/hof-lambda-slot-routes target parameters graph)
-               :captured (renames/build-hof-translation target parameters graph)})))))))
+(defn- callback-reader
+  [graph owner roots slot target binding-id mode]
+  (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [row (some #(get-in graph [:binding-by-fn-slot [% slot]]) (lookups/inheritance-chain* owner graph))
+          candidates (case mode
+                       :direct (bindings/collect-bindings owner graph)
+                       :environment (bindings/collect-env-bindings owner graph)
+                       :owner-environment (concat (bindings/collect-bindings owner graph)
+                                                  (bindings/collect-env-bindings owner graph)))
+          [reader & others] (filter #(= slot (:slot-id %)) candidates)
+          compatible? (case mode
+                        :direct true
+                        :environment (false? (:produces-callable? reader))
+                        :owner-environment (and (:env-name reader) (= owner (:fn-id row))
+                                                (false? (:produces-callable? reader))))]
+      (when (and (= binding-id (:id row)) (= target (:ref-fn-id row) (:ref-id reader))
+                 (empty? others) (= :ref (:kind reader)) (true? (:is-fn reader)) compatible?)
+        (let [argument (if (= :environment mode) reader row)
+              parameters (renames/hof-lambda-params target slot argument owner graph)]
+          {:parameters (mapv keyword parameters)
+           :positional (renames/hof-lambda-slot-routes target parameters graph)
+           :captured (renames/build-hof-translation target parameters graph)})))))
 
 
 (defn callback-readers
-  "Replay the original positional and captured readers of a direct callable
-   binding. The witness is scoped to the omitted owner's original graph."
+  "Replay original positional and captured readers for a direct binding or an
+   owner-local environment binding. Keep the frozen graph private to its owner."
   [prepared owner roots]
-  (callable-readers prepared owner roots false))
+  (let [compiler (delay (owner-index prepared owner))]
+    (fn
+      ([slot target id] (callback-reader @compiler owner roots slot target id :direct))
+      ([slot target id mode]
+       (when (= :environment mode) (callback-reader @compiler owner roots slot target id :owner-environment))))))
 
 
 (defn env-callback-readers
   "Replay the physical callback installed by a legacy environment writer."
   [prepared owner roots]
-  (callable-readers prepared owner roots true))
+  (let [compiler (delay (owner-index prepared owner))]
+    (fn [slot target id]
+      (callback-reader @compiler owner roots slot target id :environment))))
 
 
 (defn selected-binding

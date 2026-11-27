@@ -7,6 +7,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.source :as source]
     [graphden.input.source-context :as source-context]
+    [graphden.input.source-external :as external]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-scope :as scope]
     [graphden.input.variables :as variables]
@@ -248,6 +249,32 @@
                      (assoc-in after [:substitution 'c] :text)
                      (assoc-in after [:scopes [] :bindings address :reference :capture-resolved?] false)]]
       (is (nil? (prove changed))))))
+
+
+(deftest nested-unary-parameter-requires-the-original-writer-and-every-leaf
+  (let [owner (demo-id :route) target (demo-id :handler) slot (demo-id :handler-field)
+        binding (demo-id :handler-binding) input (demo-id :record) field (demo-id :name)
+        edge (demo-id :inner) prefix [binding] type {:name :text}
+        route (fn [path name type]
+                {:kind :input-field :name name :type type :completion-type type :whole-bindable? true
+                 :address [[target [edge]] path] :origin-field-id (peek path)})
+        routes {[:value] {:kind :reference-inputs}
+                [:value :request] (route [input] :request type)
+                [:value :request :name] (route [input field] :name :text)}
+        sites [{:target [[owner [binding edge]] [input field]] :parameter :request :value-path [:name]}]
+        witness {:parameters [:request] :positional {input :request} :captured {}}
+        prove (fn [routes sites witness]
+                (let [read (fn [& args] (when (= [slot target binding :environment] args) witness))]
+                  (external/nested-record-parameter {:source-callback-readers read}
+                                                    {:fn-id target :public-input {:routes routes}} [owner prefix]
+                                                    {:id binding :ref-fn-id target} slot :request sites)))]
+    (is (= {:request type} (prove routes sites witness)))
+    (is (nil? (prove routes [] witness)))
+    (is (nil? (prove routes (conj sites (first sites)) witness)))
+    (is (nil? (prove routes sites (assoc witness :captured {(random-uuid) :other}))))
+    (is (nil? (prove routes sites (assoc witness :positional {(random-uuid) :request}))))
+    (is (nil? (prove (assoc-in routes [[:value :request] :whole-bindable?] false) sites witness)))
+    (is (nil? (prove routes (assoc-in sites [0 :target 0 1] [edge binding]) witness)))))
 
 
 (deftest generic-reference-field-requires-its-own-declaration-and-use-scope

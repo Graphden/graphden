@@ -157,13 +157,21 @@
                                                   (group-by :id declaration-records) type (or named-projection-type-id {})))]
     (cond
       (and (not (contains? state [scope path])) (get field-annotations names))
-      (let [annotation (get field-annotations names)]
-        (when-not (and (= spec (annotations/configuration annotation))
+      (let [annotation (get field-annotations names)
+            original (annotations/configuration annotation)
+            matches? (or (= spec original)
+                         (and (= (dissoc spec :type) (dissoc original :type))
+                              (keyword? type) (keyword? (:type original)) (ifn? resolve-config-type)
+                              (uuid? (:type-override-fn-id annotation))
+                              (= (:type-override-fn-id annotation)
+                                 (:type-override-fn-id (resolve-config-type type))
+                                 (:type-override-fn-id (resolve-config-type (:type original))))))]
+        (when-not (and matches?
                        (= path (:target-path annotation) (get-in annotation [:row :target-path]))
                        (= (binding-id scope path) (get-in annotation [:row :id]))
                        (= (first scope) (get-in annotation [:row :fn-id])))
           (reject! :unverified-field-annotation))
-        [names annotation])
+        [names (cond-> annotation type (assoc :type type))])
 
       (and (rich/callable-shape? type) (nil? callable-id))
       (let [owner (some #(when (= (first scope) (:id %)) %) declaration-records)

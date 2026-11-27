@@ -519,6 +519,10 @@
   "A source leaf or a collection of supported arity with accepted leaf forms."
   [leaf? type]
   (or (leaf? type)
+      (and (vector? type) (= 3 (count type)) (= [:refine :int] (subvec type 0 2))
+           (let [constraint (nth type 2)]
+             (and (vector? constraint) (= 2 (count constraint))
+                  (#{:= :> :>= :< :<=} (first constraint)) (integer? (second constraint)))))
       (and (vector? type)
            (case (first type)
              :list (= 2 (count type))

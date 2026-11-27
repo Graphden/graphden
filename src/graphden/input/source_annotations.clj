@@ -80,6 +80,20 @@
     {:base declared :type-id type-id}))
 
 
+(defn- inherited-type-pin
+  [{:keys [defs-by-name] :as context} declaring field declared type type-id]
+  (let [id (get-in defs-by-name [declaring :fn-id])
+        named (when (and (keyword? type) (= type-id ((::rename/named-type-id context) type)))
+                (get defs-by-name type))]
+    (when (and (uuid? id) (uuid? type-id)
+               (or (and (= :any declared)
+                        (or (= [:list :any] type) (map? (:type named))))
+                   (and (= :value field) (= id (ids/fn-id "core.logic" :const))
+                        (= 'a declared (get-in defs-by-name [declaring :return-type]))
+                        (map? (:refine named)))))
+      {:owner-id id :field-id (ids/slot-id id field) :field-type declared :type-id type-id})))
+
+
 (defn- annotation-origin
   [{:keys [name->id defs-by-name] :as context} definition rows field]
   (let [spec (get-in definition [:args field])]
@@ -104,6 +118,8 @@
                       (generic-parent-alias context prepared declaring key slot-id authored-type))
             refinement (when (and inherited? (uuid? type-id) (= authored-type (:type value)))
                          (named-refinement-pin context declared-type authored-type type-id))
+            inherited-pin (when (and inherited? (= authored-type (:type value)))
+                            (inherited-type-pin context declaring key declared-type authored-type type-id))
             id (when slot-id (ids/binding-id owner-id slot-id))
             matches (filter #(and (= :binding (:kind %)) (= id (:id %))) rows)
             expected (cond-> {:kind :binding :id id :fn-id owner-id :slot-id slot-id :value-present false}
@@ -112,7 +128,7 @@
         (when (and (uuid? slot-id) (= field key) (= 1 (count matches))
                    (or (not (contains? spec :type))
                        (and (uuid? type-id)
-                            (or positional generic refinement (= authored-type (:type value) declared-type)
+                            (or positional generic refinement inherited-pin (= authored-type (:type value) declared-type)
                                 (and (= :any declared-type) (= authored-type (:type value))
                                      (named-callable-override? context prepared declaring key slot-id authored-type type-id)))))
                    (= expected (into {} (remove (comp nil? val)) (first matches))))
@@ -125,6 +141,7 @@
             positional (assoc :positional-pin positional)
             generic (assoc :generic-parent-alias generic)
             refinement (assoc :named-refinement-pin refinement)
+            inherited-pin (assoc :inherited-type-pin inherited-pin)
             type-id (assoc :type (:type spec) :type-override-fn-id type-id)
             (contains? spec :description) (assoc :description (:description spec))))))))
 
@@ -172,7 +189,12 @@
         refined? (and refinement (= (:base refinement) (:type field))
                       (= (get primitive-ids (:base refinement)) (:type-id field))
                       (keyword? type) (uuid? type-override-fn-id) (= type-override-fn-id (:type-id refinement)))
-        field-type-id (if (or positional? specialized? refined?) type-override-fn-id (:type-id field))
+        {:keys [owner-id field-id field-type type-id]} (:inherited-type-pin evidence)
+        inherited-pin? (and (uuid? owner-id) (simple-keyword? (:name field))
+                            (= id field-id (ids/slot-id owner-id (:name field)))
+                            (= field-type (:type field)) (= (ids/primitive-fn-id :any) (:type-id field))
+                            (uuid? type-id) (= type-id type-override-fn-id))
+        field-type-id (if (or positional? specialized? refined? inherited-pin?) type-override-fn-id (:type-id field))
         expected (when (and (uuid? (:id owner)) (uuid? id))
                    (cond-> {:kind :input-binding :id (ids/binding-id (:id owner) id)
                             :fn-id (:id owner) :scope-path [] :target-path [id]
@@ -180,7 +202,7 @@
                      (contains? evidence :type) (assoc :type-override-fn-id field-type-id)
                      (contains? evidence :description) (assoc :description (:description evidence))))]
     (and (uuid? (:id owner)) (uuid? id)
-         (or positional? specialized? refined? (not (contains? evidence :type)) (= type (:type field)))
+         (or positional? specialized? refined? inherited-pin? (not (contains? evidence :type)) (= type (:type field)))
          (= [id] target-path)
          (= (when (contains? evidence :type) field-type-id) type-override-fn-id)
          (= expected row))))

@@ -2030,3 +2030,24 @@
       (sync/register-type-aliases! originals)
       (let [{:keys [legacy canonical]} (runtimes originals root compile-owner)]
         (is (= {:a {:x 1 :y 2}} (legacy {}) (canonical {})))))))
+
+
+(deftest an-inherited-refinement-keeps-the-exact-named-type
+  (let [originals (into (declarations "packages/core/logic/fns.edn" #{:const})
+                        (declarations "packages/core/refinements/fns.edn" #{:color :url :color-const}))
+        root (ids/fn-id "core.refinements" :color-const)]
+    (binding [types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! originals)
+      (let [prepared (parse/prepare-module originals {} {})
+            planned (source/plan-module originals prepared)
+            select-owner #(some (fn [entry] (when (= root (:identity entry)) entry)) (:definitions %))
+            verified (select-owner (source/verify-module planned prepared))
+            wrong-type (update planned :definitions
+                               (partial mapv #(cond-> % (= root (:identity %))
+                                                (assoc-in [:proposed :configure [:value] :type] :core.refinements/url))))
+            {:keys [legacy canonical]} (runtimes originals root)]
+        (is (= :authored-source-equivalent (:verification verified)))
+        (is (= {[:value] {:type :core.refinements/color}} (get-in verified [:proposed :configure])))
+        (is (= :blocked (:status (select-owner (source/verify-module wrong-type prepared)))))
+        (doseq [color ["#ABC" "#AbCdEf08"]]
+          (is (= color (legacy {:value color}) (canonical {:value color}))))))))

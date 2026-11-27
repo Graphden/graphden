@@ -90,7 +90,10 @@
           [:list [:union :null [:map :any :any]]]
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
                (native-argument? analysis address "core.collections" :get :coll))
-          [:union :null [:list :any] [:map :any :any]])))))
+          [:union :null [:list :any] [:map :any :any]]
+          (and (not outer-list?) (= #{:null} (disj arms (first maps)))
+               (native-argument? analysis address "core.collections" :select-keys :m))
+          [:union :null [:map :any :any]])))))
 
 
 (defn- generated-merge-read
@@ -141,6 +144,7 @@
                    (and (= actual-type [:map :any :any])
                         (or (= expected actual-type) (obligations/materializable-record? expected))
                         (native-argument? analysis address "core.logic" :assert-eq :actual))
+                   (and (= [:map :any :any] expected) (types/map-type? actual-type))
                    (and (= actual-type expected)
                         (or (and (or (native-argument? analysis address "core.logic" :if :then)
                                      (native-argument? analysis address "core.logic" :if :else))
@@ -777,12 +781,43 @@
         expressions))
 
 
+(defn- enclosing-callback
+  [callbacks [root path]]
+  (some (fn [depth]
+          (let [scope [root (subvec path 0 depth)]]
+            (when (contains? callbacks scope) scope)))
+        (range (count path) 0 -1)))
+
+
+(defn- enclosing-parameter?
+  [callbacks parameter-owners initializers expressions [root path] {:keys [target]}]
+  (let [[[owner reader-path] field] target
+        [outer & others] (get parameter-owners target)
+        depth (count path)]
+    (and (= root owner) outer (empty? others) (= 1 (count field))
+         (= :supplied (get-in expressions [target :op]))
+         (< depth (count reader-path)) (= path (subvec reader-path 0 depth))
+         (some (fn [end]
+                 (when-let [declaring (get initializers [root (subvec reader-path 0 end)])]
+                   (and (= root (first declaring)) (< (count (second declaring)) depth)
+                        (= (second declaring) (subvec path 0 (count (second declaring))))
+                        (= outer (enclosing-callback callbacks declaring)))))
+               (range (inc depth) (inc (count reader-path)))))))
+
+
 (defn- closure-plans
   [analysis expressions routes detached-closures?]
   (let [plans (:closures analysis)
         addresses (into #{} (keep (fn [[address expr]] (when (= :closure (:op expr)) address))) expressions)
         root-dependent (when (and detached-closures? (seq plans))
                          (into (root-projection-scopes analysis expressions) (enclosing-value-callbacks expressions)))
+        parameter-owners (reduce-kv (fn [owners address {:keys [call-sites]}]
+                                      (reduce (fn [owners {:keys [target]}]
+                                                (update owners target (fnil conj []) (get-in expressions [address :scope])))
+                                              owners call-sites))
+                                    {} plans)
+        initializers (into {} (keep (fn [[_ {:keys [scope lexical-value-owner]}]]
+                                      (when lexical-value-owner [scope lexical-value-owner]))) expressions)
         route-keys [:from :source :role :via :required?]
         by-address (group-by (fn [[_ route]] (or (:address route) (:result-address route)))
                              (get-in analysis [:public-input :routes]))]
@@ -814,7 +849,13 @@
                                        (select-keys (get routes from) route-keys)))
                        (reject! :closure-capture-route-mismatch {:address address})))
                    (let [plan (callback-parameters! analysis contract scope expressions parameters call-sites callable-type original-unary?)
-                         external (external-addresses! analysis by-address address scope expressions (set parameters) external-captures)]
+                         ;; A caller-owned initializer can sit below this
+                         ;; callback while consuming an enclosing parameter.
+                         ;; Its exact reader already belongs to that frame.
+                         external (remove (partial enclosing-parameter? (::callback-scopes analysis)
+                                                   parameter-owners initializers expressions scope)
+                                          external-captures)
+                         external (external-addresses! analysis by-address address scope expressions (set parameters) external)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)

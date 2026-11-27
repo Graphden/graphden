@@ -355,11 +355,15 @@
   [expressions callback item]
   (let [sites (:call-sites callback)
         readers (mapv #(get expressions (:address %)) sites)
-        domain (:type (first readers))]
+        domain (some (fn [{:keys [type declared-collection-type]}]
+                       (when (= item declared-collection-type) type)) readers)]
     (when (and (= [:item] (:parameters callback)) (= item (get (types/fn-args (:type callback)) :item))
-               domain (some #(= item (:declared-collection-type %)) readers)
+               domain
                (every? #(= :item (:name %)) sites)
-               (every? #(and (= :supplied (:op %)) (:declared-collection-type %) (= domain (:type %))) readers))
+               (every? (fn [{:keys [op type declared-collection-type]}]
+                         (and (= :supplied op)
+                              (if declared-collection-type (= domain type) (= :any type))))
+                       readers))
       [:list domain])))
 
 
@@ -377,7 +381,7 @@
             edge (get expressions address)]
         (when (and name (= path (:coll paths))
                    (or (= :invoke (:op edge))
-                       (and (= :filter name) (= :read (:op edge))
+                       (and (#{:filter :map :group-by} name) (= :read (:op edge))
                             (= scope (first (:source edge))) (= :supplied (get-in expressions [(:source edge) :op]))))
                    (= expected (get-in analysis [:scopes (second scope) :bindings address :expected-type])))
           (if-let [callback-path (or (:key-fn paths) (:pred paths) (:func paths))]
@@ -402,8 +406,8 @@
 
 
 (defn single-list-inputs
-  "A list supplied directly to a single native filter has the same item
-   domain as that filter's positional lookup reader."
+  "A list supplied directly to a native higher-order collection operation
+   has the item domain checked by its positional lookup readers."
   [analysis expressions scopes closures]
   (let [expressions (zipmap-abi/with-list-domains analysis expressions scopes)
         expressions (map-entry/with-list-domains analysis expressions scopes)]

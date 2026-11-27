@@ -11,6 +11,7 @@
     [graphden.input.browser :as browser]
     [graphden.input.compile :as compile]
     [graphden.input.compiler-fixture :as fixture]
+    [graphden.input.ir :as ir]
     [graphden.input.obligations :as obligations]
     [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids]
@@ -847,6 +848,24 @@
                           eager/*always-fresh-fn-ids* (atom #{(fixture/id :source)})]
                   [[(invoke closure) (invoke closure)] @reads])))]
     (is (= [[1 2] 2] (run old-compiler) (run captured-computation-closure)))))
+
+
+(deftest nested-closure-uses-the-exact-enclosing-parameter
+  (let [root (fixture/id :root)
+        path (mapv fixture/id [:outer-callback :owner :inner-callback :initializer :reader])
+        outer [root (subvec path 0 1)]
+        declaring [root (subvec path 0 2)]
+        inner [root (subvec path 0 3)]
+        initializer [root (subvec path 0 4)]
+        target [[root path] (fixture/field-path :reader [:item])]
+        callback-scopes #{outer inner}
+        expressions {target {:op :supplied}}
+        owned? (fn [owners initializers scope]
+                 (#'ir/enclosing-parameter? callback-scopes owners initializers expressions scope {:target target}))]
+    (is (owned? {target [outer]} {initializer declaring} inner))
+    (is (not (owned? {target [outer inner]} {initializer declaring} inner)))
+    (is (not (owned? {target [outer]} {initializer inner} inner)))
+    (is (not (owned? {target [outer]} {initializer declaring} [root [(fixture/id :sibling)]])))))
 
 
 (deftest named-invocation-preserves-explicit-input-cells

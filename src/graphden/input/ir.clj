@@ -4,13 +4,13 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lazy-list-abi :as lazy-list]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.list-builder :as lists]
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.obligations :as obligations]
     [graphden.input.variables :as variables]
-    [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]))
@@ -700,7 +700,7 @@
                        (= (:type field) (:completion-type route))
                        (let [expression (get expressions target)]
                          (or (= (:type field) (or (:declared-collection-type expression) (:type expression)))
-                             (when-let [domain (zipmap-abi/read-type expression (:type field))]
+                             (when-let [domain (list-domain/read-type expression (:type field))]
                                (= (:type expression) domain)))))
           (reject! :unsupported-closure-scope {:scope scope}))))
     targets))

@@ -73,9 +73,10 @@
    accepts a list. Retain the narrower reader's own key binder. Callers must
    establish that the readers take the same positional value."
   [reader-types]
-  (let [narrow (some (fn [t] (when (and (types/union-type? t)
-                                        (= 2 (count (types/union-members t)))
-                                        (some #{:null} (types/union-members t))) t)) reader-types)
+  (let [narrow (some (fn [t]
+                       (when (and (types/union-type? t)
+                                  (= 2 (count (types/union-members t)))
+                                  (some #{:null} (types/union-members t))) t)) reader-types)
         dictionary (some #(when (types/map-type? %) %) (types/union-members narrow))
         canonical (canonical-value-binders dictionary)
         narrow-arms #{:null canonical}

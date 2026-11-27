@@ -15,9 +15,9 @@
                :v2 {:scoped-inputs {route {:row row}}}}
         replay (fn [baseline current]
                  (#'context/dependency-scoped-reference
-                   {:context (context/with-scoped-references {} baseline)
-                    :definition-by-id {owner {:name :route}}
-                    :records-of (fn [_] [current])} owner binding-id))]
+                  {:context (context/with-scoped-references {} baseline)
+                   :definition-by-id {owner {:name :route}}
+                   :records-of (fn [_] [current])} owner binding-id))]
     (is (= (dissoc certificate :public-path) (replay entry source)))
     (doseq [stale [(assoc source :ref-fn-id (random-uuid)) (assoc source :slot-id (random-uuid))
                    (assoc source :value-present true) (assoc source :fn-id (random-uuid))]]

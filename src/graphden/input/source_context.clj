@@ -323,9 +323,9 @@
                                                               :target-path [(:field-id origin)]
                                                               :binding-id (ids/binding-id id (:field-id origin))}]))))
                                    (:args original))
-        record-aliases (keep (fn [[field spec]]
+        record-aliases (keep (fn [[field-name spec]]
                                (when (and (:as spec) (map? (:type spec)))
-                                 (rename/origin (:context source-environment) definition owner grouped field spec)))
+                                 (rename/origin (:context source-environment) definition owner grouped field-name spec)))
                              (:args definition))
         extra (alias-record-rows (get-in source-environment [:context :name->id]) record-aliases)
         common {:fn-id id :declaration-records (into extra (filter #(contains? #{:fn :slot :fn-slot} (:kind %))) records)

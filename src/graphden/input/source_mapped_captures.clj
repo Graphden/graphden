@@ -79,7 +79,7 @@
   "Match the original positional translation, every nested physical read and
    all remaining captures before using the narrower dictionary domain."
   [snapshot original after [[_ path] [slot] :as address] row]
-  (let [use [(first (first address)) (conj path (:id row))]
+  (let [use-scope [(first (first address)) (conj path (:id row))]
         {:keys [parameters call-sites captures original-parameters] :as closure} (get-in after [:closures address])]
     (when (and original-parameters (= [] captures) (= 1 (count parameters))
                (every? #(= [] (:value-path %)) call-sites))
@@ -88,10 +88,10 @@
             sites (into {} (map (fn [{:keys [parameter target]}] [(first (second target)) parameter])) call-sites)]
         (when (and (= original-parameters (select-keys witness [:parameters :positional])
                       {:parameters parameters :positional sites})
-                   (original-routes? snapshot original after use witness closure))
+                   (original-routes? snapshot original after use-scope witness closure))
           (let [domain (variables/nullable-lookup-domain
-                          (map (fn [{[[root scope] fields] :target}]
-                                 (when (= root (first use))
-                                   (:type (descriptor/find-node (get-in after [:scopes scope :configured-contract]) fields))))
-                               call-sites))]
+                         (map (fn [{[[root scope] fields] :target}]
+                                (when (= root (first use-scope))
+                                  (:type (descriptor/find-node (get-in after [:scopes scope :configured-contract]) fields))))
+                              call-sites))]
             (when domain {(first parameters) domain})))))))

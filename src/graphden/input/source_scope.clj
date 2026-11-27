@@ -774,14 +774,14 @@
     (and (every? :checked-callable (filter uses-positional? certificates))
          (or (= prior current)
              (and (every? current prior)
-                 (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
-                       annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
-                   (and (every? current ref-checks)
-                        (every? (fn [check]
-                                  (or (ref-checks check) (annotations check)
-                                      (and (empty? (:additional-types check))
-                                           (or (shared-value-read? after by-address check)
-                                               (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
+                  (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
+                        annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
+                    (and (every? current ref-checks)
+                         (every? (fn [check]
+                                   (or (ref-checks check) (annotations check)
+                                       (and (empty? (:additional-types check))
+                                            (or (shared-value-read? after by-address check)
+                                                (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
 
 
 (defn- preserves-projection-readers?

@@ -75,7 +75,8 @@
       (context/call-with-types snapshot
                                #(or (some (fn [arm] (validates? arm value))
                                           (or (types/union-members expected-type) [expected-type]))
-                                    (validates? (lookup-abi/collection-read-domain after address expected-type :literal) value))))))
+                                    (and (or (:verified-literal-reader? certificate) (:repeated-occurrences certificate))
+                                         (validates? (lookup-abi/collection-read-domain after address expected-type :literal) value)))))))
 
 
 (defn discharged?

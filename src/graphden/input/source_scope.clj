@@ -8,6 +8,7 @@
     [graphden.input.list-records :as list-records]
     [graphden.input.list-signature :as list-signature]
     [graphden.input.literal-lookup :as literal-lookup]
+    [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
@@ -416,7 +417,16 @@
         (when (and (not value-present) (some :captured-input (mapcat :edges readers)))
           (reject! :nonunique-reference-input))
         (into [primary] (map (partial repeated-binding-certificate primary value-present)) others))
-      [(binding-certificate snapshot before origin (occurrence before slot-id))])))
+      (let [certificate (binding-certificate snapshot before origin (occurrence before slot-id))
+            type (get-in before [:public-input :routes (:public-path certificate) :completion-type])
+            scope (second (first (:address certificate)))
+            native (get-in before [:scopes scope :signature-source :root-entry])]
+        ;; One old environment name may supply distinct renamed lookup slots.
+        ;; A unique occurrence of the stored UUID alone misses that second read.
+        [(cond-> certificate
+           (and reader-witness value-present (map? (:value binding)) (types/type-any? types/type-var? type)
+                (lookup-abi/collection-argument native 'a) (reader-witness field binding))
+           (assoc :verified-literal-reader? true))]))))
 
 (defn- verified-shared-projection?
   [after binding added {:keys [row shared-source]}]

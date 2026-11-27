@@ -415,6 +415,23 @@
            (canonical {:string "MiXeD" :text "separate"})))))
 
 
+(deftest a-stored-literal-cannot-fill-only-one-of-two-legacy-renames
+  (let [decls (concat (declarations "packages/core/collections/fns.edn" #{:vec :get})
+                      (declarations "packages/web/crud-parse/fns.edn" #{:row-id-name-pair}))
+        sample {:namespace "fixture" :name :pair :parent :row-id-name-pair
+                :args {:item {:value {:id "u1" :name "n1"}}}}
+        source (conj (vec decls) sample)
+        root (ids/fn-id "fixture" :pair)
+        compiled (fn [package owner roots _]
+                   (let [context (:prepared package)
+                         graph (legacy-readers/owner-index context owner)
+                         plan (certification/verify-plan context source {:legacy-graph graph} roots)]
+                     (is (= :scope-replay-mismatch (get-in plan [:blocked owner :code])))
+                     {:invoke (fn [_ _] nil)}))
+        {:keys [legacy]} (runtimes source root compiled)]
+    (is (= ["u1" "n1"] (legacy {})))))
+
+
 (deftest a-projected-literal-map-proves-its-checked-lookup-result
   (let [root (ids/fn-id "fixture" :has-error)
         source (into [{:namespace "fixture" :name :error? :parent :some?

@@ -4,7 +4,9 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.check.markers :as markers]
     [graphden.types.core :as types]
     [graphden.types.expansion :as expansion]))
@@ -56,6 +58,16 @@
       (context/reject! :terminal-seal {:binding-id (:id row) :seal-id (:id seal)}))))
 
 
+(defn- declared-jsonb-lookup?
+  [node row expected actual witness]
+  (let [native (ids/fn-id "core.collections" :get)
+        reader (ids/slot-id native :coll)]
+    (and (= :jsonb actual witness) (= (:type-override-fn-id row) (ids/primitive-fn-id :jsonb))
+         (= "projection" (:expression-kind row))
+         (= reader (:id node)) (= [reader] (:target-path row))
+         (lookup-abi/jsonb-get-collection-type? expected))))
+
+
 (defn- narrow-type
   [ctx node row scope check-expression substitution]
   (if-let [type-id (:type-override-fn-id row)]
@@ -82,10 +94,13 @@
       (when (and (not variables?) (not (types/subtype? actual expected)))
         (context/reject! :type-widening {:address address}))
       {:node (merge (dissoc node :fields :alternatives) override)
-       :proof (if check-expression
+       :proof (cond
+                (declared-jsonb-lookup? node row expected actual witness)
+                {:status :checked :substitution substitution}
+                check-expression
                 (check-expression {:address address :expected expected :actual actual
                                    :expression {:kind :type} :substitution substitution})
-                {:status :deferred :reason :type-checker-required :substitution substitution})})
+                :else {:status :deferred :reason :type-checker-required :substitution substitution})})
     {:node node :proof {:status :checked :substitution substitution}}))
 
 

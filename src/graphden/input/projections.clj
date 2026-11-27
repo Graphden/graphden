@@ -37,7 +37,7 @@
   [graph routes]
   (let [addresses-by-scope (group-by first (concat (keys (entries graph)) (map :from (:input-routes graph))))
         projection-edges (into {} (map (fn [{:keys [from source]}]
-                                        [from (source-bindings addresses-by-scope source)])) routes)]
+                                         [from (source-bindings addresses-by-scope source)])) routes)]
     (reduce (fn [edges {:keys [from to]}]
               (update edges from (fnil into #{}) (get addresses-by-scope to)))
             projection-edges (:dependencies graph))))
@@ -63,12 +63,14 @@
 
 (defn- optional-rename?
   [renames {:keys [binding-id origin-fn-id address]} [source-scope [source-id :as source-path]] source-node target]
-  (let [[target-scope [target-id :as target-path]] address]
+  (let [[target-scope [target-id :as target-path]] address
+        witness (get renames binding-id)
+        domain (:type witness :any)]
     (and (= source-scope target-scope)
          (= [source-id] source-path) (= [target-id] target-path)
-         (false? (:required source-node)) (= :any (:type source-node) (:type target))
+         (false? (:required source-node)) (= domain (:type source-node) (:type target))
          (= {:origin-fn-id origin-fn-id :source-id source-id :target-id target-id}
-            (get renames binding-id)))))
+            (dissoc witness :type)))))
 
 
 (defn prepare

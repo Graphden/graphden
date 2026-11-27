@@ -137,6 +137,37 @@
         (if assoc-map? actual domain)))))
 
 
+(defn jsonb-get-collection-type?
+  [type]
+  (let [arms (set (types/union-members type))
+        [dictionary :as dictionaries] (filter types/map-type? arms)]
+    (and (= #{:null [:list :any]} (disj arms dictionary))
+         (= 1 (count dictionaries)) (types/type-var? (types/map-key dictionary))
+         (= :any (types/map-val dictionary)))))
+
+
+(defn declared-jsonb-read
+  "Use the checked JSONB input domain at the native get projection."
+  [analysis [[_ scope :as owner] path :as address] expected op]
+  (let [node (get-in analysis [:scopes scope])
+        {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
+        {native-path :path} (collection-argument root-entry 'a)
+        {:keys [binding-id expression reference expected-type]} (get-in node [:bindings address])
+        [source-scope source-path :as source] (:source reference)
+        source-slot (descriptor/find-node (:configured-contract node) source-path)
+        reader-slot (descriptor/find-node (:configured-contract node) path)
+        type-id (ids/primitive-fn-id :jsonb)]
+    (when (and (= :read op) (= :get (:name root-entry)) (= #{} (:effects root-entry))
+               (= base-fn-id (:fn-id root-entry)) (= native-path path (:coll argument-paths))
+               (jsonb-get-collection-type? expected)
+               (= :projection (:mode reference) (:kind expression))
+               (= :jsonb (:actual-type reference) expected-type (:type source-slot) (:type reader-slot))
+               (= type-id (:type-id source-slot) (:type-id reader-slot))
+               (= source ((juxt :scope :path) expression)) (= owner source-scope) (= 1 (count source-path))
+               (= :checked (get-in node [:metadata-proofs binding-id :status])))
+      :jsonb)))
+
+
 (defn- single-reader-inputs
   [expressions reader-domain]
   (let [readers (group-by (comp :source val) (filter #(= :read (:op (val %))) expressions))]

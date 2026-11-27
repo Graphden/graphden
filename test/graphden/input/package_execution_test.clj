@@ -2124,3 +2124,21 @@
         (is (= :text (:completion-type field)))
         (doseq [item [{:package-name "demo"} {:package-name "" "extra" 17 1 :other}]]
           (is (= (:package-name item) (legacy {:item item}) (canonical {:item item}))))))))
+
+
+(deftest a-native-get-projection-retains-the-authored-jsonb-domain
+  (let [fields {:_ui-theme-create-owner :owner
+                :_ui-theme-create-parent-raw :namespace-id}
+        originals (into (declarations "packages/core/collections/fns.edn" #{:get})
+                        (declarations "packages/app/ui-theme/fns.edn" (set (keys fields))))]
+    (doseq [[name field] fields
+            :let [{:keys [legacy canonical analysis]} (runtimes originals (ids/fn-id "app.ui-theme" name))]]
+      (is (= :jsonb (get-in analysis [:public-input :routes [:input] :completion-type])))
+      (doseq [args [{} {:input nil} {:input []} {:input (vector 17)}
+                    {:input 42} {:input false} {:input "plain text"}
+                    {:input {field false}} {:input {field "answer"}}]]
+        (is (= (legacy args) (canonical args))))
+      (is (= :execution-error/type-mismatch
+             (try
+               (canonical {:input #uuid "10000000-0000-0000-0000-000000000001"})
+               (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))

@@ -137,7 +137,11 @@
                  (if pin? (and (or (format/configuration-type? (:type spec))
                                    (and (rich/closed-callable-shape? alias-type)
                                         (rich/callable-field? (group-by :id (:fn records)) (:type-fn-id slot) alias-type (::named-type-id context))))
-                               (compatible-pin? context target-type alias-type))
+                               (or (compatible-pin? context target-type alias-type)
+                                   (and (= :jsonb alias-type) (= :coll key)
+                                        (= (ids/fn-id "core.collections" :get) target-id)
+                                        (= '#{:null [:list :any] [:map a :any]}
+                                           (set (types/union-members target-type))))))
                      (or (= target-type alias-type) inherited?))
                  (= field-id (:source-slot-id slot))
                  (= (:type-fn-id slot) (records/resolve-type-ref alias-type name->id))

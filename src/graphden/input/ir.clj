@@ -142,7 +142,8 @@
 
 (defn- field-read-type
   [analysis [[_ scope] :as address] expected op]
-  (or (cond
+  (or (lookup-abi/declared-jsonb-read analysis address expected op)
+      (cond
         (or (contains? #{:any :null :bool :text :int :float :decimal :numeric
                          :keyword :uuid :timestamptz :bytes :jsonb [:list :any]} expected)
             (and (= [:map :keyword :any] expected) (#{:invoke :literal :read} op))

@@ -450,17 +450,21 @@
 
 (defn- optional-rename-bindings
   [entries fields]
-  (let [any-id (ids/primitive-fn-id :any)]
+  (let [any-id (ids/primitive-fn-id :any)
+        json-id (ids/primitive-fn-id :jsonb)
+        get-coll (ids/slot-id (ids/fn-id "core.collections" :get) :coll)]
     (into {}
           (for [{:keys [owner bindings declaration-records]} (vals entries)
                 :let [owner-id (:id owner)
                       owned-fields (into #{}
                                          (keep #(when (= owner-id (:fn-id %)) (:slot-id %)))
                                          declaration-records)]
-                {:keys [id fn-id target-path projection-path scope-path projection-scope-path expression-kind]} bindings
+                {:keys [id fn-id target-path projection-path scope-path projection-scope-path expression-kind type-override-fn-id]} bindings
                 :let [[source-id] projection-path
                       [target-id] target-path
-                      source (get fields source-id)]
+                      source (get fields source-id)
+                      json-lookup? (and (= target-id get-coll) (= json-id type-override-fn-id (:type-fn-id source))
+                                        (= any-id (get-in fields [target-id :type-fn-id])))]
                 :when (and (= "projection" expression-kind)
                            (= owner-id fn-id) (= [] scope-path projection-scope-path)
                            (= [source-id] projection-path) (= [target-id] target-path)
@@ -468,8 +472,9 @@
                            (= id (ids/binding-id owner-id target-id))
                            (= target-id (:source-slot-id source))
                            (false? (:required source))
-                           (= any-id (:type-fn-id source) (get-in fields [target-id :type-fn-id])))]
-            [id {:origin-fn-id owner-id :source-id source-id :target-id target-id}]))))
+                           (or json-lookup? (= any-id (:type-fn-id source) (get-in fields [target-id :type-fn-id]))))]
+            [id (cond-> {:origin-fn-id owner-id :source-id source-id :target-id target-id}
+                  json-lookup? (assoc :type :jsonb))]))))
 
 
 (defn- snapshot

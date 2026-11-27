@@ -107,8 +107,9 @@
         lookup-abi {:base-fn-id lookup :argument-paths {:coll native-path}
                     :root-entry {:fn-id lookup :namespace "core.collections" :name :get :return :any
                                  :args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}}}
-        project (fn [[scope path :as addr]] {:expected-type shape :expression {:kind :projection :scope scope :path path}
-                                             :reference {:source addr :mode :projection :actual-type shape}})
+        project (fn [[scope path :as addr]]
+                  {:expected-type shape :expression {:kind :projection :scope scope :path path}
+                   :reference {:source addr :mode :projection :actual-type shape}})
         analysis (assoc-in analysis [:scopes (second call)] {:signature-source lookup-abi
                                                              :bindings {input (project alias-field) alias-field (project address)}})
         expressions {input {:op :read :source alias-field :type shape} alias-field {:op :read :source address :type shape} address expr}
@@ -191,8 +192,8 @@
         implementation {:base-fn-id id :argument-paths {:coll path}
                         :root-entry {:fn-id id :name :get :namespace "core.collections" :args args :return :any}}
         graph {:scopes {[] {:bindings {reader {:expression {:kind :projection :scope scope :path (second input)}
-                                                :reference {:mode :projection :source input :actual-type declared}
-                                                :expected-type declared}}}}}
+                                               :reference {:mode :projection :source input :actual-type declared}
+                                               :expected-type declared}}}}}
         expressions {reader {:op :read :source input} input {:op :supplied :type declared}}
         read-domain (fn [g e scopes]
                       (lookup/projected-read-type g (lookup/single-collection-inputs g e scopes) scopes reader declared))]

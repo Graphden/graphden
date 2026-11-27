@@ -4,8 +4,8 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lazy-list-abi :as lazy-list]
-    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.list-builder :as lists]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]

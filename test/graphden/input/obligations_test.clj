@@ -110,6 +110,13 @@
       (is (= :conflicting-runtime-obligations
              (try (separate [:union :null :bool] lookup) nil
                   (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))
+    (let [keyword-dictionary [:union :null [:map :keyword :any]]
+          dictionary [:union :null [:map :any :any]]]
+      (is (= keyword-dictionary (separate keyword-dictionary dictionary)))
+      (is (= keyword-dictionary (separate dictionary keyword-dictionary)))
+      (doseq [unrelated [[:union :null [:map :text :any]] [:union :null [:map :any :text]] envelope]]
+        (is (= :conflicting-runtime-obligations (try (separate keyword-dictionary unrelated) nil
+                                                     (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
     (is (= [:list :text] (separate [:list :text] envelope)))
     (is (= {:id :uuid} (separate {:id :uuid} [:union :null [:map :any :any]])))
     (is (= :conflicting-runtime-obligations (try (separate {:id :uuid} envelope) nil

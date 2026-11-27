@@ -25,7 +25,8 @@
 (defn- map-check-implies?
   [narrow broad]
   (and (types/map-type? narrow) (types/map-type? broad)
-       (= (types/map-key narrow) (types/map-key broad))
+       (or (= (types/map-key narrow) (types/map-key broad))
+           (and (= [:map :keyword :any] narrow) (= :any (types/map-key broad))))
        (= :any (types/map-val broad))))
 
 

@@ -171,7 +171,11 @@
   {:name :_qs-pairs-split
    :description "Stage 1 — split the raw query string on `&`. Each element of the result is a `k=v` pair string."
    :parent :str-split
-   :args {:string {:as :string}
+   ;; The public parser checks blank input before selecting this branch.
+   ;; Keep its nullable input distinct from the native text-only splitter.
+   :args {:string {:parent :coalesce
+                   :args {:value {:as :string :type :nullable-text}
+                          :default {:value ""}}}
           :separator {:value "&"}}}
 
   {:name :_qs-pair-split
@@ -225,7 +229,8 @@
    :args {:test {:parent :blank? :args {:string {:as :string}}}
           :then {:value nil}
           :else :_qs-pairs-as-map
-          :string {:type :text
+          :string {:type :nullable-text
+                   :required false
                    :description "Raw HTTP query string (e.g. `\"a=1&b=2\"`)."}}}
 
   {:name :blank?

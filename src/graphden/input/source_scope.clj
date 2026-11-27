@@ -966,7 +966,7 @@
 
 
 (defn- check-forwarded-readers!
-  [graph proofs certificates]
+  [snapshot graph proofs certificates]
   (doseq [[source readers] (group-by (comp :source-address first)
                                      (filter (comp (some-fn :multiple-readers? :untyped-rename?) first)
                                              (map vector proofs certificates)))]
@@ -981,8 +981,13 @@
                                field (:fields contract)
                                :let [address [scope [(:id field)]]]
                                :when (and (= name (:name field)) (not (occupied address)))]
-                           address))]
-      (when-not (= addresses (into #{source} (map (comp :address second)) readers))
+                           address))
+          verified (into #{source} (map (comp :address second)) readers)
+          witness (:source-independent-reader? snapshot)]
+      (when-not (or (= addresses verified)
+                    (and witness (every? (comp :inherited-reader-slot first) readers)
+                         (every? addresses verified)
+                         (every? #(witness graph %) (remove verified addresses))))
         (reject! :unproved-forwarded-readers)))))
 
 
@@ -1078,7 +1083,7 @@
         before (checked-graph analyze snapshot owner true)
         certificates (mapv #(forwarded-certificate snapshot before %) proofs)
         additions (into {} (map (juxt (comp :id :row) :row)) certificates)]
-    (check-forwarded-readers! before proofs certificates)
+    (check-forwarded-readers! snapshot before proofs certificates)
     (when-not (= (count proofs) (count additions) (count (set (map :address certificates))))
       (reject! :unproved-forwarded-identity))
     (let [updated (-> snapshot (assoc :snapshot-id (random-uuid)) (update :bindings merge additions))

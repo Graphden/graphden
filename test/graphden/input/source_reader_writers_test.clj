@@ -45,3 +45,34 @@
     (is (not (check graph (update incoming (id :bound) conj {:kind :list :target (id :bound) :owner (id :wrapper)}))))
     (let [exposed (source-graph [{:name :unbound :parent :recipient}])]
       (is (not (check exposed (writers/incoming-uses exposed)))))))
+
+
+(deftest scalar-literals-share-the-same-physical-writer-in-closed-inheritance
+  (let [id #(ids/fn-id "receipt" %)
+        owner (id :recipient)
+        graph (source-graph [{:name :literal :parent :recipient :args {:input 23}}])
+        incoming (writers/incoming-uses graph)
+        slot (get-in graph [:slot-map (ids/slot-id owner :input)])
+        targets (into #{} (keep #(when (= :input (:ext-name %)) (:slot-id %))) (surface/surface-entries owner graph))
+        roots {(id :producer) {:fn-id (id :producer) :namespace "receipt" :name :producer :args {:other :int} :return :int}}
+        key [(id :literal) (:id slot)]
+        check #(writers/inherited-writer? % (delay incoming) roots owner :input slot targets)]
+    (is (check graph))
+    (doseq [[k v] [[:id (random-uuid)] [:slot-id (random-uuid)] [:resolver-fn-id (random-uuid)] [:type-override-fn-id (ids/primitive-fn-id :text)] [:value "23"]]]
+      (is (not (check (assoc-in graph [:binding-by-fn-slot key k] v)))))))
+
+
+(deftest nullable-text-literal-requires-the-frozen-nullable-type
+  (let [type-id (ids/fn-id "core.refinements" :nullable-text)
+        owner (ids/fn-id "receipt" :literal)
+        slot-id (ids/slot-id (ids/fn-id "receipt" :recipient) :input)
+        graph {:fn-map {type-id {:id type-id :constraint [:union :null :text] :parent-ids []}}}
+        slot {:id slot-id :type-fn-id type-id}
+        check (fn [graph value]
+                (#'writers/scalar-literal? graph owner :input slot
+                                           {:kind :value :env-name :input :slot-id slot-id :value value}
+                                           {:id (ids/binding-id owner slot-id) :fn-id owner :slot-id slot-id :value-present true :value value}))]
+    (is (check graph nil))
+    (is (check graph "x"))
+    (is (not (check graph false)))
+    (is (not (check (assoc-in graph [:fn-map type-id :constraint] :text) nil)))))

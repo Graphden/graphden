@@ -235,7 +235,8 @@
              (or (not (contains? @incoming owner))
                  (let [children (get-in graph [:children-by-fn owner])]
                    (and (::writers/incoming graph) (seq children)
-                        (every? #(uuid? (get-in graph [:binding-by-fn-slot [% (:id slot)] :ref-fn-id])) children)))))
+                        (every? #(let [row (get-in graph [:binding-by-fn-slot [% (:id slot)]])]
+                                   (or (uuid? (:ref-fn-id row)) (true? (:value-present row)))) children)))))
     (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
               registry/*per-org-rich-override* (atom {})]
       (let [closure @compiler
@@ -257,6 +258,63 @@
             {:targets targets :inherited-reader-slot (:source-slot-id slot)}))))))
 
 
+(defn- private-callback
+  [index roots graph [scope]]
+  (let [[owner path] scope
+        [edge & more] (filter (fn [{[root prefix] :to :keys [mode]}]
+                                (and (= :graph-callable mode) (= owner root)
+                                     (<= (count prefix) (count path))
+                                     (= prefix (subvec path 0 (count prefix)))))
+                              (:dependencies graph))
+        {:keys [from target-fn-id binding-id]} edge
+        binding (get-in graph [:public-input :bindings from])
+        current (get-in graph [:closures from])]
+    (when (and edge (empty? more) (= binding-id (:binding-id binding)))
+      (let [original (callback-reader index (:origin-fn-id binding) roots
+                                      (first (second from)) target-fn-id binding-id :direct)
+            positions (set (map (fn [{[_ [field]] :target :keys [parameter]}] [field parameter]) (:call-sites current)))]
+        (when (and original (= 1 (count (:parameters current)))
+                   (= (:parameters original) (:parameters current))
+                   (= (set (:positional original)) positions)
+                   (every? (comp empty? :value-path) (:call-sites current)))
+          [current original])))))
+
+
+(defn- independent-callback-reader?
+  [compiler roots graph [scope [field] :as address]]
+  (let [index @compiler
+        node (get-in graph [:scopes (second scope)])
+        {:keys [binding-id origin-fn-id expression reference]} (get-in node [:bindings address])
+        raw (get-in index [:binding-by-fn-slot [origin-fn-id field]])]
+    (and (uuid? field) (= [field] (second address))
+         (= origin-fn-id (:fn-id node) (:fn-id raw)) (= binding-id (:id raw))
+         (not-any? #(= address (:address %)) (vals (get-in graph [:public-input :routes])))
+         (when-let [[current original] (private-callback index roots graph address)]
+           (case (:kind expression)
+             :ref (and (= :value (:mode reference))
+                       (= (:ref-fn-id raw) (:fn-id expression))
+                       (value-edge? compiler roots origin-fn-id raw))
+             :projection
+             (let [{source-scope :scope [alias-id :as path] :path} expression
+                   source [scope path]
+                   uses (filter #(= source (:target %)) (:call-sites current))
+                   [parameter] (:parameters original)]
+               (and (= scope source-scope) (= [alias-id] path)
+                    (= alias-id (ids/slot-id origin-fn-id parameter))
+                    (= field (get-in index [:slot-map alias-id :source-slot-id]))
+                    (= binding-id (ids/binding-id origin-fn-id field))
+                    (= :projection (:mode reference)) (= source (:source reference))
+                    (= [parameter] (mapv :parameter uses))
+                    (= parameter (get-in original [:positional alias-id]))))
+             false)))))
+
+
+(defn independent-reader-witness
+  "Return the original compiler witness for callback readers closed over their own parameters."
+  [prepared]
+  (::independent-callback-reader? prepared))
+
+
 (defn prepare
   "Keep the legacy compiler's registry reads inside this trusted source replay.
    The compiler index is lazy and private to this exact forwarding baseline."
@@ -266,7 +324,8 @@
      (let [compiler (delay (index-rows (owner-rows prepared owner)))
            incoming (or incoming (delay (incoming-targets graph)))]
        (cond-> (assoc prepared ::frozen-roots roots ::shared-reader-uses (partial shared-reader-uses compiler roots)
-                      ::forward/value-edge? (partial value-edge? compiler roots))
+                      ::forward/value-edge? (partial value-edge? compiler roots)
+                      ::independent-callback-reader? (partial independent-callback-reader? compiler roots))
          graph (assoc ::forward/named-leaf-readers (partial named-leaf-readers graph incoming compiler roots))))
      prepared)))
 

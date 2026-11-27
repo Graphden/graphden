@@ -439,7 +439,7 @@
                               {(first source) {:fields [{:id public-id :name :paths}]}
                                (first reader) {:fields [{:id reader-id :name :paths}]}}}}
         proof {:source-address source :source-path [:args :paths] :untyped-rename? true}
-        verify (fn [g] (#'scope/check-forwarded-readers! g [proof] [{:address reader}]))]
+        verify (fn [g] (#'scope/check-forwarded-readers! {} g [proof] [{:address reader}]))]
     (is (nil? (verify graph)))
     (let [extra (assoc-in graph [:public-input :scope-contracts [owner [use-id (random-uuid)]]]
                           {:fields [{:id (random-uuid) :name :paths}]})]
@@ -485,3 +485,24 @@
       (is (not (prove (assoc-in snapshot [:source-inherited-readers projection :reader] (random-uuid)) graph)))
       (is (not (prove (assoc-in snapshot [:bindings projection :fn-id] (random-uuid)) graph)))
       (is (not (prove snapshot (assoc-in graph [:scopes (second nested) :bindings loc :origin-fn-id] (random-uuid))))))))
+
+
+(deftest forwarded-reader-coverage-keeps-unproved-same-name-readers-blocked
+  (let [[owner read-use callback-use owner-slot reader-slot private-slot] (repeatedly 6 random-uuid)
+        source [[owner []] [owner-slot]]
+        reader [[owner [read-use]] [reader-slot]]
+        private [[owner [callback-use]] [private-slot]]
+        scopes (into {} (map (fn [[at [id]]] [at {:fields [{:id id :name :string}]}])) [source reader private])
+        graph {:public-input {:scope-contracts scopes}}
+        proof {:source-address source :source-path [:args :string] :multiple-readers? true
+               :inherited-reader-slot reader-slot}
+        snapshot {:source-independent-reader? (fn [actual address] (and (= graph actual) (= private address)))}
+        check (fn [ctx current expected]
+                (code #(#'scope/check-forwarded-readers! ctx current [expected] [{:address reader}])))]
+    (is (nil? (check snapshot graph proof)))
+    (is (= :unproved-forwarded-readers (check {} graph proof)))
+    (is (= :unproved-forwarded-readers (check snapshot graph (dissoc proof :inherited-reader-slot))))
+    (is (= :unproved-forwarded-readers
+           (check (assoc snapshot :source-independent-reader? (constantly true))
+                  (update-in graph [:public-input :scope-contracts] dissoc (first reader))
+                  proof)))))

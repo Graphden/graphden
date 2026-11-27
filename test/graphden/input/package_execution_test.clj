@@ -1792,8 +1792,9 @@
 
 
 (deftest into-preserves-the-decoded-entry-and-the-optional-vector-tail
-  (let [source (vec (concat (declarations "packages/core/refinements/fns.edn" #{:nullable-int})
+  (let [source (vec (concat (declarations "packages/core/refinements/fns.edn" #{:nullable-int :nullable-text})
                             (declarations "packages/core/collections/fns.edn" #{:get :into :vec})
+                            (declarations "packages/core/logic/fns.edn" #{:coalesce})
                             (declarations "packages/core/hof/fns.edn" #{:map})
                             (declarations "packages/core/strings/fns.edn"
                                           #{:str-split :url-decode :_qs-pairs-split :_qs-pair-split :_qs-pair-k :_qs-pair-v
@@ -1801,7 +1802,7 @@
         witness (atom nil)
         prove map-entry/with-list-domains
         root (ids/fn-id "core.strings" :_qs-pairs-as-map)
-        query-path [:from :coll :string]
+        query-path [:from :coll :string :string]
         tail-path [:from :func :coll :tail]]
     (binding [types/*type-aliases-override* (atom {})]
       (sync/register-type-aliases! source)

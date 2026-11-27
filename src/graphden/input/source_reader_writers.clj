@@ -5,7 +5,9 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.input.source-record-writer :as record-writer]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]))
 
 
 (defn incoming-uses
@@ -50,16 +52,36 @@
                  args))))
 
 
+(defn- scalar-literal?
+  [graph owner field slot writer row]
+  (let [value (:value writer)
+        type (when-not (coll? value) (literals/classify-literal value))
+        type-id (:type-fn-id slot)]
+    (and (= {:kind :value :env-name field :slot-id (:id slot) :value value} (dissoc writer :routes))
+         (= [owner (:id slot) (ids/binding-id owner (:id slot))] ((juxt :fn-id :slot-id :id) row))
+         (true? (:value-present row)) (= value (:value row))
+         (not-any? some? ((juxt :ref-fn-id :resolver-fn-id :type-override-fn-id :list-append :list-closed) row))
+         (or (and (contains? #{:text :int :bool :keyword} type) (= type-id (ids/primitive-fn-id type)))
+             (and (contains? #{:null :text} type) (= type-id (ids/fn-id "core.refinements" :nullable-text))
+                  (= [type-id [:union :null :text] [] nil nil nil]
+                     ((juxt :id :constraint :parent-ids :return-type-fn-id :base-fn-id :element-fn-id)
+                      (get-in graph [:fn-map type-id]))))))))
+
+
 (defn- immediate-writer
   [graph roots parent field {:keys [id source-slot-id] :as slot} targets {:keys [kind owner]}]
   (when (and (= :parent kind) (= [parent] (get-in graph [:fn-map owner :parent-ids])))
     (let [[writer & others] (environment-writes graph owner field targets)
           bound (get-in graph [:binding-by-fn-slot [owner id]])]
-      (when (and writer (empty? others) (= :ref (:kind writer))
-                 (false? (:is-fn writer)) (false? (:produces-callable? writer))
-                 (= field (:env-name writer)) (= id (:slot-id writer))
-                 (= (:ref-id writer) (:ref-fn-id bound)) (direct-native? graph roots (:ref-id writer) field slot targets)
-                 (= #{id source-slot-id} (:routes writer)))
+      (when (and writer (empty? others) (= field (:env-name writer)) (= id (:slot-id writer))
+                 (= #{id source-slot-id} (:routes writer))
+                 (case (:kind writer)
+                   :value (scalar-literal? graph owner field slot writer bound)
+                   :ref (and (false? (:is-fn writer)) (false? (:produces-callable? writer))
+                             (= (:ref-id writer) (:ref-fn-id bound))
+                             (or (direct-native? graph roots (:ref-id writer) field slot targets)
+                                 (record-writer/qualified? graph roots (:ref-id writer) field slot targets)))
+                   false))
         writer))))
 
 

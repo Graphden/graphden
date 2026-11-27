@@ -1,9 +1,8 @@
 (ns graphden.packages.web.reitit-test
   "Unit tests for the `:middleware` factory impl, and for the route
    enumeration + `window.API` codegen the boot-time cache builds from a
-   compiled router. `:proceed` is a pure fn-def composition (no impl) —
-   its behavior is exercised by the auth integration tests via the
-   actual fn-graph executor.
+   compiled router. The auth integration tests exercise `:proceed` via
+   the fn-graph executor.
 
    Loads impls dynamically from `resources/packages/`, matching the
    pattern used by layout-test."
@@ -93,7 +92,7 @@
 
 
 (deftest middleware-body-can-delegate-via-context
-  (testing "body invokes next-handler from the ctx map (mirrors what :proceed fn-def does)"
+  (testing "body invokes the next handler from the context map"
     (let [body (fn [{:keys [request next-handler]}]
                  (next-handler (assoc request :tagged true)))
           spec (call-mw :pass-through body)

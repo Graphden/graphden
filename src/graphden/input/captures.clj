@@ -67,12 +67,14 @@
 
 
 (defn- nested-parameter-fields
-  [fields]
-  (->> fields
-       (filter #(= :reference-inputs (:kind %)))
-       (mapcat #(tree-seq (fn [field] (= :reference-inputs (:kind field))) :fields %))
-       (filter #(= :input-field (:kind %)))
-       (group-by :name)))
+  ([fields] (nested-parameter-fields fields (constantly true)))
+  ([fields reference?]
+   (let [branch? (fn [field] (and (= :reference-inputs (:kind field)) (reference? field)))]
+     (->> fields
+          (filter branch?)
+          (mapcat #(tree-seq branch? :fields %))
+          (filter #(= :input-field (:kind %)))
+          (group-by :name)))))
 
 
 (defn- whole-parameter-field?
@@ -92,6 +94,12 @@
 (defn- matching-scalar-readers?
   [fields]
   (and (matching-parameter-readers? fields) (not (contains? (first fields) :fields))))
+
+
+(defn- closed-parameter-readers?
+  [fields]
+  (and (seq fields) (every? whole-parameter-field? fields)
+       (apply = (map :type fields)) (not (types/type-any? types/type-var? (:type (first fields))))))
 
 
 (defn- lookup-domain
@@ -140,14 +148,16 @@
 
 (defn- nested-structural-readers
   [ctx graph callback-path direct nested names]
-  (when (= 1 (count names))
-    (let [parameter (first names)]
-      (when-not (contains? direct parameter)
-        (let [matches (get @nested parameter)
-              matches (if (seq (:source-scoped-references ctx))
-                        (remove (partial caller-bound-field? ctx graph callback-path) matches)
-                        matches)]
-          (when (matching-scalar-readers? matches) matches))))))
+  (let [compatible? (if (= 1 (count names)) matching-scalar-readers? closed-parameter-readers?)]
+    (into {}
+          (keep (fn [parameter]
+                  (when-not (contains? direct parameter)
+                    (let [matches (get @nested parameter)
+                          matches (if (seq (:source-scoped-references ctx))
+                                    (remove (partial caller-bound-field? ctx graph callback-path) matches)
+                                    matches)]
+                      (when (compatible? matches) [parameter matches])))))
+          names)))
 
 
 (defn- list-append-control?
@@ -179,18 +189,22 @@
         lookup-type (when (and (= 1 (count declared)) (not (contains? direct (first declared))))
                       (lookup-domain ctx edge declared (get @nested (first declared))))
         structural-names (when (types/fn-type? expected) (mapv key (types/fn-args expected)))
-        structural-readers (when-not declared (nested-structural-readers ctx graph (second to) direct nested structural-names))
+        structural-nested (if (< 1 (count structural-names))
+                            (delay (nested-parameter-fields fields #(= :value (:reference-mode %))))
+                            nested)
+        structural-readers (when-not declared
+                             (nested-structural-readers ctx graph (second to) direct structural-nested structural-names))
         params (reference/select-call-site-params
                  {:structural-names structural-names
                   :declared declared
-                  :free-names (cond-> (mapv :name fields) structural-readers (conj (first structural-names)))
+                  :free-names (into (mapv :name fields) (filter (set (keys structural-readers))) structural-names)
                   :candidate-names (delay (implicit-candidates ctx graph fields lexical))
                   :own-names (into #{} (comp (filter #(= :input-field (:kind %))) (map :name)) fields)})
         selected (set params)
         parameter-fields (cond
                            declared (explicit-parameter-fields direct nested declared target-fn-id lookup-type)
-                           structural-readers structural-readers
-                           :else (filter #(contains? selected (:name %)) fields))
+                           :else (into (filterv #(contains? selected (:name %)) fields)
+                                       (mapcat structural-readers) params))
         captured-fields (remove (set parameter-fields) fields)
         call-sites (into [] (mapcat (fn [field]
                                       (map #(assoc % :parameter (:name field)) (direct-routes field [])))) parameter-fields)

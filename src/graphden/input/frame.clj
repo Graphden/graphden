@@ -8,7 +8,10 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.ir :as ir]
     [graphden.input.memo :as memo]
-    [graphden.input.runtime :as input]))
+    [graphden.input.runtime :as input])
+  (:import
+    (java.util
+      IdentityHashMap)))
 
 
 (defn- legacy-arguments
@@ -58,6 +61,20 @@
     (ir/reject! :callback-outside-invocation {:scope scope})))
 
 
+(defn- opaque-callback-cells
+  [supplied]
+  (when-let [opaque (seq (filter (fn [[_ value]] (or (fn? value) (instance? Exception value))) supplied))]
+    (let [cells (IdentityHashMap.)]
+      (into {}
+            (map (fn [[address value]]
+                   (let [cell (or (.get cells value)
+                                  (let [cell (input/value-cell value)]
+                                    (.put cells value cell)
+                                    cell))]
+                     [address cell])))
+            opaque))))
+
+
 (defn- lexical-callable
   [frame address target-id ctx]
   (let [{:keys [scope parameters detachable? external-addresses original-mapped-callback?] :as plan}
@@ -75,12 +92,9 @@
               _ (when-not (or active? detachable?) (check-callback-lifetime! (:lifetime frame) scope))
               _ (executor/check-cancel!)
               [supplied input-sources] (callback-supplies plan args)
-              ;; A handler's exception is opaque to memoization. Its cell is
-              ;; shared by reference throughout this callback invocation.
-              input-sources (into (or input-sources {})
-                                  (keep (fn [[address value]]
-                                          (when (instance? Exception value)
-                                            [address (input/value-cell value)]))) supplied)
+              ;; Native callbacks can supply continuations and exceptions.
+              ;; Keep their identities without hashing or evaluating them.
+              input-sources (into (or input-sources {}) (opaque-callback-cells supplied))
               parent (when active? (assoc frame ::callback-group group))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent external ctx)]

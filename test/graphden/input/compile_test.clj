@@ -172,6 +172,25 @@
     (is (identical? second-error (second @calls)))))
 
 
+(deftest native-callback-continuations-keep-their-opaque-identity
+  (let [definitions {:root {:input {:handler [:fn {:next :any} :text #{}]} :return :text
+                            :bindings {[:handler] {:ref :route :id :handler-use}}}
+                     :route {:input {:next :any} :return :text}}
+        calls (atom 0)
+        continuation (proxy [clojure.lang.AFunction] []
+                       (invoke [value] (swap! calls inc) value)
+
+                       (hashCode [] (throw (AssertionError. "Continuation was hashed"))))
+        functions {:root (fn [args _] ((runtime/resolve-arg args :handler) continuation))
+                   :route (fn [args _]
+                            (let [next-handler (runtime/resolve-arg args :next)]
+                              (is (identical? continuation next-handler))
+                              (next-handler "ok")))}
+        {:keys [closure]} (compiled definitions functions)]
+    (is (= "ok" (invoke closure)))
+    (is (= 1 @calls))))
+
+
 (deftest authored-callable-parameter-can-be-read-inside-a-reference
   (let [definitions {:root {:input {:callback [:fn {:item :text} :text #{}]} :return :text
                             :bindings {[:callback] {:ref :child :id :callback-use}}}

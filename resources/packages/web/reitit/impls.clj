@@ -3,13 +3,10 @@
 
    Thin `defbase` wrappers around `reitit.ring` primitives —
    `ring-router`, `ring-create-default-handler`, `ring-handler` —
-   plus the middleware factory.
+   plus the middleware factory and Ring continuation.
 
    Router assembly (filter nils, build defaults-map, call
-   reitit.ring/ring-handler) and `:proceed` (delegate-to-next) are
-   expressed at graph level as fn-def compositions in `fns.edn`; this
-   namespace only carries library call-sites and the middleware
-   factory."
+   reitit.ring/ring-handler) is expressed at graph level in `fns.edn`."
   (:require
     [graphden.executor.defbase :refer [defbase]]
     [graphden.system.api-routes-js :as api-js]
@@ -58,21 +55,23 @@
 ;; The graph-level `body` is a fn-graph with two leftover free args,
 ;; `:request` and `:next-handler`; the compiler hands it over as a
 ;; map-callable and we call it with `{:request <ring-request>,
-;; :next-handler <next-link>}` on each invocation. `:proceed` (a fn-def,
-;; not an impl) calls the next link with the request. No dynvar.
+;; :next-handler <next-link>}` on each invocation. `:proceed` calls the
+;; next link with the supplied request.
 
 (defbase middleware
   "Produces a reitit-compatible middleware spec. `body` is a fn-graph
    with TWO leftover free args (`:request` and `:next-handler`) — the
    compiler builds a map-callable for it. We populate both keys per
-   request: `:request` is reitit's request, `:next-handler` is the
-   next link in the chain. `body` is responsible for routing them via
-   `:proceed` (a fn-def, not an impl)."
+   request. `body` can delegate to the next link via `:proceed`."
   [name body]
   {:name name
    :wrap (fn [handler]
            (fn [request]
              (body {:request request, :next-handler handler})))})
+
+
+(defbase proceed [request next-handler]
+  (next-handler request))
 
 
 ;; === JS code generation =========================================================
@@ -99,4 +98,5 @@
    :ring-create-default-handler {:impl ring-create-default-handler-fn :taint-propagate? true}
    :ring-handler                {:impl ring-handler-fn :taint-propagate? true}
    :middleware                  {:impl middleware :taint-propagate? true}
+   :proceed                     {:impl proceed :taint-propagate? true}
    :cached-api-routes-js        cached-api-routes-js})

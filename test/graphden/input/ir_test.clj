@@ -50,7 +50,41 @@
     (doseq [other [(assoc-in abi [:root-entry :args :request] {:uri :any})
                    (assoc-in abi [:root-entry :name] :other)
                    (assoc-in abi [:argument-paths :request] [(random-uuid)])]]
-      (is (= :runtime-obligations-required (check other))))))
+      (is (= :runtime-obligations-required (check other))))
+    (let [direct-leaf [(first address) (conj argument (random-uuid))]
+          record {address {:op :record :fields [[:uri direct-leaf]] :type type}
+                  direct-leaf {:op :supplied :type :text}}
+          obligation {:address address :expected-type type :trigger :container-materialization}]
+      (is (= {:source address :required [:uri] :key-type :any}
+             (#'ir/container-validator analysis record {(first address) abi} obligation)))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (#'ir/container-validator analysis (assoc-in record [direct-leaf :op] :literal)
+                                      {(first address) abi} obligation))))))
+
+
+(deftest computed-conditional-records-keep-the-closed-branch-validator
+  (let [root (random-uuid)
+        condition (ids/fn-id "core.logic" :if)
+        type {:status [:refine :int [:and [:>= 100] [:<= 599]]] :headers [:map :text :text] :body :any}
+        read-type (fn [argument actual op]
+                    (let [path [(ids/slot-id condition argument)]
+                          address [[root []] path]
+                          source {:base-fn-id condition
+                                  :root-entry {:fn-id condition :namespace "core.logic" :name :if}
+                                  :argument-paths {argument path}}
+                          graph {:scopes {[] {:signature-source source
+                                              :bindings {address {:reference {:mode :value :actual-type actual}}}}}}]
+                      (#'ir/field-read-type graph address type op)))]
+    (doseq [argument [:then :else]]
+      (let [check (read-type argument type :invoke)]
+        (is (= type check))
+        (is (= {:status 204 :headers {} :body nil}
+               (validator/validate! check {:status 204 :headers {} :body nil})))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (validator/validate! check {:status 700 :headers {} :body nil})))))
+    (is (nil? (read-type :then (assoc type :status :int) :invoke)))
+    (is (nil? (read-type :then type :supplied)))
+    (is (nil? (read-type :test type :invoke)))))
 
 
 (deftest a-fixed-keyword-list-producer-requires-the-complete-zipmap-key-list
@@ -389,6 +423,37 @@
     (is (= [] (:parameters closure) (:call-sites closure)))
     (is (= #{} (get-in plan [:frame-layouts (:scope closure) :parameters])))
     (is (= (fixture/address :root [] :root [:config]) (get-in plan [:expressions capture :source])))))
+
+
+(deftest structural-callbacks-route-multiple-names-through-nested-value-references
+  (let [definitions
+        {:root {:input {:callback [:fn {:request {:uri :text} :suffix :text} :text #{}]} :return :text
+                :bindings {[:callback] {:ref :body :id :body-use}}}
+         :body {:input {:left :text :right :text :end :text} :return :text
+                :bindings {[:left] {:ref :read-request :id :left-use}
+                           [:right] {:ref :read-request :id :right-use}
+                           [:end] {:ref :read-suffix :id :suffix-use}}}
+         :read-request {:input {:request {:uri :text}} :return :text}
+         :read-suffix {:input {:suffix :text} :return :text}}
+        lower-case (fn [defs]
+                     (let [{:keys [context analysis]} (structural-model defs)
+                           native (zipmap (keys defs) (repeat (fn [_ _])))]
+                       (ir/lower-checked analysis {:snapshot-id (:snapshot-id context)
+                                                   :implementations (fixture/implementations defs native)})))
+        closure (first (vals (:closures (lower-case definitions))))
+        values (arguments/route-values (:parameter-surface closure) {:request {:uri "/a"} :suffix "ok"})
+        occurrence (fn [use-id owner fields] (fixture/address :root [:body-use use-id] owner fields))]
+    (is (= #{:request :suffix} (set (:parameters closure))))
+    (is (empty? (:external-addresses closure)))
+    (is (= 2 (count (:record-addresses closure))))
+    (is (= "/a" (get values (occurrence :left-use :read-request [:request :uri]))
+           (get values (occurrence :right-use :read-request [:request :uri]))))
+    (is (= "ok" (get values (occurrence :suffix-use :read-suffix [:suffix]))))
+    (let [mismatched (-> definitions
+                         (assoc :read-different-request {:input {:request {:uri :int}} :return :text})
+                         (assoc-in [:body :bindings [:right] :ref] :read-different-request))]
+      (is (= :unproved-closure-contract
+             (try (lower-case mismatched) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
 
 
 (deftest exposed-callback-captures-are-supplied-by-the-enclosing-frame

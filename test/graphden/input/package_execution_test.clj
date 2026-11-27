@@ -5,6 +5,7 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.auth.provider :as auth]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.compile.lookups :as lookups]
@@ -104,6 +105,53 @@
       (doseq [body [nil "" "bare" "a=1" "a=first&a=last&b=x+y" "a=nonempty&a=&b="]]
         (let [args {:string body}]
           (is (= (legacy args) (canonical args)) (pr-str body)))))))
+
+
+(deftest auth-middleware-routes-the-ring-request-and-continuation-in-v2
+  (binding [types/*type-aliases-override* (atom {})]
+    (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages ["web"])
+          type-forms (filter #(some % [:type :list :map :union :refine :variant :fn-type]) fn-defs)
+          source (into (vec type-forms)
+                       cat
+                       [(declarations "packages/core/logic/fns.edn" #{:if})
+                        (declarations "packages/core/collections/fns.edn" #{:assoc :get})
+                        (declarations "packages/core/system/fns.edn"
+                                      #{:_ring-response--w-status :_ring-response--w-headers :ring-response})
+                        (declarations "packages/web/reitit/fns.edn" #{:middleware :proceed})
+                        (declarations "packages/web/ring-adapter/fns.edn"
+                                      #{:authenticate-request :_request-principal :request-authenticated? :auth-active?
+                                        :_default-auth-fail-body :default-auth-fail-response :_auth-enforce
+                                        :_auth-required-body :auth-required-middleware})])
+          root (ids/fn-id "web.ring-adapter" :auth-required-middleware)
+          _ (sync/register-type-aliases! source)
+          implementations (into {} (keep (fn [{module :namespace :keys [name]}]
+                                           (when-let [base (get base-fn-defs name)]
+                                             (let [id (ids/fn-id module name)]
+                                               (registry/record-rich-types! id name base)
+                                               [id (:impl base)]))))
+                                source)
+          roots (:by-id @registry/*rich-types-override*)
+          prepared (parse/prepare-module source {} {})
+          {:keys [package blocked]} (certification/verify-plan prepared source {} roots)
+          {:keys [invoke]} (execution/compile-package package root roots implementations)
+          request {:request-method :post :uri "/test" :query-string nil :headers {} :body nil :async-channel nil
+                   :remote-addr "127.0.0.1" :server-port 9000}
+          accepted (assoc-in request [:headers "authorization"] "Bearer fixture")
+          provider (auth/single-token-provider "fixture")
+          invoke-request (fn [provider request]
+                           (let [ctx {:compiled-registry (atom {root invoke}) :auth-provider provider}
+                                 mw (executor/execute ctx root {})
+                                 reads (atom [])
+                                 next-handler (fn [request]
+                                                (swap! reads conj request)
+                                                {:status 204 :headers {} :body nil})]
+                             [(((:wrap mw) next-handler) request) @reads]))]
+      (is (nil? (get blocked root)))
+      (is (= [{:status 204 :headers {} :body nil} [request]] (invoke-request nil request)))
+      (is (= [{:status 204 :headers {} :body nil} [accepted]] (invoke-request provider accepted)))
+      (let [[response reads] (invoke-request provider request)]
+        (is (= 401 (:status response)))
+        (is (empty? reads))))))
 
 
 (deftest required-callback-field-preserves-the-optional-native-read

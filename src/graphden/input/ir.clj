@@ -13,7 +13,8 @@
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
-    [graphden.types.reference :as reference]))
+    [graphden.types.reference :as reference]
+    [graphden.types.validator :as validator]))
 
 
 (defn reject!
@@ -115,6 +116,17 @@
         (if literal-tail? [:list element] element)))))
 
 
+(defn- validatable-record?
+  [type]
+  (when (types/record-type? type)
+    (try
+      (= type (validator/checked-type type))
+      (catch clojure.lang.ExceptionInfo e
+        (when-not (= :types/unsupported-validator (:type (ex-data e)))
+          (throw e))
+        false))))
+
+
 (defn- computed-collection-read
   [analysis [[_ scope] :as address] expected op]
   (when (= :invoke op)
@@ -130,11 +142,9 @@
                         (or (= expected actual-type) (obligations/materializable-record? expected))
                         (native-argument? analysis address "core.logic" :assert-eq :actual))
                    (and (= actual-type expected)
-                        (or (and (obligations/materializable-record? expected)
-                                 (native-argument? analysis address "core.logic" :if :then))
-                            (and (= [:map :any :any] expected)
-                                 (or (native-argument? analysis address "core.logic" :if :then)
-                                     (native-argument? analysis address "core.logic" :if :else)))
+                        (or (and (or (native-argument? analysis address "core.logic" :if :then)
+                                     (native-argument? analysis address "core.logic" :if :else))
+                                 (or (= [:map :any :any] expected) (validatable-record? expected)))
                             (and (= [:list :jsonb] expected)
                                  (native-argument? analysis address "core.collections" :zipmap :vals))))))
         expected))))
@@ -325,16 +335,18 @@
                    (if (= :read (:op expression)) (recur (:source expression)) at)))
         origin (get expressions source)
         fields (:fields origin)
+        native-input? (native-record-argument? native path expected-type)
         dictionary (cond
                      (and (= 1 (count additional-types))
                           (obligations/materialized-dictionary? expected-type (first additional-types))) :keyword
                      (and (empty? additional-types)
-                          (or holder
-                              (and (or lookup? identity-input identity-source? (native-record-argument? native path expected-type))
-                                   (= :read (:op expression))
-                                   (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))))
-                          (= expected-type (:expected-type binding) (get-in binding [:reference :actual-type]))
-                          (obligations/materializable-record? expected-type)) :any)]
+                          (obligations/materializable-record? expected-type)
+                          (or (and native-input? (= :record (:op expression)))
+                              (and (or holder
+                                       (and (or lookup? identity-input identity-source? native-input?)
+                                            (= :read (:op expression))
+                                            (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))))
+                                   (= expected-type (:expected-type binding) (get-in binding [:reference :actual-type]))))) :any)]
     ;; Only the precise constructed record is known to keep field validators
     ;; on its own lazy cells. Check its keys at the materializing read.
     (when-not (and (= :container-materialization trigger) (= :record (:op origin))
@@ -350,7 +362,8 @@
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
-        whole (into #{} (comp (filter #(and (= :input-field (:kind %)) (:whole-bindable? %))) (map :address))
+        whole (into (into #{} (mapcat :record-addresses) (vals closures))
+                    (comp (filter #(and (= :input-field (:kind %)) (:whole-bindable? %))) (map :address))
                     (vals (get-in analysis [:public-input :routes])))]
     (reduce (fn [plan {:keys [address expected-type additional-types kind] :as entry}]
               (when (or (contains? (:value-obligations plan) address)
@@ -588,7 +601,9 @@
                         (parameter-node! target-scope expressions field path)))
                     readers)]
     (when-not (or (= 1 (count nodes))
-                  (and (seq nodes) single-parameter? (apply = (map #(contains? % :fields) nodes))))
+                  (and (seq nodes) (apply = (map #(contains? % :fields) nodes))
+                       (or single-parameter? (and (apply = (map :type nodes))
+                                                  (not (types/type-any? types/type-var? (:type (first nodes))))))))
       (reject! :callback-parameter-shape-required {:scope scope}))
     nodes))
 
@@ -967,8 +982,14 @@
           record-inputs (into (public-record-inputs analysis expressions)
                               (mapcat :record-addresses) (vals closures))
           program (presence-program {:expressions expressions :root-scope root :record-inputs record-inputs})
-          layouts (frame-layouts root scopes expressions closures program (:required-addresses analysis))]
-      (merge (read-obligations analysis expressions scopes closures)
+          layouts (frame-layouts root scopes expressions closures program (:required-addresses analysis))
+          checks (read-obligations analysis expressions scopes closures)
+          closures (update-vals closures
+                                (fn [{:keys [record-addresses] :as closure}]
+                                  (let [open (select-keys (:whole-record-inputs checks) record-addresses)]
+                                    (cond-> closure (seq open)
+                                            (assoc-in [:parameter-surface :whole-record-inputs] open)))))]
+      (merge checks
              {:version 1 :root-scope root :snapshot-id snapshot-id :expressions expressions :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
               :required-addresses (get-in layouts [root :required-addresses])

@@ -95,27 +95,19 @@
   ;; `hof-wrap` builds a map-callable for that shape. The middleware
   ;; impl invokes it per request as
   ;; `(body {:request <ring-request> :next-handler <next-link>})`.
-  ;; Inside `:body`, use `:proceed` to delegate to the next link in
-  ;; the chain (it just runs `:invoke` over those two free args).
+  ;; Inside `:body`, use `:proceed` to delegate to the next link in the chain.
   {:name :middleware
    :description "Build a reitit middleware spec. `:body` is a Ring-shaped fn-graph with two leftover free args (`:request` and `:next-handler`) — the executor map-callable-wraps it. Inside the body, use `:proceed` to delegate to the next link."
    :args {:name {:type :keyword-or-text :description "Identifier (keyword or string) shown in reitit's middleware chain log."}
           :body {:type [:fn {:request :ring-request-shape :next-handler :any} :ring-response-shape] :description "Ring-shaped fn-graph; receives `:request` and `:next-handler` as free args (2-arg map-callable). Names are load-bearing — they're how `hof-wrap` routes the inputs. `:next-handler` stays `:any` because the value flows through opaquely (reitit-supplied callable)."}}
    :return-type :keyword-map}
 
-  ;; Delegate to the next handler in the middleware chain. Replaces
-  ;; the ex-`:proceed` base-fn (which sat on a `*next-handler*` dynvar).
-  ;; Pure fn-def: composes `:invoke` over two free args directly. The
-  ;; map-callable hof-wrap binds them by name from middleware impl's
-  ;; `(body {:request _ :next-handler _})`. The `{:as :request}` rename
-  ;; here means `:proceed`'s call-site free arg name for the request
-  ;; is `:request` — which lines up with `:ring-request`'s rename, so
-  ;; reuse of the existing extraction chain works naturally.
   {:name :proceed
-   :description "Delegate to the next handler in the middleware chain. `:func` resolves to the chain's `:next-handler` free arg; `:arg` resolves to `:ring-request`. Use inside a `:middleware` body when the request should pass through."
-   :parent :invoke
-   :args {:func {:as :next-handler}
-          :arg :ring-request}}
+   :description "Delegate the Ring request to the next handler supplied by the middleware chain."
+   :args {:request {:type :ring-request-shape :description "Request to pass through to the next handler."}
+          :next-handler {:type :any :description "Ring handler supplied by Reitit."}}
+   :return-type :ring-response-shape
+   :effects #{}}
 
   ;; =============================================================================
   ;; ROUTER ASSEMBLY (fn-def composition)

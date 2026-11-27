@@ -39,52 +39,52 @@ Reads an incoming request body completely so graph handlers receive reusable dat
 :PROPERTIES:
 :CUSTOM_ID: web/ring-handler-fn
 :FILE: resources/packages/web/reitit/impls.clj
-:LINE: 45
+:LINE: 42
 :MINS: 0.9
 :END:
 
 Combines a compiled [[file:glossary.org::#term/ring][Reitit]] router with the default handler into the [[file:glossary.org::#term/ring][Ring]] function called for each HTTP request. The router selects the route; the default handler covers requests it cannot handle.
 
-- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase ring-handler-fn][resources/packages/web/reitit/impls.clj:45]]
+- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase ring-handler-fn][resources/packages/web/reitit/impls.clj:42]]
 - same file :: [[file:web.org::#web/ring-router-fn][ring-router-fn]], [[file:web.org::#web/ring-create-default-handler-fn][ring-create-default-handler-fn]], [[file:web.org::#web/middleware][middleware]]
 
 * 4. ring-router-fn
 :PROPERTIES:
 :CUSTOM_ID: web/ring-router-fn
 :FILE: resources/packages/web/reitit/impls.clj
-:LINE: 21
+:LINE: 18
 :MINS: 1.1
 :END:
 
 Builds a [[file:glossary.org::#term/ring][Reitit]] [[file:glossary.org::#term/ring][Ring]] router from route data composed as graph values. The resulting routing table associates request paths with handlers.
 
-- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase ring-router-fn][resources/packages/web/reitit/impls.clj:21]]
+- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase ring-router-fn][resources/packages/web/reitit/impls.clj:18]]
 - same file :: [[file:web.org::#web/ring-handler-fn][ring-handler-fn]], [[file:web.org::#web/ring-create-default-handler-fn][ring-create-default-handler-fn]], [[file:web.org::#web/middleware][middleware]]
 
 * 5. ring-create-default-handler-fn
 :PROPERTIES:
 :CUSTOM_ID: web/ring-create-default-handler-fn
 :FILE: resources/packages/web/reitit/impls.clj
-:LINE: 32
+:LINE: 29
 :MINS: 1.2
 :END:
 
 Builds the fallback handler for requests with no matching route, method, or acceptable response. The corresponding 404, 405, and 406 responses are graph-composed values.
 
-- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase ring-create-default-handler-fn][resources/packages/web/reitit/impls.clj:32]]
+- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase ring-create-default-handler-fn][resources/packages/web/reitit/impls.clj:29]]
 - same file :: [[file:web.org::#web/ring-handler-fn][ring-handler-fn]], [[file:web.org::#web/ring-router-fn][ring-router-fn]], [[file:web.org::#web/middleware][middleware]]
 
 * 6. middleware
 :PROPERTIES:
 :CUSTOM_ID: web/middleware
 :FILE: resources/packages/web/reitit/impls.clj
-:LINE: 64
-:MINS: 1.3
+:LINE: 61
+:MINS: 1.2
 :END:
 
 Builds [[file:glossary.org::#term/ring][middleware]] from a [[file:glossary.org::#term/graph-function][graph function]] with [[file:glossary.org::#term/free-argument][free arguments]] ~:request~ and ~:next-handler~. The returned [[file:glossary.org::#term/ring][Reitit]] ~:wrap~ function surrounds each route handler, allowing request processing shared across routes to be expressed in the graph.
 
-- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase middleware][resources/packages/web/reitit/impls.clj:64]]
+- source :: [[file:../../../resources/packages/web/reitit/impls.clj::(defbase middleware][resources/packages/web/reitit/impls.clj:61]]
 - same file :: [[file:web.org::#web/ring-handler-fn][ring-handler-fn]], [[file:web.org::#web/ring-router-fn][ring-router-fn]], [[file:web.org::#web/ring-create-default-handler-fn][ring-create-default-handler-fn]]
 
 * 7. current-branch-router

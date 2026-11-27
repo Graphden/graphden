@@ -33,6 +33,16 @@
     (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure)))))
 
 
+(deftest finding-one-named-path-does-not-account-for-two-legacy-readers
+  (let [[prepared entry] (fixture {:left :encode-body :right :other :data {:type :text}}
+                                  [{:name :other :args {:data {:type :text}} :return-type :text}])
+        slots (fn [name] (ids/slot-id (ids/fn-id "fixture" name) :data))
+        witnesses (fn [targets] (assoc prepared ::forward/named-leaf-readers (constantly {:targets targets})))
+        target-ids #{(slots :encode) (slots :other)}]
+    (is (= target-ids (set (map :target-field-id (forward/verify-forwarded-uses (witnesses target-ids) entry :data)))))
+    (is (= :nonunique-reference-use (rejection (witnesses #{(slots :encode) (random-uuid)}) entry)))))
+
+
 (deftest forwarded-field-keeps-its-own-id-and-the-exact-reference-use
   (let [[prepared entry] (fixture {:left :encode-body :data {:type :text}})
         owner (ids/fn-id "fixture" :response)

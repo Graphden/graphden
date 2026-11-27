@@ -880,6 +880,128 @@
    (verify-bindings* entry paths snapshot analyze [] reader-witness)))
 
 
+(defn captured-inputs
+  "Collect the entire address set for one computed capture and its open inputs.
+   Prove the original writer, then preserve it as one invocation-local cell."
+  [{owner :identity :keys [source] :as entry} paths snapshot analyze witness]
+  (let [before (checked-graph analyze snapshot owner true)
+        omitted (legacy-omissions entry paths snapshot [])
+        anchors
+        (mapv (fn [[{:keys [source-path expression policy scoped-annotation] :as arg} binding]]
+                (let [field (peek source-path)
+                      slot (:slot-id binding)
+                      ref-id (:ref-fn-id binding)
+                      authored (get-in source source-path)
+                      addresses (sort-by context/address-sort-key (occurrences before slot))
+                      readers (mapv (fn [address] (binding-certificate snapshot before [arg binding] address)) addresses)
+                      read-types (into #{} (map #(get-in before [:public-input :routes (:public-path %) :completion-type])) readers)
+                      root-edges (into #{} (map (comp #(dissoc % :captured-input) first :edges)) readers)
+                      written (and (uuid? ref-id) (= :ref (first expression)))
+                      free (and (= {:as field} authored) scoped-annotation)
+                      type (if written
+                             (let [producer (checked-graph analyze snapshot ref-id true)
+                                   result (get-in producer [:scopes [] :signature :return])]
+                               (when (types/map-type? result) [:map :any :any]))
+                             (when (= 1 (count read-types)) (first read-types)))]
+                  (when-not (and (or written free) (empty? policy) type (seq readers)
+                                 (= 1 (count root-edges))
+                                 (witness field binding (first (:edges (first readers))))
+                                 (not (types/type-any? types/type-var? type))
+                                 (every? (fn [{:keys [edges]}] (some :captured-input edges)) readers)
+                                 (every? (fn [[_ contract]]
+                                           (every? #(or (not= field (:name %)) (= slot (:id %))) (:fields contract)))
+                                         (get-in before [:public-input :scope-contracts])))
+                    (reject! :unproved-captured-input))
+                  (let [id (ids/slot-id owner field)
+                        original (when written (first readers))
+                        initializer (when original
+                                      {:slot-id slot :row (assoc (:row original) :target-path [id] :scope-path [])})]
+                    {:field field :type type :authored authored :expression expression :initializer initializer
+                     :readers (mapv (fn [{:keys [row] :as reader}]
+                                      (let [scope (:scope-path row)]
+                                        (-> reader
+                                            (dissoc :configuration)
+                                            (assoc :source-names [field] :nested-reader? true
+                                                   :row (rows/normalize
+                                                          {:id (migration/derived-id :forwarded-field owner scope slot)
+                                                           :kind :input-binding :fn-id owner :scope-path scope :target-path [slot]
+                                                           :expression-kind "projection" :value-present false
+                                                           :projection-scope-path [] :projection-path [id]})))))
+                                    readers)})))
+              omitted)
+        [initializer & more] (keep :initializer anchors)]
+    (when-not (and initializer (empty? more) (next (:readers (some #(when (:initializer %) %) anchors))))
+      (reject! :unproved-captured-input))
+    {:before before :anchors (mapv #(dissoc % :initializer :readers) anchors)
+     :initializer initializer :readers (into [] (mapcat :readers) anchors)}))
+
+
+(defn- captured-input-checks?
+  [before after address root-row readers]
+  (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
+        old (set (:obligations before))
+        projected (into #{} (map :address) readers)
+        owner (:fn-id before)
+        producer (:id root-row)
+        changes (reduce
+                  (fn [result {:keys [id address expected-type additional-types] :as check}]
+                    (let [[[_ scope-path] path] address
+                          prior (reads/binding-at before address)
+                          current (reads/binding-at after address)
+                          replacement (current-checks id)
+                          signature (get-in before [:scopes scope-path :signature-source :root-entry])
+                          collection (lookup-abi/collection-argument signature 'a)
+                          arms (set (types/union-members expected-type))
+                          [dictionary & extra] (filter types/map-type? arms)
+                          from (get-in prior [:reference :source])]
+                      (cond
+                        (= check replacement) result
+                        (and (= [:value-type :field-read] ((juxt :kind :trigger) check))
+                             (empty? additional-types)
+                             (projected from) (= from (get-in current [:reference :source]))
+                             (= :projection (get-in prior [:reference :mode]) (get-in current [:reference :mode]))
+                             (= path (:path collection)) dictionary (empty? extra)
+                             (= #{:null [:list :any]} (disj arms dictionary))
+                             (types/type-var? (types/map-key dictionary)) (= :any (types/map-val dictionary))
+                             (= (assoc check :expected-type [:union :null [:list :any] [:map :any :any]]) replacement))
+                        (conj result replacement)
+                        :else (reduced nil))))
+                  #{} old)]
+    (and changes
+         (every? (fn [{at :address :as check}]
+                   (let [[[root path]] at]
+                     (or (old check) (changes check) (= address at) (projected at)
+                         (and (= owner root) (= producer (first path))))))
+                 (vals current-checks)))))
+
+
+(defn verify-captured-inputs
+  "Recheck the complete projected graph after reading the staged declaration."
+  [before after {:keys [anchors initializer readers]}]
+  (let [owner (:fn-id before)
+        root-row (:row initializer)
+        address [[owner []] (:target-path root-row)]
+        root-cert {:address address :row root-row}
+        prior (get-in before [:public-input :bindings])
+        current (get-in after [:public-input :bindings])
+        supplied (get-in after [:public-input :routes])]
+    (when-not (and (= :checked (:status after)) (= owner (:fn-id after))
+                   (preserves-occupancy? prior current (conj readers root-cert))
+                   (preserves-projection-readers? after readers)
+                   (external/preserves-capture-inputs? before after readers (constantly false))
+                   (captured-input-checks? before after address root-row readers)
+                   (= {:kind :ref :fn-id (:ref-fn-id root-row)} (get-in current [address :expression]))
+                   (= (:id root-row) (get-in current [address :binding-id]))
+                   (= :value (get-in current [address :reference :mode]))
+                   (every? (fn [{:keys [field type expression]}]
+                             (or expression
+                                 (let [route (supplied [field])]
+                                   (and (= :input-field (:kind route)) (= type (:completion-type route))
+                                        (= [[owner []] [(ids/slot-id owner field)]] (:address route))))))
+                           anchors))
+      (reject! :capture-replay-mismatch))))
+
+
 (defn verify-bindings-after-forwarding
   "Check the remaining scoped group after an exact authored forwarding proof.
    Projection rows remain in the analyzed graph and their destinations must

@@ -914,10 +914,9 @@
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)))
 
 
-(defn- scope-evidence
-  [package owner roots]
-  (let [entry (plan-entry package owner)
-        blockers (:blockers entry)
+(defn- scoped-analysis
+  [package owner roots entry]
+  (let [blockers (:blockers entry)
         paths (mapv :source-path blockers)]
     (when-not (and (seq paths) (every? #(= :ref-scope-required (:code %)) blockers)
                    (every? #(and (= 2 (count %)) (= :args (first %))) paths))
@@ -929,10 +928,53 @@
           ;; belong to the frozen closure before the aggregate overlay runs.
           targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
           {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
-          witness (readers/scoped-reader-witness (:prepared package) owner roots)
           context (with-callback-readers context package owner roots)]
-      {:entry entry :baseline baseline
-       :certificates (scope/verify-bindings entry paths context #(analysis/analyze-effective-input %1 %2 options) witness)})))
+      {:baseline baseline :paths paths :context context
+       :analyze #(analysis/analyze-effective-input %1 %2 options)})))
+
+
+(defn- scope-evidence
+  [package owner roots]
+  (let [entry (plan-entry package owner)
+        {:keys [baseline paths context analyze]} (scoped-analysis package owner roots entry)
+        witness (readers/scoped-reader-witness (:prepared package) owner roots)]
+    {:entry entry :baseline baseline
+     :certificates (scope/verify-bindings entry paths context analyze witness)}))
+
+
+(defn- captured-input-candidate?
+  [{:keys [blockers legacy source]}]
+  (let [paths (set (map :source-path blockers))
+        arguments (filter #(contains? paths (:source-path %)) (:arguments legacy))
+        [refs annotations] ((juxt filter remove) #(= :ref (first (:expression %))) arguments)]
+    (and (= (count paths) (count arguments))
+         (= 1 (count refs))
+         (every? (fn [{:keys [source-path scoped-annotation]}]
+                   (and scoped-annotation (= {:as (peek source-path)} (get-in source source-path))))
+                 annotations))))
+
+
+(defn- migrate-captured-inputs
+  [package owner roots]
+  (let [entry (plan-entry package owner)
+        _ (when-not (captured-input-candidate? entry) (reject! :unproved-captured-input owner))
+        {:keys [baseline paths context analyze]} (scoped-analysis package owner roots entry)
+        baseline-entry (plan-entry baseline owner)
+        prepared (:prepared package)
+        {:keys [anchors readers before] :as capture}
+        (scope/captured-inputs entry paths context analyze
+                               (readers/captured-input-witness prepared owner roots))
+        candidate (assoc entry :status :supported :blockers []
+                         :captured-inputs (assoc (dissoc capture :before) :baseline baseline-entry)
+                         :proposed (source/captured-input-proposal (:proposed baseline-entry) anchors readers))
+        checked-entry (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
+    (when-not (= :authored-source-equivalent (:verification checked-entry))
+      (reject! (or (get-in checked-entry [:blockers 0 :code]) :unverified-captured-input) owner))
+    (let [replay (assoc-in package [:closure-baselines owner] checked-entry)
+          {:keys [context options]} (freeze-source-analysis replay [owner] roots)
+          after (analysis/analyze-effective-input context owner options)]
+      (scope/verify-captured-inputs before after capture)
+      checked-entry)))
 
 
 (defn verify-binding
@@ -992,12 +1034,21 @@
   (try
     (migrate-scoped-binding package owner roots)
     (catch clojure.lang.ExceptionInfo failure
-      (if (and legacy-graph
-               (or (= :missing-reference-use (:code (ex-data failure)))
-                   (and (= :unavailable-reference-input (:code (ex-data failure)))
-                        (legacy-use/select-binding legacy-graph owner))))
+      (cond
+        (= :nonunique-reference-input (:code (ex-data failure)))
+        (try (migrate-captured-inputs package owner roots)
+             (catch clojure.lang.ExceptionInfo capture-error
+               (if (= :unproved-captured-input (:code (ex-data capture-error)))
+                 (throw failure)
+                 (throw capture-error))))
+
+        (and legacy-graph
+             (or (= :missing-reference-use (:code (ex-data failure)))
+                 (and (= :unavailable-reference-input (:code (ex-data failure)))
+                      (legacy-use/select-binding legacy-graph owner))))
         (migrate-legacy-leaf package legacy-graph owner roots)
-        (throw failure)))))
+
+        :else (throw failure)))))
 
 
 (defn migrate-forwarded-fields

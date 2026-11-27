@@ -932,15 +932,71 @@
     (assoc result :source source :legacy legacy)))
 
 
+(defn captured-input-proposal
+  "Write one local input per original environment name and route all of its
+   checked readers to the same cell."
+  [proposed anchors readers]
+  (when (some #(contains? (:bind proposed) (:public-path %)) readers)
+    (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
+  (reduce
+    (fn [draft {:keys [field type expression]}]
+      (when (or (contains? (:input draft) field) (contains? (:bind draft) field))
+        (throw (ex-info "Existing capture field" {:code :capture-field-already-declared})))
+      (cond-> (assoc-in draft [:input field] {:type type :required true})
+        expression (assoc-in [:bind field] expression)))
+    (update proposed :bind into (map (fn [{:keys [public-path source-names]}]
+                                       [public-path [:project source-names]]) readers))
+    anchors))
+
+
+(defn- verify-captured-inputs
+  [environment {owner :identity :keys [source proposed legacy captured-inputs] :as definition}]
+  (let [{:keys [baseline anchors readers initializer]} captured-inputs
+        original (get-in environment [:definition-by-id owner])
+        records ((:records-of environment) original)
+        origins (filterv #(= :binding (:kind %)) records)
+        root-bindings (get-in baseline [:v2 :bindings])
+        expected (into (set root-bindings) (concat (map :row readers) [(:row initializer)]))
+        draft (captured-input-proposal (:proposed baseline) anchors readers)]
+    (when-not (and (= :authored-source-equivalent (:verification baseline))
+                   (= owner (:identity baseline)) (= owner (get-in initializer [:row :fn-id]))
+                   (= records (:records legacy))
+                   (every? #(= (get-in source [:args (:field %)]) (:authored %)) anchors)
+                   (migration/same-edn? draft proposed))
+      (throw (ex-info "Captured input source changed" {:code :captured-input-source-mismatch})))
+    (let [scoped (into {} (map (juxt :public-path identity)) readers)
+          lexical (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) readers)
+          context-for (fn [form]
+                        (let [[lowered rows] (source-context/lower-declarations environment form)]
+                          (-> (source-context/declaration-context environment lowered rows origins)
+                              (assoc :scoped-inputs scoped :verified-lexical-edges lexical)
+                              (legacy-leaf-context initializer origins))))
+          options {:context-for context-for}
+          parsed (module/parse-module-v2 {:input-format 2 :namespace (:namespace source) :fns [proposed]} options)
+          reread (module/parse-module-v2 (read-emitted (module/emit-module-v2 parsed options)) options)
+          v2 (first (:definitions reread))]
+      (when-not (and (migration/same-edn? parsed reread)
+                     (= expected (set (:bindings v2)))
+                     (= (count expected) (count (:bindings v2)))
+                     (= (set (keys scoped)) (set (keys (:scoped-inputs v2))))
+                     (= (set (map :field anchors))
+                        (into #{} (keep (fn [{:keys [id name]}]
+                                          (when (= id (ids/slot-id owner name)) name)))
+                              (remove (set (get-in baseline [:v2 :contract :fields])) (:fields (:contract v2))))))
+        (throw (ex-info "Captured input records changed" {:code :captured-input-record-mismatch})))
+      (assoc definition :verification :authored-source-equivalent :v2 v2))))
+
+
 (defn- verify-definition
   [environment {id :identity :as definition}]
   (if-let [verify (get-in environment [:context ::normalized-verifiers id])]
     (or (when (fn? verify) (verify definition))
         (throw (ex-info "Normalized source changed on staged replay"
                         {:type :input/source-verification :code :normalized-source-mismatch})))
-    (if (:implicit-legacy definition)
-      (verify-shared-inputs environment definition)
-      (verify-standard-definition environment definition))))
+    (cond
+      (:captured-inputs definition) (verify-captured-inputs environment definition)
+      (:implicit-legacy definition) (verify-shared-inputs environment definition)
+      :else (verify-standard-definition environment definition))))
 
 
 (defn verify-module

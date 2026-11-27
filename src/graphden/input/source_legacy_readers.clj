@@ -190,6 +190,32 @@
                    (unshadowed-env-readers? free field routes)))))))))
 
 
+(defn captured-input-witness
+  "Verify the exact environment slot used by a root callback. Other bindings
+   may share a native source slot while addressing distinct renamed readers."
+  [prepared owner roots]
+  (let [rows (delay (owner-rows prepared owner))
+        graph (delay (index-rows @rows))]
+    (fn [field {:keys [id slot-id value-present ref-fn-id type-override-fn-id] :as row}
+         {:keys [from binding-id target-fn-id captured-input]}]
+      (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                registry/*per-org-rich-override* (atom {})]
+        (let [original @graph
+              [native-field] (second from)
+              callback (when (and (= [owner []] (first from)) (uuid? native-field))
+                         (callback-reader original owner roots native-field target-fn-id binding-id :direct))
+              writers (filterv #(= field (:env-name %)) (bindings/collect-env-bindings owner original))]
+          (and (= [slot-id] (second captured-input)) (= field (get (:captured callback) slot-id))
+               (uuid? slot-id) (= id (ids/binding-id owner slot-id))
+               (= row (get-in original [:binding-by-fn-slot [owner slot-id]]))
+               (not-any? some? [type-override-fn-id (:resolver-fn-id row) (:required row) (:description row)])
+               (false? value-present)
+               (if ref-fn-id
+                 (and (= [(env-reader field row)] writers)
+                      (unshadowed-env-readers? (index-rows (remove #(= id (:id %)) @rows)) field #{slot-id}))
+                 (and (empty? writers) (unshadowed-env-readers? original field #{slot-id})))))))))
+
+
 (defn- shared-reader-uses
   [compiler roots owner proofs]
   (let [{:keys [source-address target-field-id source-path]} (first proofs)

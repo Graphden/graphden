@@ -1712,6 +1712,60 @@
                   (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
 
 
+(deftest mapped-version-rows-share-one-staged-capture
+  (let [ns-id "storage.versioned"
+        owner (ids/fn-id ns-id :_rv-mapped-rows)
+        storage (declarations "packages/storage/versioned/fns.edn"
+                              #{:_rv-mapped-rows :_rv-versions-by-eid :_rv-version-id-extractor :_rv-resolve-one
+                                :_rv-version-found? :_rv-version-present? :_rv-version-live? :_rv-resolved-version-deleted-at
+                                :_rv-resolved-version-for-eid :_rv-versions-grouped-by-bid :_rv-versions-for-this-eid
+                                :_rv-this-eid :_rv-extract-branch-id :_rv-latest-version-on-branch :_rv-versions-on-bid
+                                :_rv-versions-on-bid-sorted :_rv-versions-on-bid-sorted-asc :_rv-extract-created-at
+                                :_rv-merged-row :_rv-version-data-selected})
+        source (into storage (concat (declarations "packages/core/logic/fns.edn" #{:and :if :nil? :some?})
+                                     (declarations "packages/core/hof/fns.edn" #{:map :some :group-by :sort-by})
+                                     (declarations "packages/core/refinements/fns.edn" #{:keyword-map :positive-int :non-negative-int})
+                                     (declarations "packages/core/collections/fns.edn" #{:get :first :reverse :merge :select-keys})))
+        compile-owner (fn [package root roots implementations]
+                        (let [{:keys [blocked] certified :package}
+                              (certification/verify-plan (:prepared package) source {} roots)
+                              {:keys [source proposed verification]} (get-in certified [:closure-baselines root])
+                              legacy {:namespace ns-id :fns [(dissoc source :namespace)]}
+                              staged (assoc legacy :input-format 2 :fns [(dissoc proposed :namespace)])
+                              visible (set (keys (:declarations certified)))
+                              compile-form #(execution/compile-staged-module certified root roots implementations
+                                                                             (staged-options legacy % visible))]
+                          (is (= :authored-source-equivalent verification) (pr-str (get blocked root)))
+                          (is (= 3 (count (filter #{[:project [:versions-by-eid]]} (vals (:bind proposed))))))
+                          (is (= :unverified-staged-declaration
+                                 (rejection-code #(compile-form (assoc-in staged [:fns 0 :bind :versions-by-eid]
+                                                                          [:value {}])))))
+                          (compile-form staged)))
+        versions [{:eid "a" :branch-id :main :created-at 1 :label "old"}
+                  {:eid "a" :branch-id :main :created-at 3 :label "current"}
+                  {:eid "b" :branch-id :main :created-at 4 :label "second"}]
+        identities [{:id "a"} {:id "b"} {:id "missing"}]
+        reads (atom 0)
+        natives (update-in @loaded [:group-by :impl]
+                           (fn [invoke]
+                             (fn [args ctx]
+                               (when (= versions (runtime/resolve-arg args :coll))
+                                 (swap! reads inc))
+                               (invoke args ctx))))
+        {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
+                                     (sync/register-type-aliases! source)
+                                     (runtimes source owner compile-owner natives))
+        args {:identities identities :branch-chain [:missing :main] :version-data-fields [:label]}]
+    (doseq [[inputs evaluations] [[args 1] [(assoc args :branch-chain []) 0] [(assoc args :identities []) 0]]]
+      (reset! reads 0)
+      (let [before (legacy (assoc inputs :version-rows versions :version-id-field :eid))]
+        (is (= evaluations @reads))
+        (reset! reads 0)
+        (is (= before (canonical (assoc inputs :versions-by-eid
+                                        {:version-rows versions :key-fn {:version-id-field :eid}}))))
+        (is (= evaluations @reads))))))
+
+
 (deftest an-inferred-callback-cannot-consume-just-one-of-two-same-name-captures
   (let [source (into (declarations "packages/web/crud-types/fns.edn" #{:_types-candidates-name-prefix-ok? :_types-candidates-name-str})
                      (concat (declarations "packages/core/refinements/fns.edn" #{:nullable-text})

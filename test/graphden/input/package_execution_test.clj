@@ -16,6 +16,7 @@
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.map-entry-abi :as map-entry]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
     [graphden.input.source-certification :as certification]
@@ -1774,6 +1775,45 @@
     (with-redefs [ir/lower-checked (fn [checked options]
                                      (lower checked (update-in options [:declarations body] dissoc :lambda-params)))]
       (is (= :callback-parameter-type-mismatch (rejection-code replay))))))
+
+
+(deftest into-preserves-the-decoded-entry-and-the-optional-vector-tail
+  (let [source (vec (concat (declarations "packages/core/refinements/fns.edn" #{:nullable-int})
+                            (declarations "packages/core/collections/fns.edn" #{:get :into :vec})
+                            (declarations "packages/core/hof/fns.edn" #{:map})
+                            (declarations "packages/core/strings/fns.edn"
+                                          #{:str-split :url-decode :_qs-pairs-split :_qs-pair-split :_qs-pair-k :_qs-pair-v
+                                            :_qs-pair-k-decoded :_qs-pair-v-decoded :_qs-decode-pair :_qs-pairs-decoded :_qs-pairs-as-map})))
+        witness (atom nil)
+        prove map-entry/with-list-domains
+        root (ids/fn-id "core.strings" :_qs-pairs-as-map)
+        query-path [:from :coll :string]
+        tail-path [:from :func :coll :tail]]
+    (binding [types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! source)
+      (let [{:keys [analysis legacy canonical]} (with-redefs [map-entry/with-list-domains
+                                                              (fn [graph expressions scopes]
+                                                                (let [result (prove graph expressions scopes)]
+                                                                  (when-not (= result expressions) (reset! witness [graph expressions scopes]))
+                                                                  result))]
+                                                  (runtimes source root (partial compile-certified-staged source)))
+            input (assoc-in {} query-path "q=a%20b&q=last&v=x=y")]
+        (let [[graph expressions scopes] @witness
+              tail (get-in analysis [:public-input :routes tail-path :address])
+              variable (types/list-elem (get-in expressions [tail :type]))
+              vec-scope (first (keep (fn [[scope node]] (when (= :vec (get-in node [:root-entry :name])) scope)) scopes))]
+          (is (some? vec-scope))
+          (is (types/type-var? variable))
+          (is (= expressions (prove (assoc-in graph [:substitution variable] :text) expressions scopes)))
+          (is (= expressions (prove graph expressions (assoc-in scopes [vec-scope :root-entry :effects] #{:io}))))
+          (let [other-reader (assoc expressions [[root []] [(random-uuid)]] {:op :read :source tail})]
+            (is (= other-reader (prove graph other-reader scopes)))))
+        (is (false? (get-in analysis [:public-input :routes tail-path :required])))
+        (doseq [[query expected] [["q=a%20b&q=last&v=x=y" {"q" "last" "v" "x=y"}] ["q=a%20b" {"q" "a b"}] ["q=" {"q" ""}]]]
+          (is (= expected (legacy {:string query}) (canonical (assoc-in {} query-path query)))))
+        (is (= (canonical input) (canonical (assoc-in input tail-path []))))
+        (is (thrown-with-msg? IllegalArgumentException #"must be a pair" (canonical (assoc-in input tail-path [123]))))
+        (is (thrown? clojure.lang.ExceptionInfo (canonical (assoc-in input tail-path "outside sequence domain"))))))))
 
 
 (deftest staged-map-specializes-its-renamed-reader-from-the-forwarded-list

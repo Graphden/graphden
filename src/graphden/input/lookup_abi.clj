@@ -2,6 +2,8 @@
   "Native lookup arguments whose private map-key variable does not occur elsewhere."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
+    [graphden.input.map-entry-abi :as map-entry]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
@@ -288,7 +290,7 @@
 
 (defn lookup-item-list-type
   [analysis expressions scopes closures address expected]
-  (or (zipmap-abi/read-type (get expressions address) expected)
+  (or (domain/read-type (get expressions address) expected)
       (retained-item-list-type analysis expressions scopes closures address expected)))
 
 
@@ -296,7 +298,8 @@
   "A list supplied directly to a single native filter has the same item
    domain as that filter's positional lookup reader."
   [analysis expressions scopes closures]
-  (let [expressions (zipmap-abi/with-list-domains analysis expressions scopes)]
+  (let [expressions (zipmap-abi/with-list-domains analysis expressions scopes)
+        expressions (map-entry/with-list-domains analysis expressions scopes)]
     (if (seq closures)
       (single-reader-inputs
         expressions

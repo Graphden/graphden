@@ -2,6 +2,7 @@
   "Runtime list domains of a constructed query filter whose result is checked as a keyword map."
   (:require
     [graphden.input.list-builder :as lists]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -10,17 +11,6 @@
 (def ^:private query (ids/fn-id "web.crud" :query-entities))
 (def ^:private zipper (ids/fn-id "core.collections" :zipmap))
 (def ^:private dictionary [:map :keyword :any])
-
-
-(defn- native?
-  [analysis scopes scope id fields returned effects]
-  (let [{:keys [base-fn-id root-entry argument-paths] :as source} (get-in analysis [:scopes (second scope) :signature-source])]
-    (and (= id base-fn-id (:fn-id root-entry)) (= fields (:args root-entry)) (= returned (:return root-entry))
-         (= effects (:effects root-entry)) (string? (:namespace root-entry)) (simple-keyword? (:name root-entry))
-         (= id (ids/fn-id (:namespace root-entry) (:name root-entry)))
-         (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys fields)))
-         (= (select-keys source [:root-entry :base-fn-id :argument-paths])
-            (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
 
 
 (defn- list-argument
@@ -59,8 +49,8 @@
         {zip :scope :keys [op type]} (get expressions address)
         {:keys [reference]} (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (= dictionary type) (= :invoke op) (= :value (:mode reference))
-               (native? analysis scopes scope query {:entity-type :text :where dictionary} [:list dictionary] #{:db})
-               (native? analysis scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+               (domain/native? analysis scopes scope query {:entity-type :text :where dictionary} [:list dictionary] #{:db})
+               (domain/native? analysis scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
                (contains? obligations {:id [address :value-type :field-read] :address address :scope scope :path (second address)
                                        :kind :value-type :trigger :field-read :expected-type dictionary}))
       (let [keys-list (list-argument analysis expressions scopes zip :keys 'k)
@@ -83,14 +73,6 @@
       (reduce (fn [result {:keys [address tail]}]
                 ;; Identical native inputs also acquire identical memo provenance
                 ;; when the same constructor is instantiated under different branches.
-                (reduce (fn [result address]
-                          (update result address assoc ::list-type (get-in expressions [address :type]) :type [:list :any]))
-                        result [address tail]))
+                (reduce domain/retain-sequence-check result [address tail]))
               expressions (mapcat #(query-filter analysis expressions scopes obligations reads %) queries)))
     expressions))
-
-
-(defn read-type
-  [expression expected]
-  (when (and (some? expected) (= expected (::list-type expression)))
-    [:list :any]))

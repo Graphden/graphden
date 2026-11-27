@@ -149,8 +149,12 @@
         ctx (context/build-context (assoc frozen :fields (into {} (map (juxt :id identity)) (:slot grouped))
                                           :members (group-by :fn-id (:fn-slot grouped))))
         contract (descriptor/resolve-descriptor ctx id)
-        body (descriptor/find-node contract [field-id])]
-    (is (= #{:ring-request-shape :ring-response-shape :http-status :text-map} (set (keys (:aliases frozen)))))
+        body (descriptor/find-node contract [field-id])
+        query-string (descriptor/find-node contract [(ids/slot-id id :query-string)])]
+    (is (= #{:ring-request-shape :ring-response-shape :http-status :nullable-text :text-map}
+           (set (keys (:aliases frozen)))))
+    (is (= (ids/fn-id "core.refinements" :nullable-text) (:type-id query-string)))
+    (is (true? (:required query-string)))
     (is (= (ids/primitive-fn-id :any) (:type-id body)))
     (is (= (types/resolve-alias [:union :null :input-stream :text :jsonb]) (:type body)))
     (is (= [:union :null :input-stream :text :jsonb]

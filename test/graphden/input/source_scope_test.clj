@@ -401,3 +401,21 @@
       (is (= unrelated (replay after unrelated))))
     (let [conjunction (assoc check :additional-types [:jsonb])]
       (is (= conjunction (replay after conjunction))))))
+
+
+(deftest one-untyped-rename-must-cover-every-reader-with-that-name
+  (let [owner (random-uuid)
+        use-id (random-uuid)
+        public-id (random-uuid)
+        reader-id (random-uuid)
+        source [[owner []] [public-id]]
+        reader [[owner [use-id]] [reader-id]]
+        graph {:public-input {:scope-contracts
+                              {(first source) {:fields [{:id public-id :name :paths}]}
+                               (first reader) {:fields [{:id reader-id :name :paths}]}}}}
+        proof {:source-address source :source-path [:args :paths] :untyped-rename? true}
+        verify (fn [g] (#'scope/check-forwarded-readers! g [proof] [{:address reader}]))]
+    (is (nil? (verify graph)))
+    (let [extra (assoc-in graph [:public-input :scope-contracts [owner [use-id (random-uuid)]]]
+                          {:fields [{:id (random-uuid) :name :paths}]})]
+      (is (= :unproved-forwarded-readers (code #(verify extra)))))))

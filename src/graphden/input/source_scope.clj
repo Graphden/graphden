@@ -915,7 +915,8 @@
 (defn- check-forwarded-readers!
   [graph proofs certificates]
   (doseq [[source readers] (group-by (comp :source-address first)
-                                     (filter (comp :multiple-readers? first) (map vector proofs certificates)))]
+                                     (filter (comp (some-fn :multiple-readers? :untyped-rename?) first)
+                                             (map vector proofs certificates)))]
     (let [name (peek (:source-path (ffirst readers)))
           occupied (set (for [[{:keys [occupied-reader-ids]} {:keys [edges]}] readers
                               {:keys [from binding-id]} edges

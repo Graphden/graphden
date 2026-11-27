@@ -550,7 +550,7 @@
 
 (defn- scoped-value-reference
   "Check the instantiated input against the independently inferred target in
-   both scopes, preserving whether it was a generic list or an open variable."
+   both scopes and preserve its original declared domain."
   [snapshot analyze before after {:keys [address row public-path] :as certificate}]
   (let [[[root scope-path]] address
         {id :id target :ref-fn-id} row
@@ -564,6 +564,7 @@
                  (collections/captured-lookup before after address original expected-type actual))
         proof (cond
                 lookup :checked-lookup
+                (collections/same-declared-map? snapshot address target original expected-type actual) :checked-map
                 (and (types/list-type? original) (types/type-any? types/type-var? original) (types/list-type? expected-type)
                      (not (types/type-any? types/type-var? expected-type))) :checked-list
                 (and (types/type-var? original) (= original (types/resolve (:substitution before) original))
@@ -596,7 +597,7 @@
           asserted (when (and (:type-override-fn-id row) (= id (:binding-id binding)) (= (:ref-fn-id row) (get-in binding [:expression :fn-id])))
                      (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
           callable-type (:checked-callable certificate)
-          checked-value (some certificate [:checked-list :checked-open :checked-lookup])]
+          checked-value (some certificate [:checked-list :checked-open :checked-lookup :checked-map])]
       (when (or callable-type (some #{edge} (:dependencies after)))
         (let [checks (nested-field-checks (or (:external-graph certificate) (:graph checked-value)
                                               (checked-graph analyze snapshot target true))

@@ -334,6 +334,30 @@
     (is (= :incomplete-reference-analysis (code #(prove after (assoc target-graph :status :incomplete)))))))
 
 
+(deftest dictionary-reference-retains-the-consumer-and-producer-type-identity
+  (let [[owner target slot id type-id alternate] (repeatedly 6 random-uuid)
+        address [[owner []] [slot]]
+        map-type [:map :keyword :any]
+        snapshot {:snapshot-id (random-uuid) :fields {slot {:id slot :type-fn-id type-id}}
+                  :fns {target {:id target :return-type-fn-id type-id}}
+                  :type-bodies {type-id map-type alternate map-type}}
+        certificate {:address address :public-path [:result] :row {:id id :ref-fn-id target}}
+        before {:public-input {:routes {[:result] {:completion-type map-type}}}}
+        after {:dependencies [{:from address :to [owner [id]] :mode :value :binding-id id :target-fn-id target}]
+               :scopes {[] {:bindings {address {:expected-type map-type :reference {:mode :value :actual-type map-type}}}}
+                        [id] {:fn-id target :signature {:return map-type}}}}
+        independent {:fn-id target :status :checked :public-input {:snapshot-id (:snapshot-id snapshot) :fn-id target}
+                     :coverage {:recursive-availability true :type-checker true}
+                     :scopes {[] {:signature {:return map-type}}}}
+        prove (fn [ctx graph] (#'scope/scoped-value-reference ctx (constantly graph) before after certificate))]
+    (is (= [:checked-map {:type map-type :original map-type :graph independent}] (prove snapshot independent)))
+    (doseq [changed [(assoc-in snapshot [:fns target :return-type-fn-id] alternate)
+                     (assoc-in snapshot [:fields slot :id] alternate)
+                     (assoc-in snapshot [:type-bodies type-id] [:map :text :any])]]
+      (is (nil? (prove changed independent))))
+    (is (nil? (prove snapshot (assoc-in independent [:scopes [] :signature :return] :any))))))
+
+
 (deftest an-unchanged-rename-retains-its-authored-pin-and-field-origin
   (let [owner (demo-id :reader)
         alias-id (ids/slot-id owner :registry)

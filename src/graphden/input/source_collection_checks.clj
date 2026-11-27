@@ -1,9 +1,23 @@
 (ns graphden.input.source-collection-checks
   "Corroborate deferred collection reads specialized by scoped values."
   (:require
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.source-read-checks :as reads]
     [graphden.types.core :as types]))
+
+
+(defn same-declared-map?
+  "A freshly installed dictionary read must check the field's own stored
+   type, which is also the declared result of the producer."
+  [snapshot address target original expected actual]
+  (let [[field-id :as path] (second address)
+        field (get-in snapshot [:fields field-id])
+        returned (get-in snapshot [:fns target :return-type-fn-id])
+        type-id (:type-fn-id field)]
+    (and (= [field-id] path) (= field-id (:id field)) (uuid? type-id)
+         (= type-id returned) (= original expected actual [:map :keyword :any])
+         (= expected (:type (descriptor/resolve-descriptor snapshot type-id))))))
 
 
 (defn- inside-use?

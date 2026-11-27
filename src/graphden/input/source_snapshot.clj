@@ -5,6 +5,7 @@
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.form-callback :as form-callback]
     [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.legacy-use :as legacy-use]
@@ -731,8 +732,11 @@
    verdict. Source replay compares read obligations, and checked lowering
    must enforce each obligation before executing a compiled package."
   [package function-ids roots]
-  (let [{:keys [context entries]} (freeze-declarations package function-ids roots)]
-    {:context context :options (implementation-options context entries roots)}))
+  (let [{:keys [context entries]} (freeze-declarations package function-ids roots)
+        frozen {:context context :options (implementation-options context entries roots)}]
+    (if (form-callback/decoder-use? frozen)
+      (form-callback/with-decoder frozen (plan-entry package form-callback/callback-id))
+      frozen)))
 
 
 (defn- freeze-legacy-use

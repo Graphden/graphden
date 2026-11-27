@@ -9,6 +9,8 @@
 
 
 (def callback-id (ids/fn-id "web.crud" :_form-decoded-value))
+(def ^:private decoder-id (ids/fn-id "web.crud" :form-decode))
+(def ^:private update-vals-id (ids/fn-id "core.collections" :update-vals))
 (def ^:private if-id (ids/fn-id "core.logic" :if))
 (def ^:private predicate-id (ids/fn-id "core.logic" :is-a?))
 (def ^:private last-id (ids/fn-id "core.collections" :last))
@@ -54,7 +56,23 @@
         (assoc-in [:source-field-types [id type-id]] new-type))))
 
 
-(defn install
+(defn decoder-use?
+  "Match the callback's original incoming use in the verified decoder closure."
+  [{:keys [context options]}]
+  (when (and (contains? (:fns context) decoder-id) (contains? (:fns context) callback-id))
+    (let [[{:keys [id fn-id target-path scope-path expression-kind]} & others]
+          (filter #(= callback-id (:ref-fn-id %)) (vals (:bindings context)))
+          slot (ids/slot-id update-vals-id :f)
+          {:keys [base-fn-id root-entry argument-paths]} (get-in options [:implementations fn-id])]
+      (and (uuid? fn-id) (empty? others) (= [] scope-path) (= "ref" expression-kind)
+           (= id (ids/binding-id fn-id slot))
+           (= [slot] target-path (:f argument-paths))
+           (= update-vals-id base-fn-id (:fn-id root-entry))
+           (= ["core.collections" :update-vals] ((juxt :namespace :name) root-entry))))))
+
+
+(defn with-decoder
+  "Check the decoder callback's explicit input projections during source replay."
   [frozen entry]
   (let [{:keys [context options]} frozen
         parameter (ids/slot-id callback-id :value)
@@ -105,9 +123,10 @@
                                        (and (= (:id row) (:binding-id bound))
                                             (= {:kind :projection :scope [callback-id []] :path [parameter]} (:expression bound))))) projections)
                            (every? #{:any [:list :any]} (map :expected-type (:obligations checked)))))
-      {:frozen (assoc frozen :context ctx)
-       :rows projections :checked checked
-       :proof {:original original :parameter parameter :uses [test-use then-use]
-               :type-fks (mapv #(get-in ctx [:fields % :type-fn-id]) [parameter guarded-source])
-               :declarations {parameter :any guarded-source [:list :any]}
-               :bind {[:test :value] [:project [:value]] [:then :value] [:project [:value]]}}})))
+      (assoc frozen :context ctx
+             :form-callback-proof
+             {:original original :parameter parameter :uses [test-use then-use]
+              :type-fks (mapv #(get-in ctx [:fields % :type-fn-id]) [parameter guarded-source])
+              :declarations {parameter :any guarded-source [:list :any]}
+              :bind {[:test :value] [:project [:value]] [:then :value] [:project [:value]]}
+              :rows projections}))))

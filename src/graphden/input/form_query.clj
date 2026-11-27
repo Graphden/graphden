@@ -99,17 +99,17 @@
 
 
 (defn checked-form
-  "Recheck the original callback and bind every form reader to the query's typed request."
-  [package frozen owner]
-  (let [{{:keys [context options] :as frozen} :frozen :keys [proof rows]} (callback/install frozen (get-in package [:closure-baselines callback/callback-id]))
-        initial (analysis/analyze-effective-input context owner options)
+  "Bind every form reader to the query's typed request after checking the decoder callback."
+  [{:keys [context options form-callback-proof] :as frozen} owner]
+  (require-form! form-callback-proof :unverified-callback)
+  (let [initial (analysis/analyze-effective-input context owner options)
         additions (receiver-rows context initial owner)
         ctx (reduce (fn [ctx row] (assoc-in ctx [:bindings (:id row)] row)) (assoc context :snapshot-id (random-uuid)) additions)
         checked (analysis/analyze-effective-input ctx owner options)]
     (require-form! (and (= :checked (:status checked))
                         (every? (fn [[path route]] (or (not= :input-field (:kind route)) (request-prefix? path)))
                                 (get-in checked [:public-input :routes]))) :unproved-form-request)
-    {:frozen (assoc frozen :context ctx) :proof (assoc proof :rows rows :request-rows additions)}))
+    {:frozen (assoc frozen :context ctx) :proof (assoc form-callback-proof :request-rows additions)}))
 
 
 (defn- form-decoder-source
@@ -166,7 +166,7 @@
                            (snapshot/with-certified-owner callback/callback-id roots)
                            (snapshot/with-certified-owner owner roots))
             entry (get-in normalized [:closure-baselines owner])
-            {:keys [frozen proof]} (checked-form normalized (snapshot/freeze-source-analysis normalized [owner] roots) owner)
+            {:keys [frozen proof]} (checked-form (snapshot/freeze-source-analysis normalized [owner] roots) owner)
             checked (analysis/analyze-effective-input (:context frozen) owner (:options frozen))]
         (when (and (= :authored-source-equivalent (:verification entry)) (= :checked (:status checked)))
           (-> expanded

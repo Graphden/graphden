@@ -90,7 +90,7 @@
   [{:keys [package roots proof generated-source]} owner implementations]
   (let [frozen (snapshot/freeze-source-analysis package [owner] roots)
         frozen (if-let [prior (:form-callback proof)]
-                 (let [{:keys [frozen proof]} (form-query/checked-form package frozen owner)]
+                 (let [{:keys [frozen proof]} (form-query/checked-form frozen owner)]
                    (when-not (= prior proof) (ir/reject! :form-source-mismatch {}))
                    frozen)
                  frozen)

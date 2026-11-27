@@ -82,6 +82,30 @@
   (try (f) nil (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure)))))
 
 
+(deftest form-decode-replays-one-value-across-the-lazy-callback-branches
+  (binding [types/*type-aliases-override* (atom {})]
+    (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages ["web"])
+          type-forms (filter #(some % [:type :list :map :union :refine :variant :fn-type]) fn-defs)
+          source (into (vec type-forms)
+                       cat
+                       [(declarations "packages/core/logic/fns.edn" #{:ensure-type :if :is-a?})
+                        (declarations "packages/core/collections/fns.edn" #{:last :update-vals})
+                        (declarations "packages/web/crud-parse/fns.edn"
+                                      #{:_form-decode-raw :_form-decoded :_form-decoded-value :form-decode})])
+          root (ids/fn-id "web.crud" :form-decode)
+          _ (sync/register-type-aliases! source)
+          compile-owner (fn [{:keys [prepared]} owner roots implementations]
+                          (let [{:keys [blocked package]} (certification/verify-plan prepared source {} roots)]
+                            (is (nil? (get blocked owner)))
+                            (execution/compile-package package owner roots implementations)))
+          {:keys [analysis legacy canonical]}
+          (runtimes source root compile-owner base-fn-defs)]
+      (is (= #{[] [:string]} (set (keys (get-in analysis [:public-input :routes])))))
+      (doseq [body [nil "" "bare" "a=1" "a=first&a=last&b=x+y" "a=nonempty&a=&b="]]
+        (let [args {:string body}]
+          (is (= (legacy args) (canonical args)) (pr-str body)))))))
+
+
 (deftest required-callback-field-preserves-the-optional-native-read
   (let [source (into (declarations "packages/core/refinements/fns.edn" #{:nullable-text})
                      (concat (declarations "packages/core/logic/fns.edn" #{:not})

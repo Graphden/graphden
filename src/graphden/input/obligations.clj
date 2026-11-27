@@ -60,7 +60,8 @@
   [t]
   (cond
     (keyword? t) (contains? #{:any :jsonb :null :bool :text :keyword :int :numeric} t)
-    (= #{:input-stream :jsonb} (set (types/union-members t))) true
+    (and (types/union-type? t)
+         (contains? #{#{:input-stream :jsonb} #{:null :text}} (set (types/union-members t)))) true
     (types/map-type? t) (and (record-field-validatable? (types/map-key t)) (record-field-validatable? (types/map-val t)))
     (types/list-type? t) (record-field-validatable? (types/list-elem t))
     :else false))

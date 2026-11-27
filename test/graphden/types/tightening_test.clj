@@ -221,6 +221,9 @@
     (doseq [n chain]
       (is (some? (by-name n)) (str n " exists in core+web fn-defs"))
       (check/check-fn-def! (by-name n)))
+    (testing "a Ring URI without a query keeps its nullable query field"
+      (is (= [:union :null :text] (:query-string shape)))
+      (is (= [:union :null :text] (:return (registry/rich-type-of :ring-query-string)))))
     (testing "the rule COMPUTES the record (declaration stripped — no
               author-assertion hatch involved)"
       (check/check-fn-def! (-> (by-name :internal-request)

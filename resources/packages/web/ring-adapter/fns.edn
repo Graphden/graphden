@@ -37,6 +37,7 @@
 
   {:name :ring-request-shape
    :description "Structural shape of an inbound Ring HTTP request map."
+   ;; http-kit sets `:query-string` to nil when the URI has no query.
    ;; `:headers` is `:text-map` (lowercased string keys / string
    ;; values, per http-kit). `:body` is the canonical Ring body union —
    ;; nil for missing, raw `:input-stream` straight from http-kit,
@@ -50,7 +51,7 @@
    ;; opaque to the graph (`:any`).
    :type {:request-method :keyword
           :uri            :text
-          :query-string   :text
+          :query-string   :nullable-text
           :headers        :text-map
           :body           [:union :null :input-stream :text :jsonb]
           :async-channel  :any}}
@@ -107,7 +108,7 @@
   {:name :ring-query-string
    :description "Raw query string from the request (without leading `?`), nil if absent."
    :parent :ring-request-field
-   :return-type :text
+   :return-type :nullable-text
    :args {:key {:value :query-string}}}
 
   {:name :ring-headers

@@ -617,6 +617,23 @@
       (is (:error (first (run-browser (browser/export-named (:analysis plain) (:options plain)) [extra])))))))
 
 
+(deftest materialized-request-record-retains-a-present-nullable-query
+  (let [record-type {:query-string [:union :null :text]}
+        source {:root {:input {:coll record-type :key :keyword :default :any} :return :any
+                       :bindings {[:key] {:value :query-string} [:default] {:value "missing"}}}}
+        {:keys [analysis options]} (with-read-checks (checked-model source) [:coll]
+                                     [[:union :null [:map :keyword :any]] record-type])
+        invoke (jvm/compile-named analysis options)
+        plan (browser/export-named analysis options)
+        inputs (mapv (fn [value] {:coll {:query-string value}}) [nil "" "q=1" 42])
+        results (run-browser plan (conj inputs {:coll {}}))]
+    (is (= [nil "" "q=1"] (mapv #(invoke % nil) (take 3 inputs))))
+    (is (= [nil "" "q=1"] (mapv #(wire/decode-value (:value %)) (take 3 results))))
+    (is (every? :error (drop 3 results)))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke (peek inputs) nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke {:coll {}} nil)))))
+
+
 (deftest native-whole-record-lookup-retains-open-keys-and-validates-fields-on-demand
   (let [base (some #(when (= :get (:name %)) (assoc % :namespace "core.collections"))
                    (:fns (edn/read-string (slurp (io/resource "packages/core/collections/fns.edn")))))

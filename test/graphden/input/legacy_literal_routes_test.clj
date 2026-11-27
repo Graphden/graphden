@@ -202,4 +202,7 @@
                                       [wrapper [:a :string :value :request] true]]]
             (let [run (execution/compile-package installed id roots implementations)]
               (is (= (:sha256 artifact) (get-in run [:generated-source :sha256])))
-              (is (= expected ((:invoke run) (assoc-in {} path request) {}))))))))))
+              (is (= expected ((:invoke run) (assoc-in {} path request) {})))
+              (is (= expected ((:invoke run) (assoc-in {} path (assoc request :query-string nil :query-params {"kind" " test " "mine" "1"})) {})))
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type"
+                    ((:invoke run) (assoc-in {} path (assoc request :query-string 42)) {}))))))))))

@@ -4,7 +4,8 @@
     [graphden.input.context :as context]
     [graphden.input.signatures :as signatures]
     [graphden.input.variables :as variables]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.check :as check]))
 
 
 (defn- fixture
@@ -293,3 +294,21 @@
     (is (not (prove (update-in graph (conj path :map) dissoc :value-present))))
     (is (not (prove (assoc-in graph (into path [:key :address]) [target-scope (:value paths)]))))
     (is (not (prove (assoc-in graph [:dependencies 0 :mode] :graph-callable))))))
+
+
+(deftest stored-effect-contract-reaches-the-checker-in-its-authored-domain
+  (let [id (random-uuid) scope [id []]
+        graph {:root-scope scope :scopes {[] {:fn-id id :configured-contract {:type {} :fields []}}}}
+        implementation {:base-fn-id (random-uuid) :root-entry {:args {} :return :text :effects #{:db}}
+                        :argument-paths {}}
+        infer (fn [declared]
+                (try (get-in (signatures/infer-use {:signatures {} :fns {id {:id id :expects-effects declared}}} graph scope
+                                                   implementation check/infer-input-signature)
+                             [:signature :effects])
+                     (catch clojure.lang.ExceptionInfo e (select-keys (ex-data e) [:type :code :unexpected]))))]
+    (doseq [declared [nil ["db"] #{:db} ["db" "io"]]]
+      (is (= #{:db} (infer declared))))
+    (doseq [declared [[] ["io"]]]
+      (is (= {:type :types/expects-effects-drift :unexpected #{:db}} (infer declared))))
+    (is (= :invalid-effect-contract (:code (infer ["db" "typo"]))))
+    (is (= :invalid-effect-contract (:code (infer "db"))))))

@@ -251,6 +251,16 @@
       name (assoc-in [:by-name name] base-fn-id))))
 
 
+(defn- declared-effects
+  [{:keys [id expects-effects]}]
+  ;; Versioned rows store the authored keyword set as a JSON array of names.
+  (when-not (and (or (vector? expects-effects) (set? expects-effects))
+                 (every? #(and (or (string? %) (keyword? %))
+                               (contains? types/known-effect-categories (keyword %))) expects-effects))
+    (context/reject! :invalid-effect-contract {:fn-id id}))
+  (into #{} (map keyword) expects-effects))
+
+
 (defn- declared-return
   [ctx {:keys [id return-type-fn-id]}]
   (if-let [witness (get-in ctx [:source-return-types [id return-type-fn-id]])]
@@ -418,6 +428,7 @@
         declaration (get-in ctx [:fns (:fn-id node)])
         stored-return (when (:return-type-fn-id declaration) (declared-return ctx declaration))
         declaration (cond-> declaration
+                      (some? (:expects-effects declaration)) (assoc :expects-effects (declared-effects declaration))
                       (and stored-return (not (:infer-return? generated-list)))
                       (assoc :return-type (types/resolve renaming (variables/type-in-scope implementation-scope stored-return))))
         facts (binding-facts graph scope argument-paths)

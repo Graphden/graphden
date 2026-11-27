@@ -257,6 +257,37 @@
     (is (nil? (domain (assoc-in node [:bindings address :reference :mode] :callable) :invoke)))))
 
 
+(deftest computed-assoc-input-keeps-a-proved-text-key-a-text-key
+  (let [native (ids/fn-id "core.collections" :assoc)
+        [root target binding] (repeatedly 3 random-uuid)
+        scope [root []]
+        producer [root [binding]]
+        paths (into {} (map #(vector % [(ids/slot-id native %)])) [:map :key :value])
+        field (:map paths)
+        input [scope field]
+        args '{:map [:union :null [:map a :any]] :key :any :value :any}
+        expected (variables/type-in-scope scope (:map args))
+        abi {:base-fn-id native :argument-paths paths
+             :root-entry {:fn-id native :name :assoc :namespace "core.collections" :args args :return :any :effects #{}}}
+        graph {:scopes {[] {:signature-source abi
+                            :bindings {input {:binding-id binding :expression {:kind :ref :fn-id target}
+                                              :reference {:mode :value :actual-type [:union :null [:map :keyword :any]]}}}}
+                        [binding] {:signature-source abi :fn-id target}}}
+        literal [producer (:key paths)]
+        expressions {input {:op :invoke :binding-id binding :target-id target :scope producer}
+                     literal {:op :literal :value "post"}
+                     [producer field] {:op :literal :value {}}}
+        check #(lookup/text-assoc-input-type graph % {scope abi producer abi} input expected)]
+    (is (= [:map :text :any] (check expressions)))
+    (is (= [:map :text :any]
+           (lookup/text-assoc-input-type graph expressions {scope abi producer abi} input [:union :null [:map :keyword :any]])))
+    (is (nil? (lookup/text-assoc-input-type (assoc-in graph [:scopes [] :metadata-proofs binding] {:address input})
+                                            expressions {scope abi producer abi} input expected)))
+    (is (nil? (check (assoc-in expressions [literal :value] :post))))
+    (is (nil? (check (assoc-in expressions [[producer field] :value] {:other true}))))
+    (is (nil? (check (assoc-in expressions [input :binding-id] (random-uuid)))))))
+
+
 (deftest generated-merge-operands-require-the-private-map-key-contract
   (let [owner (random-uuid) binding (random-uuid)
         merge-id (ids/fn-id "core.collections" :merge)

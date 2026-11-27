@@ -258,6 +258,55 @@
     (= (select-keys implementation abi-fields) (select-keys (:signature-source node) abi-fields))))
 
 
+(defn- verified-assoc
+  [analysis scopes scope]
+  (let [{:keys [base-fn-id root-entry] :as native} (get scopes scope)
+        node (get-in analysis [:scopes (second scope)])]
+    (when (and (verified-native? node native) (= base-fn-id (:fn-id root-entry))
+               (= :assoc (:name root-entry)) (= #{} (:effects root-entry))
+               (dictionary-argument root-entry))
+      native)))
+
+
+(defn- projected-literal
+  [expressions address]
+  (loop [address address seen #{}]
+    (when-not (contains? seen address)
+      (let [{:keys [op source] :as expression} (get expressions address)]
+        (case op
+          :literal expression
+          :read (recur source (conj seen address))
+          nil)))))
+
+
+(defn text-assoc-input-type
+  "Recover the runtime key domain of a native assoc of one literal text key
+   into an empty map. The record inference rule uses a keyword field name."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when-let [consumer (verified-assoc analysis scopes scope)]
+    (let [raw (get-in consumer [:root-entry :args :map])
+          declared (variables/type-in-scope scope raw)
+          binder (variables/type-in-scope scope 'a)
+          inferred [:union :null [:map :keyword :any]]
+          node (get-in analysis [:scopes (second scope)])
+          bound (get-in node [:bindings address])]
+      (when (and (= path [(ids/slot-id (:base-fn-id consumer) :map)] (get-in consumer [:argument-paths :map]))
+                 (or (= declared expected) (= inferred expected))
+                 (= :value (get-in bound [:reference :mode]))
+                 (independent-dictionary-domain node binder declared (first path) (first path))
+                 (not-any? #(= address (:address %)) (vals (:metadata-proofs node))))
+        (let [{:keys [op binding-id target-id] producer :scope} (get expressions address)
+              {:keys [argument-paths] :as source} (verified-assoc analysis scopes producer)
+              k (projected-literal expressions [producer (:key argument-paths)])
+              m (projected-literal expressions [producer (:map argument-paths)])]
+          (when (and source (= :invoke op) (uuid? binding-id) (= binding-id (:binding-id bound))
+                     (= producer [(first scope) (conj (second scope) binding-id)])
+                     (= {:kind :ref :fn-id target-id} (:expression bound))
+                     (uuid? target-id) (= target-id (get-in analysis [:scopes (second producer) :fn-id]))
+                     (string? (:value k)) (= :literal (:op m)) (= {} (:value m)))
+            [:map :text :any]))))))
+
+
 (defn- collection-abi
   [analysis scopes scope]
   (let [node (get-in analysis [:scopes (second scope)])

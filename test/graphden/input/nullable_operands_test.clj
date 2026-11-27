@@ -66,3 +66,32 @@
     (is (= initial (result graph (assoc-in value [:reference :actual-type] :null) fallback)))
     (is (= initial (result (assoc-in graph [:scopes [binding] :signature-source :base-fn-id] (random-uuid)) value fallback)))
     (is (= initial (result (assoc-in graph [:scopes [] :configured-contract :fields] [{:id (random-uuid) :type 'a}]) value fallback)))))
+
+
+(deftest empty-string-default-requires-the-native-nullable-text-rename
+  (let [native (ids/fn-id "core.logic" :coalesce)
+        parent (ids/fn-id "fixture" :optional-string)
+        target (ids/slot-id native :value)
+        fallback (ids/slot-id native :default)
+        type-id (ids/fn-id "core.refinements" :nullable-text)
+        roots {native {:fn-id native :namespace "core.logic" :name :coalesce :effects #{}
+                       :args '{:value [:union :null a] :default [:union :null a]} :return 'a}}
+        entry {:owner {:id parent :parent-ids [native]}
+               :source {:input {:query {:type :nullable-text :required false}}
+                        :configure {[:value] {:type :nullable-text}}
+                        :bind {:value [:project [:query]] :default [:value ""]}}
+               :bindings [{:id (ids/binding-id parent fallback) :fn-id parent :scope-path [] :target-path [fallback]
+                           :expression-kind "value" :value-present true :value ""}]}
+        slot {:name "query" :type-fn-id type-id}
+        check #(operands/empty-text-fallback? %1 %2 %3 type-id slot)]
+    (is (check roots entry target))
+    (is (not (check (assoc-in roots [native :effects] #{:net}) entry target)))
+    (is (not (check (assoc-in roots [native :args :value] :any) entry target)))
+    (is (not (check roots entry fallback)))
+    (doseq [altered [(assoc-in entry [:bindings 0 :scope-path] [(random-uuid)])
+                     (assoc-in entry [:bindings 0 :value] nil)
+                     (assoc-in entry [:source :input :query :required] true)
+                     (assoc-in entry [:source :configure [:value] :type] :text)
+                     (assoc-in entry [:source :bind :value] [:project [:other]])
+                     (assoc-in entry [:owner :parent-ids] [(random-uuid)])]]
+      (is (not (check roots altered target))))))

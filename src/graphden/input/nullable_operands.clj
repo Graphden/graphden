@@ -37,6 +37,27 @@
        (= (zipmap arguments (repeat '[:union :null a])) (:args root-entry))))
 
 
+(defn empty-text-fallback?
+  "Recognize the native coalesce of an optional nullable-text alias and a
+   literal empty string. An omitted alias supplies nil to the native operand."
+  [roots {:keys [owner source bindings]} target-id type-override-fn-id slot]
+  (when (= [target-id] (:value paths))
+    (let [native (get roots coalesce-id)
+          alias-name (keyword (:name slot))
+          type-id (ids/fn-id "core.refinements" :nullable-text)
+          fallback-id (ids/binding-id (:id owner) (first (:default paths)))
+          fallback (some #(when (= fallback-id (:id %)) %) bindings)]
+      (and (= [coalesce-id] (:parent-ids owner))
+           (= coalesce-id (:fn-id native)) (= ["core.logic" :coalesce #{}] ((juxt :namespace :name :effects) native))
+           (= (zipmap arguments (repeat '[:union :null a])) (:args native)) (= 'a (:return native))
+           (= type-id type-override-fn-id (:type-fn-id slot))
+           (= {:type :nullable-text :required false} (get-in source [:input alias-name]))
+           (= {[:value] {:type :nullable-text}} (:configure source))
+           (= {:value [:project [alias-name]] :default [:value ""]} (:bind source))
+           (= [(:id owner) [] (:default paths) "value" true ""]
+              ((juxt :fn-id :scope-path :target-path :expression-kind :value-present :value) fallback))))))
+
+
 (defn- lookup-with-empty-default?
   [graph pair variable solution]
   (let [entries (into {} (map (juxt (comp second :address) identity)) pair)

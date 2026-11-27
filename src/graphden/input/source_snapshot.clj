@@ -10,6 +10,7 @@
     [graphden.input.legacy-use :as legacy-use]
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
+    [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.signatures :as signatures]
     [graphden.input.source :as source]
     [graphden.input.source-annotations :as annotations]
@@ -449,12 +450,12 @@
 
 
 (defn- optional-rename-bindings
-  [entries fields]
+  [entries fields roots]
   (let [any-id (ids/primitive-fn-id :any)
         json-id (ids/primitive-fn-id :jsonb)
         get-coll (ids/slot-id (ids/fn-id "core.collections" :get) :coll)]
     (into {}
-          (for [{:keys [owner bindings declaration-records]} (vals entries)
+          (for [{:keys [owner bindings declaration-records] :as entry} (vals entries)
                 :let [owner-id (:id owner)
                       owned-fields (into #{}
                                          (keep #(when (= owner-id (:fn-id %)) (:slot-id %)))
@@ -464,7 +465,8 @@
                       [target-id] target-path
                       source (get fields source-id)
                       json-lookup? (and (= target-id get-coll) (= json-id type-override-fn-id (:type-fn-id source))
-                                        (= any-id (get-in fields [target-id :type-fn-id])))]
+                                        (= any-id (get-in fields [target-id :type-fn-id])))
+                      nullable-text? (nullable-operands/empty-text-fallback? roots entry target-id type-override-fn-id source)]
                 :when (and (= "projection" expression-kind)
                            (= owner-id fn-id) (= [] scope-path projection-scope-path)
                            (= [source-id] projection-path) (= [target-id] target-path)
@@ -472,13 +474,14 @@
                            (= id (ids/binding-id owner-id target-id))
                            (= target-id (:source-slot-id source))
                            (false? (:required source))
-                           (or json-lookup? (= any-id (:type-fn-id source) (get-in fields [target-id :type-fn-id]))))]
+                           (or json-lookup? nullable-text? (= any-id (:type-fn-id source) (get-in fields [target-id :type-fn-id]))))]
             [id (cond-> {:origin-fn-id owner-id :source-id source-id :target-id target-id}
-                  json-lookup? (assoc :type :jsonb))]))))
+                  json-lookup? (assoc :type :jsonb)
+                  nullable-text? (assoc :type [:union :null :text]))]))))
 
 
 (defn- snapshot
-  [entries markers named]
+  [entries markers named roots]
   (let [{fns :fn fields :slot members :fn-slot bindings :input-binding}
         (reduce merge-record {} (concat (mapcat val (:type-rows named))
                                         (mapcat #(concat (:declaration-records %) (:bindings %)) (vals entries))))
@@ -502,7 +505,7 @@
                               (when-let [links (get-in entry [:origin-ledger :mapping :native-field-links])]
                                 [id links]))) entries)
              :source-original-projections (into {} (mapcat :original-projection-links) (vals entries))
-             :source-optional-renames (optional-rename-bindings entries fields)
+             :source-optional-renames (optional-rename-bindings entries fields roots)
              :source-legacy-reference-slots (into {} (keep :legacy-reference-slot) (vals entries))
              :source-scoped-references
              (into {} (for [[owner {mapped :original-mapped-bindings :keys [scoped-inputs]}] entries
@@ -624,7 +627,7 @@
         rows-by-id (group-by :id (mapcat :declaration-records (vals entries)))]
     (doseq [entry (vals entries) :when (nil? (:list-implementation entry))]
       (check-type-provenance! (:alias-ids named) rows-by-id entry))
-    (let [frozen (snapshot entries (:markers package) named)]
+    (let [frozen (snapshot entries (:markers package) named roots)]
       (doseq [[id entry] entries
               {:keys [positional-pin]} (vals (:configurations entry))
               :when positional-pin]

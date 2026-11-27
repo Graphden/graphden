@@ -1523,6 +1523,20 @@
           (is (= value (legacy args) (canonical args))))))))
 
 
+(deftest nullable-text-rename-supplies-nil-to-native-coalesce-on-omission
+  (let [source (into (declarations "packages/core/refinements/fns.edn" #{:nullable-text})
+                     (concat (declarations "packages/core/logic/fns.edn" #{:coalesce})
+                             [{:namespace "fixture" :name :query-text :parent :coalesce
+                               :args {:value {:as :query :type :nullable-text} :default {:value ""}}}]))
+        id (ids/fn-id "fixture" :query-text)]
+    (binding [types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! source)
+      (let [{:keys [canonical legacy analysis]} (runtimes source id)]
+        (is (false? (get-in analysis [:public-input :routes [:query] :required])))
+        (doseq [[args expected] [[{} ""] [{:query nil} ""] [{:query ""} ""] [{:query "a=b"} "a=b"]]]
+          (is (= expected (legacy args) (canonical args))))))))
+
+
 (deftest coalesce-replays-both-projected-nullable-operands
   (let [source (into (declarations "packages/core/refinements/fns.edn" #{:nullable-text})
                      (concat (declarations "packages/core/logic/fns.edn" #{:coalesce :const})

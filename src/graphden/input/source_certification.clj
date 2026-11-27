@@ -20,9 +20,14 @@
 
 
 (defn- candidate
-  [{id :identity blockers :blockers}]
-  (when (and (uuid? id) (seq blockers))
+  [{id :identity :keys [blockers kind source status]}]
+  (when (uuid? id)
     (cond
+      (and (= :supported status) (= :composed kind) (empty? blockers)
+           (< 1 (count (:parents source)))
+           (some #{:fix :core.recursion/fix} (:parents source)))
+      [id :existing-input-projections]
+      (empty? blockers) nil
       (and (every? argument-field blockers)
            (every? #(= :ref-scope-required (:code %)) blockers)) [id nil]
       (and (every? argument-field blockers)
@@ -50,6 +55,7 @@
                   (query/certify package id roots response-signature/prepare)
                   (cond
                     (= :joint field) (snapshot/with-certified-owner package id roots)
+                    (= :existing-input-projections field) (snapshot/with-existing-input-projections package id roots)
                     field (snapshot/with-migrated-forwarding package id field roots)
                     :else (snapshot/with-migrated-bindings package [id] roots)))}
     (catch clojure.lang.ExceptionInfo failure

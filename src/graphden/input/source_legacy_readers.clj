@@ -143,6 +143,27 @@
   (into #{} (comp (filter #(= field (:ext-name %))) (map :slot-id)) entries))
 
 
+(defn public-reader-ids
+  "Find every original physical reader written by one named public input."
+  [prepared roots owner field]
+  (let [graph (owner-index prepared owner)]
+    (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+              registry/*per-org-rich-override* (atom {})]
+      (let [entries (surface/surface-entries owner graph)
+            targets (reader-ids entries field)
+            translated (surface/translate-arguments entries {field true})]
+        (when (and (seq targets) (= (conj targets field) (set (keys translated)))
+                   (= targets (reader-ids (renames/deep-free-ext-entries owner graph) field))
+                   (contains? (:accepted (surface/surface-names owner graph)) field)
+                   (every? #(and (= field (:ext-name %)) (not (some? (:source-name %))))
+                           (filter #(contains? targets (:slot-id %)) entries))
+                   (every? (fn [id]
+                             (not-any? #(or (= field (:env-name %)) (contains? targets (:slot-id %)))
+                                       (bindings/collect-env-bindings id graph)))
+                           (keys (:fn-map graph))))
+          targets)))))
+
+
 (defn- env-reader
   [field {:keys [value-present slot-id value ref-fn-id type-override-fn-id]}]
   (if value-present

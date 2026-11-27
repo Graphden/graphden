@@ -174,8 +174,8 @@
 
 
 (defn- append-bindings-edit
-  [source starts args bindings]
-  (when-not (and (= :map (z/tag args)) (seq bindings) (copied-bindings? bindings)
+  [source starts args bindings valid?]
+  (when-not (and (= :map (z/tag args)) (seq bindings) (valid? bindings)
                  (not-any? #(key-loc args %) (keys bindings)))
     (refuse :invalid-scoped-copies {}))
   (let [{:keys [end]} (node-edit source starts args identity)
@@ -258,7 +258,7 @@
                                    ":bind"))
             (cond-> (into [] (comp (mapcat rest) (remove nil?)) fields)
               (seq legacy-scope-copies)
-              (conj (append-bindings-edit source starts args (select-keys bind (keys legacy-scope-copies)))))))))
+              (conj (append-bindings-edit source starts args (select-keys bind (keys legacy-scope-copies)) copied-bindings?)))))))
 
 
 (defn- inline-type-edit
@@ -718,7 +718,13 @@
       (inline-edit source starts (argument-loc loc path) (:body operation) path)
 
       :scoped-copies
-      (append-bindings-edit source starts (value-at loc path) (:bindings operation))
+      (append-bindings-edit source starts (value-at loc path) (:bindings operation) copied-bindings?)
+
+      :existing-input-projections
+      (append-bindings-edit source starts (value-at loc path) (:bindings operation)
+                            #(and (map? %)
+                                  (every? (fn [[path expression]]
+                                            (and (scoped-path? path) (= [:project [(peek path)]] expression))) %)))
 
       :partition-composed-args
       (partition-composed-edit source starts loc operation)
@@ -961,7 +967,7 @@
    The semantic planner owns reference resolution. Ref spellings are retained;
    value payloads and the proposed form must agree exactly with its ledger.
    The caller binds this entry to the original file snapshot before calling plan."
-  [{owner-id :identity :keys [source proposed status kind legacy implicit-legacy blockers]}]
+  [{owner-id :identity :keys [source proposed status kind legacy implicit-legacy blockers existing-input-projections verification v2]}]
   (when-not (and (= :supported status) (empty? blockers) (map? source) (map? proposed)
                  (keyword? (:name source))
                  (not-any? #(contains? source %) [:input :bind :configure]))
@@ -1019,7 +1025,24 @@
       (do (when-not (= source proposed) (refuse :planner-ledger-mismatch {})) [])
 
       :composed
-      (if implicit-legacy
+      (cond
+        (seq existing-input-projections)
+        (let [bindings (forwarded-bindings (for [{:keys [source-names] :as certificate} existing-input-projections]
+                                             {:source-path (into [:args] source-names) :forwarded-certificates [certificate]}))
+              stripped (update proposed :bind #(apply dissoc % (keys bindings)))]
+          (when-not (and (= :authored-source-equivalent verification) has-args?
+                         (= bindings (select-keys (:bind proposed) (keys bindings)))
+                         (= (count existing-input-projections) (count bindings))
+                         (every? (fn [certificate]
+                                   (let [facts [:address :row :source-names]]
+                                     (= (select-keys certificate facts)
+                                        (select-keys (get-in v2 [:scoped-inputs (:public-path certificate)]) facts))))
+                                 existing-input-projections))
+            (refuse :planner-ledger-mismatch {}))
+          (conj (composed-entry-operations source stripped legacy annotations has-args? rename)
+                {:op :existing-input-projections :definition (:name source) :path [:args] :bindings bindings}))
+
+        implicit-legacy
         (let [expanded (surface/declare-fields source)
               fields (:args (surface/declare-fields {}))
               [op & more] (composed-entry-operations expanded proposed implicit-legacy annotations has-args? rename)]
@@ -1027,7 +1050,7 @@
                          (= :partition-composed-args (:op op)) (empty? more))
             (refuse :planner-ledger-mismatch {}))
           [(-> op (update :declarations #(filterv (complement (set (keys fields))) %)) (assoc :shared-inputs fields))])
-        (composed-entry-operations source proposed legacy annotations has-args? rename))
+        :else (composed-entry-operations source proposed legacy annotations has-args? rename))
 
       (refuse :unsupported-source-entry {}))))
 

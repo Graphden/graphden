@@ -10,6 +10,7 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.obligations :as obligations]
+    [graphden.input.recursion-abi :as recursion]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -89,7 +90,8 @@
                (native-argument? analysis address "core.collections" :merge :maps))
           [:list [:union :null [:map :any :any]]]
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
-               (native-argument? analysis address "core.collections" :get :coll))
+               (or (native-argument? analysis address "core.collections" :get :coll)
+                   (native-argument? analysis address "core.collections" :conj :coll)))
           [:union :null [:list :any] [:map :any :any]]
           (and (not outer-list?) (= #{:null} (disj arms (first maps)))
                (native-argument? analysis address "core.collections" :select-keys :m))
@@ -203,6 +205,10 @@
                   (when (and (= :literal op) (= :empty-map actual-type)
                              (= {:kind :value :value {}} expression) (types/subtype? :empty-map expected))
                     [:refine [:map :any :any] [:= {}]])
+                  (when (and (= :invoke op) (= [:union :null [:map [:union :keyword :text] :any]] expected)
+                             (= [:union :null [:map :keyword :any]] actual-type)
+                             (native-argument? analysis address "storage.pg" :decode-row :row))
+                    actual-type)
                   (literal-lookup/keyword-map-read-type analysis address expected actual-type))))))
       (open-map-read analysis address expected op)
       (generated-merge-read analysis address expected op)
@@ -225,12 +231,15 @@
   (let [op (get-in expressions [address :op])
         details {:address address :kind kind :trigger trigger}
         closure (compiled-closure-origin expressions closures address)
+        recursive (when (= [:value-type :field-read] [kind trigger])
+                    (recursion/read-type analysis expressions scopes closures address expected-type))
         check (when (and op (= :value-type kind) (= :field-read trigger))
                 (if closure
                   (when (or (= expected-type (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
-                  (or (when (= :invoke op)
+                  (or recursive
+                      (when (= :invoke op)
                         (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
@@ -240,7 +249,7 @@
                           (when (= expected-type (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
                             expected-type)))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type))))]
-    (when (and (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
+    (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))
     (when-not closure check)))
@@ -635,13 +644,13 @@
 
 
 (defn- callback-parameters!
-  [analysis contract scope expressions parameters call-sites callable-type original-unary?]
+  [analysis contract scope expressions parameters call-sites callable-type original-unary? recursive?]
   (let [by-name (into {} (map (juxt :name identity)) (:fields contract))
         nodes (into [] (mapcat (fn [name]
                                  (if-let [field (get by-name name)]
                                    [(parameter-node! scope expressions field [(:id field)])]
                                    (nested-parameter-nodes! analysis scope expressions name call-sites
-                                                            (= 1 (count parameters))))))
+                                                            (or recursive? (= 1 (count parameters)))))))
                     parameters)
         routes (mapcat (fn [node]
                          (map #(assoc % :parameter (:name node))
@@ -657,6 +666,9 @@
                              (let [type (get (types/fn-args callable-type) name)
                                    reader-types (map :type readers)]
                                (or (every? #{type} reader-types)
+                                   (and recursive?
+                                        (= type (get recursion/parameter-types name))
+                                        (every? #(recursion/reader? analysis (:address %) name (:type %)) readers))
                                    (and (next readers) (not-any? :fields readers)
                                         (or (= type (variables/shared-value-domain (cons type reader-types)))
                                             (and original-unary? (= type (variables/nullable-lookup-domain reader-types))))))))
@@ -824,7 +836,8 @@
     (when-not (= addresses (set (keys plans)))
       (reject! :closure-plan-mismatch {}))
     (into {}
-          (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type original-parameters]}]]
+          (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type original-parameters
+                                     recursive-parameters?]}]]
                  (let [{:keys [scope binding-id type]} (get expressions address)
                        owner (first address)
                        contract (get-in analysis [:scopes (second scope) :configured-contract])
@@ -832,7 +845,11 @@
                        original-unary? (and original-parameters
                                             (= original-parameters (get-in analysis [::scoped-references binding-id :original-parameters]))
                                             (original-unary-sites? analysis scope binding-id parameters call-sites))
-                       detachable? (and detached-closures? (empty? captures) (not (contains? root-dependent scope))
+                       recursive? (and recursive-parameters?
+                                       (= recursion/parameters parameters)
+                                       (recursion/step? (get-in analysis [:scopes (second owner) :signature-source :root-entry])
+                                                        address analysis))
+                       detachable? (and detached-closures? (not recursive?) (empty? captures) (not (contains? root-dependent scope))
                                         (or (empty? external-captures)
                                             (and (or original-unary? (declared-nullary? analysis scope parameters call-sites))
                                                  (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))))]
@@ -848,7 +865,8 @@
                                     (= (select-keys capture route-keys)
                                        (select-keys (get routes from) route-keys)))
                        (reject! :closure-capture-route-mismatch {:address address})))
-                   (let [plan (callback-parameters! analysis contract scope expressions parameters call-sites callable-type original-unary?)
+                   (let [plan (callback-parameters! analysis contract scope expressions parameters call-sites
+                                                    callable-type original-unary? recursive?)
                          ;; A caller-owned initializer can sit below this
                          ;; callback while consuming an enclosing parameter.
                          ;; Its exact reader already belongs to that frame.
@@ -857,6 +875,7 @@
                                           external-captures)
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
+                                recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)
                                 detachable? (assoc :detachable? true))]))))
@@ -990,6 +1009,7 @@
   (checked-plan! analysis snapshot-id)
   (let [analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
         analysis (assoc analysis ::declarations declarations ::scoped-references scoped-references
+                        ::recursion/state-constructors (recursion/state-constructors analysis)
                         ::callback-scopes (into #{} (comp (filter #(= :graph-callable (:mode %))) (map :to))
                                                 (:dependencies analysis)))
         root (:root-scope analysis)
@@ -1033,7 +1053,8 @@
                                     (cond-> closure (seq open)
                                             (assoc-in [:parameter-surface :whole-record-inputs] open)))))]
       (merge checks
-             {:version 1 :root-scope root :snapshot-id snapshot-id :expressions expressions :scopes scopes
+             {:version 1 :root-scope root :snapshot-id snapshot-id
+              :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
               :required-addresses (get-in layouts [root :required-addresses])
               :parameters (get-in layouts [root :parameters])}))))

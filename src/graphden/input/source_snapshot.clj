@@ -1088,6 +1088,54 @@
   (migrate-forwarded-fields package owner [field] roots))
 
 
+(defn- original-public-projections
+  [prepared roots graph owner routes [names source]]
+  (let [field (first names)
+        paths (filter (fn [[path route]]
+                        (and (< 1 (count path)) (= field (peek path)) (= :input-field (:kind route)))) routes)
+        originals (when (seq paths) (readers/public-reader-ids prepared roots owner field))
+        [root [slot]] (:address source)
+        proofs (mapv (fn [[_ {:keys [address completion-type origin-field-id]}]]
+                       (let [[[id uses] fields] address]
+                         (when (and (= owner id) (seq uses) (= fields [origin-field-id]))
+                           {:owner-id owner :source-address [root [slot]] :field-id slot
+                            :target-address address :target-field-id origin-field-id
+                            :source-type (:completion-type source) :target-type completion-type
+                            :source-path [:args field] :root-use-id (first uses)
+                            :target-fn-id (get-in graph [:scopes [(first uses)] :fn-id])
+                            :projection-id (migration/derived-id :forwarded-field owner uses origin-field-id)
+                            :multiple-readers? true :nested-reader? true :named-leaf? true})))
+                     paths)]
+    (when (and (= [owner []] root) (= :input-field (:kind source)) (uuid? slot) (seq originals)
+               (every? some? proofs) (= originals (set (map :target-field-id proofs))))
+      proofs)))
+
+
+(defn with-existing-input-projections
+  "Preserve a declared input whose original named argument populated several
+   physical readers in the composed body. Write those reads as projections."
+  [{:keys [prepared] :as package} owner roots]
+  (let [entry (plan-entry package owner)
+        {:keys [context options]} (freeze-source-analysis package [owner] roots)
+        analyze #(analysis/analyze-effective-input %1 %2 options)
+        original (analyze context owner)
+        routes (get-in original [:public-input :routes])
+        inputs (filter (fn [[path _]] (= 1 (count path))) routes)
+        proofs (mapcat #(original-public-projections prepared roots original owner routes %) inputs)]
+    (when-not (and (= :authored-source-equivalent (:verification entry)) (seq proofs))
+      (reject! :unproved-existing-input-projections owner))
+    (let [certificates (scope/verify-forwarded-projections context proofs analyze)
+          entry (-> entry
+                    (assoc :existing-input-projections certificates)
+                    (update-in [:proposed :bind] into
+                               (map (fn [{:keys [public-path source-names]}] [public-path [:project source-names]]))
+                               certificates))
+          verified (first (:definitions (source/verify-module {:definitions [entry]} prepared)))]
+      (when-not (= :authored-source-equivalent (:verification verified))
+        (reject! :unverified-existing-input-projections owner))
+      (assoc-in package [:closure-baselines owner] verified))))
+
+
 (defn- checked-joint-source
   [package original projected certificates]
   (let [candidate (joint/replay-entry original projected certificates)

@@ -1177,10 +1177,39 @@
             certificates))))
 
 
+(defn- specialized-list-result
+  [before after certificates {:keys [address expected-type additional-types kind trigger] :as check}]
+  (let [prior (reads/binding-at before address)
+        installed (reads/binding-at after address)
+        [[owner scope]] address
+        id (:binding-id prior)
+        producer-path (when id (conj scope id))
+        previous (get-in before [:scopes producer-path])
+        produced (get-in after [:scopes producer-path])
+        result (get-in produced [:signature :return])]
+    (when (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+               (types/list-type? expected-type) (types/list-type? result)
+               (types/subtype? result expected-type)
+               (= expected-type (:expected-type prior) (get-in prior [:reference :actual-type])
+                  (get-in previous [:signature :return]))
+               (= result (:expected-type installed) (get-in installed [:reference :actual-type]))
+               (= :value (get-in prior [:reference :mode]) (get-in installed [:reference :mode]))
+               (= (select-keys prior [:binding-id :origin-fn-id :expression])
+                  (select-keys installed [:binding-id :origin-fn-id :expression]))
+               (= (:signature-source previous) (:signature-source produced))
+               (get-in produced [:signature-source :generated-list])
+               (some (fn [{[[root path]] :address}]
+                       (and (= owner root) (<= (count producer-path) (count path))
+                            (= producer-path (subvec path 0 (count producer-path))))) certificates))
+      (assoc check :expected-type result))))
+
+
 (defn- preserved-field-checks?
   [before after certificates]
   (let [current (set (:obligations after))
-        prior (into #{} (map #(or (current %) (current (specialized-list-reader before after certificates %)) %)) (:obligations before))
+        prior (into #{} (map #(or (current %)
+                                  (current (specialized-list-reader before after certificates %))
+                                  (current (specialized-list-result before after certificates %)) %)) (:obligations before))
         certified (into {} (map (juxt :address identity)) certificates)
         sources (into {} (map (fn [{:keys [address row]}]
                                 [address [[(:fn-id before) []] (:projection-path row)]]))

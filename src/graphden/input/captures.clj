@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.recursion-abi :as recursion]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
@@ -160,6 +161,22 @@
           names)))
 
 
+(defn- recursive-readers
+  [ctx graph from direct nested]
+  (when (and (not-any? direct recursion/parameters)
+             (recursion/step? (get-in ctx [:signatures recursion/fix-id]) from graph))
+    (let [readers (select-keys @nested recursion/parameters)]
+      (when (every? (fn [parameter]
+                      (let [fields (get readers parameter)]
+                        (and (seq fields)
+                             (every? (fn [{:keys [address type] :as field}]
+                                       (and (whole-parameter-field? field)
+                                            (recursion/reader? graph address parameter type)))
+                                     fields))))
+                    recursion/parameters)
+        readers))))
+
+
 (defn- list-append-control?
   [ctx graph {[[_ path] field-path] :target}]
   (let [builder (get-in graph [:scopes path :fn-id])
@@ -192,8 +209,10 @@
         structural-nested (if (< 1 (count structural-names))
                             (delay (nested-parameter-fields fields #(= :value (:reference-mode %))))
                             nested)
+        recursive (when-not declared (recursive-readers ctx graph from direct structural-nested))
         structural-readers (when-not declared
-                             (nested-structural-readers ctx graph (second to) direct structural-nested structural-names))
+                             (or recursive
+                                 (nested-structural-readers ctx graph (second to) direct structural-nested structural-names)))
         params (reference/select-call-site-params
                  {:structural-names structural-names
                   :declared declared
@@ -214,11 +233,13 @@
                        captured-fields)
         target-info (or (get-in graph [:scopes (second to) :signature])
                         (variables/signature-in-scope to (get-in ctx [:signatures target-fn-id])))
-        parameter-types (into {} (map (fn [[name readers]]
-                                        [name (if (next readers)
-                                                (or lookup-type (variables/shared-value-domain (map :type readers)))
-                                                (:type (first readers)))]))
-                              (group-by :name parameter-fields))
+        parameter-types (if recursive
+                          recursion/parameter-types
+                          (into {} (map (fn [[name readers]]
+                                          [name (if (next readers)
+                                                  (or lookup-type (variables/shared-value-domain (map :type readers)))
+                                                  (:type (first readers)))]))
+                                (group-by :name parameter-fields)))
         raw (reference/callable-contract (assoc target-info :args (into (into {} (map (juxt :name :type)) fields)
                                                                         parameter-types)))
         callable (if (types/fn-type? expected)
@@ -228,7 +249,8 @@
                                                (remove #(or (parameter-addresses (:target %))
                                                             (supplied-by? (:target %) captures)))) captured-fields)
              :hidden (into parameter-addresses (keep :address) parameter-fields)}
-      lookup-type (assoc :original-parameters (get-in ctx [:source-scoped-references binding-id :original-parameters])))))
+      lookup-type (assoc :original-parameters (get-in ctx [:source-scoped-references binding-id :original-parameters]))
+      recursive (assoc :recursive-parameters? true))))
 
 
 (defn prepare-edge

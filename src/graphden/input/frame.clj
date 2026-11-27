@@ -62,17 +62,22 @@
 
 
 (defn- opaque-callback-cells
-  [supplied]
-  (when-let [opaque (seq (filter (fn [[_ value]] (or (fn? value) (instance? Exception value))) supplied))]
-    (let [cells (IdentityHashMap.)]
-      (into {}
-            (map (fn [[address value]]
-                   (let [cell (or (.get cells value)
-                                  (let [cell (input/value-cell value)]
-                                    (.put cells value cell)
-                                    cell))]
-                     [address cell])))
-            opaque))))
+  [{:keys [recursive-parameters? call-sites]} supplied]
+  (let [state (when recursive-parameters?
+                (into #{} (keep #(when (= :input (:name %)) (:address %))) call-sites))
+        opaque (filter (fn [[address value]]
+                         (or (contains? state address) (fn? value) (instance? Exception value)))
+                       supplied)]
+    (when-let [entries (seq opaque)]
+      (let [cells (IdentityHashMap.)]
+        (into {}
+              (map (fn [[address value]]
+                     (let [cell (or (.get cells value)
+                                    (let [cell (input/value-cell value)]
+                                      (.put cells value cell)
+                                      cell))]
+                       [address cell])))
+              entries)))))
 
 
 (defn- lexical-callable
@@ -92,9 +97,9 @@
               _ (when-not (or active? detachable?) (check-callback-lifetime! (:lifetime frame) scope))
               _ (executor/check-cancel!)
               [supplied input-sources] (callback-supplies plan args)
-              ;; Native callbacks can supply continuations and exceptions.
-              ;; Keep their identities without hashing or evaluating them.
-              input-sources (into (or input-sources {}) (opaque-callback-cells supplied))
+              ;; The native fix state can contain deferred values. Capture its
+              ;; identity for this callback without inspecting its fields.
+              input-sources (merge (opaque-callback-cells plan supplied) input-sources)
               parent (when active? (assoc frame ::callback-group group))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent external ctx)]

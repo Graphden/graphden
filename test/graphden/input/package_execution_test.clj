@@ -27,6 +27,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.storage.postgres.codec :as codec]
+    [graphden.storage.protocol.config :as storage-config]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator])
   (:import
@@ -1710,6 +1712,66 @@
       (is (= :execution-error/type-mismatch
              (try (canonical (assoc-in invalid (:branch-chain inputs) ["main"])) nil
                   (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
+
+
+(deftest branch-chain-preserves-one-input-and-one-query-per-step
+  (let [module-ns "storage.branches"
+        root (ids/fn-id module-ns :branch-chain)
+        branches (declarations "packages/storage/branches/fns.edn"
+                               #{:BranchChainInput :branch-chain :_branch-chain-initial-state
+                                 :_branch-chain-initial-chain :_branch-chain-step :_branch-chain-has-parent?
+                                 :_branch-chain-parent-id :_branch-chain-cur-row :_branch-chain-cur-row-raw
+                                 :_branch-chain-fetch :_branch-chain-hsql :_branch-chain-hsql-select
+                                 :_branch-chain-hsql-where :_branch-chain-cur-id :_branch-chain-recurse
+                                 :_branch-chain-next-state :_branch-chain-extended-chain :_branch-chain-cur-chain
+                                 :_branch-chain-result})
+        source (into branches (concat (declarations "packages/core/recursion/fns.edn" #{:fix})
+                                      (declarations "packages/core/logic/fns.edn" #{:if :some?})
+                                      (declarations "packages/core/system/fns.edn" #{:invoke})
+                                      (declarations "packages/core/collections/fns.edn" #{:first :list :vec :get :conj :zipmap})
+                                      (declarations "packages/core/refinements/fns.edn"
+                                                    #{:keyword-map :keyword-or-text :nullable-keyword-map :nullable-uuid
+                                                      :positive-int :non-negative-int})
+                                      (declarations "packages/storage/versioned/fns.edn" #{:branch-row-shape})
+                                      (declarations "packages/storage/pg/fns.edn" #{:pg-query :decode-row})))
+        reads (atom [])
+        rows (atom {})
+        natives (-> (:base-fn-defs (loader/load-packages ["storage"]))
+                    (assoc-in [:pg-query :impl]
+                              (fn [args _]
+                                (let [id (peek (:where (runtime/resolve-arg args :hsql)))]
+                                  (swap! reads conj id)
+                                  (if-let [row (@rows id)] [row] []))))
+                    (assoc-in [:decode-row :impl] (fn [args _] (codec/row->entity (runtime/resolve-arg args :row)))))
+        compile-owner (fn [package id roots implementations]
+                        (let [{:keys [blocked] certified :package}
+                              (certification/verify-plan (:prepared package) source {} roots)
+                              {:keys [verification proposed] original :source} (get-in certified [:closure-baselines id])
+                              legacy {:namespace module-ns :fns [(dissoc original :namespace)]}
+                              staged (assoc legacy :input-format 2 :fns [(dissoc proposed :namespace)])]
+                          (is (= :authored-source-equivalent verification) (pr-str (get blocked id)))
+                          (is (= 2 (count (filter #{[:project [:branch-id]]} (vals (:bind proposed))))))
+                          (execution/compile-staged-module certified id roots implementations
+                                                           (staged-options legacy staged (set (keys (:declarations certified)))))))
+        {:keys [canonical legacy]} (binding [types/*type-aliases-override* (atom {})]
+                                     (sync/register-type-aliases! source)
+                                     (runtimes source root compile-owner natives))
+        root-id #uuid "a0000000-0000-0000-0000-000000000000"
+        topic #uuid "b0000000-0000-0000-0000-000000000000"
+        missing #uuid "c0000000-0000-0000-0000-000000000000"
+        branches {root-id {:id root-id :name "root" :base_branch_id nil}
+                  topic {:id topic :name "topic" :base_branch_id root-id}}
+        execute (fn [call id]
+                  (reset! reads [])
+                  (binding [storage-config/*max-recursion-depth* 3]
+                    [(try (vec (call {:branch-id id}))
+                          (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))) @reads]))]
+    (reset! rows branches)
+    (doseq [[id expected] [[topic [topic root-id]] [root-id [root-id]] [missing [missing]]]]
+      (is (= [expected expected] (execute legacy id) (execute canonical id))))
+    (swap! rows assoc-in [topic :base_branch_id] topic)
+    (is (= [:recursion-error/max-depth-exceeded [topic topic topic]]
+           (execute legacy topic) (execute canonical topic)))))
 
 
 (deftest mapped-version-rows-share-one-staged-capture

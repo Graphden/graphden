@@ -12,6 +12,7 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.query-lookup-inline :as query-inline]
     [graphden.input.query-lookup-package :as query]
+    [graphden.input.recursion-abi :as recursion]
     [graphden.input.response-signature :as response-signature]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.staged-module :as staged]
@@ -40,6 +41,16 @@
   (set (map #(ids/slot-id (ids/fn-id "core.collections" :zipmap) %) [:keys :vals])))
 
 
+(def ^:private state-list-slots
+  #{(ids/slot-id (ids/fn-id "core.collections" :vec) :coll)
+    (ids/slot-id (ids/fn-id "core.collections" :list) :items)})
+
+
+(defn- inside-producer?
+  [producers path]
+  (some #(and (<= (count %) (count path)) (= % (subvec path 0 (count %)))) producers))
+
+
 (defn- checked-dictionary-producers
   [checked]
   (into #{} (keep (fn [{:keys [from to mode]}]
@@ -58,7 +69,8 @@
    Numeric additions with an asserted index also have an ordinary empty V1 continuation."
   [{:keys [context options]} root staged?]
   (let [checked (analysis/analyze-effective-input context root options)
-        producers (when staged? (checked-dictionary-producers checked))
+        recursive (when staged? (recursion/state-constructors checked))
+        producers (when staged? (into (checked-dictionary-producers checked) recursive))
         ends (into {}
                    (for [{:keys [name kind type required whole-bindable? origin-field-id address]}
                          (when (= :checked (:status checked)) (vals (get-in checked [:public-input :routes])))
@@ -75,7 +87,9 @@
                                     (= path [origin-field-id] [(:tail-id fragment)] (get-in abi [:argument-paths :tail]))
                                     (or (and (zipmap-list-slots target-id) (types/type-var? (types/list-elem type))
                                              (true? (get-in abi [:generated-list :infer-return?]))
-                                             (or (not staged?) (some #(= % (vec (take (count %) (second scope)))) producers)))
+                                             (or (not staged?) (inside-producer? producers (second scope))))
+                                        (and (state-list-slots target-id) (types/type-var? (types/list-elem type))
+                                             (inside-producer? recursive (second scope)))
                                         (and (= [:list :numeric] type) (false? (get-in abi [:generated-list :infer-return?]))
                                              (some #(= :int (:guarded-read-type %)) (vals (:bindings node)))))
                                     (= (builder/origin owner-id target-id)

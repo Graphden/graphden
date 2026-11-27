@@ -1,0 +1,165 @@
+(ns graphden.input.recursion-abi
+  "Match the native fix callback and the original readers of its two inputs."
+  (:require
+    [graphden.input.lookup-abi :as lookup]
+    [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
+
+
+(def fix-id (ids/fn-id "core.recursion" :fix))
+(def parameters [:input :self])
+(def self-type [:fn {:arg :any} :any :any :unknown])
+(def parameter-types {:input :any :self self-type})
+(def ^:private step-type [:fn parameter-types :any :any :unknown])
+(def ^:private state-type [:union :null [:list :any] [:map :any :any]])
+(def ^:private lookup-path [(ids/slot-id (ids/fn-id "core.collections" :get) :coll)])
+(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
+(def ^:private func-path [(ids/slot-id invoke-id :func)])
+(def ^:private arg-path [(ids/slot-id invoke-id :arg)])
+(def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
+(def ^:private zipmap-paths (set (map #(vector (ids/slot-id zipmap-id %)) [:keys :vals])))
+(def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
+
+
+(defn step?
+  "The native fix supplies the state and the unary re-entry function."
+  [native [[_ scope] path] graph]
+  (and (= [fix-id "core.recursion" :fix {:step step-type :input :any} :any #{}]
+          ((juxt :fn-id :namespace :name :args :return :effects) native))
+       (= path [(ids/slot-id fix-id :step)])
+       (some? (some #{fix-id} (get-in graph [:scopes scope :declaration-order])))))
+
+
+(defn reader?
+  "The alias must feed the original native lookup or invocation argument in
+   that same checked scope."
+  [graph [scope path :as address] parameter type]
+  (let [node (get-in graph [:scopes (second scope)])
+        {:keys [root-entry argument-paths base-fn-id]} (:signature-source node)
+        module (case parameter :input "core.collections" :self "core.system")
+        operation (case parameter :input :get :self :invoke)
+        argument (case parameter :input :coll :self :func)
+        id (ids/fn-id module operation)
+        native-field [(ids/slot-id id argument)]
+        bound (get-in node [:bindings [scope native-field]])]
+    (and (= [id module operation #{}] ((juxt :fn-id :namespace :name :effects) root-entry))
+         (= id base-fn-id) (= native-field (get argument-paths argument))
+         (= 1 (count path)) (uuid? (first path))
+         (= {:kind :projection :scope scope :path path} (:expression bound))
+         (= address (get-in bound [:reference :source]))
+         (case parameter
+           :input (and (= native-field (:path (lookup/collection-argument root-entry 'a)))
+                       (let [arms (set (types/union-members type))
+                             [dictionary & more] (filter types/map-type? arms)]
+                         (and dictionary (empty? more) (= :any (types/map-val dictionary))
+                              (= #{:null [:list :any]} (disj arms dictionary)))))
+           :self (and (= '{:func [:fn {:arg a} b :any :unknown] :arg a} (:args root-entry))
+                      (= 'b (:return root-entry))
+                      (let [raw (variables/type-in-scope scope (get-in root-entry [:args :func]))]
+                        (or (= self-type type) (= raw type) (= (types/resolve (:substitution graph) raw) type))))))))
+
+
+(defn- self-reader?
+  [graph expressions closures address]
+  (let [{:keys [op type]} (get expressions address)]
+    (and (= :supplied op) (reader? graph address :self type)
+         (some (fn [{:keys [recursive-parameters? call-sites]}]
+                 (and recursive-parameters?
+                      (some #(= [:self address] ((juxt :name :address) %)) call-sites)))
+               (vals closures)))))
+
+
+(defn- self-invocation?
+  [graph expressions scopes closures scope]
+  (let [{:keys [argument-paths base-fn-id]} (get scopes scope)
+        input (get expressions [scope func-path])]
+    (and (= invoke-id base-fn-id) (= func-path (:func argument-paths))
+         (= :read (:op input)) (self-reader? graph expressions closures (:source input)))))
+
+
+(defn lower-step-inputs
+  "Use the checked runtime domain of the native step inputs for memoization.
+   The continuation is a host value created by fix."
+  [graph expressions closures]
+  (reduce (fn [result {:keys [address name]}]
+            (let [{:keys [op type]} (get expressions address)]
+              (cond
+                (and (= :self name) (self-reader? graph expressions closures address))
+                (assoc-in result [address :type] :any)
+
+                (and (= :input name) (= :supplied op) (reader? graph address name type))
+                (let [lookup [(first address) lookup-path]]
+                  (-> result
+                      (assoc-in [address :memo-type] state-type)
+                      (assoc-in [lookup :memo-type] state-type)))
+
+                :else result)))
+          expressions
+          (mapcat :call-sites (filter :recursive-parameters? (vals closures)))))
+
+
+(defn read-type
+  "The verified native fix creates the callable itself. Trust its unary
+   contract at its original invocation read and preserve its gradual result."
+  [graph expressions scopes closures address expected]
+  (let [{:keys [op source scope type]} (get expressions address)]
+    (cond
+      (and (types/fn-type? expected) (#{:read :supplied} op) (= expected type))
+      (let [reader (if (= :supplied op) address source)]
+        (when (and (self-reader? graph expressions closures reader)
+                   (or (= :supplied op) (= [(first reader) func-path] address)))
+          :any))
+
+      (and (= :invoke op) (types/type-var? expected) (= type expected))
+      (when (and (self-invocation? graph expressions scopes closures scope)
+                 (= expected (get-in graph [:scopes (second scope) :signature :return])))
+        :any)
+
+      (and (= :invoke op) (types/record-type? expected) (= expected type) (= arg-path (second address)))
+      (when (and (self-invocation? graph expressions scopes closures (first address))
+                 (= expected (get-in graph [:scopes (second scope) :signature :return])))
+        expected)
+
+      (and (= :invoke op) (types/list-type? expected) (= expected type) (zipmap-paths (second address)))
+      (when (and (contains? (::state-constructors graph) (second (first address)))
+                 (= zipmap-id (get-in scopes [(first address) :base-fn-id]))
+                 (get-in scopes [scope :generated-list])
+                 (not (types/type-any? types/type-var? expected))
+                 (= expected (get-in graph [:scopes (second scope) :signature :return])))
+        expected))))
+
+
+(defn- in-callback?
+  [[root prefix] [owner path]]
+  (and (= root owner) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
+
+
+(defn state-constructors
+  "Locate zipmaps that supply initial or next state, or a query used by the
+   verified recursive step. Their generated tails are unbound at invocation."
+  [graph]
+  (let [sites (for [[address {:keys [call-sites recursive-parameters?]}] (:closures graph)
+                    :when recursive-parameters?
+                    :let [native (get-in graph [:scopes (second (first address)) :signature-source :root-entry])
+                          parent (first address)
+                          callback (update parent 1 conj (get-in graph [:public-input :bindings address :binding-id]))]
+                    :when (step? native address graph)]
+                {:parent parent :callback callback :self (into #{} (keep #(when (= :self (:parameter %)) (first (:target %)))) call-sites)})]
+    (into #{}
+          (keep (fn [{[scope path] :from :keys [to mode]}]
+                  (let [{:keys [base-fn-id root-entry]} (get-in graph [:scopes (second scope) :signature-source])
+                        target (get-in graph [:scopes (second to) :signature-source :root-entry])]
+                    (when (and (= :value mode)
+                               (= [zipmap-id "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v] #{}]
+                                  ((juxt :fn-id :namespace :name :args :return :effects) target))
+                               (some (fn [{:keys [parent callback self]}]
+                                       (condp = base-fn-id
+                                         fix-id (and (= parent scope) (= path [(ids/slot-id fix-id :input)]))
+                                         invoke-id (and (self scope) (= arg-path path))
+                                         query-id (and (= :pg-query (:name root-entry)) (in-callback? callback scope)
+                                                       (= path [(ids/slot-id query-id :hsql)]))
+                                         false))
+                                     sites))
+                      (second to)))))
+          (:dependencies graph))))

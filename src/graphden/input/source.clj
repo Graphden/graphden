@@ -861,12 +861,14 @@
 
 (defn- verify-compact-definition
   [environment definition]
-  (let [{definition-id :identity :keys [source proposed legacy legacy-leaf]} definition
+  (let [{definition-id :identity :keys [source proposed legacy legacy-leaf existing-input-projections]} definition
         prepared (get-in environment [:definition-by-id definition-id])
         records (:records legacy)
         bindings (filterv #(= :binding (:kind %)) records)
         legacy-context (source-context/declaration-context environment prepared records bindings)
-        proofs (inline-proof-index definition-id (:arguments legacy) legacy-leaf)
+        arguments (cond-> (:arguments legacy)
+                    (seq existing-input-projections) (conj {:forwarded-certificates existing-input-projections}))
+        proofs (inline-proof-index definition-id arguments legacy-leaf)
         options {:context-for (verification-context environment definition-id proofs bindings)
                  :normalize-inline-parent
                  (fn [ns-id parent]

@@ -90,13 +90,33 @@
         (identity-record-source node [[root path] value-path] expected-type)))))
 
 
-(defn- independent-key-domain
+(defn- independent-dictionary-domain
   [node variable expected field native-field]
   (when (and (not (types/type-any? #{variable} (get-in node [:signature :return])))
              (not-any? #(and (not= field (:id %)) (not= native-field (:id %))
                              (types/type-any? #{variable} (:type %)))
                        (get-in node [:configured-contract :fields])))
     (types/resolve {variable :any} expected)))
+
+
+(def ^:private keys-id (ids/fn-id "core.collections" :keys))
+(def ^:private keys-field (ids/slot-id keys-id :map))
+
+
+(defn keys-map-read-domain
+  "The value binder of native keys is private to its map argument. Preserve
+   the checked key type while validating maps whose values can be arbitrary."
+  [analysis [owner path :as address] expected op]
+  (when (and (= :invoke op) (= [keys-field] path) (types/map-type? expected) (= :text (types/map-key expected)))
+    (let [node (get-in analysis [:scopes (second owner)])
+          {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
+          reference (get-in node [:bindings address :reference])
+          value-type (variables/type-in-scope owner 'v)]
+      (when (and (= value-type (types/map-val expected)) (= :value (:mode reference)) (= :any (:actual-type reference))
+                 (= keys-id base-fn-id (:fn-id root-entry)) (= ["core.collections" :keys] ((juxt :namespace :name) root-entry))
+                 (= '{:map [:map k v]} (:args root-entry)) (= '[:list k] (:return root-entry)) (empty? (:effects root-entry))
+                 (= {:map path} argument-paths))
+        (independent-dictionary-domain node value-type expected keys-field keys-field)))))
 
 
 (defn- projected-collection-domain
@@ -113,7 +133,7 @@
                (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))
                (= type (:expected-type binding) (get-in binding [:reference :actual-type])
                   (variables/type-in-scope scope declared)))
-      (independent-key-domain node binder type (first path) (first native-path)))))
+      (independent-dictionary-domain node binder type (first path) (first native-path)))))
 
 
 (defn- dictionary-argument
@@ -162,7 +182,7 @@
                    (and (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))
                         (= address (get-in binding [:reference :source]))
                         (= expected (:expected-type binding)))))
-      (when-let [domain (independent-key-domain node variable expected (first path) (first native-path))]
+      (when-let [domain (independent-dictionary-domain node variable expected (first path) (first native-path))]
         (if assoc-map? actual domain)))))
 
 

@@ -171,6 +171,8 @@
         (and (types/list-type? expected) (#{:invoke :read} op))
         (let [actual (get-in analysis [:scopes scope :bindings address :reference :actual-type])]
           (when (or (= [:list [:map :keyword :any]] expected actual)
+                    (and (= :invoke op) (= [:list :text] expected actual)
+                         (native-argument? analysis address "core.logic" :assert-eq :actual))
                     (and (= [:list :any] actual) (contains? #{:bool :text :int :numeric :keyword :uuid} (types/list-elem expected))))
             expected))
         ;; A checked literal or producer can select a concrete arm without
@@ -191,7 +193,8 @@
       (open-map-read analysis address expected op)
       (generated-merge-read analysis address expected op)
       (computed-collection-read analysis address expected op)
-      (lookup-abi/collection-read-domain analysis address expected op)))
+      (lookup-abi/collection-read-domain analysis address expected op)
+      (lookup-abi/keys-map-read-domain analysis address expected op)))
 
 
 (defn- compiled-closure-origin

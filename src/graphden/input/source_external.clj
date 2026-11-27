@@ -69,14 +69,14 @@
                                         (= (get type name) completion-type))
                                {:target [[owner (into prefix (second scope))] fields] :value-path [name] :parameter parameter})))
                          inputs)
-        read (:source-callback-readers snapshot)]
-    (when (and read record (empty? others) (= target (:ref-fn-id row) (first original-scope))
+        readers (:source-callback-readers snapshot)]
+    (when (and readers record (empty? others) (= target (:ref-fn-id row) (first original-scope))
                (seq (second original-scope)) (= field [id]) (uuid? id)
                (= type (:type record)) (types/record-type? type) (:whole-bindable? record)
                (= (set (keys type)) (set (map (comp peek key) inputs)))
                (every? some? leaf-sites) (= (frequencies call-sites) (frequencies leaf-sites))
                (= {:parameters [parameter] :positional {id parameter} :captured {}}
-                  (read slot target (:id row) :environment)))
+                  (readers slot target (:id row) :environment)))
       {parameter type})))
 
 

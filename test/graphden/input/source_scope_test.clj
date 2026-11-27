@@ -264,8 +264,8 @@
         sites [{:target [[owner [binding edge]] [input field]] :parameter :request :value-path [:name]}]
         witness {:parameters [:request] :positional {input :request} :captured {}}
         prove (fn [routes sites witness]
-                (let [read (fn [& args] (when (= [slot target binding :environment] args) witness))]
-                  (external/nested-record-parameter {:source-callback-readers read}
+                (let [readers (fn [& args] (when (= [slot target binding :environment] args) witness))]
+                  (external/nested-record-parameter {:source-callback-readers readers}
                                                     {:fn-id target :public-input {:routes routes}} [owner prefix]
                                                     {:id binding :ref-fn-id target} slot :request sites)))]
     (is (= {:request type} (prove routes sites witness)))

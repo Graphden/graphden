@@ -329,7 +329,7 @@
                    (or (migration/same-edn? expected (:completion-type route))
                        (and scoped (migration/same-edn? scoped (:completion-type route)))
                        (mapped-reader/specialized-route? graph arg address scoped route)
-                       (and (types/type-var? scoped) (contains? (:substitution graph) scoped)
+                       (and (some? scoped) (not (types/type-any? types/type-var? (:completion-type route)))
                             (some :captured-input edges) (:scoped-annotation arg)
                             (nil? (:expression arg)) (empty? (:policy arg))
                             (= (:completion-type route) (types/resolve (:substitution graph) scoped)))

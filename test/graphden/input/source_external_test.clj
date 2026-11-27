@@ -92,3 +92,29 @@
                    (assoc-in graph [:public-input :bindings from :expected-type 4] #{:browser-main})
                    (assoc-in graph [:closures from :external-captures] [reader reader])]]
       (is (not (prove drift []))))))
+
+
+(deftest repeated-callback-readers-keep-the-original-positional-and-captured-slots
+  (let [[owner ref field callback parameter captured unrelated first-use second-use] (repeatedly 9 random-uuid)
+        from [[owner []] [field]]
+        to [owner [ref]]
+        reader-scopes [[ref first-use] [ref second-use]]
+        positional (mapv #(hash-map :target [[owner %] [parameter]] :parameter :item :value-path []) reader-scopes)
+        captures (mapv #(hash-map :target [[owner %] [captured]] :value-path [:nested :index]) reader-scopes)
+        target (:target (first captures))
+        contract [:fn {:item 'a} :bool #{} :unknown]
+        closure {:parameters [:item] :call-sites positional :captures [] :external-captures captures :callable-type contract}
+        reader {:configured-contract {:fields [{:id captured :name :index} {:id unrelated :name :index}]}}
+        graph {:closures {from closure}
+               :scopes (assoc (zipmap reader-scopes (repeat reader)) (second to) {:fn-id callback})
+               :public-input {:bindings {from {:expected-type (assoc contract 3 :any)
+                                               :reference {:mode :graph-callable :capture-resolved? true :callable-type contract}}}}}
+        edge {:from from :to to :mode :graph-callable :target-fn-id callback :binding-id ref}
+        witness (fn [& args]
+                  (when (= [field callback ref] (vec args))
+                    {:parameters [:item] :positional {parameter :item} :captured {captured :index}}))
+        prove (fn [graph] (external/captured-input? graph {:source-callback-readers witness} edge target))]
+    (is (prove graph))
+    (is (not (prove (assoc-in graph [:closures from :call-sites 0 :parameter] :other))))
+    (is (not (prove (assoc-in graph [:closures from :external-captures 1 :target 1] [unrelated]))))
+    (is (not (prove (assoc-in graph [:closures from :external-captures 1] (first captures)))))))

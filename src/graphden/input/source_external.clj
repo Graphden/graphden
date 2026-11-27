@@ -80,30 +80,73 @@
       {parameter type})))
 
 
+(defn- lexical-capture-slot
+  [graph snapshot [caller caller-path :as caller-scope] [_ callback-path] [[root path] _]]
+  (when (and (= caller root) (<= (count callback-path) (count path))
+             (= callback-path (subvec path 0 (count callback-path))))
+    (some (fn [depth]
+            (let [id (nth path depth)
+                  use-path (subvec path 0 depth)
+                  {:keys [row address]} (get-in snapshot [:source-scoped-references id])
+                  fields (:target-path row)
+                  local (when (<= (count caller-path) depth) (subvec path (count caller-path) depth))
+                  binding (get-in graph [:scopes use-path :bindings [[root use-path] fields]])]
+              (when (and (seq local) (= local (:scope-path row)) (= [(:fn-id row) local] (first address))
+                         (= (get-in graph [:scopes caller-path :fn-id]) (:fn-id row) (:origin-fn-id binding))
+                         (= caller-scope (:lexical-value-owner binding))
+                         (= fields (second address)) (= 1 (count fields)) (uuid? (first fields))
+                         (= id (:id row) (:binding-id binding))
+                         (= "ref" (:expression-kind row)) (= :value (get-in binding [:reference :mode]))
+                         (= {:kind :ref :fn-id (:ref-fn-id row)} (:expression binding)))
+                (first fields))))
+          (range (count callback-path) (count path)))))
+
+
 (defn- original-call-site?
   [graph snapshot {:keys [from to binding-id target-fn-id]} address {:keys [parameters call-sites external-captures]}]
-  (when-let [readers (:source-callback-readers snapshot)]
-    (let [[[_ caller-path] [slot :as fields]] from
-          {:keys [positional captured] original-parameters :parameters}
-          (when (and (empty? caller-path) (= fields [slot]))
-            (readers slot target-fn-id binding-id))
-          [slot-id :as path] (second address)
-          positional-uses (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) call-sites)
-          name (get captured slot-id)
-          same-name (fn [{[[_ scope] path] :target}]
-                      (= name (:name (descriptor/find-node (get-in graph [:scopes scope :configured-contract]) path))))
-          [{:keys [target value-path]} & others] (filter same-name external-captures)]
-      (and (= parameters original-parameters) (= path [slot-id]) (uuid? slot-id)
-           (every? (fn [{[scope path] :target value-path :value-path}]
-                     (and (= 1 (count path)) (uuid? (first path)) (vector? (second scope)) (= [] value-path))) call-sites)
-           (= (count call-sites) (count positional-uses)) (= positional positional-uses)
-           ;; One env name can supply multiple physical callback readers. A
-           ;; single scoped write must cover the complete translated reader set.
-           (simple-keyword? name)
-           (or (= name (peek value-path))
-               (and (= [] value-path) (= to (first address))))
-           (= address target) (empty? others)
-           (= [slot-id] (into [] (keep (fn [[id spelling]] (when (= name spelling) id))) captured))))))
+  (let [[[_ caller-path] [slot :as fields]] from
+        caller (get-in graph [:scopes caller-path :fn-id])
+        origin (get-in graph [:public-input :bindings from :origin-fn-id])
+        readers (if (empty? caller-path)
+                  (:source-callback-readers snapshot)
+                  (when (and (= caller origin) (uuid? caller))
+                    (when-let [nested (:source-nested-callback-readers snapshot)]
+                      (nested caller))))]
+    (when readers
+      (let [{:keys [positional captured] original-parameters :parameters}
+            (when (= fields [slot])
+              (readers slot target-fn-id binding-id))
+            [slot-id :as path] (second address)
+            positional-uses (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) call-sites)
+            installed-slot (fn [target]
+                             (let [[id :as fields] (second target)]
+                               (if (and (= fields [id]) (contains? captured id))
+                                 id
+                                 (lexical-capture-slot graph snapshot (first from) to target))))
+            field-id (installed-slot address)
+            field-name (get captured field-id)
+            named-readers (filter (fn [{[[_ scope] fields :as target] :target}]
+                                    (or (= field-id (installed-slot target))
+                                        (= field-name (:name (descriptor/find-node (get-in graph [:scopes scope :configured-contract]) fields)))))
+                                  external-captures)]
+        (and (= parameters original-parameters) (= path [slot-id]) (uuid? slot-id)
+             (= positional positional-uses)
+             (= (count call-sites) (count (set (map :target call-sites))))
+             (every? (fn [{[scope path] :target :keys [parameter value-path]}]
+                       (and (= 1 (count path)) (uuid? (first path)) (vector? (second scope)) (= [] value-path)
+                            (= parameter (get positional (first path)))))
+                     call-sites)
+             (simple-keyword? field-name)
+             (some #(= address (:target %)) named-readers)
+             (= (count named-readers) (count (set (map :target named-readers))))
+             (every? (fn [{:keys [target value-path]}]
+                       (and (= field-id (installed-slot target))
+                            (if (= [field-id] (second target))
+                              (or (= field-name (peek value-path))
+                                  (and (= [] value-path) (= to (first target))))
+                              (some #{field-name} value-path))))
+                     named-readers)
+             (= [field-id] (into [] (keep (fn [[id spelling]] (when (= field-name spelling) id))) captured)))))))
 
 
 (defn- matched-callable?
@@ -115,7 +158,8 @@
                 (types/subtype? callable expected))
            (and original-use? (types/fn-type? expected)
                 (= (types/fn-args expected) (types/fn-args callable))
-                (= (types/fn-effects expected) (types/fn-effects callable))
+                (or (= (types/fn-effects expected) (types/fn-effects callable))
+                    (and (= :any (types/fn-effects expected)) (set? (types/fn-effects callable))))
                 (or (= (types/fn-ret expected) (types/fn-ret callable)) (= :any (types/fn-ret expected)))
                 (or (= (types/fn-execution expected) (types/fn-execution callable))
                     (and (= :unknown (types/fn-execution expected)) (set? (types/fn-execution callable))))))))

@@ -43,6 +43,25 @@
     (is (= :nonunique-reference-use (rejection (witnesses #{(slots :encode) (random-uuid)}) entry)))))
 
 
+(deftest a-named-reader-below-an-occupied-field-requires-the-original-value-edge
+  (let [[prepared entry] (fixture {:left :encode-body :right :outer :data {:type :text}}
+                                  [{:name :inner :args {:data {:type :text}} :return-type :text}
+                                   {:name :intermediate :args {:data {:type :text}} :return-type :text}
+                                   {:name :outer :parent :intermediate :args {:data :inner}}])
+        id (fn [name] (ids/fn-id "fixture" name))
+        first-reader (ids/slot-id (id :encode) :data)
+        inner-reader (ids/slot-id (id :inner) :data)
+        occupied (ids/binding-id (id :outer) (ids/slot-id (id :intermediate) :data))
+        context (assoc prepared ::forward/named-leaf-readers (fn [_ _ _] {:targets #{first-reader inner-reader}}))
+        paths (fn [verify]
+                (forward/verify-forwarded-uses (assoc context ::forward/value-edge? verify) entry :data))
+        verified? (fn [owner row] (= [(id :outer) occupied (id :inner)] [owner (:id row) (:ref-fn-id row)]))]
+    (let [proofs (paths verified?)]
+      (is (= #{first-reader inner-reader} (set (map :target-field-id proofs))))
+      (is (= #{occupied} (:occupied-reader-ids (first (filter #(= inner-reader (:target-field-id %)) proofs))))))
+    (is (thrown? clojure.lang.ExceptionInfo (paths (constantly false))))))
+
+
 (deftest forwarded-field-keeps-its-own-id-and-the-exact-reference-use
   (let [[prepared entry] (fixture {:left :encode-body :data {:type :text}})
         owner (ids/fn-id "fixture" :response)

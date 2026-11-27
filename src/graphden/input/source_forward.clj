@@ -234,6 +234,13 @@
             {:steps [] :hidden #{}} (slots/chain-of ref defs-by-name))))
 
 
+(defn- occupied-value-use?
+  [prepared ref field-id step row]
+  (and (uuid? field-id) (= field-id (:slot-id row)) (= 1 (count step)) (uuid? (:ref-fn-id row))
+       (when-let [verify (::value-edge? prepared)]
+         (verify (get-in prepared [:name->id ref]) row))))
+
+
 (defn- authored-reader-paths
   [{:keys [name->id defs-by-name] :as prepared} ref field field-id prefix seen occupied]
   (when-not (contains? seen ref)
@@ -244,10 +251,7 @@
       (if (and local? (= here field-id))
         [{:path prefix :occupied occupied}]
         (for [[child step row] (authored-reference-steps prepared ref)
-              :let [via-occupied? (and local? here (not= here field-id) (= here (:slot-id row))
-                                       (= 1 (count step)) (uuid? (:ref-fn-id row))
-                                       (when-let [verify (::value-edge? prepared)]
-                                         (verify (get name->id ref) row)))]
+              :let [via-occupied? (and local? (not= here field-id) (occupied-value-use? prepared ref here step row))]
               :when (or (= here field-id) via-occupied?)
               result (authored-reader-paths prepared child field field-id (into prefix step) (conj seen ref)
                                             (cond-> occupied via-occupied? (conj (:id row))))]
@@ -258,17 +262,19 @@
   [{:keys [name->id defs-by-name] :as prepared} field eligible ref path seen]
   (when-not (contains? seen ref)
     (let [[owner name] (slots/resolve-slot-owner-strict ref field defs-by-name #{})
-          id (get name->id owner)]
-      (if (and id (= field name) (some #{owner} (slots/chain-of ref defs-by-name)))
-        (let [field-id (ids/slot-id id field)
-              field-type (slots/slot-type-of owner field defs-by-name)]
-          (when (contains? eligible field-id)
-            [{:field-id field-id :field-type field-type
-              :untyped-rename? (and (nil? field-type) (boolean (slots/rename-target (get defs-by-name owner) field)))
-              :named-path path}]))
-        (mapcat (fn [[child step]]
-                  (named-reader-paths prepared field eligible child (into path step) (conj seen ref)))
-                (authored-reference-steps prepared ref))))))
+          owner-id (get name->id owner)
+          local (when (and (uuid? owner-id) (= field name) (some #{owner} (slots/chain-of ref defs-by-name)))
+                  (ids/slot-id owner-id field))]
+      (if (contains? eligible local)
+        (let [field-type (slots/slot-type-of owner field defs-by-name)]
+          [{:field-id local :field-type field-type
+            :untyped-rename? (and (nil? field-type) (boolean (slots/rename-target (get defs-by-name owner) field)))
+            :named-path path}])
+        (for [[child step row] (authored-reference-steps prepared ref)
+              :let [occupied? (occupied-value-use? prepared ref local step row)]
+              :when (or (nil? local) occupied?)
+              reader (named-reader-paths prepared field eligible child (into path step) (conj seen ref))]
+          (cond-> reader occupied? (update :occupied-reader-ids (fnil conj #{}) (:id row))))))))
 
 
 (defn- reader-proofs
@@ -276,7 +282,7 @@
   (let [{:keys [owner-id root-use-id list-operand] :as base} (proof prepared entry field declaration target)
         prefix (cond-> [root-use-id] list-operand (conj (:item-id list-operand)))
         paths (cond
-                named-path [{:path (into prefix named-path)}]
+                named-path [{:path (into prefix named-path) :occupied (:occupied-reader-ids target)}]
                 direct? [{:path prefix}]
                 (or multiple-readers? (nil? list-operand))
                 (authored-reader-paths prepared target-ref field field-id prefix #{} #{}))]

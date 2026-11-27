@@ -16,6 +16,7 @@
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-joint :as joint]
     [graphden.input.source-literal-checks :as literal-checks]
+    [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-read-checks :as reads]
     [graphden.input.source-rename :as rename]
@@ -325,6 +326,7 @@
                    (= :input-field (:kind route)) (:whole-bindable? route) (= slot (:origin-field-id route))
                    (or (migration/same-edn? expected (:completion-type route))
                        (and scoped (migration/same-edn? scoped (:completion-type route)))
+                       (mapped-reader/specialized-route? graph arg address scoped route)
                        (and (types/type-var? scoped) (contains? (:substitution graph) scoped)
                             (some :captured-input edges) (:scoped-annotation arg)
                             (nil? (:expression arg)) (empty? (:policy arg))
@@ -687,8 +689,9 @@
 (defn- preserves-scoped-checks?
   [snapshot analyze before after certificates]
   (let [current (set (:obligations after))
+        mapped-checks (into #{} (mapcat #(mapped-reader/discharged snapshot before after %)) certificates)
         original (into #{}
-                       (comp (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
+                       (comp (remove mapped-checks) (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
                              (map #(if (current %) % (specialize-generated-read before after %))))
                        (literal-checks/replay before after certificates))
         certificates (if (= current original)
@@ -867,10 +870,14 @@
           inferred? (and (or list-operand untyped-rename?) (nil? target-type))
           [target-names target-route] (checked-free-route before address)
           expected (:completion-type target-route)
-          variable (when (and inferred? (types/type-var? expected)) expected)
+          pattern (when (and inferred?
+                             (or (types/type-var? expected)
+                                 (and untyped-rename? (types/list-type? expected) (types/list-type? source-type)
+                                      (types/type-var? (types/list-elem expected)))))
+                    expected)
           _ (when-not (if inferred?
                         (and (some? expected)
-                             (or variable (context/call-with-types snapshot #(types/subtype? source-type expected))))
+                             (or pattern (context/call-with-types snapshot #(types/subtype? source-type expected))))
                         (migration/same-edn? target-type expected))
               (reject! :unproved-forwarded-input))
           edges (mapv #(checked-edge before snapshot owner-id (subvec uses 0 %) address) (range 1 (inc (count uses))))
@@ -890,7 +897,7 @@
                :edges edges :field-owner field-owner :owner-parents (get-in snapshot [:fns owner-id :parent-ids])
                :address address :public-path target-names :source-names source-names}
         generic-reference (assoc :generic-reference generic-reference)
-        variable (assoc :target-variable variable)
+        pattern (assoc :target-pattern pattern)
         named-leaf? (assoc :named-leaf? true)
         inherited-reader-slot (assoc :inherited-reader-slot inherited-reader-slot)
         nested-reader? (assoc :nested-reader? true)))))
@@ -917,24 +924,24 @@
 
 
 (defn- projected-variable?
-  [before after {:keys [address target-variable source-names]}]
+  [before after {:keys [address target-pattern source-names]}]
   (let [source-type (get-in before [:public-input :routes source-names :completion-type])]
-    (and target-variable source-type
+    (and target-pattern source-type
          (not (types/type-any? types/type-var? source-type))
-         (= source-type (types/resolve (:substitution after) target-variable)
+         (= source-type (types/resolve (:substitution after) target-pattern)
             (get-in after [:public-input :routes source-names :completion-type]))
          (= :checked (get-in after [:proofs address :status])))))
 
 
 (defn- discharged-forwarded-variable?
-  [before after certificates {:keys [address kind trigger expected-type]}]
+  [before after certificates {:keys [address kind trigger expected-type additional-types]}]
   (let [old (get-in before [:public-input :bindings address])
         installed (get-in after [:public-input :bindings address])
         from (get-in old [:reference :source])
         cert (get certificates from)
         concrete (get-in after [:public-input :routes (:source-names cert) :completion-type])]
-    (and (= [:value-type :field-read] [kind trigger]) cert
-         (= expected-type (:target-variable cert) (:expected-type old) (get-in old [:reference :actual-type]))
+    (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types) cert
+         (= expected-type (:target-pattern cert) (:expected-type old) (get-in old [:reference :actual-type]))
          (= :projection (get-in old [:reference :mode]) (get-in installed [:reference :mode]))
          (= from (get-in installed [:reference :source]))
          (= (select-keys old [:binding-id :origin-fn-id :expression])
@@ -960,10 +967,30 @@
                (= expected-type (get-in after [:public-input :bindings address :reference :actual-type])))))))
 
 
+(defn- specialized-list-reader
+  [before after certificates {:keys [address expected-type additional-types kind trigger] :as check}]
+  (let [old (get-in before [:public-input :bindings address])
+        installed (get-in after [:public-input :bindings address])]
+    (when (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+               (= :projection (get-in old [:reference :mode]) (get-in installed [:reference :mode]))
+               (= expected-type (:expected-type old) (get-in old [:reference :actual-type]))
+               (= (get-in old [:reference :source]) (get-in installed [:reference :source]))
+               (= (select-keys old [:binding-id :origin-fn-id :expression])
+                  (select-keys installed [:binding-id :origin-fn-id :expression])))
+      (some (fn [{:keys [target-pattern source-names] :as cert}]
+              (when (and (types/list-type? target-pattern) (= (first address) (first (:address cert)))
+                         (projected-variable? before after cert))
+                (let [item (second (get-in before [:public-input :routes source-names :completion-type]))
+                      specialized (types/resolve {(types/list-elem target-pattern) item} expected-type)]
+                  (when (= specialized (:expected-type installed) (get-in installed [:reference :actual-type]))
+                    (assoc check :expected-type specialized)))))
+            certificates))))
+
+
 (defn- preserved-field-checks?
   [before after certificates]
-  (let [prior (set (:obligations before))
-        current (set (:obligations after))
+  (let [current (set (:obligations after))
+        prior (into #{} (map #(or (current %) (current (specialized-list-reader before after certificates %)) %)) (:obligations before))
         certified (into {} (map (juxt :address identity)) certificates)
         sources (into {} (map (fn [{:keys [address row]}]
                                 [address [[(:fn-id before) []] (:projection-path row)]]))
@@ -998,10 +1025,10 @@
       (when-not (and (preserves-occupancy? prior current certificates)
                      (external/preserves-capture-inputs? before after certificates (constantly false))
                      (preserved-field-checks? before after certificates)
-                     (every? (fn [{:keys [address row public-path source-names target-variable] :as cert}]
+                     (every? (fn [{:keys [address row public-path source-names target-pattern] :as cert}]
                                (let [added (get current address)
                                      source [[owner []] (:projection-path row)]]
-                                 (and (or (nil? target-variable)
+                                 (and (or (nil? target-pattern)
                                           (projected-variable? before after cert))
                                       (= (:id row) (:binding-id added)) (= owner (:origin-fn-id added))
                                       (= {:kind :projection :scope [owner []] :path (:projection-path row)} (:expression added))

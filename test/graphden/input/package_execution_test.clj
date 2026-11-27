@@ -1730,6 +1730,34 @@
                                      (staged-options legacy staged (set (keys (:declarations package)))))))
 
 
+(deftest staged-map-specializes-its-renamed-reader-from-the-forwarded-list
+  (let [source (into (vec (concat (declarations "packages/core/system/fns.edn" #{:concat-resources :_concat-resources-list})
+                                  (declarations "packages/core/hof/fns.edn" #{:map})
+                                  (declarations "packages/core/strings/fns.edn" #{:str-join :str-upper})))
+                     [{:namespace "mapped" :name :assets :parent :concat-resources :args {:reader :str-upper}}])
+        id (ids/fn-id "mapped" :assets)
+        calls (atom [])
+        upper (get-in @loaded [:str-upper :impl])
+        natives (assoc-in @loaded [:str-upper :impl]
+                          (fn [args ctx]
+                            (swap! calls conj (runtime/resolve-arg args :string))
+                            (upper args ctx)))
+        compile-source (partial compile-certified-staged source)
+        {:keys [legacy canonical analysis]} (runtimes source id compile-source natives)]
+    (is (= #{[] [:paths]} (set (keys (get-in analysis [:public-input :routes])))))
+    (doseq [[paths expected] [[[] ""] [["z"] "Z"] [["b" "a" "b"] "B\n\nA\n\nB"]]
+            execute [legacy canonical]]
+      (reset! calls [])
+      (is (= expected (execute {:paths paths})))
+      (is (= paths @calls)))
+    (let [readers legacy-readers/env-callback-readers]
+      (with-redefs [legacy-readers/env-callback-readers
+                    (fn [& args]
+                      (let [original (apply readers args)]
+                        (fn [& site] (assoc (apply original site) :positional {(random-uuid) :string}))))]
+        (is (= :scope-replay-mismatch (rejection-code #(runtimes source id compile-source natives))))))))
+
+
 (deftest staged-json-envelope-preserves-status-headers-and-public-input
   (let [root (ids/fn-id "web.errors" :json-envelope-response)
         originals (vec (concat (declarations "packages/core/refinements/fns.edn"

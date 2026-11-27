@@ -855,6 +855,12 @@
           (throw error))))))
 
 
+(defn- with-callback-readers
+  [context package owner roots]
+  (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots)
+                 :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)))
+
+
 (defn- scope-evidence
   [package owner roots]
   (let [entry (plan-entry package owner)
@@ -871,7 +877,7 @@
           targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
           {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
           witness (readers/scoped-reader-witness (:prepared package) owner roots)
-          context (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots))]
+          context (with-callback-readers context package owner roots)]
       {:entry entry :baseline baseline
        :certificates (scope/verify-bindings entry paths context #(analysis/analyze-effective-input %1 %2 options) witness)})))
 
@@ -994,7 +1000,7 @@
         baseline (assoc-in reduced-package [:closure-baselines owner] projected)
         targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in original [:legacy :records])))
         {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
-        context (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots))
+        context (with-callback-readers context package owner roots)
         certificates (scope/verify-bindings-after-forwarding original projected context
                                                              #(analysis/analyze-effective-input %1 %2 options))]
     (checked-joint-source package original projected certificates)))
@@ -1017,7 +1023,7 @@
         package-view (assoc-in omitted-package [:closure-baselines owner] baseline)
         targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in original [:legacy :records])))
         {:keys [context options]} (freeze-source-analysis package-view (into [owner] targets) roots)
-        context (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots))
+        context (with-callback-readers context package owner roots)
         analyze #(analysis/analyze-effective-input %1 %2 options)
         certificates (scope/verify-bindings scoped-view paths context analyze)
         installed (scope/with-certificate-rows context certificates)

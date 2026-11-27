@@ -183,7 +183,7 @@
         (checked-reference-binding prepared entry target)]
     (when-not (and (or named-leaf? (= field-id (:source-slot-id slot)))
                    (or (= type field-type)
-                       (and (nil? field-type) (or list-operand (and multiple-readers? untyped-rename?)))
+                       (and (nil? field-type) (or list-operand untyped-rename?))
                        (and (primitive-field? type) (primitive-field? field-type) (types/subtype? type field-type))))
       (reject! :unproved-forwarded-target))
     (cond-> {:owner-id owner-id :field-id (:id slot) :membership-id (:id membership)
@@ -197,7 +197,7 @@
       list-operand (assoc :list-operand list-operand)
       named-leaf? (assoc :named-leaf? true)
       inherited-reader-slot (assoc :inherited-reader-slot inherited-reader-slot)
-      (and multiple-readers? untyped-rename?) (assoc :untyped-rename? true)
+      untyped-rename? (assoc :untyped-rename? true)
       generic-reference (assoc :generic-reference generic-reference)
       multiple-readers? (assoc :multiple-readers? true))))
 

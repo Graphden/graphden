@@ -239,6 +239,9 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or recursive
+                      (when-let [{:keys [source type]} (when (= :read op) (lookup-abi/record-get-projection analysis address expected-type))]
+                        (when (= {:op :record :type type} (select-keys (get expressions source) [:op :type]))
+                          :any))
                       (when (= :invoke op)
                         (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
@@ -336,6 +339,8 @@
         {collection :argument original-path :path} (lookup-abi/collection-argument (:root-entry native) 'a)
         lookup? (and collection (= (:base-fn-id native) (get-in native [:root-entry :fn-id]))
                      (= path original-path (get-in native [:argument-paths collection])))
+        lookup-alias? (= {:source (:source expression) :type expected-type :argument collection}
+                         (lookup-abi/record-lookup-projection analysis address))
         identity-input (projected-identity-record analysis expressions scopes address expected-type)
         identity-source? (= address (projected-identity-record analysis expressions scopes
                                                                [scope (get-in native [:argument-paths :value])] expected-type))
@@ -358,7 +363,7 @@
                           (obligations/materializable-record? expected-type)
                           (or (and native-input? (= :record (:op expression)))
                               (and (or holder
-                                       (and (or lookup? identity-input identity-source? native-input?)
+                                       (and (or lookup? lookup-alias? identity-input identity-source? native-input?)
                                             (= :read (:op expression))
                                             (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))))
                                    (= expected-type (:expected-type binding) (get-in binding [:reference :actual-type]))))) :any)]

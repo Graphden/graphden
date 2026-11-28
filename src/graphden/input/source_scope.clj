@@ -1154,7 +1154,12 @@
                         (= expected-type (get-in after [:public-input :bindings address :reference :actual-type]))
                         (= :projection (get-in after [:public-input :bindings address :reference :mode])))))
           (and unchanged? (container-check? after check)
-               (= expected-type (get-in after [:public-input :bindings address :reference :actual-type])))))))
+               (= expected-type (get-in after [:public-input :bindings address :reference :actual-type])))
+          (when (and (reads/field-read? check)
+                     (= expected-type (get-in before [:public-input :routes public-path :completion-type])))
+            (when-let [{:keys [source type]} (lookup-abi/record-get-projection after address expected-type)]
+              (let [input (get-in after [:public-input :routes source-names])]
+                (= [source type] ((juxt :address :completion-type) input)))))))))
 
 
 (defn- specialized-list-reader
@@ -1220,7 +1225,8 @@
                          (let [check (select-keys obligation [:kind :trigger :expected-type :additional-types])]
                            (some #(and (= source (:address %))
                                        (= check (select-keys % [:kind :trigger :expected-type :additional-types]))) current)))
-                       (discharged-forwarded-variable? before after certified obligation)))
+                       (discharged-forwarded-variable? before after certified obligation)
+                       (reads/projected-record-result? before after certified obligation)))
                  (remove current prior)))))
 
 

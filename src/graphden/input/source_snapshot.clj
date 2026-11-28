@@ -1056,7 +1056,7 @@
         (throw failure)))))
 
 
-(defn migrate-forwarded-fields
+(defn- migrate-unique-forwarding
   "Freeze both free addresses, then verify the exact scoped projection and
    write it into the source proposal. Require the stock type checker and the
    same implementation registry evidence used by other source certificates."
@@ -1082,12 +1082,6 @@
       (source/rewrite-forwarded-fields prepared original fields certificates))))
 
 
-(defn migrate-forwarded-field
-  "Single-field convenience form of the atomic forwarding replay."
-  [package owner field roots]
-  (migrate-forwarded-fields package owner [field] roots))
-
-
 (defn- original-public-projections
   [prepared roots graph owner routes [names source]]
   (let [field (first names)
@@ -1111,20 +1105,35 @@
       proofs)))
 
 
+(defn- checked-public-projections
+  [{:keys [prepared] :as package} owner fields roots]
+  (let [{:keys [context options]} (freeze-source-analysis package [owner] roots)
+        analyze #(analysis/analyze-effective-input %1 %2 options)
+        original (analyze context owner)
+        routes (get-in original [:public-input :routes])
+        inputs (filter (fn [[path _]]
+                         (and (= 1 (count path))
+                              (or (nil? fields) (contains? fields (first path))))) routes)
+        proofs (into [] (mapcat #(original-public-projections prepared roots original owner routes %)) inputs)]
+    (when-not (and (seq proofs) (or (nil? fields) (= fields (set (map (comp peek :source-path) proofs)))))
+      (reject! :unproved-existing-input-projections owner))
+    {:proofs proofs
+     :certificates (scope/verify-forwarded-projections
+                     context proofs
+                     (fn [candidate id]
+                       (if (and (identical? candidate context) (= id owner))
+                         original
+                         (analyze candidate id))))}))
+
+
 (defn with-existing-input-projections
   "Preserve a declared input whose original named argument populated several
    physical readers in the composed body. Write those reads as projections."
   [{:keys [prepared] :as package} owner roots]
-  (let [entry (plan-entry package owner)
-        {:keys [context options]} (freeze-source-analysis package [owner] roots)
-        analyze #(analysis/analyze-effective-input %1 %2 options)
-        original (analyze context owner)
-        routes (get-in original [:public-input :routes])
-        inputs (filter (fn [[path _]] (= 1 (count path))) routes)
-        proofs (mapcat #(original-public-projections prepared roots original owner routes %) inputs)]
-    (when-not (and (= :authored-source-equivalent (:verification entry)) (seq proofs))
+  (let [entry (plan-entry package owner)]
+    (when-not (= :authored-source-equivalent (:verification entry))
       (reject! :unproved-existing-input-projections owner))
-    (let [certificates (scope/verify-forwarded-projections context proofs analyze)
+    (let [{:keys [certificates]} (checked-public-projections package owner nil roots)
           entry (-> entry
                     (assoc :existing-input-projections certificates)
                     (update-in [:proposed :bind] into
@@ -1134,6 +1143,31 @@
       (when-not (= :authored-source-equivalent (:verification verified))
         (reject! :unverified-existing-input-projections owner))
       (assoc-in package [:closure-baselines owner] verified))))
+
+
+(defn migrate-forwarded-fields
+  "Replay each exact physical reader. When a declared field has several
+   named readers, use the original invocation surface to authenticate them."
+  [{:keys [prepared] :as package} owner fields roots]
+  (try (migrate-unique-forwarding package owner fields roots)
+       (catch clojure.lang.ExceptionInfo original
+         (when-not (#{:nonunique-reference-use :unproved-forwarded-readers} (:code (ex-data original)))
+           (throw original))
+         (try
+           (let [entry (source/public-forwarding-baseline prepared (plan-entry package owner) fields)
+                 _ (when-not (= :authored-source-equivalent (:verification entry)) (throw original))
+                 baseline (assoc-in package [:closure-baselines owner] entry)
+                 {:keys [proofs certificates]} (checked-public-projections baseline owner (set fields) roots)
+                 candidate (source/with-checked-projections entry proofs certificates)
+                 verified (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
+             (if (= :authored-source-equivalent (:verification verified)) verified (throw original)))
+           (catch clojure.lang.ExceptionInfo _ (throw original))))))
+
+
+(defn migrate-forwarded-field
+  "Single-field convenience form of the atomic forwarding replay."
+  [package owner field roots]
+  (migrate-forwarded-fields package owner [field] roots))
 
 
 (defn- checked-joint-source

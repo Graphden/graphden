@@ -91,6 +91,9 @@
           variable (nullable-variable (:expected-type (first pair)))
           literal (actual :literal)
           reference (actual :value)
+          scope-path (get-in (first pair) [:address 0 1])
+          abi (get-in graph [:scopes scope-path :signature-source])
+          gradual (map (fn [{:keys [reference]}] (types/resolve solution (:actual-type reference))) pair)
           non-null (if (types/union-type? reference)
                      (types/make-union (remove #{:null} (types/union-members reference)))
                      reference)]
@@ -104,6 +107,14 @@
              (= :any (types/resolve {variable :any} (:expected-type (first pair)))))
         [variable :any]
 
+        (and (= #{} (get-in abi [:root-entry :effects])) (some #{:any} gradual)
+             (every? some? gradual)
+             (every? (fn [{:keys [address expected-type reference]}]
+                       (and (= :value (:mode reference))
+                            (evaluates-reference? abi (second address) expected-type))) pair)
+             (not-any? #(types/type-any? types/type-var? %) gradual))
+        [variable :any]
+
         (and literal non-null (= literal (get solution variable))
              (not (#{:any :null :never} non-null))
              (not (types/type-any? #(or (= :any %) (types/type-var? %)) non-null))
@@ -112,10 +123,9 @@
 
 
 (defn reconcile
-  "When a local literal first fixed a shared variable, retain the wider
-   non-null result proved on the other operand. Two independently evaluated
-   :any returns can instantiate the same open variable. The graph rechecks
-   both bindings against the resulting shared solution."
+  "Retain the wider result of an operand when a narrower fallback fixes
+   the shared variable. For native coalesce, an evaluated :any operand can
+   determine the result. Recheck both bindings against the resulting solution."
   ([initial entries] (reconcile initial entries nil))
   ([initial entries graph]
    (let [pairs (group-by (juxt (comp first :address) :expected-type)

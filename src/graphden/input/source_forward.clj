@@ -37,7 +37,8 @@
   (rebase/rewrite-type-references type #(parse/normalize-ref % (:name->id prepared) (:namespace source))))
 
 
-(defn- linked-declaration
+(defn linked-declaration
+  "Verify the original authored field and its stored source link."
   [{owner-id :identity :keys [source legacy blockers]} field name->id]
   (let [source-path [:args field]
         spec (get-in source source-path)

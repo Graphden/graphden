@@ -195,6 +195,33 @@
          (= :any (types/map-val dictionary)))))
 
 
+(defn record-lookup-projection
+  "Find the whole-record input projected through a local alias into a native lookup."
+  [graph [scope path :as address]]
+  (let [node (get-in graph [:scopes (second scope)])
+        {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
+        {native-path :path argument :argument} (collection-argument root-entry 'a)
+        operand (get-in node [:bindings [scope native-path]])
+        reader (get-in node [:bindings address])
+        source (get-in reader [:reference :source])
+        record-type (get-in reader [:reference :actual-type])]
+    (when (and argument (= base-fn-id (:fn-id root-entry))
+               (= #{} (:effects root-entry)) (= native-path (get argument-paths argument))
+               (= [scope path] (get-in operand [:reference :source]))
+               (= :projection (get-in operand [:reference :mode]) (get-in reader [:reference :mode]))
+               (= {:kind :projection :scope (first source) :path (second source)} (:expression reader))
+               (types/record-type? record-type))
+      {:source source :type record-type :argument argument})))
+
+
+(defn record-get-projection
+  "Find a record projection into the generic collection operand of native get."
+  [graph address expected]
+  (when (jsonb-get-collection-type? expected)
+    (let [projection (record-lookup-projection graph address)]
+      (when (= :coll (:argument projection)) projection))))
+
+
 (defn declared-jsonb-read
   "Use the checked JSONB input domain at the native get projection."
   [analysis [[_ scope :as owner] path :as address] expected op]

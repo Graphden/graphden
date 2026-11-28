@@ -1075,6 +1075,15 @@
     {:proof (first proofs) :entry entry}))
 
 
+(defn public-forwarding-baseline
+  "Remove checked structural links so the frozen checker can locate all
+   physical readers before emitting explicit projections."
+  [{:keys [name->id] :as context} entry fields]
+  (let [links (mapv #(:slot (forward/linked-declaration entry % name->id)) fields)
+        candidate (omit-forwarded-links entry (set (map :id links)))]
+    (first (:definitions (verify-module {:definitions [candidate]} context)))))
+
+
 (defn- checked-forwarded-certificate!
   [{:keys [owner-id field-id target-address target-field-id root-use-id projection-id target-fn-id generic-reference list-operand named-leaf? inherited-reader-slot]}
    field {:keys [source-names public-path row address edges] :as certificate}]

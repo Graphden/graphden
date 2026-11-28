@@ -1597,6 +1597,43 @@
           (is (= value (legacy args) (canonical args))))))))
 
 
+(deftest staged-query-param-preserves-all-original-lookups
+  (let [module-ns "web.crud"
+        root (ids/fn-id module-ns :query-param)
+        source (into (declarations "packages/web/crud-delete/fns.edn"
+                                   #{:query-param :_query-param-string-key :_query-param-keyword-key
+                                     :_query-param-fallback :_query-param-raw})
+                     (concat (declarations "packages/core/collections/fns.edn" #{:get :get-in})
+                             (declarations "packages/core/logic/fns.edn" #{:coalesce})
+                             (declarations "packages/core/strings/fns.edn" #{:str-to-keyword})
+                             (declarations "packages/core/refinements/fns.edn"
+                                           #{:nullable-text :nullable-keyword :path-segment :text-map})
+                             (declarations "packages/web/ring-adapter/fns.edn" #{:ring-request-shape})))
+        compile-query (fn [package owner roots implementations]
+                        (let [{:keys [blocked] certified :package}
+                              (certification/verify-plan (:prepared package) source {} roots)
+                              {:keys [verification proposed] original :source} (get-in certified [:closure-baselines owner])
+                              legacy {:namespace module-ns :fns [(dissoc original :namespace)]}
+                              staged (assoc legacy :input-format 2 :fns [(dissoc proposed :namespace)])]
+                          (is (= :authored-source-equivalent verification) (pr-str (get blocked owner)))
+                          (is (= {[:project [:request]] 3 [:project [:param-name]] 3}
+                                 (frequencies (filter #(= :project (first %)) (vals (:bind proposed))))))
+                          (execution/compile-staged-module certified owner roots implementations
+                                                           (staged-options legacy staged (set (keys (:declarations certified)))))))
+        natives (:base-fn-defs (loader/load-packages ["web"]))
+        request {:request-method :get :uri "/" :headers {} :body nil :async-channel nil}
+        {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
+                                     (sync/register-type-aliases! source)
+                                     (runtimes source root compile-query natives))]
+    (doseq [[params query expected] [[{"q" 7 :q "shadowed"} "q=raw" 7]
+                                     [{:q [1 2]} "q=raw" [1 2]]
+                                     [{} "q=raw" "raw"]
+                                     [{"q" false :q false} "q=raw" "raw"]
+                                     [{} nil nil]]]
+      (let [args {:request (assoc request :query-params params :query-string query) :param-name "q"}]
+        (is (= expected (legacy args) (canonical args)))))))
+
+
 (deftest nullable-text-rename-supplies-nil-to-native-coalesce-on-omission
   (let [source (into (declarations "packages/core/refinements/fns.edn" #{:nullable-text})
                      (concat (declarations "packages/core/logic/fns.edn" #{:coalesce})

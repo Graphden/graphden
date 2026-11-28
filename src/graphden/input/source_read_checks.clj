@@ -101,6 +101,38 @@
                (context/call-with-types snapshot #(types/subtype? actual expected-type)))))))
 
 
+(defn projected-record-result?
+  "A fixed native lookup can refine its result to a checked record field
+   after the original free collection receives a certified projection."
+  [before after certificates {:keys [address expected-type additional-types] :as check}]
+  (when (and (field-read? check) (empty? additional-types)
+             (= :checked (get-in after [:proofs address :status])))
+    (when-let [scope (value-use before after address)]
+      (let [node (get-in after [:scopes (second scope)])
+            old (binding-at before address)
+            installed (binding-at after address)
+            paths (get-in node [:signature-source :argument-paths])
+            operand (binding-at after [scope (:coll paths)])
+            alias-address (get-in operand [:reference :source])
+            certificate (get certificates alias-address)
+            expected (get-in before [:public-input :routes (:public-path certificate) :completion-type])
+            record (lookup-abi/record-get-projection after alias-address expected)
+            key-address [scope (:key paths)]
+            default-address [scope (:default paths)]
+            key-expression (:expression (binding-at after key-address))
+            default (:expression (binding-at after default-address))]
+        (and certificate record
+             (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
+             (= :any (get-in old [:reference :actual-type]))
+             (= (get-in certificate [:row :id]) (:binding-id (binding-at after alias-address)))
+             (= (:source record) (get-in after [:public-input :routes (:source-names certificate) :address]))
+             (= key-expression (:expression (binding-at before key-address)))
+             (= default (:expression (binding-at before default-address)) {:kind :value :value nil})
+             (= :value (:kind key-expression)) (keyword? (:value key-expression))
+             (= expected-type (get (:type record) (:value key-expression)) (:expected-type old) (:expected-type installed)
+                (get-in installed [:reference :actual-type]) (get-in node [:signature :return])))))))
+
+
 (defn- projection-read-types?
   [original projected certificate old current]
   (let [prior (:expected-type old)

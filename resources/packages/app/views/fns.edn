@@ -1729,163 +1729,180 @@
     [{:parent :str-trim, :args {:string :_vc-name}}
      :_vc-normalized-filters]}}
 
-  {:name :_vc-command-id,
-   :parent :if,
-   :args
-   {:test
-    {:parent :get,
-     :args
-     {:coll
-      {:parent :ensure-type,
-       :args {:value :_vc-body, :type {:value :keyword-map}}},
-      :key {:value :id},
-      :default nil}},
-    :then
-    {:parent :assoc,
-     :args
-     {:map :_vc-command,
-      :key {:value :id},
-      :value
-      {:parent :_vc-uuid,
-       :args
-       {:candidate
-        {:parent :get,
-         :args
-         {:coll
-          {:parent :ensure-type,
-           :args {:value :_vc-body, :type {:value :keyword-map}}},
-          :key {:value :id},
-          :default nil}},
-        :axis {:value :id}}}}},
-    :else :_vc-command}}
-
-  {:name :_vc-command-create-id,
-   :parent :if,
-   :args
-   {:test
-    {:parent :contains?,
-     :args
-     {:coll
-      {:parent :ensure-type,
-       :args {:value :_vc-body, :type {:value :keyword-map}}},
-      :key {:value :create-id}}},
-    :then
-    {:parent :assoc,
-     :args
-     {:map :_vc-command-id,
-      :key {:value :create-id},
-      :value
-      {:parent :_vc-uuid,
-       :args
-       {:candidate
-        {:parent :get,
-         :args
-         {:coll
-          {:parent :ensure-type,
-           :args {:value :_vc-body, :type {:value :keyword-map}}},
-          :key {:value :create-id},
-          :default nil}},
-        :axis {:value :create-id}}}}},
-    :else :_vc-command-id}}
-
-  {:name :_vc-command-namespace-id,
-   :parent :if,
-   :args
-   {:test
-    {:parent :contains?,
-     :args
-     {:coll
-      {:parent :ensure-type,
-       :args {:value :_vc-body, :type {:value :keyword-map}}},
-      :key {:value :namespace-id}}},
-    :then
-    {:parent :assoc,
-     :args
-     {:map :_vc-command-create-id,
-      :key {:value :namespace-id},
-      :value
-      {:parent :if,
-       :args
-       {:test
-        {:parent :get,
-         :args
-         {:coll
-          {:parent :ensure-type,
-           :args {:value :_vc-body, :type {:value :keyword-map}}},
-          :key {:value :namespace-id},
-          :default nil}},
-        :then
-        {:parent :_vc-uuid,
-         :args
-         {:candidate
-          {:parent :get,
-           :args
-           {:coll
-            {:parent :ensure-type,
-             :args {:value :_vc-body, :type {:value :keyword-map}}},
-            :key {:value :namespace-id},
-            :default nil}},
-          :axis {:value :namespace-id}}},
-        :else nil}}}},
-    :else :_vc-command-create-id}}
-
-  {:name :parse-view-command,
-   :description
-   "Validate, normalize and assemble a bounded Save view command before the atomic writer is called. Guards execute in declaration order; the save primitive may record its :db effect before demanding the command.",
-   :return-type :keyword-map,
-   :parent :do,
-   :args
-   {:steps
-    [{:parent :if,
-      :args
-      {:test
-       {:parent :is-a?, :args {:value :_vc-body, :type {:value :map}}},
-       :then nil,
-       :else
-       {:parent :_vc-reject,
-        :args {:reason "Save view requires a JSON object"}}}}
+  {:args
+   {:maps
+    [:_vc-command
      {:parent :if,
       :args
       {:test
-       {:parent :not,
-        :args
-        {:value
-         {:parent :and,
-          :args
-          {:values
-           [{:parent :contains?,
-             :args
-             {:coll
-              {:parent :ensure-type,
-               :args {:value :_vc-body, :type {:value :keyword-map}}},
-              :key {:value :id}}}
-            {:parent :contains?,
-             :args
-             {:coll
-              {:parent :ensure-type,
-               :args {:value :_vc-body, :type {:value :keyword-map}}},
-              :key {:value :create-id}}}]}}}},
-       :then nil,
-       :else
-       {:parent :_vc-reject,
-        :args
-        {:reason
-         "Use id to update or create-id to create, never both"}}}}
-     :_vc-check-name
-     :_vc-check-filters
-     {:parent :_vc-check-axis, :args {:axis {:value :exclude}}}
-     {:parent :_vc-check-axis, :args {:axis {:value :namespaces}}}
-     {:parent :_vc-check-axis, :args {:axis {:value :problems}}}
-     {:parent :_vc-check-axis, :args {:axis {:value :uses}}}
-     {:parent :_vc-check-axis, :args {:axis {:value :effects}}}
-     {:parent :_vc-check-axis, :args {:axis {:value :views}}}
-     {:parent :_vc-check-axis, :args {:axis {:value :kinds}}}
-     :_vc-check-filter-name
-     :_vc-check-unused
-     :_vc-check-kinds
-     :_vc-check-problems
-     :_vc-check-effects
-     :_vc-command-namespace-id]}}
+       {:args
+        {:key {:value :id},
+         :default nil,
+         :coll
+         {:args {:value :_vc-body, :type {:value :keyword-map}},
+          :parent :ensure-type}},
+        :parent :get},
+       :then
+       {:args
+        {:key {:value :id},
+         :value
+         {:args
+          {:candidate
+           {:args
+            {:key {:value :id},
+             :default nil,
+             :coll
+             {:args {:value :_vc-body, :type {:value :keyword-map}},
+              :parent :ensure-type}},
+            :parent :get},
+           :axis {:value :id}},
+          :parent :_vc-uuid},
+         :map {:value {}}},
+        :parent :assoc},
+       :else {:value {}}}}]},
+   :parent :merge,
+   :name :_vc-command-id}
+
+  {:args
+   {:maps
+    [:_vc-command-id
+     {:parent :if,
+      :args
+      {:test
+       {:args
+        {:key {:value :create-id},
+         :coll
+         {:args {:value :_vc-body, :type {:value :keyword-map}},
+          :parent :ensure-type}},
+        :parent :contains?},
+       :then
+       {:args
+        {:key {:value :create-id},
+         :value
+         {:args
+          {:candidate
+           {:args
+            {:key {:value :create-id},
+             :default nil,
+             :coll
+             {:args {:value :_vc-body, :type {:value :keyword-map}},
+              :parent :ensure-type}},
+            :parent :get},
+           :axis {:value :create-id}},
+          :parent :_vc-uuid},
+         :map {:value {}}},
+        :parent :assoc},
+       :else {:value {}}}}]},
+   :parent :merge,
+   :name :_vc-command-create-id}
+
+  {:args
+   {:maps
+    [:_vc-command-create-id
+     {:parent :if,
+      :args
+      {:test
+       {:args
+        {:key {:value :namespace-id},
+         :coll
+         {:args {:value :_vc-body, :type {:value :keyword-map}},
+          :parent :ensure-type}},
+        :parent :contains?},
+       :then
+       {:args
+        {:key {:value :namespace-id},
+         :value
+         {:args
+          {:else nil,
+           :then
+           {:args
+            {:candidate
+             {:args
+              {:key {:value :namespace-id},
+               :default nil,
+               :coll
+               {:args {:value :_vc-body, :type {:value :keyword-map}},
+                :parent :ensure-type}},
+              :parent :get},
+             :axis {:value :namespace-id}},
+            :parent :_vc-uuid},
+           :test
+           {:args
+            {:key {:value :namespace-id},
+             :default nil,
+             :coll
+             {:args {:value :_vc-body, :type {:value :keyword-map}},
+              :parent :ensure-type}},
+            :parent :get}},
+          :parent :if},
+         :map {:value {}}},
+        :parent :assoc},
+       :else {:value {}}}}]},
+   :parent :merge,
+   :name :_vc-command-namespace-id}
+
+  {:args
+   {:value
+    {:parent :do,
+     :args
+     {:steps
+      [{:args
+        {:else
+         {:args {:reason "Save view requires a JSON object"},
+          :parent :_vc-reject},
+         :then nil,
+         :test
+         {:args {:value :_vc-body, :type {:value :map}},
+          :parent :is-a?}},
+        :parent :if}
+       {:args
+        {:else
+         {:args
+          {:reason
+           "Use id to update or create-id to create, never both"},
+          :parent :_vc-reject},
+         :then nil,
+         :test
+         {:args
+          {:value
+           {:args
+            {:values
+             [{:args
+               {:key {:value :id},
+                :coll
+                {:args {:value :_vc-body, :type {:value :keyword-map}},
+                 :parent :ensure-type}},
+               :parent :contains?}
+              {:args
+               {:key {:value :create-id},
+                :coll
+                {:args {:value :_vc-body, :type {:value :keyword-map}},
+                 :parent :ensure-type}},
+               :parent :contains?}]},
+            :parent :and}},
+          :parent :not}},
+        :parent :if}
+       :_vc-check-name
+       :_vc-check-filters
+       {:args {:axis {:value :exclude}}, :parent :_vc-check-axis}
+       {:args {:axis {:value :namespaces}}, :parent :_vc-check-axis}
+       {:args {:axis {:value :problems}}, :parent :_vc-check-axis}
+       {:args {:axis {:value :uses}}, :parent :_vc-check-axis}
+       {:args {:axis {:value :effects}}, :parent :_vc-check-axis}
+       {:args {:axis {:value :views}}, :parent :_vc-check-axis}
+       {:args {:axis {:value :kinds}}, :parent :_vc-check-axis}
+       :_vc-check-filter-name
+       :_vc-check-unused
+       :_vc-check-kinds
+       :_vc-check-problems
+       :_vc-check-effects
+       :_vc-command-namespace-id]}},
+    :type {:value :keyword-map}},
+   :description
+   "Validate, normalize and assemble a bounded Save view command before the atomic writer is called. Guards execute in declaration order; the save primitive may record its :db effect before demanding the command.",
+   :parent :ensure-type,
+   :return-type :keyword-map,
+   :name :parse-view-command}
 
   {:name :_save-explorer-view-operation
    :description "Atomically create or update an ordinary explorer-view fn and every filter binding; publish only after commit."

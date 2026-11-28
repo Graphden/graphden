@@ -219,19 +219,15 @@
    `defs-by-name` index. The chain stops at any name not present in
    the index (external base-fn already resolved via `name->id`)."
   [fn-name defs-by-name]
-  (loop [acc [], seen #{}, queue [fn-name]]
-    (if (empty? queue)
+  (loop [acc [] seen #{} pending [fn-name] position 0]
+    (if (= position (count pending))
       acc
-      (let [n (first queue) rest-q (subvec queue 1)]
-        (if (contains? seen n)
-          (recur acc seen rest-q)
-          (let [fd (get defs-by-name n)
-                next-parents (when fd
-                               (concat (when-let [p (:parent fd)] [p])
-                                       (:parents fd)))]
-            (recur (conj acc n)
-                   (conj seen n)
-                   (into rest-q next-parents))))))))
+      (let [name (nth pending position)]
+        (if (contains? seen name)
+          (recur acc seen pending (inc position))
+          (let [{:keys [parent parents]} (get defs-by-name name)
+                pending (cond-> pending parent (conj parent))]
+            (recur (conj acc name) (conj seen name) (into pending parents) (inc position))))))))
 
 
 (defn ref-targets-of

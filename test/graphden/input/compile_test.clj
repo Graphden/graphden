@@ -687,6 +687,22 @@
       (is (= :conflicting-runtime-obligations (rejection-code #(obligations/separate changed)))))))
 
 
+(deftest a-literal-text-enum-keeps-its-value-read-constraint
+  (let [type [:union :null [:refine :text [:in ["innerHTML" "outerHTML"]]]]
+        run (fn [literal]
+              (let [definitions {:root {:input {:x :text} :return :text :bindings {[:x] {:value literal}}}}
+                    {:keys [context analysis]} (fixture/model definitions :root)
+                    address (fixture/address :root [] :root [:x])
+                    graph (obligations/separate
+                            (assoc analysis :diagnostics [{:address address :code :runtime-type-obligation :expected-type type}]))
+                    closure (compile/compile-checked graph {:context context
+                                                           :implementations (fixture/implementations definitions {:root echo})})]
+                (invoke closure)))]
+    (is (= "outerHTML" (run "outerHTML")))
+    (is (= :execution-error/type-mismatch
+           (try (run "replace") (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))
+
+
 (deftest a-checked-row-list-validator-runs-at-the-value-read
   (let [rows [:list [:map :keyword :any]]
         definitions {:root {:input {:x rows} :return :any :bindings {[:x] {:ref :child}}}

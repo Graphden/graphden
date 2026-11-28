@@ -175,12 +175,22 @@
         expected))))
 
 
+(defn- literal-text-enum?
+  [type]
+  (let [arms (or (types/union-members type) [type])
+        [present :as values] (remove #{:null} arms)
+        [operator choices] (types/refine-constraint present)]
+    (and (= 1 (count values)) (= :text (types/refine-base present))
+         (= :in operator) (vector? choices) (every? string? choices))))
+
+
 (defn- field-read-type
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
       (cond
         (or (contains? #{:any :null :bool :text :int :float :decimal :numeric
                          :keyword :uuid :timestamptz :bytes :jsonb [:list :any]} expected)
+            (and (= :literal op) (literal-text-enum? expected))
             (and (= [:map :keyword :any] expected) (#{:invoke :literal :read} op))
             (and (= :read op) (= [:map :any :any] expected)
                  (= {:mode :projection :actual-type expected}

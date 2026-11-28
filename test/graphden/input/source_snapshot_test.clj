@@ -1064,6 +1064,23 @@
                  (:code (failure #((named-types/lookup prepared (constantly changed)) name))))))))))
 
 
+(deftest named-record-checks-qualified-references-and-records-in-lists
+  (let [token {:namespace "fixture.types" :name :token :refine {:base :text}}
+        items [:list {:selector :text}]
+        record {:namespace "fixture.records" :name :entry :type {:key :fixture.types/token :items items}}
+        definitions [token record]
+        package (snapshot/package-index (parse/prepare-module definitions {} {}) definitions)
+        id (ids/fn-id "fixture.records" :entry)
+        planned (#'snapshot/plan-entry package id)
+        search #(named-types/lookup package (constantly %))]
+    (is (= {:key :token :items items} (get-in package [:declarations id :type])))
+    (is (= :authored-source-equivalent (:verification planned)))
+    (is (= (:type record) (:body ((search planned) :entry))))
+    (let [changed (assoc-in planned [:v2 :source :type :key] :token)]
+      (is (= :named-record-evidence-required
+             (:code (failure #((search changed) :entry))))))))
+
+
 (deftest named-dictionary-rename-reaches-the-scoped-checker
   (let [web (edn/read-string (slurp (io/resource "packages/web/crud/fns.edn")))
         child (assoc (some #(when (= :_apply-error-code (:name %)) %) (:fns web)) :namespace (:namespace web))

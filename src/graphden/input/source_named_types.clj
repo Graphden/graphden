@@ -36,6 +36,7 @@
     (case kind
       :list (if (and (keyword? form) (not (types/primitive? form))) (resolve-ref form) form)
       :union (if (vector? form) (mapv #(rebase/rewrite-type-references % resolve-ref) form) form)
+      :type (rebase/rewrite-type-references form resolve-ref)
       :map (if (map? form) (update-vals form #(rebase/rewrite-type-references % resolve-ref)) form)
       form)))
 
@@ -118,7 +119,7 @@
   (let [name->id (:name->id prepared)
         named-ids (if named-type-ids @named-type-ids (named-id-index name->id declarations))
         type-id (fn [type]
-                  (when (format/collection-type? #(or (types/primitive? %) (uuid? (get named-ids %))) type)
+                  (when (format/collection-with-record-leaves? #(or (types/primitive? %) (uuid? (get named-ids %))) type)
                     (let [id (if (keyword? type)
                                (or (get (ids/primitive-fn-ids) type) (get named-ids type))
                                (records/resolve-type-ref type named-ids))]

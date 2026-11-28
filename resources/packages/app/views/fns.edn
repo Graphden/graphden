@@ -1955,7 +1955,7 @@
 
   {:name :_view-save-command
    :parent :parse-view-command
-   :args {:body {:ref :parse-json-body :type :keyword-map}}}
+   :args {:body :parse-json-body}}
 
   {:name :_view-save-result
    :parent :save-explorer-view

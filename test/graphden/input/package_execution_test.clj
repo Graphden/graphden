@@ -2037,6 +2037,61 @@
                                      (staged-options legacy staged (set (keys (:declarations package)))))))
 
 
+(defn- compile-certified-package
+  [originals {:keys [prepared]} owner roots implementations]
+  (let [graph (legacy-readers/owner-index prepared owner)
+        {:keys [blocked package]} (certification/verify-plan prepared originals {:legacy-graph graph} roots)]
+    (is (nil? (get blocked owner)) (pr-str (get blocked owner)))
+    (execution/compile-package package owner roots implementations)))
+
+
+(deftest projected-branch-dictionary-retains-all-lookup-results
+  (let [root (ids/fn-id "app.branches" :as-json-branch)
+        source (into (declarations "packages/app/branches/fns.edn"
+                                   #{:as-json-branch :_branch-row-id :_branch-row-name :_branch-row-base-branch-id
+                                     :_branch-row-created-at :_branch-row-archived-at :_branch-id-str
+                                     :_branch-base-id-str :_branch-created-at-str :_branch-archived-at-str})
+                     (concat (declarations "packages/core/collections/fns.edn" #{:get :zipmap})
+                             (declarations "packages/core/logic/fns.edn" #{:if :some?})
+                             (declarations "packages/core/strings/fns.edn" #{:to-str})
+                             (declarations "packages/core/refinements/fns.edn"
+                                           #{:keyword-map :nullable-keyword-map :positive-int :non-negative-int})))
+        {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
+                                     (sync/register-type-aliases! source)
+                                     (runtimes source root (partial compile-certified-package source)))
+        row {:id #uuid "8b007c2e-092f-4e90-96c1-bcace1f7b8c8" :name "topic"
+             :require-merge? false :required-approvals 0 :approver-ids [:owner]}]
+    (doseq [value [nil {} row]]
+      (let [args {:branch-row value}]
+        (is (= (legacy args) (canonical args)))))
+    (is (= {:id (str (:id row)) :name "topic" :require-merge? false :required-approvals 0}
+           (select-keys (canonical {:branch-row row}) [:id :name :require-merge? :required-approvals])))))
+
+
+(deftest form-parser-preserves-lookup-and-containment-of-typed-keys
+  (let [source (vec (concat (declarations "packages/web/crud/fns.edn" #{:_form-data-shape})
+                            (declarations "packages/web/crud-parse/fns.edn"
+                                          #{:parse-ns-from-form :_form-name-fragment :_form-description-fragment
+                                            :_parse-form-parent-id-raw :_parse-form-parent-id-fragment})
+                            (declarations "packages/core/collections/fns.edn" #{:get :contains? :zipmap :merge})
+                            (declarations "packages/core/logic/fns.edn" #{:if :not})
+                            (declarations "packages/core/strings/fns.edn" #{:to-str :blank?})
+                            (declarations "packages/core/system/fns.edn" #{:parse-uuid})
+                            (declarations "packages/core/refinements/fns.edn"
+                                          #{:keyword-or-text :nullable-text :nullable-uuid :positive-int :non-negative-int})))
+        root (ids/fn-id "web.crud" :parse-ns-from-form)
+        parent-id #uuid "23bfea0d-3e60-4bf5-9906-5cafea007cac"
+        {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
+                                     (sync/register-type-aliases! source)
+                                     (runtimes source root (partial compile-certified-package source)))]
+    (doseq [[form expected] [[{} {}]
+                             [{"name" "ignored" :description nil} {:description nil}]
+                             [{:name "test" :parent-id (str parent-id)} {:name "test" :parent-id parent-id}]
+                             [{:name "test" :parent-id ""} {:name "test"}]]]
+      (let [input {:form-data form}]
+        (is (= expected (legacy input) (canonical input)))))))
+
+
 (deftest a-declared-nullary-handler-retains-its-supplied-list-tail-after-return
   (let [originals (vec (concat (declarations "packages/core/collections/fns.edn" #{:assoc :assoc-fn :assoc-empty})
                                (declarations "packages/app-base/common/fns.edn" #{:method-map :assoc-handler})

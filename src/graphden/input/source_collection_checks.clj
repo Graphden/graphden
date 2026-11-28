@@ -4,6 +4,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.source-read-checks :as reads]
+    [graphden.input.variables :as variables]
     [graphden.types.core :as types]))
 
 
@@ -129,3 +130,51 @@
                (= expected (types/resolve {variable :any} original) (types/resolve (:substitution after) original))
                (= expected (get-in after [:scopes (second scope) :bindings physical :expected-type])))
       physical)))
+
+
+(defn projected-dictionary
+  "Match a certified dictionary and the original native operand reading its
+   alias. Only the private map-key variable may change at these reads."
+  [before after {:keys [address source-names row]}]
+  (let [[scope] address
+        old-node (get-in before [:scopes (second scope)])
+        node (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as signature} (:signature-source node)
+        {:keys [argument path]} (lookup/dictionary-reader-argument root-entry 'a)
+        native [scope path]
+        old-operand (reads/binding-at before native)
+        operand (reads/binding-at after native)
+        projected (reads/binding-at after address)
+        source [[(:fn-id after) []] (:projection-path row)]
+        input (get-in after [:public-input :routes source-names])
+        type (:completion-type input)
+        arms (set (or (types/union-members type) [type]))
+        [dictionary :as dictionaries] (filter types/map-type? arms)
+        key-type (when dictionary (types/map-key dictionary))]
+    (when (and argument (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= path (get argument-paths argument)) (= signature (:signature-source old-node))
+               (= 1 (count dictionaries)) (every? #{:null} (disj arms dictionary))
+               (= :any (types/map-val dictionary)) (not (types/type-any? types/type-var? key-type))
+               (= source (:address input))
+               (= [source type] ((juxt :address :completion-type) (get-in before [:public-input :routes source-names])))
+               (uuid? (:id row)) (= (:id row) (:binding-id projected))
+               (= {:kind :projection :scope (first source) :path (second source)} (:expression projected))
+               (= {:mode :projection :source source :actual-type type}
+                  (select-keys (:reference projected) [:mode :source :actual-type]))
+               (= (select-keys old-operand [:binding-id :origin-fn-id :expression])
+                  (select-keys operand [:binding-id :origin-fn-id :expression]))
+               (= {:kind :projection :scope scope :path (second address)} (:expression operand))
+               (= :projection (get-in old-operand [:reference :mode]) (get-in operand [:reference :mode]))
+               (= address (get-in old-operand [:reference :source]) (get-in operand [:reference :source])))
+      (let [declared (get-in root-entry [:args argument])
+            original (variables/type-in-scope scope declared)
+            variable (variables/type-in-scope scope 'a)
+            specialized (types/resolve {variable key-type} original)
+            current (:expected-type operand)]
+        (when (and (types/subtype? type specialized)
+                   (= original (:expected-type old-operand) (get-in old-operand [:reference :actual-type]))
+                   (= current (get-in operand [:reference :actual-type]))
+                   (or (= original current)
+                       (= current specialized (types/resolve (:substitution after) original)))
+                   (= current (:expected-type projected)))
+          {:alias address :native native :original original :current current})))))

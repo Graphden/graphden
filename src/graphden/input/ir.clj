@@ -111,23 +111,24 @@
   [analysis [[_ scope] :as address] expected op]
   (let [binding (get-in analysis [:scopes scope :bindings address])
         literal-tail? (and (= :literal op) (= {:kind :value :value []} (:expression binding)))
-        element (if literal-tail? (types/list-elem expected) expected)
+        tail? (or literal-tail? (and (= :supplied op) (types/list-type? expected)))
+        element (if tail? (types/list-elem expected) expected)
         [dictionary :as maps] (remove #{:null} (types/union-members element))
         actual (get-in binding [:reference :actual-type])
         map-arm? #(or (#{:null :empty-map} %) (types/map-type? %) (types/record-type? %))]
     (when (and (= 1 (count maps)) (open-key-map? dictionary)
                (= #{:null dictionary} (set (types/union-members element)))
-               (or literal-tail?
+               (or tail?
                    (and (= :invoke op) (= :value (get-in binding [:reference :mode]))
                         (every? map-arm? (or (types/union-members actual) [actual]))))
-               (when-let [from (generated-list-source analysis address (if literal-tail? :tail :operand))]
+               (when-let [from (generated-list-source analysis address (if tail? :tail :operand))]
                  (and (native-argument? analysis from "core.collections" :merge :maps)
                       (= '{:maps [:list [:union :null [:map a :any]]]}
                          (get-in analysis [:scopes (second (first from)) :signature-source :root-entry :args]))
                       (= [:map :any :any]
                          (get-in analysis [:scopes (second (first from)) :signature-source :root-entry :return])))))
       (let [element [:union :null [:map :any :any]]]
-        (if literal-tail? [:list element] element)))))
+        (if tail? [:list element] element)))))
 
 
 (defn- validatable-record?
@@ -1052,9 +1053,11 @@
             (when-not (= 1 (count entries)) (reject! :duplicate-input-route {:address address})))
         routes (update-vals routes first)
         expressions (into {} (map (fn [[address {:keys [type op] :as expression}]]
-                                    [address (cond-> expression
-                                               (hiccup-tail? analysis address type op)
-                                               (assoc :type [:list hiccup-elements]))]))
+                                    [address (if (hiccup-tail? analysis address type op)
+                                               (assoc expression :type [:list hiccup-elements])
+                                               (if-let [domain (when (= :supplied op) (generated-merge-read analysis address type op))]
+                                                 (assoc expression :type domain :declared-collection-type type)
+                                                 expression))]))
                           (mapcat (fn [[use-path node]]
                                     (lower-tree analysis routes [(first root) use-path] (:configured-contract node) []))
                                   (:scopes analysis)))

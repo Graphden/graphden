@@ -1252,7 +1252,14 @@
   [before after certificates]
   (let [current (set (:obligations after))
         certified (into {} (map (juxt :address identity)) certificates)
+        dictionaries (keep #(collections/projected-dictionary before after %) certificates)
+        alias-reads (into {} (map (juxt :alias :current)) dictionaries)
+        native-reads (into {} (map (juxt :native identity)) dictionaries)
         prior (into #{} (map #(or (current %)
+                                  (when-let [{:keys [original] required :current} (native-reads (:address %))]
+                                    (when (and (reads/field-read? %) (empty? (:additional-types %))
+                                               (= original (:expected-type %)))
+                                      (current (assoc % :expected-type required))))
                                   (current (specialized-list-reader before after certificates %))
                                   (current (specialized-list-result before after certificates %))
                                   (current (specialized-record-lookup before after certified %))
@@ -1263,7 +1270,9 @@
         sources (into {} (map (fn [{:keys [address row]}]
                                 [address [[(:fn-id before) []] (:projection-path row)]]))
                       certificates)]
-    (and (every? #(or (prior %) (projected-field-check? before after (certified (:address %)) %)) current)
+    (and (every? #(or (prior %) (projected-field-check? before after (certified (:address %)) %)
+                      (when-let [type (alias-reads (:address %))]
+                        (and (reads/field-read? %) (empty? (:additional-types %)) (= type (:expected-type %))))) current)
          (every? (fn [{:keys [address] :as obligation}]
                    (or (when-let [source (get sources address)]
                          (let [check (select-keys obligation [:kind :trigger :expected-type :additional-types])]

@@ -30,6 +30,17 @@
         (select-keys lookup [:argument :path])))))
 
 
+(defn dictionary-reader-argument
+  "Match lookup and containment operands with a private map-key variable."
+  [{module-ns :namespace :keys [fn-id name args return effects] :as entry} variable]
+  (or (collection-argument entry variable)
+      (when (and (= fn-id (ids/fn-id "core.collections" :contains?))
+                 (= [module-ns name] ["core.collections" :contains?]) (= #{} effects) (= :bool return)
+                 (= {:key :any} (dissoc args :coll))
+                 (= #{:null [:list :any] [:map variable :any]} (set (types/union-members (:coll args)))))
+        {:argument :coll :path [(ids/slot-id fn-id :coll)]})))
+
+
 (defn json-field?
   "A native get of a literal key from a checked JSON producer falls back
    to null. Its caller can validate the selected value at the JSON boundary."
@@ -138,7 +149,7 @@
 
 (defn- dictionary-argument
   [{:keys [fn-id name args return] module-ns :namespace :as entry}]
-  (or (collection-argument entry 'a)
+  (or (dictionary-reader-argument entry 'a)
       (when (and (= fn-id (ids/fn-id "core.collections" :count)) (= ["core.collections" :count] [module-ns name])
                  (= #{} (:effects entry)) (contains? #{:non-negative-int [:refine :int [:>= 0]]} return)
                  (= #{:coll} (set (keys args)))
@@ -163,6 +174,10 @@
         {arg :argument native-path :path} (dictionary-argument root-entry)
         binding (get-in node [:bindings [owner native-path]])
         variable (variables/type-in-scope owner 'a)
+        declared (variables/type-in-scope owner (get-in root-entry [:args arg]))
+        solved-read? (and (= :read op) (dictionary-reader-argument root-entry 'a)
+                          (not (types/type-any? types/type-var? expected))
+                          (= expected (types/resolve (:substitution analysis) declared)))
         literal (get-in node [:bindings address])
         lookup-literal? (and (= :literal op) (contains? lookups base-fn-id)
                              (= variable (types/resolve (:substitution analysis) variable))
@@ -177,7 +192,7 @@
                           (= [:union :null [:map :keyword :any]] actual))
                      (or lookup-literal? (= op :read) (and (= op :invoke) (#{:update-vals :count} (:name root-entry)))))
                (= base-fn-id (:fn-id root-entry)) (= native-path (get argument-paths arg))
-               (= expected (variables/type-in-scope owner (get-in root-entry [:args arg])))
+               (or (= expected declared) solved-read?)
                (or (= native-path path)
                    (and (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))
                         (= address (get-in binding [:reference :source]))

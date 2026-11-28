@@ -78,6 +78,14 @@
        (= :any (types/map-val shape))))
 
 
+(defn- nil-predicate-read?
+  [analysis [[_ scope] :as address] expected op]
+  (let [{:keys [mode actual-type]} (get-in analysis [:scopes scope :bindings address :reference])]
+    (and (= :invoke op) (= :value mode) (= expected actual-type)
+         (or (native-argument? analysis address "core.logic" :some? :value)
+             (native-argument? analysis address "core.logic" :nil? :value)))))
+
+
 (defn- open-map-read
   [analysis address expected op]
   (when (#{:invoke :read} op)
@@ -91,7 +99,8 @@
           [:list [:union :null [:map :any :any]]]
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
                (or (native-argument? analysis address "core.collections" :get :coll)
-                   (native-argument? analysis address "core.collections" :conj :coll)))
+                   (native-argument? analysis address "core.collections" :conj :coll)
+                   (nil-predicate-read? analysis address expected op)))
           [:union :null [:list :any] [:map :any :any]]
           (and (not outer-list?) (= #{:null} (disj arms (first maps)))
                (native-argument? analysis address "core.collections" :select-keys :m))

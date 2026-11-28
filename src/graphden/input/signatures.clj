@@ -117,12 +117,50 @@
         (get-in facts [:items :list-elements])))))
 
 
+(def ^:private string-join-id (ids/fn-id "core.strings" :str))
+(def ^:private string-join-path [(ids/slot-id string-join-id :parts)])
+
+
+(defn- nonblank-join?
+  [graph scope {:keys [base-fn-id root-entry argument-paths]}]
+  (when (and (= string-join-id base-fn-id (:fn-id root-entry))
+             (= ["core.strings" :str {:parts [:list :any]} :text #{}]
+                ((juxt :namespace :name :args :return :effects) root-entry))
+             (= {:parts string-join-path} argument-paths))
+    (let [address [scope string-join-path]
+          bound (get-in graph [:scopes (second scope) :bindings address])
+          {:keys [binding-id origin-fn-id]} bound
+          {:keys [to target-fn-id mode]} (some #(when (= address (:from %)) %) (:dependencies graph))
+          node (get-in graph [:scopes (second to)])
+          builder (:signature-source node)
+          {:keys [owner-id operands]} (:generated-list builder)]
+      (and (= :value mode (get-in bound [:reference :mode])) (uuid? binding-id)
+           (= to [(first scope) (conj (second scope) binding-id)])
+           (= target-fn-id (:fn-id node) (:base-fn-id builder) (get-in bound [:expression :fn-id]))
+           (= owner-id origin-fn-id) (uuid? owner-id)
+           (some (fn [operand]
+                   (let [part (get-in node [:bindings [to (get-in builder [:argument-paths operand])]])
+                         {:keys [kind value]} (:expression part)]
+                     (and (= :value kind) (= :literal (get-in part [:reference :mode]))
+                          (string? value) (re-find #"\S" value)))) operands)))))
+
+
+(defn reference-signature
+  "Use a proved nonblank string only at the read that demands the refinement."
+  [graph scope expected]
+  (let [{:keys [signature signature-source]} (get-in graph [:scopes (second scope)])]
+    (cond-> signature
+      (and (= expected [:refine :text [:matches "\\S"]]) (= :text (:return signature))
+           (nonblank-join? graph scope signature-source))
+      (assoc :return expected))))
+
+
 (defn- reference-fact
   [graph {:keys [address expression reference dispatch-type expected-type] :as binding}]
   (let [mode (:mode reference)
         target-scope (:to (first (filter #(= address (:from %)) (:dependencies graph))))
         target-node (get-in graph [:scopes (second target-scope)])
-        signature (:signature target-node)
+        signature (reference-signature graph target-scope expected-type)
         reference (cond
                     (= :resolved-value mode) (assoc reference :actual-type (:return signature))
                     (and signature (= :ref (:kind expression)) (not (:capture-resolved? reference)))

@@ -66,7 +66,7 @@
   (let [{:keys [from to mode] :as edge} (get-in graph [:dependencies edge-index])
         entry-path [:scopes (second (first from)) :bindings from]
         entry (get-in graph entry-path)
-        target (get-in graph [:scopes (second to) :signature])
+        target (signatures/reference-signature graph to (:expected-type entry))
         _ (when-not target (context/reject! :reference-signature-required {:address from}))
         dispatch (if (= :resolved-value mode)
                    {:mode :resolved-value :actual-type (:return target)}

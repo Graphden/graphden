@@ -748,11 +748,12 @@
 
 
 (defn- external-reader-scope
-  "An optional generated tail may cross a nested callback that exposes its exact route."
-  [analysis routes expressions group-path leaf-path scope target]
+  "Follow the exact value scopes and supplied record groups to the captured leaf."
+  [analysis routes expressions group-path leaf-path scope [target-scope target-path :as target]]
   (reduce (fn [[root path :as parent] depth]
-            (let [{:keys [kind result-address input-scope reference-mode reference-binding-id target-fn-id]}
+            (let [{:keys [kind address result-address input-scope reference-mode reference-binding-id target-fn-id]}
                   (get routes (subvec leaf-path 0 depth))
+                  [record-scope fields] address
                   edge (get expressions result-address)
                   through? (case reference-mode
                              :value (= :invoke (:op edge))
@@ -760,13 +761,32 @@
                                                   (some #{{:target target :value-path (subvec leaf-path (inc depth))}}
                                                         (get-in analysis [:closures result-address :external-captures])))
                              false)]
-              (if (and (= :reference-inputs kind) through?
-                       (= parent (first result-address))
-                       (= target-fn-id (:target-id edge)) (= reference-binding-id (:binding-id edge))
-                       (= [root (conj path reference-binding-id)] input-scope (:scope edge)))
-                input-scope
-                (reduced nil))))
+              (cond
+                (and (= :input-field kind) (= parent target-scope record-scope)
+                     (= :record (:op (get expressions address)))
+                     (seq fields) (< (count fields) (count target-path))
+                     (= fields (subvec target-path 0 (count fields)))) parent
+                (and (= :reference-inputs kind) through?
+                     (= parent (first result-address))
+                     (= target-fn-id (:target-id edge)) (= reference-binding-id (:binding-id edge))
+                     (= [root (conj path reference-binding-id)] input-scope (:scope edge))) input-scope
+                :else (reduced nil))))
           scope (range (inc (count group-path)) (count leaf-path))))
+
+
+(defn- supplied-record-containers!
+  [by-address expressions targets]
+  (let [records (into #{} (mapcat (fn [[scope path]]
+                                   (map #(vector scope (subvec path 0 %)) (range 1 (count path))))) targets)]
+    (reduce (fn [supplied address]
+              (let [{:keys [op type fields]} (get expressions address)
+                    [[_ route] & more] (get by-address address)]
+                (when-not (and (= :record op) (seq fields) (every? (comp supplied second) fields)
+                               (= :input-field (:kind route)) (:whole-bindable? route)
+                               (= type (:completion-type route)) (empty? more))
+                  (reject! :unsupported-closure-scope {:address address}))
+                (conj supplied address)))
+            targets (sort-by (comp - count second) records))))
 
 
 (defn- external-addresses!
@@ -788,7 +808,7 @@
                        (> (count leaf-path) depth) (= group-path (subvec leaf-path 0 depth))
                        (= value-path (subvec leaf-path (inc depth))) (not (parameters (nth leaf-path depth)))
                        (= target-scope (external-reader-scope analysis routes expressions group-path leaf-path scope target))
-                       (= 1 (count path)) field (not (:fields field)) (= (:id field) (:origin-field-id route))
+                       (seq path) field (not (:fields field)) (= (:id field) (:origin-field-id route))
                        (= (:name field) (:name route) (peek leaf-path)) (empty? siblings)
                        (= :supplied (get-in expressions [target :op]))
                        (= :input-field (:kind route)) (:whole-bindable? route)
@@ -798,7 +818,7 @@
                              (when-let [domain (list-domain/read-type expression (:type field))]
                                (= (:type expression) domain)))))
           (reject! :unsupported-closure-scope {:scope scope}))))
-    targets))
+    (supplied-record-containers! by-address expressions targets)))
 
 
 (defn- root-projection-scopes

@@ -2037,6 +2037,43 @@
                                      (staged-options legacy staged (set (keys (:declarations package)))))))
 
 
+(deftest a-callback-receives-the-record-supplied-at-its-reference-use
+  (let [module "record-callback"
+        source (vec (concat (declarations "packages/core/logic/fns.edn" #{:const})
+                            (declarations "packages/core/system/fns.edn" #{:try})
+                            (declarations "packages/core/strings/fns.edn" #{:to-str})
+                            (declarations "packages/core/refinements/fns.edn" #{:positive-int :non-negative-int})
+                            [{:namespace module :name :body :parent :const :lambda-params []
+                              :args {:value {:as :payload :type {:name :text :count :int}}}}
+                             {:namespace module :name :fallback :parent :to-str :lambda-params [:exception]
+                              :args {:value {:as :exception :type :any}}}
+                             {:namespace module :name :attempt :parent :try :args {:body :body :on-throw :fallback}}]))
+        root (ids/fn-id module :attempt)
+        {:keys [legacy canonical]} (runtimes source root (partial compile-certified-staged source))
+        payload {:name "example" :count 5}]
+    (is (= payload (legacy {:payload payload}) (canonical {:body {:payload payload}})))
+    (is (= :missing-required-input (rejection-code #(canonical {:body {:payload {:name "example"}}}))))))
+
+
+(deftest an-authored-url-prefix-is-proved-at-the-refined-consumer
+  (binding [types/*type-aliases-override* (atom {})]
+    (let [module "join-refinement"
+          source (into (declarations "packages/core/strings/fns.edn" #{:str})
+                       (concat (declarations "packages/core/refinements/fns.edn" #{:non-blank-text})
+                               [{:namespace module :name :accept-url :args {:url :non-blank-text} :return-type :text}
+                                {:namespace module :name :url :parent :str :args {:parts [{:value "/item/"} {:value 5}]}}
+                                {:namespace module :name :page :parent :accept-url :args {:url :url}}]))
+          native {:name :accept-url :namespace module :return-type :text :args {:url :non-blank-text} :effects #{}
+                  :impl (fn [args _] (runtime/resolve-arg args :url))}
+          root (ids/fn-id module :page)
+          _ (sync/register-type-aliases! source)
+          {:keys [legacy canonical analysis]} (runtimes source root (partial compile-certified-staged source)
+                                                       (assoc @loaded :accept-url native))
+          url (some #(when (= (ids/fn-id module :url) (:fn-id %)) %) (vals (:scopes analysis)))]
+      (is (= "/item/5" (legacy {}) (canonical {})))
+      (is (= :text (get-in url [:signature :return]))))))
+
+
 (deftest entity-parameter-extraction-requires-only-the-request-uri
   (binding [types/*type-aliases-override* (atom {})]
     (let [base-fn-defs (:base-fn-defs (loader/load-packages ["web"]))

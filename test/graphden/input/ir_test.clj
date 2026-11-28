@@ -152,6 +152,16 @@
                      tail {:op :literal :value [] :type [:list :never]}}
         proof #(zipmap/closed-values-read-type %1 %2 scopes address expected)]
     (is (= expected (proof analysis expressions)))
+    (let [descendant (random-uuid)
+          origin-path [:scopes [] :bindings address :origin-fn-id]
+          order-path [:scopes [] :declaration-order]
+          inherited (-> analysis
+                        (assoc-in [:scopes [] :fn-id] descendant)
+                        (assoc-in origin-path owner)
+                        (assoc-in order-path [zipper owner descendant]))]
+      (is (= expected (proof inherited expressions)))
+      (is (nil? (proof (assoc-in inherited origin-path descendant) expressions)))
+      (is (nil? (proof (assoc-in inherited order-path [zipper descendant]) expressions))))
     (is (nil? (proof (assoc-in analysis keys-path (pop key-facts)) expressions)))
     (is (nil? (proof (assoc-in analysis (into keys-path [0 :value-present]) false) expressions)))
     (is (nil? (proof analysis (assoc expressions tail {:op :supplied :type expected}))))

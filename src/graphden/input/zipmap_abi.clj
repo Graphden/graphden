@@ -78,8 +78,10 @@
           {:keys [base-fn-id root-entry argument-paths generated-list]} (get scopes child)
           {:keys [owner-id operands infer-return?]} generated-list
           bound (get-in zip-node [:bindings address])
+          inherited-owner? (and (= owner-id (:origin-fn-id bound))
+                                (some #{owner-id} (:declaration-order zip-node)))
           key-facts (get-in zip-node [:signature :resolved-bindings :keys :list-elements])]
-      (when (and (= :invoke op) (= owner-id (:fn-id zip-node)) (uuid? owner-id)
+      (when (and (= :invoke op) (uuid? owner-id) (or (= owner-id (:fn-id zip-node)) inherited-owner?)
                  (true? infer-return?) (seq operands)
                  (vector? key-facts) (= (count operands) (count key-facts))
                  (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) key-facts))

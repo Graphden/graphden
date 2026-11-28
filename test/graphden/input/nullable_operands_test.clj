@@ -38,8 +38,12 @@
         domain '[:union :null a]
         implementation {:base-fn-id native :argument-paths {:value path}
                         :root-entry {:fn-id native :namespace "core.logic" :name :assert-some
-                                     :return 'a :args {:value domain}}}]
+                                     :return 'a :args {:value domain}}}
+        binding {:expected-type domain :reference {:mode :value :actual-type :any}}]
     (is (operands/evaluates-reference? implementation path domain))
+    (is (= :any (operands/assertion-read-type implementation path domain binding)))
+    (is (nil? (operands/assertion-read-type implementation path domain (assoc-in binding [:reference :actual-type] :text))))
+    (is (nil? (operands/assertion-read-type implementation path [:union :null :text] binding)))
     (is (not (operands/evaluates-reference? implementation [(random-uuid)] domain)))
     (is (not (operands/evaluates-reference? implementation path '[:union :null [:list a]])))
     (doseq [altered [(assoc implementation :base-fn-id (random-uuid))

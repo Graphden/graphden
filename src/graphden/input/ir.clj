@@ -9,6 +9,7 @@
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
+    [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.variables :as variables]
@@ -398,8 +399,9 @@
                       (when (= :invoke op)
                         (let [node (get-in analysis [:scopes (second (first address))])
                               binding (get-in node [:bindings address])]
-                          (when (= expected-type (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
-                            expected-type)))
+                          (or (when (= expected-type (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
+                                expected-type)
+                              (nullable-operands/assertion-read-type (:signature-source node) (second address) expected-type binding))))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))

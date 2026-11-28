@@ -43,6 +43,16 @@
          false)))
 
 
+(defn assertion-read-type
+  "Keep a dynamic value at the exact native assertion input. The remaining
+   type variable has no concrete constraint, and the native checks nil."
+  [implementation path expected {:keys [expected-type reference]}]
+  (when (and (= assert-some-id (:base-fn-id implementation)) (= expected expected-type)
+             (evaluates-reference? implementation path expected)
+             (= [:value :any] ((juxt :mode :actual-type) reference)))
+    :any))
+
+
 (defn empty-text-fallback?
   "Recognize the native coalesce of an optional nullable-text alias and a
    literal empty string. An omitted alias supplies nil to the native operand."

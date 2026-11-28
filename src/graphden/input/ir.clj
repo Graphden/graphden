@@ -12,6 +12,7 @@
     [graphden.input.obligations :as obligations]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.variables :as variables]
+    [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]
@@ -78,6 +79,14 @@
        (= :any (types/map-val shape))))
 
 
+(defn- open-key-union-map?
+  [analysis shape]
+  (when (and (types/map-type? shape) (= :any (types/map-val shape)))
+    (let [key-type (types/map-key shape)]
+      (and (some types/type-var? (types/union-members key-type))
+           (= key-type (types/resolve (:substitution analysis) key-type))))))
+
+
 (defn- nil-predicate-read?
   [analysis [[_ scope] :as address] expected op]
   (let [{:keys [mode actual-type]} (get-in analysis [:scopes scope :bindings address :reference])]
@@ -91,11 +100,11 @@
   (when (#{:invoke :read} op)
     (let [outer-list? (types/list-type? expected)
           arms (set (types/union-members (if outer-list? (types/list-elem expected) expected)))
-          maps (filter open-key-map? arms)]
+          merge? (and outer-list? (native-argument? analysis address "core.collections" :merge :maps))
+          maps (filter #(or (open-key-map? %) (and merge? (open-key-union-map? analysis %))) arms)]
       (when (= 1 (count maps))
         (cond
-          (and outer-list? (= #{:null} (disj arms (first maps)))
-               (native-argument? analysis address "core.collections" :merge :maps))
+          (and merge? (= #{:null} (disj arms (first maps))))
           [:list [:union :null [:map :any :any]]]
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
                (or (native-argument? analysis address "core.collections" :get :coll)
@@ -116,7 +125,7 @@
         [dictionary :as maps] (remove #{:null} (types/union-members element))
         actual (get-in binding [:reference :actual-type])
         map-arm? #(or (#{:null :empty-map} %) (types/map-type? %) (types/record-type? %))]
-    (when (and (= 1 (count maps)) (open-key-map? dictionary)
+    (when (and (= 1 (count maps)) (or (open-key-map? dictionary) (open-key-union-map? analysis dictionary))
                (= #{:null dictionary} (set (types/union-members element)))
                (or tail?
                    (and (= :invoke op) (= :value (get-in binding [:reference :mode]))
@@ -270,7 +279,8 @@
                   (or recursive
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (= :invoke op)
-                        (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type))
+                        (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
+                            (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)))
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (= :invoke op)

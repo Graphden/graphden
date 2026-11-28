@@ -2037,14 +2037,6 @@
                                      (staged-options legacy staged (set (keys (:declarations package)))))))
 
 
-(defn- compile-certified-package
-  [originals {:keys [prepared]} owner roots implementations]
-  (let [graph (legacy-readers/owner-index prepared owner)
-        {:keys [blocked package]} (certification/verify-plan prepared originals {:legacy-graph graph} roots)]
-    (is (nil? (get blocked owner)) (pr-str (get blocked owner)))
-    (execution/compile-package package owner roots implementations)))
-
-
 (deftest projected-branch-dictionary-retains-all-lookup-results
   (let [root (ids/fn-id "app.branches" :as-json-branch)
         source (into (declarations "packages/app/branches/fns.edn"
@@ -2058,14 +2050,16 @@
                                            #{:keyword-map :nullable-keyword-map :positive-int :non-negative-int})))
         {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
                                      (sync/register-type-aliases! source)
-                                     (runtimes source root (partial compile-certified-package source)))
+                                     (runtimes source root (partial compile-certified-staged source)))
         row {:id #uuid "8b007c2e-092f-4e90-96c1-bcace1f7b8c8" :name "topic"
              :require-merge? false :required-approvals 0 :approver-ids [:owner]}]
     (doseq [value [nil {} row]]
       (let [args {:branch-row value}]
         (is (= (legacy args) (canonical args)))))
     (is (= {:id (str (:id row)) :name "topic" :require-merge? false :required-approvals 0}
-           (select-keys (canonical {:branch-row row}) [:id :name :require-merge? :required-approvals])))))
+           (select-keys (canonical {:branch-row row}) [:id :name :require-merge? :required-approvals])))
+    (is (= 7 (get (canonical {:branch-row row :keys {:tail ["extra"]} :vals {:tail [7]}}) "extra")))
+    (is (thrown? clojure.lang.ExceptionInfo (canonical {:branch-row row :keys {:tail 7}})))))
 
 
 (deftest form-parser-preserves-lookup-and-containment-of-typed-keys
@@ -2083,7 +2077,7 @@
         parent-id #uuid "23bfea0d-3e60-4bf5-9906-5cafea007cac"
         {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
                                      (sync/register-type-aliases! source)
-                                     (runtimes source root (partial compile-certified-package source)))]
+                                     (runtimes source root (partial compile-certified-staged source)))]
     (doseq [[form expected] [[{} {}]
                              [{"name" "ignored" :description nil} {:description nil}]
                              [{:name "test" :parent-id (str parent-id)} {:name "test" :parent-id parent-id}]

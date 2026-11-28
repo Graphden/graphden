@@ -1,5 +1,5 @@
 (ns graphden.input.zipmap-abi
-  "Runtime list domains of zipmap builders whose output is checked by a native consumer."
+  "Runtime read checks for native zipmap and its source-backed list builders."
   (:require
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as domain]
@@ -8,79 +8,79 @@
     [graphden.types.core :as types]))
 
 
-(def ^:private query (ids/fn-id "web.crud" :query-entities))
-(def ^:private json (ids/fn-id "core.system" :to-json-string))
-(def ^:private present (ids/fn-id "core.logic" :some?))
 (def ^:private zipper (ids/fn-id "core.collections" :zipmap))
-(def ^:private dictionary [:map :keyword :any])
 
 
-(defn- list-argument
-  [analysis expressions scopes zip argument binder item-type]
+(defn- open-list-argument
+  [analysis expressions scopes zip argument binder]
   (let [slot (ids/slot-id zipper argument)
         address [zip [slot]]
         {child :scope :keys [binding-id target-id op type]} (get expressions address)
         node (get-in analysis [:scopes (second child)])
         {:keys [base-fn-id root-entry argument-paths generated-list]} (get scopes child)
-        {:keys [owner-id]} generated-list]
+        {:keys [owner-id operands infer-return?]} generated-list]
     (when (and (= :invoke op) (uuid? owner-id) (= owner-id (get-in analysis [:scopes (second zip) :fn-id])))
       (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner-id slot)
             tail [child [tail-id]]
-            variable (variables/type-in-scope child binder)
-            element (get expressions [child [(ids/slot-id builder-id :item-0)]])
+            variable (types/resolve (:substitution analysis) (variables/type-in-scope child binder))
+            item-type (when (types/list-type? type) (types/list-elem type))
             bound (get-in analysis [:scopes (second zip) :bindings address])
-            expected (if (= :any item-type) [:list :any] [:list [:union item-type variable]])]
+            fields (into {:tail [tail-id]} (map #(vector % [(ids/slot-id builder-id %)])) operands)
+            declared (into {:tail [:list binder]}
+                           (map-indexed (fn [index operand] [operand (symbol (str "operand-" index))])) operands)]
         (when (and (= builder-id target-id base-fn-id (:fn-id root-entry) (:fn-id node))
-                   (= binding-id link) (= generated-list {:owner-id owner-id :operands [:item-0] :infer-return? true})
-                   (= 'operand-0 (get-in root-entry [:args :item-0]))
-                   (= [:list binder] (:return root-entry) (get-in root-entry [:args :tail]))
-                   (= {:item-0 [(ids/slot-id builder-id :item-0)] :tail [tail-id]} argument-paths)
-                   (= expected type (:expected-type bound) (get-in bound [:reference :actual-type]) (get-in node [:signature :return]))
+                   (= binding-id link (:binding-id bound)) (true? infer-return?)
+                   (seq operands) (= (mapv #(keyword (str "item-" %)) (range (count operands))) operands)
+                   (= declared (:args root-entry)) (= [:list binder] (:return root-entry))
+                   (= fields argument-paths)
+                   (= type (:expected-type bound) (get-in bound [:reference :actual-type]) (get-in node [:signature :return]))
+                   (or (= :any item-type) (= variable item-type) (some #{variable} (types/union-members item-type)))
                    (= :value (get-in bound [:reference :mode]))
-                   (= variable (types/resolve (:substitution analysis) variable))
-                   (= {:op :supplied :type [:list variable]} (get expressions tail))
-                   (case item-type
-                     :keyword (and (= :literal (:op element)) (keyword? (:value element)))
-                     :any (and (= :read (:op element)) (= :any (:type element)))
-                     :bool (and (= :invoke (:op element)) (= :bool (:type element))
-                                (domain/native? analysis scopes (:scope element) present '{:value a} :bool #{}))))
-          {:address address :tail tail :element-type (types/list-elem expected)})))))
-
-
-(defn- checked-zipmap
-  [analysis expressions scopes obligations reads scope]
-  (let [encode? (= json (get-in scopes [scope :base-fn-id]))
-        expected (if encode? :jsonb dictionary)
-        address [scope [(if encode? (ids/slot-id json :data) (ids/slot-id query :where))]]
-        {zip :scope :keys [op type]} (get expressions address)
-        {:keys [reference]} (get-in analysis [:scopes (second scope) :bindings address])]
-    (when (and (= expected type) (= :invoke op) (= :value (:mode reference))
-               (if encode?
-                 (domain/native? analysis scopes scope json {:data :jsonb} :text #{})
-                 (domain/native? analysis scopes scope query {:entity-type :text :where dictionary} [:list dictionary] #{:db}))
-               (domain/native? analysis scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
-               (contains? obligations {:id [address :value-type :field-read] :address address :scope scope :path (second address)
-                                       :kind :value-type :trigger :field-read :expected-type expected}))
-      (let [keys-list (list-argument analysis expressions scopes zip :keys 'k :keyword)
-            vals-list (list-argument analysis expressions scopes zip :vals 'v (if encode? :bool :any))]
-        (when (and keys-list vals-list
-                   (not-any? reads [address (:address keys-list) (:address vals-list) (:tail keys-list) (:tail vals-list)])
-                   (= [:map (:element-type keys-list) (:element-type vals-list)]
-                      (:actual-type reference) (get-in analysis [:scopes (second zip) :signature :return])))
-          [keys-list vals-list])))))
+                   (types/type-var? variable)
+                   (= {:op :supplied :type [:list variable]} (get expressions tail)))
+          {:address address :tail tail :variable variable})))))
 
 
 (defn with-list-domains
-  "The two open type parameters occur only in the native zipmap inputs and result.
-   Keep sequence checks on both supplied tails and the consumer's original
-   map or JSON check after zipmap has truncated unequal inputs."
+  "Use concrete sequence checks for generated native zipmap operands.
+   A supplied tail whose variable remains open admits arbitrary elements.
+   Keep the consumer's existing result checks after zipmap runs."
   [analysis expressions scopes]
-  (if-let [consumers (seq (keep (fn [[scope donor]] (when (#{query json} (:base-fn-id donor)) scope)) scopes))]
-    (let [obligations (set (:obligations analysis))
-          reads (into #{} (keep :source) (vals expressions))]
-      (reduce (fn [result {:keys [address tail]}]
-                ;; Identical native inputs also acquire identical memo provenance
-                ;; when the same constructor is instantiated under different branches.
-                (reduce domain/retain-sequence-check result [address tail]))
-              expressions (mapcat #(checked-zipmap analysis expressions scopes obligations reads %) consumers)))
+  (if-let [zippers (seq (keep (fn [[scope donor]] (when (= zipper (:base-fn-id donor)) scope)) scopes))]
+    (let [reads (into #{} (keep :source) (vals expressions))
+          lists (for [scope zippers
+                      :when (domain/native? analysis scopes scope zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+                      [argument binder] [[:keys 'k] [:vals 'v]]
+                      :let [{:keys [address tail] :as builder} (open-list-argument analysis expressions scopes scope argument binder)]
+                      :when (and builder (not-any? reads [address tail]))]
+                  builder)]
+      (reduce (fn [result {:keys [address tail variable]}]
+                (-> (reduce domain/retain-sequence-check result [address tail])
+                    (assoc-in [address ::open-element-variable] variable)))
+              expressions lists))
     expressions))
+
+
+(defn- open-map-component
+  [type variable]
+  (if (and variable (or (= variable type) (some #{variable} (types/union-members type))))
+    :any
+    type))
+
+
+(defn open-dictionary-read-type
+  "Keep a dictionary check on a zipmap result whose input sequences supply
+   the exact open variables. Retain any concrete key or value type."
+  [analysis expressions scopes [scope _ :as address] expected]
+  (let [{:keys [op type] zip :scope} (get expressions address)
+        reference (get-in analysis [:scopes (second scope) :bindings address :reference])]
+    (when (and (= :invoke op) (types/map-type? expected)
+               (= :value (:mode reference))
+               (= expected type (:actual-type reference) (get-in analysis [:scopes (second zip) :signature :return]))
+               (domain/native? analysis scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+      (let [key-variable (get-in expressions [[zip [(ids/slot-id zipper :keys)]] ::open-element-variable])
+            val-variable (get-in expressions [[zip [(ids/slot-id zipper :vals)]] ::open-element-variable])
+            checked [:map (open-map-component (types/map-key expected) key-variable)
+                     (open-map-component (types/map-val expected) val-variable)]]
+        (when (and (not= expected checked) (not (types/type-any? types/type-var? checked)))
+          checked)))))

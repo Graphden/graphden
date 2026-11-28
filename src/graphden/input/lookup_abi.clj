@@ -291,7 +291,8 @@
 
 
 (def ^:private collection-returns
-  {:first '[:union :null a] :reverse '[:list a] :sort-by '[:list a] :group-by '[:map b [:list a]] :filter '[:list a] :map '[:list b]})
+  {:first '[:union :null a] :reverse '[:list a] :sort-by '[:list a] :vec '[:list a]
+   :group-by '[:map b [:list a]] :filter '[:list a] :map '[:list b]})
 
 
 (defn- verified-native?
@@ -423,20 +424,21 @@
             edge (get expressions address)]
         (when (and name (= path (:coll paths))
                    (or (= :invoke (:op edge))
-                       (and (#{:filter :map :group-by} name) (= :read (:op edge))
+                       (and (#{:filter :map :group-by :sort-by} name) (= :read (:op edge))
                             (= scope (first (:source edge))) (= :supplied (get-in expressions [(:source edge) :op]))))
                    (= expected (get-in analysis [:scopes (second scope) :bindings address :expected-type])))
-          (if-let [callback-path (or (:key-fn paths) (:pred paths) (:func paths))]
-            (let [callback (get closures [scope callback-path])]
-              (or (callback-list-type expressions callback item)
-                  (when (and (= :filter name) (= item [:map :keyword :any])
-                             (= {:item item} (types/fn-args (:type callback)))
-                             (= [:item] (:parameters callback))
-                             (fixed-keyword-rows? analysis expressions scopes closures address))
-                    expected)))
+          (if-let [domain (when-let [callback-path (or (:key-fn paths) (:pred paths) (:func paths))]
+                            (let [callback (get closures [scope callback-path])]
+                              (or (callback-list-type expressions callback item)
+                                  (when (and (= :filter name) (= item [:map :keyword :any])
+                                             (= {:item item} (types/fn-args (:type callback)))
+                                             (= [:item] (:parameters callback))
+                                             (fixed-keyword-rows? analysis expressions scopes closures address))
+                                    expected))))]
+            domain
             (let [child (:scope edge)
                   next-abi (collection-abi analysis scopes child)]
-              (when (and (#{:reverse :sort-by} (:name next-abi))
+              (when (and (#{:reverse :sort-by :filter :vec} (:name next-abi))
                          (= expected (get-in analysis [:scopes (second child) :signature :return])))
                 (recur child (get-in next-abi [:paths :coll]))))))))))
 

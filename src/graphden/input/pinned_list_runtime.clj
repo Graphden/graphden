@@ -16,7 +16,7 @@
                  {:input-id input-type-id :return-id list-type-id
                   :ordered-fields (mapv (juxt :id :name :required) (:fields contract))
                   :memberships (into #{} (comp (filter #(= :fn-slot (:kind %))) (map (juxt :id :slot-id :position))) declaration-records)
-                  :signature (assoc (:root-entry list-implementation) :execution #{:jvm-server})
+                  :signature (:root-entry list-implementation)
                   :impl (lists/compile-arguments (get-in list-implementation [:generated-list :operands]))})))
 
 

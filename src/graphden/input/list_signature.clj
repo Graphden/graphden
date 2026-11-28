@@ -80,7 +80,8 @@
            fields (mapv (partial generated-field slots items type polymorphic?) members)
            owner (some #(when (= builder-id (:id %)) %) declarations)
            args (into {} (map (juxt :name :type)) fields)
-           root-entry (cond-> {:fn-id builder-id :args args :return type :effects #{} :taint-propagate? true}
+           root-entry (cond-> {:fn-id builder-id :args args :return type :effects #{}
+                               :execution #{:jvm-server} :taint-propagate? true}
                         polymorphic? (assoc :return-type-rule polymorphic-list-return))]
        {:owner owner :list-fragment (merge (peek (:fragments recovered)) (select-keys edge [:scope-path :target-path]))
         :input-type-id (:input-type-fn-id owner)

@@ -84,9 +84,8 @@
             rich (reduce #(preserve-wrappers %2 %1) structural (distinct (map :type contracts)))
             visible (set order)
             bindings (into []
-                           (comp (filter #(contains? visible (:fn-id %)))
-                                 (map #(assoc % :origin-fn-id (:fn-id %) :fn-id fn-id)))
-                           (sort-by (comp str :id) (vals (:bindings ctx))))]
+                           (map #(assoc % :origin-fn-id (:fn-id %) :fn-id fn-id))
+                           (sort-by (comp str :id) (filter #(contains? visible (:fn-id %)) (vals (:bindings ctx)))))]
         {:contract (input/input-contract {:type rich :fields fields
                                           :declaration-type-ids (mapv :type-id contracts)})
          :declaration-order order :bindings bindings}))))

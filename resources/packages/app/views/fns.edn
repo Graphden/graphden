@@ -1359,20 +1359,12 @@
       :else {:parent :_vc-reject, :args {:reason :_vc-uuid-error}}}}}}
 
   {:name :_vc-uuid-axis,
-   :parent :some?,
-   :args
-   {:value
-    {:parent :position-in,
-     :args {:coll [{:value :uses} {:value :views}], :value :_vc-axis}}}}
+   :parent :contains?,
+   :args {:coll {:value {:uses true, :views true}}, :key :_vc-axis}}
 
   {:name :_vc-keyword-axis,
-   :parent :some?,
-   :args
-   {:value
-    {:parent :position-in,
-     :args
-     {:coll [{:value :effects} {:value :kinds} {:value :problems}],
-      :value :_vc-axis}}}}
+   :parent :contains?,
+   :args {:coll {:value {:effects true, :kinds true, :problems true}}, :key :_vc-axis}}
 
   {:name :_vc-trimmed,
    :parent :str-trim,
@@ -1398,14 +1390,12 @@
    :args
    {:test :_vc-uuid-axis,
     :then
-    {:parent :_vc-uuid,
-     :args {:candidate :_vc-candidate, :axis :_vc-axis}}}}
+    :_vc-uuid}}
 
   {:name :_vc-axis-item,
    :lambda-params [:candidate],
    :parent :_vc-uuid-or,
-   :args {:else {:parent :_vc-text,
-                 :args {:candidate :_vc-candidate, :axis :_vc-axis}}}}
+   :args {:else :_vc-text}}
 
   {:name :_vc-normalized-item,
    :lambda-params [:candidate],
@@ -1427,12 +1417,12 @@
           :pattern "^:",
           :replacement ""}}}},
       :else
-      {:parent :_vc-trim-text, :args {:candidate :_vc-candidate}}}}}}
+      :_vc-trim-text}}}}
 
   {:name :_vc-non-nil,
    :lambda-params [:candidate],
    :parent :some?,
-   :args {:value {:as :candidate, :type :nullable-jsonb}}}
+   :args {:value {:as :candidate, :type [:union :jsonb :keyword :uuid]}}}
 
   {:name :_vc-axis-values,
    :parent :get,

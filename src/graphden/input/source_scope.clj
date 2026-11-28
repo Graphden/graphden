@@ -1141,8 +1141,23 @@
          (projected-variable? before after cert))))
 
 
+(defn- checked-record-projection
+  [after {:keys [address source-names row]}]
+  (when-let [{:keys [source type] :as projection} (when address (lookup-abi/record-lookup-projection after address))]
+    (let [input (get-in after [:public-input :routes source-names])]
+      (when (and (= [source type] ((juxt :address :completion-type) input))
+                 (= (:id row) (:binding-id (reads/binding-at after address))))
+        projection))))
+
+
+(defn- keyword-lookup-specialization
+  [scope domain]
+  (types/resolve {(variables/type-in-scope scope 'a) :keyword} domain))
+
+
 (defn- projected-field-check?
-  [before after {:keys [public-path source-names]} {:keys [address kind trigger expected-type additional-types] :as check}]
+  [before after {:keys [public-path source-names] :as certificate}
+   {:keys [address kind trigger expected-type additional-types] :as check}]
   (when (and public-path (empty? additional-types))
     (let [unchanged? (= expected-type
                         (get-in before [:public-input :routes public-path :completion-type])
@@ -1155,11 +1170,35 @@
                         (= :projection (get-in after [:public-input :bindings address :reference :mode])))))
           (and unchanged? (container-check? after check)
                (= expected-type (get-in after [:public-input :bindings address :reference :actual-type])))
-          (when (and (reads/field-read? check)
-                     (= expected-type (get-in before [:public-input :routes public-path :completion-type])))
-            (when-let [{:keys [source type]} (lookup-abi/record-get-projection after address expected-type)]
-              (let [input (get-in after [:public-input :routes source-names])]
-                (= [source type] ((juxt :address :completion-type) input)))))))))
+          (when (reads/field-read? check)
+            (let [prior (get-in before [:public-input :routes public-path :completion-type])
+                  projection (checked-record-projection after certificate)]
+              (case (:argument projection)
+                :coll (and (= expected-type prior) (lookup-abi/jsonb-get-collection-type? prior))
+                :map (= [:union :null [:map :keyword :any]] expected-type
+                        (keyword-lookup-specialization (first address) prior))
+                false)))))))
+
+
+(defn- specialized-record-lookup
+  [before after certificates {:keys [address expected-type additional-types] :as check}]
+  (let [[scope path] address
+        old (reads/binding-at before address)
+        installed (reads/binding-at after address)
+        alias-address (get-in old [:reference :source])
+        projection (checked-record-projection after (get certificates alias-address))]
+    (when (and (reads/field-read? check) (empty? additional-types) (= :map (:argument projection))
+               (= scope (first alias-address))
+               (= path (get-in after [:scopes (second scope) :signature-source :argument-paths :map]))
+               (= (select-keys old [:binding-id :origin-fn-id :expression])
+                  (select-keys installed [:binding-id :origin-fn-id :expression]))
+               (= :projection (get-in old [:reference :mode]) (get-in installed [:reference :mode]))
+               (= alias-address (get-in installed [:reference :source]))
+               (= expected-type (:expected-type old) (get-in old [:reference :actual-type]))
+               (= [:union :null [:map :keyword :any]] (:expected-type installed) (get-in installed [:reference :actual-type])
+                  (keyword-lookup-specialization scope expected-type))
+               (not= expected-type (:expected-type installed)))
+      (assoc check :expected-type (:expected-type installed)))))
 
 
 (defn- specialized-list-reader
@@ -1212,10 +1251,15 @@
 (defn- preserved-field-checks?
   [before after certificates]
   (let [current (set (:obligations after))
+        certified (into {} (map (juxt :address identity)) certificates)
         prior (into #{} (map #(or (current %)
                                   (current (specialized-list-reader before after certificates %))
-                                  (current (specialized-list-result before after certificates %)) %)) (:obligations before))
-        certified (into {} (map (juxt :address identity)) certificates)
+                                  (current (specialized-list-result before after certificates %))
+                                  (current (specialized-record-lookup before after certified %))
+                                  (when (and (= :any (:expected-type %)) (= :any (:expected-type (reads/binding-at before (:address %)))))
+                                    (when-let [type (reads/projected-record-result before after certified %)]
+                                      (current (assoc % :expected-type type))))
+                                  %)) (:obligations before))
         sources (into {} (map (fn [{:keys [address row]}]
                                 [address [[(:fn-id before) []] (:projection-path row)]]))
                       certificates)]

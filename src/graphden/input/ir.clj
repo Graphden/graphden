@@ -226,6 +226,25 @@
             (recur source))))))
 
 
+(defn- projected-record-read-source
+  [analysis expressions [scope path :as address] expected]
+  (let [{:keys [op source]} (get expressions address)
+        alias-address (if (= :read op) source address)
+        projection (when (= :read op)
+                     (or (lookup-abi/record-get-projection analysis address expected)
+                         (when (= [:union :null [:map :keyword :any]] expected)
+                           (let [projected (lookup-abi/record-lookup-projection analysis address)
+                                 native-path (get-in analysis [:scopes (second scope) :signature-source :argument-paths :map])]
+                             (or (when (= :map (:argument projected)) projected)
+                                 (when (and (= path native-path) (= scope (first alias-address)))
+                                   (let [projected (lookup-abi/record-lookup-projection analysis alias-address)]
+                                     (when (= :map (:argument projected)) projected))))))))]
+    (when (and projection
+               (= {:op :record :type (:type projection)}
+                  (select-keys (get expressions (:source projection)) [:op :type])))
+      (:source projection))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type]}]
   (let [op (get-in expressions [address :op])
@@ -239,9 +258,7 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or recursive
-                      (when-let [{:keys [source type]} (when (= :read op) (lookup-abi/record-get-projection analysis address expected-type))]
-                        (when (= {:op :record :type type} (select-keys (get expressions source) [:op :type]))
-                          :any))
+                      (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (= :invoke op)
                         (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
@@ -400,9 +417,12 @@
                     (contains? whole source) (update-in [:whole-record-inputs source]
                                                         #(if (= :keyword %) :keyword key-type))))
                 :else
-                (let [checks (into [] (keep #(read-validator analysis expressions scopes closures (assoc entry :expected-type %)))
-                                   (cons expected-type additional-types))]
-                  (cond-> plan (seq checks) (assoc-in [:value-obligations address] checks)))))
+                (let [types (cons expected-type additional-types)
+                      checks (into [] (keep #(read-validator analysis expressions scopes closures (assoc entry :expected-type %))) types)
+                      source (some #(projected-record-read-source analysis expressions address %) types)]
+                  (cond-> plan
+                    (seq checks) (assoc-in [:value-obligations address] checks)
+                    (contains? whole source) (update-in [:whole-record-inputs source] #(or % :any))))))
             {:value-obligations {} :container-obligations {} :whole-record-inputs {}} obligations)))
 
 

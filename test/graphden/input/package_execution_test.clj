@@ -1644,6 +1644,46 @@
         (is (= expected (legacy args) (canonical args)))))))
 
 
+(deftest projected-ring-record-keeps-json-body-and-header-reads
+  (let [module-ns "web.crud"
+        root (ids/fn-id module-ns :parse-json-body)
+        readers (declarations "packages/web/crud-parse/fns.edn"
+                              #{:_request-body :_request-content-type :_json-body? :parse-json-body})
+        readers (mapv (fn [{:keys [name] :as declaration}]
+                        (if (= :parse-json-body name)
+                          (-> declaration
+                              (assoc-in [:args :request] {:type :ring-request-shape})
+                              (assoc-in [:args :then :args :string]
+                                        {:parent :ensure-type :args {:value :_request-body :type {:value :text}}}))
+                          declaration))
+                      readers)
+        source (into readers
+                     (concat (declarations "packages/core/collections/fns.edn" #{:get :get-in})
+                             (declarations "packages/core/logic/fns.edn" #{:and :if :some? :ensure-type})
+                             (declarations "packages/core/strings/fns.edn" #{:str-contains?})
+                             (declarations "packages/core/system/fns.edn" #{:parse-json})
+                             (declarations "packages/core/refinements/fns.edn"
+                                           #{:nullable-text :text-map :path-segment :positive-int :non-negative-int})
+                             (declarations "packages/web/ring-adapter/fns.edn" #{:ring-request-shape})))
+        compile-parser (fn [package id roots implementations]
+                         (let [{:keys [blocked source-proof] certified :package}
+                               (certification/verify-plan (:prepared package) source {} roots)]
+                           (is (= :authored-source-equivalent (get-in source-proof [:baselines id :verification]))
+                               (pr-str (get blocked id)))
+                           (execution/compile-package certified id roots implementations)))
+        request {:request-method :post :uri "/" :headers {"content-type" "application/json"}
+                 :body "{\"ok\":true}" :query-string nil :async-channel nil :query-params {"id" "1"}
+                 7 :middleware}
+        {:keys [canonical legacy]} (binding [types/*type-aliases-override* (atom {})]
+                                     (sync/register-type-aliases! source)
+                                     (runtimes source root compile-parser))]
+    (doseq [[value expected] [[request {:ok true}]
+                              [(assoc request :body "[1,2]") '(1 2)]
+                              [(assoc request :body nil) nil]
+                              [(assoc-in request [:headers "content-type"] "text/plain") nil]]]
+      (is (= expected (legacy {:request value}) (canonical {:request value}))))))
+
+
 (deftest nullable-text-rename-supplies-nil-to-native-coalesce-on-omission
   (let [source (into (declarations "packages/core/refinements/fns.edn" #{:nullable-text})
                      (concat (declarations "packages/core/logic/fns.edn" #{:coalesce})

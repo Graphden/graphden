@@ -101,12 +101,11 @@
                (context/call-with-types snapshot #(types/subtype? actual expected-type)))))))
 
 
-(defn projected-record-result?
-  "A fixed native lookup can refine its result to a checked record field
-   after the original free collection receives a certified projection."
-  [before after certificates {:keys [address expected-type additional-types] :as check}]
-  (when (and (field-read? check) (empty? additional-types)
-             (= :checked (get-in after [:proofs address :status])))
+(defn projected-record-result
+  "Return the field type of an unchanged native lookup after its original
+   free collection receives a certified record projection."
+  [before after certificates {:keys [address additional-types] :as check}]
+  (when (and (field-read? check) (empty? additional-types))
     (when-let [scope (value-use before after address)]
       (let [node (get-in after [:scopes (second scope)])
             old (binding-at before address)
@@ -120,17 +119,27 @@
             key-address [scope (:key paths)]
             default-address [scope (:default paths)]
             key-expression (:expression (binding-at after key-address))
-            default (:expression (binding-at after default-address))]
-        (and certificate record
-             (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
-             (= :any (get-in old [:reference :actual-type]))
-             (= (get-in certificate [:row :id]) (:binding-id (binding-at after alias-address)))
-             (= (:source record) (get-in after [:public-input :routes (:source-names certificate) :address]))
-             (= key-expression (:expression (binding-at before key-address)))
-             (= default (:expression (binding-at before default-address)) {:kind :value :value nil})
-             (= :value (:kind key-expression)) (keyword? (:value key-expression))
-             (= expected-type (get (:type record) (:value key-expression)) (:expected-type old) (:expected-type installed)
-                (get-in installed [:reference :actual-type]) (get-in node [:signature :return])))))))
+            default (:expression (binding-at after default-address))
+            result (get (:type record) (:value key-expression))]
+        (when (and certificate record result
+                   (= :any (get-in old [:reference :actual-type]))
+                   (= (get-in certificate [:row :id]) (:binding-id (binding-at after alias-address)))
+                   (= (:source record) (get-in after [:public-input :routes (:source-names certificate) :address]))
+                   (= key-expression (:expression (binding-at before key-address)))
+                   (= default (:expression (binding-at before default-address)) {:kind :value :value nil})
+                   (= :value (:kind key-expression)) (keyword? (:value key-expression))
+                   (= result (:expected-type installed) (get-in installed [:reference :actual-type])
+                      (get-in node [:signature :return])))
+          result)))))
+
+
+(defn projected-record-result?
+  "A checked record field discharges the runtime check of the same type."
+  [before after certificates {:keys [address expected-type] :as check}]
+  (when-let [result (projected-record-result before after certificates check)]
+    (and (= :checked (get-in after [:proofs address :status]))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
+         (= expected-type (:expected-type (binding-at before address)) result))))
 
 
 (defn- projection-read-types?

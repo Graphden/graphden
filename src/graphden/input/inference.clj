@@ -99,7 +99,7 @@
                                        {:code (:reason proof) :address (:address proof)
                                         :expected-type (:expected-type proof)}))) (:argument-proofs result))]
     (-> graph
-        (assoc-in [:scopes path :signature] (:signature result))
+        (signatures/install-inferred-signature path (:signature result))
         (assoc-in [:scopes path :signature-source] (:signature-source result))
         (assoc-in [:scopes path :signature-proofs] (:argument-proofs result))
         (update-in [:scopes path :substitution] checking/merge-solutions (:substitution result))
@@ -116,6 +116,7 @@
   (when-not (and (map? implementations) (fn? infer-signature))
     (context/reject! :signature-provider-required {}))
   (-> (reduce (partial infer-scope ctx implementations infer-signature)
-              (captures/initialize (resolvers/mark-boundaries graph))
+              (signatures/with-inference-view ctx (captures/initialize (resolvers/mark-boundaries graph)))
               (dependency-order graph))
+      (dissoc ::signatures/inference-view)
       (assoc-in [:coverage :signatures] true)))

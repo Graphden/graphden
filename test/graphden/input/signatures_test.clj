@@ -312,3 +312,29 @@
       (is (= {:type :types/expects-effects-drift :unexpected #{:db}} (infer declared))))
     (is (= :invalid-effect-contract (:code (infer ["db" "typo"]))))
     (is (= :invalid-effect-contract (:code (infer "db"))))))
+
+
+(deftest incremental-signature-view-preserves-completed-uses
+  (let [owner (random-uuid)
+        argument (random-uuid)
+        native (random-uuid)
+        root-use (signatures/use-id [owner []])
+        child-use (signatures/use-id [owner [argument]])
+        original {:return :int :effects #{}}
+        updated {:return :text :effects #{}}
+        native-entry {:name :native :return :bool :effects #{}}
+        ctx {:signatures {native original}}
+        graph {:root-scope [owner []] :scopes {[] {:signature original} [argument] {}}}
+        initial (signatures/with-inference-view ctx graph)
+        completed (-> initial
+                      (signatures/install-inferred-signature [argument] updated)
+                      (signatures/install-inferred-signature [] updated))
+        visible #(#'signatures/frozen-view ctx % native native-entry)]
+    (is (= {:by-id {native native-entry root-use original}
+            :by-name {:native native}} (visible initial)))
+    (is (= {:by-id {native native-entry root-use updated child-use updated}
+            :by-name {:native native}} (visible completed)))
+    (is (= (visible completed)
+           (visible (dissoc completed ::signatures/inference-view))))
+    (is (= updated (get-in (#'signatures/frozen-view ctx completed root-use native-entry)
+                           [:by-id root-use])))))

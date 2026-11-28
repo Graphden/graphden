@@ -275,19 +275,39 @@
          :free-arguments (into #{} (keep (fn [[argument info]] (when (:free? info) argument))) facts)}))))
 
 
+(defn with-inference-view
+  "Index the existing signatures once for the ordered inference of this graph."
+  [ctx graph]
+  (let [view (or (:signature-view ctx) {:by-id (:signatures ctx) :by-name {}})
+        owner (first (:root-scope graph))
+        uses (into {} (keep (fn [[path node]]
+                              (when-let [signature (:signature node)]
+                                [(use-id [owner path]) signature])))
+                   (:scopes graph))]
+    (assoc graph ::inference-view {:view (update view :by-id into uses)
+                                   :use-ids (set (keys uses))})))
+
+
+(defn install-inferred-signature
+  "Retain the finished use for later consumers without rebuilding its registry view."
+  [graph path signature]
+  (let [id (use-id [(first (:root-scope graph)) path])]
+    (-> graph
+        (assoc-in [:scopes path :signature] signature)
+        (assoc-in [::inference-view :view :by-id id] signature)
+        (update-in [::inference-view :use-ids] conj id))))
+
+
 (defn- frozen-view
   [ctx graph base-fn-id root-entry]
-  (let [view (or (:signature-view ctx) {:by-id (:signatures ctx) :by-name {}})
+  (let [{:keys [view use-ids]} (or (::inference-view graph)
+                                   (::inference-view (with-inference-view ctx graph)))
         name (:name root-entry)
         previous (get-in view [:by-name name])]
     (when (and name previous (not= previous base-fn-id))
       (context/reject! :ambiguous-signature-root {:base-fn-id base-fn-id}))
-    (cond-> (update view :by-id into
-                    (into {base-fn-id root-entry}
-                          (keep (fn [[path node]]
-                                  (when-let [signature (:signature node)]
-                                    [(use-id [(first (:root-scope graph)) path]) signature])))
-                          (:scopes graph)))
+    (cond-> view
+      (not (contains? use-ids base-fn-id)) (assoc-in [:by-id base-fn-id] root-entry)
       name (assoc-in [:by-name name] base-fn-id))))
 
 

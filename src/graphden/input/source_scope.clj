@@ -19,6 +19,7 @@
     [graphden.input.source-literal-checks :as literal-checks]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
+    [graphden.input.source-nullable-readers :as nullable-readers]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-read-checks :as reads]
     [graphden.input.source-rename :as rename]
@@ -426,22 +427,28 @@
             routes (into [] (comp (map val) (filter #(and (= field (:name %)) (= :input-field (:kind %)))))
                          (get-in before [:public-input :routes]))
             domain (:completion-type (first routes))
-            readers (into #{} (map :origin-field-id) routes)]
-        (when (and (next readers) (every? #(= domain (:completion-type %)) routes)
-                   (not (types/type-any? types/type-var? domain))
-                   (or (not value-present) (= :text domain))
+            readers (into #{} (map :origin-field-id) routes)
+            same-domain? (and (every? #(= domain (:completion-type %)) routes)
+                              (not (types/type-any? types/type-var? domain))
+                              (or (not value-present) (= :text domain)))
+            nullable? (and (not value-present) (nullable-readers/shared-record-uses? before routes))]
+        (when (and (next readers) (or same-domain? nullable?)
                    (= readers (witness field binding)))
-          (let [primary (assoc (binding-certificate snapshot before origin (first (sort-by context/address-sort-key addresses)))
-                               :repeated-occurrences (set addresses))
-                copies (mapv (fn [{:keys [address origin-field-id]}]
+          (let [primary (cond-> (assoc (binding-certificate snapshot before origin (first (sort-by context/address-sort-key addresses)))
+                                       :repeated-occurrences (set addresses))
+                          nullable? (assoc ::nullable-readers/certified true))
+                copies (mapv (fn [{:keys [address origin-field-id completion-type]}]
                                (binding-certificate snapshot before
-                                                    [(assoc-in arg [:target :type] domain)
+                                                    [(assoc-in arg [:target :type] completion-type)
                                                      (assoc binding :slot-id origin-field-id)]
                                                     address))
                              (remove #(= (:address primary) (:address %)) routes))]
             (when (or (not (contains? readers slot-id)) (some :captured-input (mapcat :edges (conj copies primary))))
               (reject! :nonunique-reference-input))
-            (into [primary] (map (partial repeated-binding-certificate primary value-present)) copies)))))))
+            (into [primary]
+                  (map #(cond-> (repeated-binding-certificate primary value-present %)
+                          nullable? (assoc ::nullable-readers/certified true)))
+                  copies)))))))
 
 
 (defn- binding-certificates
@@ -835,12 +842,14 @@
                             (map #(update % :expected-type (partial types/resolve (:substitution after)))))
                       original))
         by-address (into {} (map (juxt :address identity)) certificates)
+        nullable? (some ::nullable-readers/certified certificates)
         by-id (into {} (map (juxt :id identity)) current)
         prior (into #{} (keep (fn [check]
                                 (cond
                                   (or (current check) (seq (:additional-types check))
                                       (seq (:additional-types (get by-id (:id check))))) check
                                   (or (reads/discharged? snapshot before after certificates check)
+                                      (and nullable? (nullable-readers/discharged? before after by-address check))
                                       (and (not (contains? by-id (:id check)))
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
                                   (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check)))
@@ -858,6 +867,7 @@
                                    (or (ref-checks check) (annotations check)
                                        (and (empty? (:additional-types check))
                                             (or (shared-value-read? after by-address ref-checks check)
+                                                (and nullable? (nullable-readers/shared-collection-check? before after by-address check))
                                                 (reads/unchanged-field-read? before after check)
                                                 (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
 

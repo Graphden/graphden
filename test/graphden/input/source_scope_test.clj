@@ -9,6 +9,7 @@
     [graphden.input.source-context :as source-context]
     [graphden.input.source-external :as external]
     [graphden.input.source-mapped-captures :as mapped-captures]
+    [graphden.input.source-nullable-readers :as nullable-readers]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-scope :as scope]
     [graphden.input.variables :as variables]
@@ -558,3 +559,33 @@
     (is (verify #{original}))
     (is (not (verify #{})))
     (is (not (verify #{(assoc original :expected-type :jsonb)})))))
+
+
+(deftest a-shared-nullable-value-requires-both-original-physical-readers
+  (let [[root predicate-use lookup-use predicate-slot lookup-slot] (repeatedly 5 random-uuid)
+        predicate [root [predicate-use]]
+        lookup [root [lookup-use]]
+        coll-type '[:union :null [:list :any] [:map a :any]]
+        node (fn [scope module base reader slot args ret]
+               (let [id (ids/fn-id module base)
+                     paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))]
+                 {:signature-source {:base-fn-id id :root-entry {:namespace module :name base :fn-id id
+                                                                 :args args :return ret :effects #{}}
+                                     :argument-paths paths}
+                  :bindings {[scope (get paths reader)] {:expression {:kind :projection :scope scope :path [slot]}
+                                                         :reference {:mode :projection :source [scope [slot]]}}}}))
+        graph {:scopes {(second predicate)
+                        (node predicate "core.logic" :nil? :value predicate-slot '{:value a} :bool)
+                        (second lookup)
+                        (node lookup "core.collections" :get :coll lookup-slot {:coll coll-type :key :any :default :any} :any)}}
+        reads [{:address [predicate [predicate-slot]] :completion-type 'a}
+               {:address [lookup [lookup-slot]] :completion-type coll-type}]
+        operand [lookup [(ids/slot-id (ids/fn-id "core.collections" :get) :coll)]]
+        matches #(nullable-readers/shared-record-uses? %1 %2)]
+    (is (matches graph reads))
+    (is (not (matches graph (conj reads (first reads)))))
+    (is (not (matches graph (assoc-in reads [1 :completion-type] [:map :keyword :any]))))
+    (is (not (matches (assoc-in graph [:scopes (second lookup) :bindings operand :reference :source]
+                                [lookup [predicate-slot]]) reads)))
+    (is (not (matches (assoc-in graph [:scopes (second predicate) :signature-source :root-entry :effects]
+                                #{:db}) reads)))))

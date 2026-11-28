@@ -1948,8 +1948,7 @@
   {:name :save-explorer-view
    :description "Owned guarded Save and publication, with graph response mapping over canonical redacted failures."
    :parent :try
-   :args {:body :_save-explorer-view-operation :on-throw :_save-explorer-view-on-throw
-          :command {:type :keyword-map} :request {:type :ring-request-shape}}
+   :args {:body :_save-explorer-view-operation :on-throw :_save-explorer-view-on-throw}
    :return-type :keyword-map}
 
 

@@ -5,6 +5,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.source-record-writer :as record-writer]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]))
@@ -191,6 +192,53 @@
                              edges)
                        (conj seen state)))))
         true))))
+
+
+(defn- child-writer-row
+  [graph parent child slot rows]
+  (let [stored (get-in graph [:binding-by-fn-slot [child slot]])
+        owned (group-by :kind (filter #(or (= child (:fn-id %)) (= child (:id %))) rows))]
+    (when (and stored (= [child slot (ids/binding-id child slot)] ((juxt :fn-id :slot-id :id) stored))
+               (= [parent] (get-in graph [:fn-map child :parent-ids]) (:parent-ids (first (:fn owned))))
+               (= [stored] (:binding owned) (get-in graph [:bindings-by-fn child]))
+               (empty? (:fn-slot owned)) (empty? (get-in graph [:fn-slots-by-fn child]))
+               (not-any? some? (map stored [:type-override-fn-id :resolver-fn-id :description :required :override-kind
+                                            :terminal :list-append :list-closed])))
+      stored)))
+
+
+(defn- supplies-row?
+  [row writer]
+  (and (= (:slot-id row) (:slot-id writer))
+       (case (:kind writer)
+         :value (and (true? (:value-present row)) (nil? (:ref-fn-id row)) (= (:value writer) (:value row)))
+         :ref (and (false? (:value-present row)) (uuid? (:ref-fn-id row)) (= (:ref-id writer) (:ref-fn-id row))
+                   (false? (:is-fn writer)) (false? (:produces-callable? writer)))
+         false)))
+
+
+(defn closed-parent-writer?
+  "Compare a verified parent's projection targets with every original physical reader.
+   An immediate child may supply their value when its incoming frames cannot shadow
+   any reader UUID that falls outside the lexical writer's own route."
+  [graph roots parent child field links targets rows]
+  (let [slot (ids/slot-id parent field)
+        stored (get links slot)
+        parent-links (into {} (keep (fn [{:keys [slot-id]}]
+                                      (when-let [src (get-in graph [:slot-map slot-id :source-slot-id])]
+                                        [slot-id src]))) (get-in graph [:fn-slots-by-fn parent]))]
+    (when (and (uuid? stored) (contains? targets stored) (= links parent-links))
+      (when-let [row (child-writer-row graph parent child slot rows)]
+        (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                  registry/*per-org-rich-override* (atom {})]
+          (let [[writer & others] (bindings/collect-env-bindings child graph)
+                public (surface/surface-entries parent graph)
+                readers (into #{} (comp (filter #(= field (:ext-name %))) (map :slot-id)) public)
+                routes (when writer (set (lookups/env-binding-route-ids child writer (bindings/collect-bindings child graph)
+                                                                        (lookups/fn-owned-slot-ids child graph) graph)))]
+            (and (= targets readers) (empty? others) (= field (:env-name writer)) (supplies-row? row writer)
+                 (= #{slot stored} routes)
+                 (closed-environment-writer? graph child field (into readers routes) (assoc writer :routes routes) nil row))))))))
 
 
 (defn closed-reference?

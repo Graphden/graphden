@@ -245,24 +245,32 @@
     links))
 
 
+(defn- leaves-forwarded-fields-free?
+  [fields [argument form]]
+  (or (= {:as argument} form)
+      (and (not (contains? fields argument))
+           (not (and (map? form) (contains? fields (:as form)))))))
+
+
 (defn transparent-parent-links
-  "Use a named-call forwarding proof through a single-parent chain that
-   leaves its inputs free. An argument writer needs a separate scoped proof."
+  "Reuse the verified parent readers through free inheritance, or through
+   one immediate child whose original writer supplies all those readers."
   [{:keys [defs-by-name] :as context} definition parent]
-  (when-let [{:keys [links] shared-fields :fields} (get-in context [::transparent-forwarding parent])]
+  (when-let [{:keys [links fields readers]} (get-in context [::transparent-forwarding parent])]
     (loop [child definition seen #{}]
       (let [{id :fn-id :keys [args]} child
             inherited (when (empty? (:parents child)) (get defs-by-name (:parent child)))
             next-id (:fn-id inherited)]
-        (when (and (uuid? next-id) (not (contains? seen id))
-                   (every? (fn [[argument form]]
-                             (or (= {:as argument} form)
-                                 (and (not (contains? shared-fields argument))
-                                      (not (and (map? form) (contains? shared-fields (:as form)))))))
-                           args))
-          (if (= parent next-id)
-            links
-            (recur inherited (conj seen id))))))))
+        (when (and (uuid? next-id) (not (contains? seen id)))
+          (if (every? (partial leaves-forwarded-fields-free? fields) args)
+            (if (= parent next-id) links (recur inherited (conj seen id)))
+            (when (and (= parent next-id) (= id (:fn-id definition)) (= 1 (count args)))
+              (let [field (ffirst args)
+                    targets (get readers (ids/slot-id parent field))
+                    check (::parent-writer? context)]
+                (when (and (contains? fields field) (seq targets) check
+                           (check parent id field links targets (parse/parse-prepared-module (assoc context :fn-defs [child]))))
+                  links)))))))))
 
 
 (defn- alias-record-rows

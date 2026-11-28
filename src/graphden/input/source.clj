@@ -1165,7 +1165,10 @@
                                               (= [field] (:source-names %))) reads)
                                 (some #(= [source] (get-in % [:row :target-path])) reads))))
                        declared))
-      {:links (update-vals declared second) :fields (into #{} (map first) (vals declared))})))
+      (cond-> {:links (update-vals declared second) :fields (into #{} (map first) (vals declared))}
+        (every? (fn [{:keys [address row]}]
+                  (and (seq (:scope-path row)) (= address [[owner (:scope-path row)] (:target-path row)]))) projections)
+        (assoc :readers (update-vals destinations #(into #{} (map (comp first :target-path :row)) %)))))))
 
 
 (defn with-forwarded-parent

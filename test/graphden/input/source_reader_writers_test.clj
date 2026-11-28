@@ -106,3 +106,24 @@
     (is (not (#'readers/unused-writer-routes? direct (id :direct) #{native})))
     (is (not (#'readers/unused-writer-routes? (update graph :fn-map dissoc (id :left-read))
                                               (id :recipient) #{native})))))
+
+
+(deftest a-child-writer-requires-the-entire-certified-parent-reader-set
+  (let [id #(ids/fn-id "receipt" %)
+        parent (id :recipient)
+        owner (id :bound)
+        slot (ids/slot-id parent :input)
+        graph (source-graph [])
+        src (get-in graph [:slot-map slot :source-slot-id])
+        links {slot src}
+        targets (into #{} (comp (filter #(= :input (:ext-name %))) (map :slot-id)) (surface/surface-entries parent graph))
+        rows [(get-in graph [:fn-map owner]) (get-in graph [:binding-by-fn-slot [owner slot]])]
+        check (fn [g readers links authored]
+                (writers/closed-parent-writer? (assoc g ::writers/incoming (delay (writers/incoming-uses g)))
+                                               {} parent owner :input links readers authored))]
+    (is (= 2 (count targets)))
+    (is (check graph targets links rows))
+    (is (not (check graph #{src} links rows)))
+    (is (not (check graph targets {slot (random-uuid)} rows)))
+    (is (not (check graph targets links (assoc-in rows [1 :ref-fn-id] (random-uuid)))))
+    (is (not (check (source-graph [{:name :shadow :parent :bound :args {:input 42}}]) targets links rows)))))

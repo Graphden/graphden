@@ -129,11 +129,13 @@
    rows even when the importing package uses a different reference spelling."
   [prepared originals {:keys [definitions baselines legacy-graph query-lookups]} roots]
   (let [visible (into originals definitions)
-        prepared (shared-forwarding prepared baselines)
+        legacy-graph (when legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph))))
+        prepared (cond-> (shared-forwarding prepared baselines)
+                   legacy-graph (assoc ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)))
         package (snapshot/package-index prepared visible)
         package (-> package
                     (assoc :closure-baselines baselines :query-lookups query-lookups)
-                    (cond-> legacy-graph (assoc :legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph)))
+                    (cond-> legacy-graph (assoc :legacy-graph legacy-graph
                                                 :incoming-legacy-targets (delay (legacy-readers/incoming-targets legacy-graph))))
                     (update :prepared assoc ::source/originals-by-id (:originals package) ::legacy-readers/frozen-roots roots))
         initial-context (:prepared package)

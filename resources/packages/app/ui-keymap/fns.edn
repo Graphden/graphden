@@ -5,7 +5,7 @@
                                :leader :bool :default-keys :text :default-leader :bool
                                :active :bool :overridden :bool}}
   {:name :_keymap-entries :list :_keymap-entry}
-  {:name :_keymap-inputs :type {:entries :_keymap-entries :source-name :text :source-version :text
+  {:name :_keymap-inputs :type {:entries :app.ui-keymap/_keymap-entries :source-name :text :source-version :text
                                 :change-count :int :marketplace :bool :recording-id :text
                                 :recording-keys :text}}
   {:name :_keymap-envelope :type {:inputs :_keymap-inputs}}

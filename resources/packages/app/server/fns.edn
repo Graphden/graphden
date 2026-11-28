@@ -36,6 +36,7 @@
 
   {:name :_metrics-handler
    :parent :json-ok-response
+   :lambda-params []
    :args {:body :_metrics-json-body}}
 
   ;; Same metrics data, OpenMetrics / Prometheus text exposition (for a scrape

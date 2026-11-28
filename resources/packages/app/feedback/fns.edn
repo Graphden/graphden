@@ -67,6 +67,7 @@
   {:name :feedback-config-handler
    :description "GET /api/feedback/config handler — `{url: <intake URL>}` for the editor's report form. Open route: the URL is not sensitive and the form must work for anonymous/demo sessions too."
    :parent :json-ok-response
+   :lambda-params []
    :args {:body :_fb-config-json}}
 
   ;; --- intake: env gate ---------------------------------------------

@@ -42,6 +42,7 @@
   {:name :_partial-tnd-handler
    :description "Ring handler for `GET /partials/type-name-datalist` — the create-type popover's name-autocomplete <datalist> as `text/html`."
    :parent :html-ok-response
+   :lambda-params []
    :args {:body :_tnd-html}}
 
   ;; ---------------------------------------------------------------------

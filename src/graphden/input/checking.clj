@@ -27,7 +27,9 @@
       (assoc proof :status :deferred :reason :runtime-type-obligation))
     :else
     (check-expression {:address address :expected expected-type
-                       :actual (or (:callable-type reference) (:actual-type reference))
+                       :actual (if (and (= :never guarded-read-type) (= :value (:mode reference)) (= :null (:actual-type reference)))
+                                 :never
+                                 (or (:callable-type reference) (:actual-type reference)))
                        :expression (case (:mode reference)
                                      :identity {:kind :value :value (:fn-id expression)}
                                      :resolved-value {:kind :ref :fn-id (:resolver-fn-id expression)}

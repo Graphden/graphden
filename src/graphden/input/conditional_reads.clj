@@ -1,6 +1,7 @@
 (ns graphden.input.conditional-reads
   "Typed reads of the same scalar under a lazy native conditional."
   (:require
+    [graphden.input.absent-lookup :as absent-lookup]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -88,7 +89,8 @@
   "Keep the assertion on the selected field. Each use is checked at runtime
    even when the producer and the guard reach the same authored field."
   [graph path implementations baseline-readers]
-  (let [node (get-in graph [:scopes path])]
+  (let [graph (absent-lookup/install graph path implementations)
+        node (get-in graph [:scopes path])]
     (if (and (seq path) (seq (:metadata-proofs node)))
       (let [evidence (assoc graph ::implementations implementations ::baseline-readers baseline-readers)
             parent (pop path)

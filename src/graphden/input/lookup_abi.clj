@@ -166,6 +166,21 @@
         {:argument :m :path [(ids/slot-id fn-id :m)]})))
 
 
+(defn native-dictionary-check-domain
+  "Resolve an unbound private key variable in an exact native field check."
+  [graph [[_ scope :as owner] path] expected]
+  (let [node (get-in graph [:scopes scope])
+        {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
+        {argument :argument native-path :path} (dictionary-reader-argument root-entry 'a)
+        implementation (variables/implementation-scope base-fn-id owner)
+        variable (variables/type-in-scope implementation 'a)]
+    (when (and argument (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= path native-path (get argument-paths argument))
+               (= expected (variables/type-in-scope implementation (get-in root-entry [:args argument])))
+               (= variable (types/resolve (:substitution graph) variable)))
+      (independent-dictionary-domain node variable expected (first path) (first path)))))
+
+
 (defn collection-read-domain
   "Reify an independent native dictionary-key binder at its argument or its same-scope projected alias."
   [analysis [[_ scope :as owner] path :as address] expected op]

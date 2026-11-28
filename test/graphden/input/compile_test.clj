@@ -14,6 +14,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.obligations :as obligations]
     [graphden.input.runtime :as input]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -658,6 +659,32 @@
                (try (invoke closure {address 42} {})
                     nil
                     (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))))
+
+
+(deftest a-native-lookup-keeps-the-narrow-dictionary-check
+  (let [id (ids/fn-id "core.collections" :get)
+        field (ids/slot-id id :coll)
+        scope [(random-uuid) []]
+        address [scope [field]]
+        declared '[:union :null [:list :any] [:map a :any]]
+        implementation (variables/implementation-scope id scope)
+        variable (variables/type-in-scope implementation 'a)
+        narrow [:union :null [:map :text :text]]
+        check {:address address :code :runtime-type-obligation}
+        checks [(assoc check :expected-type narrow)
+                (assoc check :expected-type (variables/type-in-scope implementation declared))]
+        source {:base-fn-id id :argument-paths {:coll [field]}
+                :root-entry {:fn-id id :name :get :namespace "core.collections" :effects #{}
+                             :args {:coll declared :key :any :default :any} :return :any}}
+        graph {:diagnostics checks :substitution {}
+               :scopes {[] {:signature-source source :signature {:return :any}
+                            :configured-contract {:fields [{:id field :name :coll :type narrow}]}}}}]
+    (doseq [ordered [checks (reverse checks)]]
+      (is (= [narrow] (mapv :expected-type (:obligations (obligations/separate (assoc graph :diagnostics ordered)))))))
+    (doseq [changed [(assoc graph :substitution {variable :keyword})
+                     (assoc-in graph [:scopes [] :signature :return] variable)
+                     (assoc-in graph [:scopes [] :signature-source :argument-paths :coll] [(random-uuid)])]]
+      (is (= :conflicting-runtime-obligations (rejection-code #(obligations/separate changed)))))))
 
 
 (deftest a-checked-row-list-validator-runs-at-the-value-read

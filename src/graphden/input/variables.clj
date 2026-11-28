@@ -25,6 +25,12 @@
   (types/freshen-with rich (partial variable-name scope)))
 
 
+(defn implementation-scope
+  "Separate the native signature's binders from the authored input binders."
+  [base-fn-id [owner path]]
+  [base-fn-id (conj path owner)])
+
+
 (defn value-renaming
   "Derive value-variable names for a proved shared declaration in two scopes.
    This does not establish binder correspondence. The common type walker keeps

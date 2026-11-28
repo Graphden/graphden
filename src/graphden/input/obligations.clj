@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.lookup-abi :as lookup-abi]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]))
 
@@ -26,7 +27,7 @@
   [narrow broad]
   (and (types/map-type? narrow) (types/map-type? broad)
        (or (= (types/map-key narrow) (types/map-key broad))
-           (and (= [:map :keyword :any] narrow) (= :any (types/map-key broad))))
+           (= :any (types/map-key broad)))
        (= :any (types/map-val broad))))
 
 
@@ -78,14 +79,22 @@
   (and (materializable-record? record) (keyword-map-check? dictionary)))
 
 
+(defn- check-subsumes?
+  [graph {:keys [trigger address]} narrow broad]
+  (or (check-implies? narrow broad)
+      (when (and (= :field-read trigger) (types/union-type? broad))
+        (when-let [domain (lookup-abi/native-dictionary-check-domain graph address broad)]
+          (check-implies? narrow domain)))))
+
+
 (defn- retain-obligation
-  [by-id {:keys [id expected-type] :as incoming}]
+  [graph by-id {:keys [id expected-type] :as incoming}]
   (if-let [{prior :expected-type :as existing} (get by-id id)]
     (cond
-      (or (some #(check-implies? % expected-type) (cons prior (:additional-types existing)))
+      (or (some #(check-subsumes? graph incoming % expected-type) (cons prior (:additional-types existing)))
           (and (= :field-read (:trigger incoming))
                (reference/same-unary-contract? prior expected-type))) by-id
-      (check-implies? expected-type prior)
+      (check-subsumes? graph incoming expected-type prior)
       (assoc by-id id (cond-> incoming
                         (:additional-types existing) (assoc :additional-types (:additional-types existing))))
       ;; The JVM accepts sequential lists, while its jsonb predicate accepts
@@ -110,7 +119,7 @@
   [graph]
   (let [runtime? #(contains? runtime-codes (:code %))
         obligations (->> (:diagnostics graph) (filter runtime?) (map #(obligation graph %))
-                         (reduce retain-obligation {}) vals
+                         (reduce (partial retain-obligation graph) {}) vals
                          (sort-by (juxt (comp context/address-sort-key :address) :kind :trigger)) vec)
         diagnostics (filterv (complement runtime?) (:diagnostics graph))
         by-scope (group-by (comp second :scope) obligations)]

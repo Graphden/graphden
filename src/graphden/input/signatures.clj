@@ -420,7 +420,7 @@
                  (fn? infer-signature))
     (context/reject! :signature-provider-required {:scope scope}))
   (let [node (get-in graph [:scopes (second scope)])
-        implementation-scope [base-fn-id (conj (second scope) (first scope))]
+        implementation-scope (variables/implementation-scope base-fn-id scope)
         renaming (declared-binder-renaming node scope implementation-scope root-entry argument-paths argument-declarations)
         root-entry (->> (assoc root-entry :fn-id base-fn-id)
                         (variables/signature-in-scope implementation-scope)

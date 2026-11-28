@@ -117,6 +117,66 @@
     (types/resolve {variable :any} expected)))
 
 
+(def ^:private empty-id (ids/fn-id "core.collections" :empty?))
+(def ^:private empty-field (ids/slot-id empty-id :coll))
+(def ^:private empty-domain '[:union :null :text [:list :any] [:map a :any]])
+
+
+(def ^:private empty-producers
+  {:text [(ids/fn-id "core.strings" :str-trim) {:string :text}]
+   [:map :any :any] [(ids/fn-id "core.collections" :pairs->map) {:entries [:list :any]}]})
+
+
+(defn- supplied-empty-operand
+  [analysis expressions node scope binding source expected]
+  (let [[source-scope [id :as field-path]] source
+        field (descriptor/find-node (:configured-contract node) field-path)
+        operand (descriptor/find-node (:configured-contract node) [empty-field])
+        [[path route] & other] (filter #(= source (:address (val %))) (get-in analysis [:public-input :routes]))]
+    (when (and (= scope source-scope) (= [id] field-path) (uuid? (:fn-id node)) (simple-keyword? (:name field))
+               (= id (:id field) (ids/slot-id (:fn-id node) (:name field))) (not= id empty-field)
+               (= empty-field (:id operand)) (uuid? (:type-id field)) (= (:type-id field) (:type-id operand))
+               (= {:kind :projection :scope scope :path field-path} (:expression binding))
+               (= source (get-in binding [:reference :source])) (= :projection (get-in binding [:reference :mode]))
+               (= [:union :null [:list :text]] expected (:type field) (:type operand) (:type route) (:completion-type route))
+               (= {:op :supplied :type expected} (select-keys (get expressions source) [:op :type]))
+               (empty? other) (= :input-field (:kind route)) (:whole-bindable? route) (:required-now? route)
+               (= id (:origin-field-id route)) (= (:name field) (:name route) (peek path)))
+      expected)))
+
+
+(defn- computed-empty-operand
+  [analysis scopes node [root path :as scope] binding {:keys [target-id] child :scope} expected]
+  (let [actual (get-in binding [:reference :actual-type])
+        [producer fields] (get empty-producers actual)
+        child-node (get-in analysis [:scopes (second child)])
+        variable (variables/type-in-scope scope 'a)]
+    (when (and producer (= child [root (conj path (:binding-id binding))])
+               (uuid? target-id) (= target-id (:fn-id child-node) (get-in scopes [child :target-id]))
+               (= {:kind :ref :fn-id target-id} (:expression binding)) (= :value (get-in binding [:reference :mode]))
+               (= actual (get-in child-node [:signature :return])) (domain/native? analysis scopes child producer fields actual #{})
+               (= expected (variables/type-in-scope scope empty-domain))
+               (= variable (types/resolve (:substitution analysis) variable))
+               (when-let [closed (independent-dictionary-domain node variable expected empty-field empty-field)]
+                 (types/subtype? actual closed)))
+      actual)))
+
+
+(defn empty-operand-read-type
+  "Keep the checked operand type for a supplied alias or a known producer at the native empty? read."
+  [analysis expressions scopes [scope field :as address] expected]
+  (let [node (get-in analysis [:scopes (second scope)])
+        binding (get-in node [:bindings address])
+        {:keys [op source type] :as operand} (get expressions address)]
+    (when (and (= [empty-field] field) (uuid? (:binding-id binding)) (= expected type (:expected-type binding))
+               (domain/native? analysis scopes scope empty-id {:coll empty-domain} :bool #{}))
+      (case op
+        :read (when (= expected (get-in binding [:reference :actual-type]))
+                (supplied-empty-operand analysis expressions node scope binding source expected))
+        :invoke (computed-empty-operand analysis scopes node scope binding operand expected)
+        nil))))
+
+
 (def ^:private keys-id (ids/fn-id "core.collections" :keys))
 (def ^:private keys-field (ids/slot-id keys-id :map))
 

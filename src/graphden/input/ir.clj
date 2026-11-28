@@ -395,6 +395,7 @@
                       (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
+                      (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (= :invoke op)
                         (let [node (get-in analysis [:scopes (second (first address))])

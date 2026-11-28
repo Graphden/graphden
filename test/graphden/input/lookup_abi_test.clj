@@ -49,3 +49,61 @@
     (is (thrown? clojure.lang.ExceptionInfo (check [:get])))
     (is (nil? (proof (assoc-in node [:bindings address :reference :actual-type] [:list :int]))))
     (is (nil? (proof (assoc-in node [:signature-source :base-fn-id] (random-uuid)))))))
+
+
+(defn- native-source
+  [module n fields result]
+  (let [id (ids/fn-id module n)]
+    {:base-fn-id id :root-entry {:fn-id id :name n :namespace module :args fields :return result :effects #{}}
+     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
+
+
+(def ^:private empty-source
+  (native-source "core.collections" :empty? '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool))
+
+
+(deftest empty-reads-a-supplied-text-list-at-its-declared-physical-alias
+  (let [owner (random-uuid) binding-id (random-uuid) type-id (random-uuid) scope [owner []]
+        [field] (get-in empty-source [:argument-paths :coll]) alias-id (ids/slot-id owner :items)
+        address [scope [field]] source [scope [alias-id]] expected [:union :null [:list :text]]
+        declared {:type-id type-id :type expected}
+        graph {:scopes {[] {:fn-id owner :signature-source empty-source
+                            :configured-contract {:fields [(assoc declared :id field :name :coll) (assoc declared :id alias-id :name :items)]}
+                            :bindings {address {:binding-id binding-id :expected-type expected
+                                                :expression {:kind :projection :scope scope :path [alias-id]}
+                                                :reference {:mode :projection :source source :actual-type expected}}}}}
+               :public-input {:routes {[:items] {:address source :origin-field-id alias-id :name :items :kind :input-field
+                                                 :whole-bindable? true :required-now? true :type expected :completion-type expected}}}}
+        expressions {address {:op :read :source source :type expected} source {:op :supplied :type expected}}
+        scopes {scope empty-source}
+        proof #(lookup/empty-operand-read-type %1 %2 scopes address expected)
+        checked (validator/build (proof graph expressions))]
+    (is (= expected (proof graph expressions)))
+    (is (= [true true false] (mapv (comp empty? checked) [nil [] ["id"]])))
+    (is (thrown? clojure.lang.ExceptionInfo (checked [7])))
+    (is (nil? (proof graph (assoc-in expressions [source :op] :literal))))
+    (is (nil? (proof (assoc-in graph [:public-input :routes [:items] :origin-field-id] (random-uuid)) expressions)))
+    (is (nil? (proof (assoc-in graph [:scopes [] :configured-contract :fields 0 :type-id] (random-uuid)) expressions)))
+    (is (nil? (proof (assoc-in graph [:scopes [] :signature-source :root-entry :return] :text) expressions)))))
+
+
+(deftest empty-validates-the-return-of-the-checked-text-or-map-producer
+  (doseq [[native actual inputs]
+          [[(native-source "core.strings" :str-trim {:string :text} :text) :text ["" "tag"]]
+           [(native-source "core.collections" :pairs->map {:entries [:list :any]} [:map :any :any]) [:map :any :any] [{} {:key nil}]]]]
+    (let [owner (random-uuid) scope [owner []] id (random-uuid) child [owner [id]] target (random-uuid)
+          path (get-in empty-source [:argument-paths :coll]) address [scope path] variable (variables/type-in-scope scope 'a)
+          expected (variables/type-in-scope scope (get-in empty-source [:root-entry :args :coll]))
+          graph {:scopes {[] {:signature {:return :bool} :signature-source empty-source
+                              :bindings {address {:binding-id id :expected-type expected :expression {:kind :ref :fn-id target}
+                                                  :reference {:mode :value :actual-type actual}}}}
+                          [id] {:fn-id target :signature {:return actual} :signature-source native}}}
+          scopes {scope empty-source child (assoc native :target-id target)}
+          exprs {address {:op :invoke :scope child :target-id target :type expected}}
+          proof #(lookup/empty-operand-read-type %1 %2 %3 address expected)
+          check (validator/build (proof graph exprs scopes))]
+      (is (= actual (proof graph exprs scopes)))
+      (is (= [true false] (mapv (comp empty? check) inputs)))
+      (is (nil? (proof (assoc-in graph [:scopes [] :signature :return] variable) exprs scopes)))
+      (is (nil? (proof graph (assoc-in exprs [address :target-id] (random-uuid)) scopes)))
+      (is (nil? (proof graph exprs (assoc-in scopes [child :root-entry :effects] #{:db-read})))))))

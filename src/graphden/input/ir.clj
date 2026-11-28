@@ -200,6 +200,24 @@
          (= :in operator) (vector? choices) (every? string? choices))))
 
 
+(defn- optional-conditional-domain
+  [analysis [[_ scope :as owner] path :as address] expected op]
+  (when (and (= :supplied op) (= [] scope) (types/type-var? expected)
+             (native-argument? analysis address "core.logic" :if :else))
+    (let [{:keys [configured-contract signature-source]} (get-in analysis [:scopes scope])
+          entry (:root-entry signature-source)
+          field (descriptor/find-node configured-contract path)]
+      ;; The optional arm's variable occurs only at this argument and in
+      ;; the root return. Invocation can supply any value to that arm.
+      (when (and (= '{:test :any :then a :else b} (:args entry))
+                 (= '[:union a b] (:return entry)) (= #{} (:effects entry))
+                 (= expected (:type field) (variables/type-in-scope owner 'b) (types/resolve (:substitution analysis) expected))
+                 (false? (:required field))
+                 (not-any? #(and (not= (:id field) (:id %)) (types/type-any? #{expected} (:type %)))
+                           (:fields configured-contract)))
+        :any))))
+
+
 (defn- field-read-type
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
@@ -261,7 +279,8 @@
       (generated-merge-read analysis address expected op)
       (computed-collection-read analysis address expected op)
       (lookup-abi/collection-read-domain analysis address expected op)
-      (lookup-abi/keys-map-read-domain analysis address expected op)))
+      (lookup-abi/keys-map-read-domain analysis address expected op)
+      (optional-conditional-domain analysis address expected op)))
 
 
 (defn- compiled-closure-origin
@@ -528,8 +547,9 @@
                                                             (comp (filter :required)
                                                                   (map #(vector scope (conj path (:id %)))))
                                                             (:fields node))}
-                     :else (assoc (select-keys node [:default]) :op :supplied))]
-    (into {address (assoc expression :type (:type node))}
+                     :else (assoc (select-keys node [:default]) :op :supplied))
+        type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
+    (into {address (assoc expression :type type)}
           (when (= :record (:op expression))
             (mapcat (fn [field]
                       (lower-tree analysis routes scope field (conj path (:id field))))

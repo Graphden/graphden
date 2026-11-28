@@ -85,6 +85,19 @@
   (try (f) nil (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure)))))
 
 
+(deftest an-open-optional-if-arm-accepts-the-original-supplied-values
+  (let [root (ids/fn-id "fixture" :optional-else)
+        forms (into (declarations "packages/core/logic/fns.edn" #{:if})
+                    (conj (declarations "packages/core/refinements/fns.edn" #{:positive-int :non-negative-int})
+                          {:namespace "fixture" :name :optional-else :parent :if
+                           :args {:test false :then "then"}}))
+        {:keys [analysis legacy canonical]} (runtimes forms root)]
+    (is (symbol? (get-in analysis [:public-input :routes [:else] :completion-type])))
+    (doseq [[args expected] [[{} nil] [{:else false} false]
+                             [{:else "otherwise"} "otherwise"] [{:else {:x 1}} {:x 1}]]]
+      (is (= expected (legacy args) (canonical args))))))
+
+
 (deftest form-decode-replays-one-value-across-the-lazy-callback-branches
   (binding [types/*type-aliases-override* (atom {})]
     (let [{:keys [base-fn-defs fn-defs]} (loader/load-packages ["web"])
@@ -2068,7 +2081,7 @@
           root (ids/fn-id module :page)
           _ (sync/register-type-aliases! source)
           {:keys [legacy canonical analysis]} (runtimes source root (partial compile-certified-staged source)
-                                                       (assoc @loaded :accept-url native))
+                                                        (assoc @loaded :accept-url native))
           url (some #(when (= (ids/fn-id module :url) (:fn-id %)) %) (vals (:scopes analysis)))]
       (is (= "/item/5" (legacy {}) (canonical {})))
       (is (= :text (get-in url [:signature :return]))))))

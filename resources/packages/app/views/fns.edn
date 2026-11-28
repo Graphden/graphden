@@ -1658,17 +1658,14 @@
     {:parent :every?,
      :args
      {:pred
-      {:parent :_vc-enum-item,
+      {:parent :contains?,
        :lambda-params [:candidate],
        :args
-       {:allowed
-        [{:value :fn}
-         {:value :types}
-         {:value :secrets}
-         {:value :services}
-         {:value :apps}
-         {:value :tests}]}},
-      :coll :_vc-kinds}},
+       {:coll {:value {:fn true, :types true, :secrets true, :services true, :apps true, :tests true}},
+        :key {:as :candidate, :type :keyword}}},
+      :coll
+      {:parent :ensure-type,
+       :args {:value :_vc-kinds, :type {:value [:list :keyword]}}}}},
     :then nil,
     :else {:parent :_vc-reject, :args {:reason "Unknown kinds value"}}}}
 
@@ -1679,12 +1676,14 @@
     {:parent :every?,
      :args
      {:pred
-      {:parent :_vc-enum-item,
+      {:parent :contains?,
        :lambda-params [:candidate],
        :args
-       {:allowed
-        [{:value :failed} {:value :type-errors} {:value :lint}]}},
-      :coll :_vc-problems}},
+       {:coll {:value {:failed true, :type-errors true, :lint true}},
+        :key {:as :candidate, :type :keyword}}},
+      :coll
+      {:parent :ensure-type,
+       :args {:value :_vc-problems, :type {:value [:list :keyword]}}}}},
     :then nil,
     :else
     {:parent :_vc-reject, :args {:reason "Unknown problems value"}}}}
@@ -1704,7 +1703,9 @@
          :args
          {:value :_vc-effect-keywords,
           :type {:value [:list :keyword]}}}}},
-      :coll :_vc-effects}},
+      :coll
+      {:parent :ensure-type,
+       :args {:value :_vc-effects, :type {:value [:list :keyword]}}}}},
     :then nil,
     :else {:parent :_vc-reject, :args {:reason "Unknown effects value"}}}}
 

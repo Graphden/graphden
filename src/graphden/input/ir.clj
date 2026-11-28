@@ -157,6 +157,23 @@
     (and (contains? arms :jsonb) (< 1 (count arms)) (every? #{:jsonb :keyword :uuid} arms))))
 
 
+(defn- produced-jsonb-scalar-list
+  [analysis expressions scopes [[owner use-path] :as address] expected]
+  (when (and (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected)))
+    (let [{:keys [op binding-id target-id type] child :scope} (get expressions address)
+          binding (get-in analysis [:scopes use-path :bindings address])
+          node (get-in analysis [:scopes (second child)])
+          native (ids/fn-id "core.collections" :vec)]
+      (when (and (= :invoke op) (uuid? binding-id) (= binding-id (:binding-id binding))
+                 (= child [owner (conj use-path binding-id)])
+                 (= {:kind :ref :fn-id target-id} (:expression binding)) (= target-id (:fn-id node))
+                 (= :value (get-in binding [:reference :mode]))
+                 (= expected type (:expected-type binding) (get-in binding [:reference :actual-type])
+                    (get-in node [:signature :return]))
+                 (list-domain/native? analysis scopes child native '{:coll [:list a]} '[:list a] #{}))
+        expected))))
+
+
 (defn- computed-collection-read
   [analysis [[_ scope] :as address] expected op]
   (when (= :invoke op)
@@ -328,6 +345,9 @@
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
                             (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)))
+                      (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
+                      (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
+                      (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (= :invoke op)

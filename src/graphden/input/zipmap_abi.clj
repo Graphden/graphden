@@ -11,6 +11,11 @@
 (def ^:private zipper (ids/fn-id "core.collections" :zipmap))
 
 
+(defn- native-zipmap?
+  [analysis scopes scope]
+  (domain/native? analysis scopes scope zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+
+
 (defn- open-list-argument
   [analysis expressions scopes zip argument binder]
   (let [slot (ids/slot-id zipper argument)
@@ -61,6 +66,67 @@
     expressions))
 
 
+(defn closed-values-read-type
+  "Validate every value in a complete generated list paired with fixed native zipmap keys."
+  [analysis expressions scopes [zip path :as address] expected]
+  (when (and (= [(ids/slot-id zipper :vals)] path) (types/list-type? expected)
+             (not (types/type-any? types/type-var? expected))
+             (native-zipmap? analysis scopes zip))
+    (let [{child :scope :keys [op type target-id binding-id]} (get expressions address)
+          zip-node (get-in analysis [:scopes (second zip)])
+          producer (get-in analysis [:scopes (second child)])
+          {:keys [base-fn-id root-entry argument-paths generated-list]} (get scopes child)
+          {:keys [owner-id operands infer-return?]} generated-list
+          bound (get-in zip-node [:bindings address])
+          key-facts (get-in zip-node [:signature :resolved-bindings :keys :list-elements])]
+      (when (and (= :invoke op) (= owner-id (:fn-id zip-node)) (uuid? owner-id)
+                 (true? infer-return?) (seq operands)
+                 (vector? key-facts) (= (count operands) (count key-facts))
+                 (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) key-facts))
+        (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner-id (first path))
+              item-paths (into {} (map #(vector % [(ids/slot-id builder-id %)])) operands)
+              declared (into '{:tail [:list v]} (map-indexed (fn [index name] [name (symbol (str "operand-" index))])) operands)]
+          (when (and (= builder-id target-id base-fn-id (:fn-id root-entry) (:fn-id producer))
+                     (= (select-keys (:signature-source producer) [:base-fn-id :root-entry :argument-paths :generated-list])
+                        (select-keys (get scopes child) [:base-fn-id :root-entry :argument-paths :generated-list]))
+                     (= binding-id link (:binding-id bound)) (= :value (get-in bound [:reference :mode]))
+                     (= {:kind :ref :fn-id builder-id} (:expression bound))
+                     (= child [(first zip) (conj (second zip) link)])
+                     (= operands (mapv #(keyword (str "item-" %)) (range (count operands))))
+                     (= declared (:args root-entry)) (= '[:list v] (:return root-entry)) (empty? (:effects root-entry))
+                     (= (assoc item-paths :tail [tail-id]) argument-paths)
+                     (= {:op :literal :value [] :type [:list :never]} (get expressions [child [tail-id]]))
+                     (= expected type (:expected-type bound) (get-in bound [:reference :actual-type])
+                        (get-in producer [:signature :return])))
+            expected))))))
+
+
+(defn closed-record-operand-type
+  "Keep the exact record check on a sealed zipmap result read by an ordered values list."
+  [analysis expressions scopes [[root use-path :as list-scope] path :as address] expected]
+  (when (and (seq use-path) (types/record-type? expected) (not (types/type-any? types/type-var? expected)))
+    (let [zip [root (pop use-path)]
+          vals-address [zip [(ids/slot-id zipper :vals)]]
+          list-type (get-in expressions [vals-address :type])
+          {result :scope :keys [op type binding-id target-id]} (get expressions address)
+          builder (get scopes list-scope)
+          operand (get-in analysis [:scopes use-path :bindings address])
+          result-scope (get-in analysis [:scopes (second result)])]
+      (when (and (= list-scope (get-in expressions [vals-address :scope]))
+                 (= :invoke op) (= :value (get-in operand [:reference :mode]))
+                 (= expected type (:expected-type operand) (get-in operand [:reference :actual-type])
+                    (get-in result-scope [:signature :return]))
+                 (uuid? binding-id) (= binding-id (:binding-id operand)) (= result [root (conj use-path binding-id)])
+                 (= target-id (:fn-id result-scope) (get-in operand [:expression :fn-id]))
+                 (native-zipmap? analysis scopes result)
+                 (some #(= path (get (:argument-paths builder) %)) (get-in builder [:generated-list :operands]))
+                 (closed-values-read-type analysis expressions scopes vals-address list-type)
+                 (let [fixed-keys (get-in result-scope [:signature :resolved-bindings :keys :list-elements])]
+                   (and (vector? fixed-keys) (= (set (keys expected)) (set (map :value fixed-keys)))
+                        (every? #(and (true? (:value-present %)) (= :keyword (:type %))) fixed-keys))))
+        expected))))
+
+
 (defn- open-map-component
   [type variable]
   (if (and variable (or (= variable type) (some #{variable} (types/union-members type))))
@@ -77,7 +143,7 @@
     (when (and (= :invoke op) (types/map-type? expected)
                (= :value (:mode reference))
                (= expected type (:actual-type reference) (get-in analysis [:scopes (second zip) :signature :return]))
-               (domain/native? analysis scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+               (native-zipmap? analysis scopes zip))
       (let [key-variable (get-in expressions [[zip [(ids/slot-id zipper :keys)]] ::open-element-variable])
             val-variable (get-in expressions [[zip [(ids/slot-id zipper :vals)]] ::open-element-variable])
             checked [:map (open-map-component (types/map-key expected) key-variable)

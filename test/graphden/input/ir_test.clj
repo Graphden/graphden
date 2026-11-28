@@ -4,8 +4,10 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.ir :as ir]
+    [graphden.input.list-builder :as lists]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.variables :as variables]
+    [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.validator :as validator]))
 
@@ -116,6 +118,44 @@
     (doseq [elements [nil [] [{:value-present false :type :keyword}] [{:value-present true :value "label" :type :text}]]]
       (is (nil? (validate (assoc-in graph proof elements) scopes))))
     (is (nil? (validate graph (assoc-in scopes [item :root-entry :return] :any))))))
+
+
+(deftest zipmap-realizes-a-checked-values-list-only-with-complete-fixed-keys
+  (let [owner (random-uuid)
+        zip [owner []]
+        zipper (ids/fn-id "core.collections" :zipmap)
+        value-slot (ids/slot-id zipper :vals)
+        address [zip [value-slot]]
+        {:keys [builder-id binding-id tail-id]} (lists/origin owner value-slot)
+        child [owner [binding-id]]
+        expected [:list [:union :text {:id :uuid}]]
+        tail [child [tail-id]]
+        native {:base-fn-id zipper
+                :root-entry {:fn-id zipper :namespace "core.collections" :name :zipmap :effects #{}
+                             :args '{:keys [:list k] :vals [:list v]} :return '[:map k v]}
+                :argument-paths {:keys [(ids/slot-id zipper :keys)] :vals [value-slot]}}
+        generated {:base-fn-id builder-id
+                   :root-entry {:fn-id builder-id :args '{:tail [:list v] :item-0 operand-0 :item-1 operand-1}
+                                :return '[:list v] :effects #{}}
+                   :generated-list {:owner-id owner :operands [:item-0 :item-1] :infer-return? true}
+                   :argument-paths {:tail [tail-id] :item-0 [(ids/slot-id builder-id :item-0)]
+                                    :item-1 [(ids/slot-id builder-id :item-1)]}}
+        key-facts (mapv #(hash-map :value-present true :type :keyword :value %) [:name :payload])
+        keys-path [:scopes [] :signature :resolved-bindings :keys :list-elements]
+        binding {:binding-id binding-id :expected-type expected :reference {:mode :value :actual-type expected}
+                 :expression {:kind :ref :fn-id builder-id}}
+        analysis {:scopes {[] {:fn-id owner :signature-source native :bindings {address binding}
+                               :signature {:resolved-bindings {:keys {:list-elements key-facts}}}}
+                           [binding-id] {:fn-id builder-id :signature-source generated :signature {:return expected}}}}
+        scopes {zip native child generated}
+        expressions {address {:scope child :op :invoke :target-id builder-id :binding-id binding-id :type expected}
+                     tail {:op :literal :value [] :type [:list :never]}}
+        proof #(zipmap/closed-values-read-type %1 %2 scopes address expected)]
+    (is (= expected (proof analysis expressions)))
+    (is (nil? (proof (assoc-in analysis keys-path (pop key-facts)) expressions)))
+    (is (nil? (proof (assoc-in analysis (into keys-path [0 :value-present]) false) expressions)))
+    (is (nil? (proof analysis (assoc expressions tail {:op :supplied :type expected}))))
+    (is (nil? (proof analysis (assoc-in expressions [address :binding-id] (random-uuid)))))))
 
 
 (deftest computed-native-record-validates-the-full-declared-value-at-the-invocation

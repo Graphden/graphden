@@ -1426,7 +1426,10 @@
 
   {:name :_vc-axis-values,
    :parent :get,
-   :args {:coll :_vc-filters, :key :_vc-axis}}
+   :args
+   {:coll {:parent :ensure-type,
+           :args {:value :_vc-filters, :type {:value :keyword-map}}},
+    :key :_vc-axis}}
 
   {:name :_vc-axis-error,
    :parent :str,
@@ -1436,7 +1439,11 @@
    :parent :if,
    :args
    {:test
-    {:parent :contains?, :args {:coll :_vc-filters, :key :_vc-axis}},
+    {:parent :contains?,
+     :args
+     {:coll {:parent :ensure-type,
+             :args {:value :_vc-filters, :type {:value :keyword-map}}},
+      :key :_vc-axis}},
     :then
     {:parent :if,
      :args
@@ -1451,8 +1458,13 @@
          :args
          {:nums [{:parent :count, :args {:coll :_vc-axis-values}} 64]}},
         :then
-        {:parent :map,
-         :args {:func :_vc-axis-item, :coll :_vc-axis-values}},
+        {:parent :do,
+         :args
+         {:steps
+          {:append [{:parent :map,
+                     :args {:func :_vc-axis-item, :coll :_vc-axis-values}}
+                    nil],
+           :closed true}}},
         :else {:parent :_vc-reject, :args {:reason :_vc-axis-error}}}},
       :else {:parent :_vc-reject, :args {:reason :_vc-axis-error}}}},
     :else nil}}
@@ -1478,22 +1490,11 @@
 
   {:name :_vc-allowed-key,
    :lambda-params [:candidate],
-   :parent :some?,
+   :parent :contains?,
    :args
-   {:value
-    {:parent :position-in,
-     :args
-     {:coll
-      [{:value :uses}
-       {:value :views}
-       {:value :effects}
-       {:value :kinds}
-       {:value :problems}
-       {:value :namespaces}
-       {:value :exclude}
-       {:value :name}
-       {:value :unused}],
-      :value {:as :candidate, :type :keyword}}}}}
+   {:coll {:value {:uses true, :views true, :effects true, :kinds true,
+                   :problems true, :namespaces true, :exclude true, :name true, :unused true}},
+    :key {:as :candidate, :type :any}}}
 
   {:name :_vc-check-name,
    :parent :if,
@@ -1529,10 +1530,24 @@
      {:test
       {:parent :is-a?, :args {:value :_vc-filters, :type {:value :map}}},
       :then
-      {:parent :every?,
+      {:parent :if,
        :args
-       {:pred :_vc-allowed-key,
-        :coll {:parent :keys, :args {:map :_vc-filters}}}},
+       {:test
+        {:parent :equal?,
+         :args
+         {:a {:parent :ensure-type,
+              :args {:value :_vc-filters, :type {:value [:map :any :any]}}},
+          :b {:parent :ensure-type,
+              :args {:value {:value {}}, :type {:value [:map :any :any]}}}}},
+        :then true,
+        :else
+        {:parent :every?,
+         :args
+         {:pred :_vc-allowed-key,
+          :coll {:parent :keys,
+                 :args
+                 {:map {:parent :ensure-type,
+                        :args {:value :_vc-filters, :type {:value [:map :any :any]}}}}}}}}},
       :else false}},
     :then nil,
     :else
@@ -1572,14 +1587,20 @@
      :args
      {:test
       {:parent :contains?,
-       :args {:coll :_vc-filters, :key {:value :unused}}},
+       :args
+       {:coll {:parent :ensure-type,
+               :args {:value :_vc-filters, :type {:value :keyword-map}}},
+        :key {:value :unused}}},
       :then
       {:parent :is-a?,
        :args
        {:value
         {:parent :get,
          :args
-         {:coll :_vc-filters, :key {:value :unused}, :default nil}},
+         {:coll {:parent :ensure-type,
+                 :args {:value :_vc-filters, :type {:value :keyword-map}}},
+          :key {:value :unused},
+          :default nil}},
         :type {:value :bool}}},
       :else true}},
     :then nil,

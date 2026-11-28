@@ -917,7 +917,8 @@
   [context package owner roots]
   (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots)
          :source-nested-callback-readers (memoize #(readers/callback-readers (:prepared package) % roots))
-         :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)))
+         :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
+         :source-reference-readers (readers/reference-reader-witness (:prepared package) owner roots (:legacy-graph package))))
 
 
 (defn- scoped-analysis

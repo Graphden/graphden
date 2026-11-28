@@ -31,9 +31,10 @@
                {:kind :ref :fn-id target}
                (reject! :unresolved-scoped-reference path)))
       :project (if shared-source
-                 (let [[source-scope source-path] (:address shared-source)]
+                 (let [[source-scope [source-field :as source-path]] (:address shared-source)]
                    (when-not (and (= payload (:public-path shared-source))
-                                  (= (first scope) (first source-scope)) (= [field-id] source-path))
+                                  (= (first scope) (first source-scope))
+                                  (= [source-field] source-path) (uuid? source-field))
                      (reject! :unverified-forwarded-source path))
                    {:kind :projection :scope source-scope :path source-path})
                  (do
@@ -103,9 +104,11 @@
     (let [expression (read-leaf ctx certificate public-path form)
           projection? (= :projection (:kind expression))
           id (cond
-               shared-source (do (when-not (and projection? (= copy-of (ids/binding-id owner field-id)))
-                                   (reject! :scoped-origin-mismatch public-path))
-                                 (migration/derived-id :scoped-ref-read owner use-path field-id))
+               shared-source (let [[[source-owner _] [source-field :as source-path]] (:address shared-source)]
+                               (when-not (and projection? (= owner source-owner) (uuid? source-field)
+                                              (= [source-field] source-path) (= copy-of (ids/binding-id owner source-field)))
+                                 (reject! :scoped-origin-mismatch public-path))
+                               (migration/derived-id :scoped-ref-read owner use-path field-id))
                projection? (migration/derived-id :forwarded-field owner (if (:nested-reader? certificate) use-path (first use-path)) field-id)
                copy-of (do (when-not (and (= :value (:kind expression)) (= copy-of (ids/binding-id owner field-id)))
                              (reject! :scoped-origin-mismatch public-path))

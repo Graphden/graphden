@@ -414,11 +414,40 @@
           (select-keys witness [:parameters :positional]))))))
 
 
+(defn- shared-reference-readers
+  [snapshot before [arg {:keys [slot-id ref-fn-id] :as binding} :as origin] addresses]
+  (when (and (uuid? ref-fn-id) (= 1 (count addresses)) (empty? (:policy arg)))
+    (when-let [witness (:source-reference-readers snapshot)]
+      (let [field (peek (:source-path arg))
+            routes (into [] (comp (map val) (filter #(and (= field (:name %)) (= :input-field (:kind %)))))
+                         (get-in before [:public-input :routes]))
+            domain (:completion-type (first routes))
+            readers (into #{} (map :origin-field-id) routes)]
+        (when (and (next readers) (every? #(= domain (:completion-type %)) routes)
+                   (not (types/type-any? types/type-var? domain))
+                   (= readers (witness field binding)))
+          (let [primary (assoc (binding-certificate snapshot before origin (first addresses))
+                               :repeated-occurrences (set addresses))
+                copies (mapv (fn [{:keys [address origin-field-id]}]
+                               (binding-certificate snapshot before
+                                                    [(assoc-in arg [:target :type] domain)
+                                                     (assoc binding :slot-id origin-field-id)]
+                                                    address))
+                             (remove #(= (:address primary) (:address %)) routes))]
+            (when (or (not (contains? readers slot-id)) (some :captured-input (mapcat :edges (conj copies primary))))
+              (reject! :nonunique-reference-input))
+            (into [primary] (map (partial repeated-binding-certificate primary false)) copies)))))))
+
+
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
   (let [addresses (occurrences before slot-id)
-        field (peek (:source-path arg))]
-    (if (and (next addresses) reader-witness (or value-present (uuid? ref-fn-id)) (empty? (:policy arg))
+        field (peek (:source-path arg))
+        shared (shared-reference-readers snapshot before origin addresses)]
+    (cond
+      shared shared
+
+      (and (next addresses) reader-witness (or value-present (uuid? ref-fn-id)) (empty? (:policy arg))
              (every? (fn [[_ contract]]
                        (every? #(or (not= field (:name %)) (= slot-id (:id %))) (:fields contract)))
                      (get-in before [:public-input :scope-contracts]))
@@ -429,6 +458,8 @@
         (when (and (not value-present) (some :captured-input (mapcat :edges readers)))
           (reject! :nonunique-reference-input))
         (into [primary] (map (partial repeated-binding-certificate primary value-present)) others))
+
+      :else
       (let [certificate (binding-certificate snapshot before origin (occurrence before slot-id))
             type (get-in before [:public-input :routes (:public-path certificate) :completion-type])
             parameters (original-parameters snapshot certificate type)
@@ -524,7 +555,7 @@
   "Validate a unary call site receiving a graph with one explicit positional
    parameter or a graph that ignores the argument. Preserve independently checked
    public inputs of handlers that declare an empty parameter vector."
-  [snapshot before after {:keys [address row public-path external-graph captured-record-parameter]}]
+  [snapshot before after {:keys [address row public-path external-graph captured-parameter]}]
   (let [[[root scope-path]] address
         id (:id row)
         target (:ref-fn-id row)
@@ -536,7 +567,7 @@
         target-node (get-in after [:scopes (second use-scope)])
         signature (:signature target-node)
         lookup (when external-graph (mapped-captures/lookup-parameter snapshot external-graph after address row))
-        nested (or lookup captured-record-parameter
+        nested (or lookup captured-parameter
                    (when (and external-graph (= 1 (count parameters)) (= [] captures external-captures))
                      (external/nested-record-parameter snapshot external-graph use-scope row (first (second address))
                                                        (first parameters) call-sites)))
@@ -546,7 +577,7 @@
                (vector? parameters) (<= (count parameters) 1) (map? (:args signature))
                (= parameters (mapv keyword (:lambda-params signature))) (= [] captures)
                (if (seq external-captures)
-                 (or lookup captured-record-parameter
+                 (or lookup captured-parameter
                      (and (= [] parameters (:lambda-params signature) call-sites) (= target (:fn-id external-graph))
                           (external/same-inputs? external-graph after use-scope public-path external-captures
                                                  (partial type-at-use (nested-binders external-graph after use-scope)))))
@@ -684,14 +715,15 @@
         (assoc checked :checked-callable callable)
         (if (and target (= [] captures) (seq external-captures) (seq call-sites)
                  (= 1 (count parameters)) (= parameters (mapv keyword (:lambda-params signature)))
-                 (every? #(seq (:value-path %)) call-sites)
                  (:source-callback-readers snapshot))
           (let [use-scope [(ffirst address) (conj (second (first address)) (:id row))]
                 original (or (:external-graph checked) (checked-graph analyze snapshot target true))
-                parameter (external/record-parameter-with-captures
-                            snapshot original after use-scope (:public-path certificate) address row
-                            (partial type-at-use (nested-binders original after use-scope)))
-                candidate (assoc checked :external-graph original :captured-record-parameter parameter)]
+                prove (if (every? #(seq (:value-path %)) call-sites)
+                        external/record-parameter-with-captures
+                        external/scalar-parameter-with-captures)
+                parameter (prove snapshot original after use-scope (:public-path certificate) address row
+                                 (partial type-at-use (nested-binders original after use-scope)))
+                candidate (assoc checked :external-graph original :captured-parameter parameter)]
             (if-let [callable (when parameter (scoped-unary-callable snapshot before after candidate))]
               (assoc checked :external-graph original :checked-callable callable)
               certificate))

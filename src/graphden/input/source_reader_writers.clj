@@ -171,24 +171,48 @@
                  accepted))))
 
 
+(defn- closed-environment-writer?
+  [graph owner field targets writer companion inherited-binding]
+  (when-let [incoming (::incoming graph)]
+    (loop [todo [[owner true]] seen #{}]
+      (if-let [[id carries-writer? :as state] (peek todo)]
+        (if (seen state) (recur (pop todo) seen)
+            (let [edges (get @incoming id)
+                  writes (environment-writes graph id field targets)]
+              (when (and (get-in graph [:fn-map id])
+                         (independent-source? graph id field targets)
+                         (or (nil? companion) (uniform-input? graph id (:field companion) (:targets companion)))
+                         (= (if carries-writer? [writer] []) writes)
+                         (or (= id owner) (not carries-writer?)
+                             (= inherited-binding (lookups/closest-binding-for-slot id (:slot-id writer) graph)))
+                         (every? #(preserves-frame? graph field targets companion %) edges))
+                (recur (into (pop todo)
+                             (map (fn [{:keys [kind owner]}] [owner (boolean (and inherited-binding carries-writer? (= :parent kind)))]))
+                             edges)
+                       (conj seen state)))))
+        true))))
+
+
+(defn closed-reference?
+  "Prove that neither the public surface nor any original incoming frame can
+   supply a competing value for this environment writer's physical readers."
+  [graph owner field writer readers]
+  (let [native (bindings/collect-bindings owner graph)
+        owned (lookups/fn-owned-slot-ids owner graph)
+        routes (set (lookups/env-binding-route-ids owner writer native owned graph))
+        binding (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])]
+    (and (= field (:env-name writer)) (= :ref (:kind writer))
+         (false? (:is-fn writer)) (false? (:produces-callable? writer))
+         (contains? readers (:slot-id writer)) (some? binding)
+         (closed-environment-writer? graph owner field (into readers routes) (assoc writer :routes routes) nil binding))))
+
+
 (defn closed-literal?
   "Check all original incoming frames of an exact lexical literal writer.
    Its other physical readers must enter unbound. Each named/positional
    route of the companion field must supply the same value to all readers."
   [graph {:keys [owner-id field written prefer-incoming value write-mask slot-id]} companion]
-  (let [incoming (::incoming graph)
-        targets (set (concat written prefer-incoming))]
-    (when (and incoming (seq written) (seq prefer-incoming) (seq (:targets companion)))
-      (loop [todo [owner-id] seen #{}]
-        (if-let [id (peek todo)]
-          (if (seen id) (recur (pop todo) seen)
-              (let [edges (get @incoming id)
-                    writes (environment-writes graph id field targets)]
-                (when (and (get-in graph [:fn-map id])
-                           (independent-source? graph id field targets)
-                           (uniform-input? graph id (:field companion) (:targets companion))
-                           (= (if (= id owner-id) [{:kind :value :env-name field :value value :slot-id slot-id :routes write-mask}] [])
-                              writes)
-                           (every? #(preserves-frame? graph field targets companion %) edges))
-                  (recur (into (pop todo) (map :owner) edges) (conj seen id)))))
-          true)))))
+  (when (and (seq written) (seq prefer-incoming) (seq (:targets companion)))
+    (closed-environment-writer? graph owner-id field (set (concat written prefer-incoming))
+                                {:kind :value :env-name field :value value :slot-id slot-id :routes write-mask}
+                                companion nil)))

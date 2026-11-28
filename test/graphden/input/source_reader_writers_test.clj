@@ -1,6 +1,7 @@
 (ns graphden.input.source-reader-writers-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.source-legacy-readers :as readers]
@@ -63,6 +64,21 @@
       (is (not (check (assoc-in graph [:binding-by-fn-slot key k] v)))))))
 
 
+(deftest a-closed-reference-may-keep-its-own-writer-through-inheritance
+  (let [id #(ids/fn-id "receipt" %)
+        owner (id :bound)
+        check (fn [graph]
+                (let [graph (assoc graph ::writers/incoming (delay (writers/incoming-uses graph)))
+                      writer (first (filter #(= :input (:env-name %)) (bindings/collect-env-bindings owner graph)))
+                      targets (into #{(:slot-id writer)}
+                                    (keep #(when (= :input (:ext-name %)) (:slot-id %)))
+                                    (surface/surface-entries (id :recipient) graph))]
+                  (writers/closed-reference? graph owner :input writer targets)))]
+    (is (check (source-graph [])))
+    (is (not (check (source-graph [{:name :shadow :parent :bound :args {:input :producer}}]))))
+    (is (not (check (source-graph [{:name :shadow :parent :bound :args {:input 42}}]))))))
+
+
 (deftest nullable-text-literal-requires-the-frozen-nullable-type
   (let [type-id (ids/fn-id "core.refinements" :nullable-text)
         owner (ids/fn-id "receipt" :literal)
@@ -89,4 +105,4 @@
     (is (not (#'readers/unused-writer-routes? graph (id :recipient) #{renamed})))
     (is (not (#'readers/unused-writer-routes? direct (id :direct) #{native})))
     (is (not (#'readers/unused-writer-routes? (update graph :fn-map dissoc (id :left-read))
-                                          (id :recipient) #{native})))))
+                                              (id :recipient) #{native})))))

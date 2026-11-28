@@ -246,6 +246,31 @@
                    (preserves-writer-reads? free owner field slot-id routes)))))))))
 
 
+(defn reference-reader-witness
+  "Read the complete slot set supplied by one closed original value writer."
+  [prepared owner roots legacy-graph]
+  (when legacy-graph
+    (let [rows (delay (owner-rows prepared owner))
+          indexed (delay (index-rows @rows))]
+      (fn [field {:keys [id slot-id ref-fn-id] :as binding}]
+        (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                  registry/*per-org-rich-override* (atom {})]
+          (let [writer (env-reader field binding)
+                full @indexed]
+            (when (and (uuid? ref-fn-id) (= binding (get-in full [:binding-by-fn-slot [owner slot-id]])
+                                            (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]]))
+                       (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner full))))
+              (let [free (index-rows (remove #(= id (:id %)) @rows))
+                    entries (renames/deep-free-ext-entries owner free)
+                    readers (reader-ids entries field)]
+                (when (and (next readers) (contains? readers slot-id)
+                           (not-any? #(or (= field (:source-name %))
+                                          (and (readers (:slot-id %)) (not= field (:ext-name %)))) entries)
+                           (unshadowed-env-readers? free field readers)
+                           (writers/closed-reference? legacy-graph owner field writer readers))
+                  readers)))))))))
+
+
 (defn captured-input-witness
   "Verify the exact environment slot used by a root callback. Other bindings
    may share a native source slot while addressing distinct renamed readers."

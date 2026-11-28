@@ -4,6 +4,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
+    [graphden.input.variables :as variables]
     [graphden.types.core :as types]))
 
 
@@ -11,6 +12,15 @@
   [routes]
   (let [groups (into #{} (comp (filter seq) (map pop)) (keys routes))]
     (remove (fn [[path _]] (or (empty? path) (contains? groups path))) routes)))
+
+
+(defn- restrict-to-leaves
+  [graph routes inputs]
+  (let [paths (into #{}
+                    (mapcat (fn [[path]]
+                              (map #(subvec path 0 %) (range 1 (inc (count path))))))
+                    inputs)]
+    (assoc-in graph [:public-input :routes] (select-keys routes paths))))
 
 
 (defn matching-inputs?
@@ -98,7 +108,7 @@
                     fields)]
     (when (and (= (:fn-id original) (first scope)) (= [origin-field-id] slot) (uuid? origin-field-id)
                (= type completion-type) (true? (:whole-bindable? record))
-               (= (count type) (count fields)) (= (set (keys type)) (set (map (comp peek key) fields)))
+               (= (count type) (count fields)) (= (set (keys type)) (set (map (comp peek first) fields)))
                (every? some? sites))
       sites)))
 
@@ -134,12 +144,57 @@
                          (and (= witness (select-keys writer [:parameters :positional :captured]))
                               (mapped-captures/writers-complete? snapshot original after use-scope writer)))))
           (let [positional-paths (set (map key records))
-                capture-paths (into #{} (comp (remove #(positional-paths (pop %)))
-                                              (mapcat #(map (fn [n] (subvec % 0 n)) (range (inc (count %))))))
-                                    (map key inputs))
-                residual (assoc-in original [:public-input :routes] (select-keys routes capture-paths))]
+                residual (restrict-to-leaves original routes (remove #(positional-paths (pop (key %))) inputs))]
             (when (same-inputs? residual after use-scope public-path external-captures rename-type)
               {parameter (first types)})))))))
+
+
+(defn- captured-writers-match?
+  [snapshot original after use-scope slot row witness remaining]
+  (let [names (reduce (fn [result [_ {:keys [origin-field-id name]}]] (update result origin-field-id (fnil conj #{}) name))
+                      {} remaining)
+        local (into {} (remove (fn [[id spelling]] (= #{spelling} (get names id)))) (:captured witness))]
+    (or (empty? local)
+        (when-let [reader (:source-env-callback-readers snapshot)]
+          (let [writer (reader slot (:ref-fn-id row) (:id row))]
+            (and (= witness (select-keys writer [:parameters :positional :captured]))
+                 (mapped-captures/writers-complete? snapshot original after use-scope (assoc writer :captured local))))))))
+
+
+(defn scalar-parameter-with-captures
+  "Keep a unary whole-value argument and its independent external captures at
+   the original use. Different generic lookup readers must agree on one domain."
+  [snapshot original after [root prefix :as use-scope] public-path address row rename-type]
+  (let [{:keys [parameters call-sites external-captures callable-type]} (get-in after [:closures address])
+        parameter (first parameters)
+        target (:ref-fn-id row)
+        slot (first (second address))
+        direct (:source-callback-readers snapshot)
+        routes (get-in original [:public-input :routes])]
+    (when (and direct (= target (:fn-id original)) (= 1 (count parameters)) (seq external-captures)
+               (seq call-sites) (every? #(= [] (:value-path %)) call-sites))
+      (let [{:keys [positional] :as witness} (direct slot target (:id row) :environment)
+            reads-parameter? (fn [[_ {:keys [name origin-field-id]}]] (= parameter name (get positional origin-field-id)))
+            inputs (leaves routes)
+            readers (filter reads-parameter? inputs)
+            remaining (remove reads-parameter? inputs)
+            sites (map (fn [[_ {[[owner path] fields] :address :keys [origin-field-id kind whole-bindable?]}]]
+                         (when (and (= owner (:fn-id original)) (= fields [origin-field-id]) (uuid? origin-field-id)
+                                    (= :input-field kind) (true? whole-bindable?))
+                           {:target [[root (into prefix path)] fields] :value-path [] :parameter parameter}))
+                       readers)]
+        (when (and (= parameters (:parameters witness)) (seq readers) (every? some? sites)
+                   (= positional (into {} (map (fn [[_ route]] [(:origin-field-id route) parameter])) readers))
+                   (= (frequencies call-sites) (frequencies sites))
+                   (same-inputs? (restrict-to-leaves original routes remaining) after use-scope public-path external-captures rename-type)
+                   (captured-writers-match? snapshot original after use-scope slot row witness remaining))
+          (let [domains (map (comp (partial types/resolve (:substitution after)) rename-type :completion-type val) readers)
+                expected (get (types/fn-args callable-type) parameter)
+                narrowed (variables/nullable-lookup-domain domains)
+                domain (or (variables/shared-value-domain domains)
+                           (when narrowed (variables/shared-value-domain [expected narrowed])))]
+            (when (and domain (= expected domain))
+              {parameter domain})))))))
 
 
 (defn- lexical-capture-slot

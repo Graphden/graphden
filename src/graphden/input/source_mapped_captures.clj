@@ -50,7 +50,7 @@
   [[root (into prefix path)] fields])
 
 
-(defn- local-value-writer?
+(defn- local-writer?
   [snapshot original after use-scope [scope [slot] :as address]]
   (let [{:keys [binding-id origin-fn-id expression reference]} (reads/binding-at original address)
         current (reads/binding-at after (rebase use-scope address))
@@ -60,29 +60,54 @@
          (= origin-fn-id (:origin-fn-id current) (:fn-id row))
          (some #{origin-fn-id} (get-in original [:scopes (second scope) :declaration-order]))
          (= [] (:scope-path row)) (= [slot] (:target-path row))
+         (= expression (:expression current))
+         (case (:expression-kind row)
+           "ref" (and (uuid? (:ref-fn-id row)) (= {:kind :ref :fn-id (:ref-fn-id row)} expression)
+                      (= :value (:mode reference) (get-in current [:reference :mode])))
+           "value" (and (true? (:value-present row)) (nil? (:resolver-fn-id row))
+                        (= {:kind :value :value (:value row)} expression))
+           false))))
+
+
+(defn- scoped-reference-writer?
+  [snapshot original after use-scope origin relative [_ fields :as source]]
+  (let [{:keys [binding-id origin-fn-id expression reference]} (reads/binding-at original source)
+        next-writer (reads/binding-at after (rebase use-scope source))
+        row (get-in snapshot [:bindings binding-id])
+        certificate (get-in snapshot [:source-scoped-references binding-id])]
+    (and (uuid? binding-id) (= binding-id (:id row) (:binding-id next-writer))
+         (= row (:row certificate)) (= [[origin relative] fields] (:address certificate))
+         (= origin origin-fn-id (:origin-fn-id next-writer) (:fn-id row))
+         (= relative (:scope-path row)) (= fields (:target-path row))
          (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row))
-         (= {:kind :ref :fn-id (:ref-fn-id row)} expression (:expression current))
-         (= :value (:mode reference) (get-in current [:reference :mode])))))
+         (= {:kind :ref :fn-id (:ref-fn-id row)} expression (:expression next-writer))
+         (= :value (:mode reference) (get-in next-writer [:reference :mode])))))
 
 
 (defn- local-projection-writer?
-  [snapshot original after use-scope [[_ path] fields :as address]]
+  [snapshot original after use-scope [[root path] fields :as address]]
   (let [{:keys [binding-id origin-fn-id expression reference]} (reads/binding-at original address)
         current (reads/binding-at after (rebase use-scope address))
         row (get-in snapshot [:bindings binding-id])
         [[source-root source-path] source-fields :as source] (:source reference)
+        relative (:projection-scope-path row)
+        depth (- (count path) (count (:scope-path row)))
+        declaration (when (>= depth 0) (subvec path 0 depth))
         replayed-source (when (vector? source-path) (rebase use-scope source))]
     (and (uuid? binding-id) (= binding-id (:id row) (:binding-id current))
          (= origin-fn-id (:fn-id row) (:origin-fn-id current))
          (= "projection" (:expression-kind row)) (= fields (:target-path row))
-         (= [] (:projection-scope-path row)) (= source-fields (:projection-path row))
-         (= (:fn-id original) source-root) replayed-source (= path (into source-path (:scope-path row)))
-         (some #{origin-fn-id} (get-in original [:scopes source-path :declaration-order]))
+         (vector? relative) (= source-fields (:projection-path row))
+         (= (:fn-id original) root source-root) replayed-source declaration
+         (= path (into declaration (:scope-path row))) (= source-path (into declaration relative))
+         (some #{origin-fn-id} (get-in original [:scopes declaration :declaration-order]))
          (= {:kind :projection :scope (first source) :path source-fields} expression)
          (= :projection (:mode reference) (get-in current [:reference :mode]))
          (= replayed-source (get-in current [:reference :source]))
          (= {:kind :projection :scope (first replayed-source) :path source-fields} (:expression current))
-         (local-value-writer? snapshot original after use-scope source))))
+         (if (empty? relative)
+           (local-writer? snapshot original after use-scope source)
+           (scoped-reference-writer? snapshot original after use-scope origin-fn-id relative source)))))
 
 
 (defn writers-complete?
@@ -100,7 +125,7 @@
                           (or (projected-writer? snapshot writes-captured-slot? after [scope fields])
                               ;; A bound value inside the callback keeps its local producer.
                               ;; The legacy surface can also enumerate that same native slot by name.
-                              (local-value-writer? snapshot original after use-scope original-address)
+                              (local-writer? snapshot original after use-scope original-address)
                               (local-projection-writer? snapshot original after use-scope original-address)))))
                  occurrences))))
 

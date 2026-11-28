@@ -2,6 +2,7 @@
   "Exact ledger boundaries between one owner's forwarding and scoped proofs."
   (:require
     [graphden.input.migration :as migration]
+    [graphden.input.scoped-source :as scoped-source]
     [graphden.input.source-forward :as forward]
     [graphden.packages.records.ids :as ids]))
 
@@ -185,22 +186,28 @@
         field-paths (into #{} (map #(vector :args %)) fields)
         fields-by-path (into {} (comp (filter (comp field-paths :source-path)) (map (juxt :source-path identity)))
                              (get-in projected [:legacy :arguments]))
-        scoped-by-path (into {} (map (juxt :source-path identity)) scoped)
+        scoped-by-path (group-by :source-path scoped)
         arguments (mapv (fn [{:keys [source-path] :as argument}]
-                          (if-let [certificate (get scoped-by-path source-path)]
-                            (assoc argument :scope-certificate certificate)
+                          (if-let [[primary & copies] (get scoped-by-path source-path)]
+                            (cond-> (assoc argument :scope-certificate primary)
+                              (seq copies) (assoc :scoped-copies copies))
                             (merge argument (select-keys (get fields-by-path source-path)
                                                          [:scope-certificate :forwarded-certificates]))))
-                        (get-in original [:legacy :arguments]))]
-    (when-not (and (= (set paths) (set (map :source-path scoped))) (= (count paths) (count scoped)))
+                        (get-in original [:legacy :arguments]))
+        expressions (into {} (map (juxt :source-path :expression)) arguments)]
+    (when-not (and (= (set paths) (set (keys scoped-by-path)))
+                   (every? (fn [[_ [primary & copies]]]
+                             (and (nil? (:copy-of primary)) (uuid? (get-in primary [:row :id]))
+                                  (every? #(= (get-in primary [:row :id]) (:copy-of %)) copies)))
+                           scoped-by-path))
       (reject!))
-    (let [proposed (reduce (fn [proposal {:keys [source-path public-path configuration]}]
+    (let [proposed (reduce (fn [proposal {:keys [source-path public-path configuration] :as certificate}]
                              (when (or (contains? (:bind proposal) public-path)
                                        (and configuration (contains? (:configure proposal) public-path)))
                                (reject!))
-                             (let [argument (some #(when (= source-path (:source-path %)) %) arguments)]
+                             (let [expression (scoped-source/proposed-expression certificate (get expressions source-path))]
                                (cond-> proposal
-                                 (:expression argument) (assoc-in [:bind public-path] (:expression argument))
+                                 expression (assoc-in [:bind public-path] expression)
                                  configuration (assoc-in [:configure public-path] configuration))))
                            (:proposed projected) scoped)]
       (-> original

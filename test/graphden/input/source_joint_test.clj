@@ -3,8 +3,10 @@
     [clojure.edn :as edn]
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
     [graphden.input.source :as source]
     [graphden.input.source-joint :as joint]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
@@ -100,3 +102,37 @@
                    [(assoc edge :from [[owner [(random-uuid)]] [field]])] [(assoc edge :binding-id (random-uuid))]
                    [(assoc edge :to [owner [(random-uuid)]])]]]
       (is (= :joint-source-mismatch (code #(replay other)))))))
+
+
+(deftest joint-replay-keeps-a-literal-at-every-certified-reader
+  (let [[owner forwarding-use target primary-use copy-use primary-slot copy-slot] (repeatedly 7 random-uuid)
+        source-slot (ids/slot-id owner :data)
+        primary-id (ids/binding-id owner primary-slot)
+        forwarding-path [:field :data]
+        literal-path [:args :fallback]
+        primary-path [:then :fallback]
+        copy-path [:else :fallback]
+        literal [:value "fallback"]
+        source {:kind :declaration :source-path [:args :data] :source-slot-id target}
+        original {:identity owner
+                  :blockers [{:code :field-projection-required :source-path [:args :data]}
+                             {:code :ref-scope-required :source-path literal-path}]
+                  :legacy {:records [{:kind :slot :id source-slot :source-slot-id target}]
+                           :arguments [source {:source-path literal-path :expression literal}]}}
+        forwarded {:address [[owner [forwarding-use]] [target]]
+                   :source-names [:data]
+                   :row {:id (migration/derived-id :forwarded-field owner forwarding-use target)
+                         :fn-id owner :expression-kind "projection" :projection-scope-path []
+                         :scope-path [forwarding-use] :projection-path [source-slot] :target-path [target]}}
+        projected {:identity owner :proposed {:bind {forwarding-path [:project [:data]]}}
+                   :legacy {:arguments [(assoc source :scope-certificate forwarded)]}}
+        primary {:source-path literal-path :public-path primary-path :address [[owner [primary-use]] [primary-slot]]
+                 :row {:id primary-id :expression-kind "value"}}
+        copy {:source-path literal-path :public-path copy-path :address [[owner [copy-use]] [copy-slot]]
+              :row {:id (migration/derived-id :scoped-literal-read owner [copy-use] copy-slot) :expression-kind "value"}
+              :copy-of primary-id :shared-source (select-keys primary [:address :public-path])}
+        replay #(joint/replay-entry original projected [primary %])
+        result (replay copy)]
+    (is (= {forwarding-path [:project [:data]] primary-path literal copy-path literal} (get-in result [:proposed :bind])))
+    (is (= [copy] (get-in result [:legacy :arguments 1 :scoped-copies])))
+    (is (= :joint-source-mismatch (code #(replay (assoc copy :copy-of (random-uuid))))))))

@@ -12,6 +12,7 @@
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
     [graphden.input.nullable-operands :as nullable-operands]
+    [graphden.input.scoped-source :as scoped-source]
     [graphden.input.signatures :as signatures]
     [graphden.input.source :as source]
     [graphden.input.source-annotations :as annotations]
@@ -918,7 +919,7 @@
   (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots)
          :source-nested-callback-readers (memoize #(readers/callback-readers (:prepared package) % roots))
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
-         :source-reference-readers (readers/reference-reader-witness (:prepared package) owner roots (:legacy-graph package))))
+         :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))))
 
 
 (defn- scoped-analysis
@@ -1024,9 +1025,8 @@
                         (assoc :status :supported :blockers []
                                :proposed (reduce (fn [definition certificate]
                                                    (add-scoped-form owner definition certificate
-                                                                    (if-let [origin (get-in certificate [:shared-source :public-path])]
-                                                                      [:project origin]
-                                                                      (get scoped (:source-path certificate)))))
+                                                                    (scoped-source/proposed-expression certificate
+                                                                                                       (get scoped (:source-path certificate)))))
                                                  proposed certificates))
                         (assoc-in [:legacy :arguments] arguments))]
       (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared package)))))))

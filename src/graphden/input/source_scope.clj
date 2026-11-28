@@ -389,14 +389,16 @@
 
 (defn- repeated-binding-certificate
   [primary value-present {:keys [address row] :as reader}]
-  (let [{id :id owner :fn-id} (:row primary)
+  (let [{id :id owner :fn-id target :target-path} (:row primary)
         [[_ use-path] [slot-id]] address
         [[_ source-scope] source-path] (:address primary)
+        source (select-keys primary [:address :public-path])
         common (assoc reader :copy-of id :repeated-occurrences (:repeated-occurrences primary))]
     (if value-present
-      (assoc-in common [:row :id] (migration/derived-id :scoped-literal-read owner use-path slot-id))
+      (cond-> (assoc-in common [:row :id] (migration/derived-id :scoped-literal-read owner use-path slot-id))
+        (not= target [slot-id]) (assoc :shared-source source))
       (assoc common
-             :shared-source (select-keys primary [:address :public-path])
+             :shared-source source
              :row (rows/normalize
                     (assoc (dissoc row :ref-fn-id)
                            :id (migration/derived-id :scoped-ref-read owner use-path slot-id)
@@ -414,10 +416,12 @@
           (select-keys witness [:parameters :positional]))))))
 
 
-(defn- shared-reference-readers
-  [snapshot before [arg {:keys [slot-id ref-fn-id] :as binding} :as origin] addresses]
-  (when (and (uuid? ref-fn-id) (= 1 (count addresses)) (empty? (:policy arg)))
-    (when-let [witness (:source-reference-readers snapshot)]
+(defn- shared-value-readers
+  [snapshot before [arg {:keys [slot-id ref-fn-id value-present value] :as binding} :as origin] addresses]
+  (when (and (empty? (:policy arg))
+             (if value-present (and (string? value) (seq addresses))
+                 (and (uuid? ref-fn-id) (= 1 (count addresses)))))
+    (when-let [witness (:source-value-readers snapshot)]
       (let [field (peek (:source-path arg))
             routes (into [] (comp (map val) (filter #(and (= field (:name %)) (= :input-field (:kind %)))))
                          (get-in before [:public-input :routes]))
@@ -425,8 +429,9 @@
             readers (into #{} (map :origin-field-id) routes)]
         (when (and (next readers) (every? #(= domain (:completion-type %)) routes)
                    (not (types/type-any? types/type-var? domain))
+                   (or (not value-present) (= :text domain))
                    (= readers (witness field binding)))
-          (let [primary (assoc (binding-certificate snapshot before origin (first addresses))
+          (let [primary (assoc (binding-certificate snapshot before origin (first (sort-by context/address-sort-key addresses)))
                                :repeated-occurrences (set addresses))
                 copies (mapv (fn [{:keys [address origin-field-id]}]
                                (binding-certificate snapshot before
@@ -436,22 +441,22 @@
                              (remove #(= (:address primary) (:address %)) routes))]
             (when (or (not (contains? readers slot-id)) (some :captured-input (mapcat :edges (conj copies primary))))
               (reject! :nonunique-reference-input))
-            (into [primary] (map (partial repeated-binding-certificate primary false)) copies)))))))
+            (into [primary] (map (partial repeated-binding-certificate primary value-present)) copies)))))))
 
 
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
   (let [addresses (occurrences before slot-id)
         field (peek (:source-path arg))
-        shared (shared-reference-readers snapshot before origin addresses)]
+        shared (shared-value-readers snapshot before origin addresses)]
     (cond
       shared shared
 
       (and (next addresses) reader-witness (or value-present (uuid? ref-fn-id)) (empty? (:policy arg))
-             (every? (fn [[_ contract]]
-                       (every? #(or (not= field (:name %)) (= slot-id (:id %))) (:fields contract)))
-                     (get-in before [:public-input :scope-contracts]))
-             (reader-witness field binding))
+           (every? (fn [[_ contract]]
+                     (every? #(or (not= field (:name %)) (= slot-id (:id %))) (:fields contract)))
+                   (get-in before [:public-input :scope-contracts]))
+           (reader-witness field binding))
       (let [addresses (sort-by context/address-sort-key addresses)
             [primary & others :as readers] (map (partial binding-certificate snapshot before origin) addresses)
             primary (assoc primary :repeated-occurrences (set addresses))]
@@ -485,6 +490,19 @@
          (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression source)))))
 
 
+(defn- verified-shared-literal?
+  [after binding added {:keys [row shared-source]}]
+  (let [[[owner _] path :as address] (:address shared-source)
+        source (reads/binding-at after address)
+        literal {:kind :value :value (:value binding)}]
+    (and (= owner (:fn-id binding) (:origin-fn-id source) (:origin-fn-id added))
+         (= path [(:slot-id binding)]) (= (:id binding) (:binding-id source))
+         (= (:id row) (:binding-id added)) (true? (:value-present binding))
+         (= :literal (get-in source [:reference :mode]) (get-in added [:reference :mode]))
+         (migration/same-edn? literal (:expression source))
+         (migration/same-edn? literal (:expression added)))))
+
+
 (defn- verified-addition?
   [before after binding {:keys [address row public-path repeated-occurrences shared-source] :as certificate}]
   (let [added (get-in after [:public-input :bindings address])
@@ -496,7 +514,9 @@
            (= repeated-occurrences (set (occurrences after (:slot-id binding))))
            (= address (occurrence after (:slot-id binding))))
          (if shared-source
-           (verified-shared-projection? after binding added certificate)
+           (if (:value-present binding)
+             (verified-shared-literal? after binding added certificate)
+             (verified-shared-projection? after binding added certificate))
            (and (if (nil? (:expression-kind row))
                   (let [quantities [:address :completion-type :required :required-now? :whole-bindable?]]
                     (and (nil? added)

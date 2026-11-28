@@ -241,7 +241,7 @@
                  (closed-environment-writer? graph child field (into readers routes) (assoc writer :routes routes) nil row))))))))
 
 
-(defn closed-reference?
+(defn closed-value-writer?
   "Prove that neither the public surface nor any original incoming frame can
    supply a competing value for this environment writer's physical readers."
   [graph owner field writer readers]
@@ -249,10 +249,15 @@
         owned (lookups/fn-owned-slot-ids owner graph)
         routes (set (lookups/env-binding-route-ids owner writer native owned graph))
         binding (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])]
-    (and (= field (:env-name writer)) (= :ref (:kind writer))
-         (false? (:is-fn writer)) (false? (:produces-callable? writer))
-         (contains? readers (:slot-id writer)) (some? binding)
+    (and (= field (:env-name writer)) (some? binding)
+         (contains? readers (:slot-id writer)) (supplies-row? binding writer)
          (closed-environment-writer? graph owner field (into readers routes) (assoc writer :routes routes) nil binding))))
+
+
+(defn closed-reference?
+  "Match a closed original environment writer whose value comes from a reference."
+  [graph owner field writer readers]
+  (and (= :ref (:kind writer)) (closed-value-writer? graph owner field writer readers)))
 
 
 (defn closed-literal?

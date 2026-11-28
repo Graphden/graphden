@@ -18,6 +18,14 @@
   (if (map? bind) (reduce dissoc bind (filter vector? (keys bind))) bind))
 
 
+(defn proposed-expression
+  "Materialize a certified binding with the original value or an explicit projection."
+  [{:keys [row shared-source]} original]
+  (if (and shared-source (= "projection" (:expression-kind row)))
+    [:project (:public-path shared-source)]
+    original))
+
+
 (defn- read-leaf
   [{:keys [name->id contract scope inline-at]} {:keys [source-names field-id shared-source]} path form]
   (when-not (and (vector? form) (= 2 (count form))) (reject! :unsupported-scoped-expression path))
@@ -105,10 +113,11 @@
           projection? (= :projection (:kind expression))
           id (cond
                shared-source (let [[[source-owner _] [source-field :as source-path]] (:address shared-source)]
-                               (when-not (and projection? (= owner source-owner) (uuid? source-field)
+                               (when-not (and (or projection? (= :value (:kind expression))) (= owner source-owner) (uuid? source-field)
                                               (= [source-field] source-path) (= copy-of (ids/binding-id owner source-field)))
                                  (reject! :scoped-origin-mismatch public-path))
-                               (migration/derived-id :scoped-ref-read owner use-path field-id))
+                               (migration/derived-id (if projection? :scoped-ref-read :scoped-literal-read)
+                                                     owner use-path field-id))
                projection? (migration/derived-id :forwarded-field owner (if (:nested-reader? certificate) use-path (first use-path)) field-id)
                copy-of (do (when-not (and (= :value (:kind expression)) (= copy-of (ids/binding-id owner field-id)))
                              (reject! :scoped-origin-mismatch public-path))
@@ -145,13 +154,14 @@
       (let [copy (get parsed path)
             original (get by-id copy-of)]
         (when-not (and (= copy-of (:copy-of copy))
-                       (if shared-source
-                         (and (= :ref (get-in original [:expression :kind]))
-                              (= original (get parsed (:public-path shared-source)))
-                              (= (:address original) (:address shared-source)
-                                 ((juxt :scope :path) (:expression copy))))
-                         (and (= :value (get-in original [:expression :kind]))
-                              (migration/same-edn? (:expression original) (:expression copy)))))
+                       (or (nil? shared-source)
+                           (and (= original (get parsed (:public-path shared-source)))
+                                (= (:address original) (:address shared-source))))
+                       (case (get-in original [:expression :kind])
+                         :ref (and shared-source (= :projection (get-in copy [:expression :kind]))
+                                   (= (:address shared-source) ((juxt :scope :path) (:expression copy))))
+                         :value (migration/same-edn? (:expression original) (:expression copy))
+                         false))
           (reject! :scoped-origin-mismatch path))))
     parsed))
 

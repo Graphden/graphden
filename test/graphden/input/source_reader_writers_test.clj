@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-reader-writers :as writers]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
@@ -76,3 +77,16 @@
     (is (check graph "x"))
     (is (not (check graph false)))
     (is (not (check (assoc-in graph [:fn-map type-id :constraint] :text) nil)))))
+
+
+(deftest a-native-writer-route-can-be-unused-after-a-rename
+  (let [id #(ids/fn-id "receipt" %)
+        graph (source-graph [])
+        direct (source-graph [{:name :direct :parent :pair :args {:left :value :right 0}}])
+        native (ids/slot-id (id :value) :v)
+        renamed (ids/slot-id (id :left-read) :input)]
+    (is (#'readers/unused-writer-routes? graph (id :recipient) #{native}))
+    (is (not (#'readers/unused-writer-routes? graph (id :recipient) #{renamed})))
+    (is (not (#'readers/unused-writer-routes? direct (id :direct) #{native})))
+    (is (not (#'readers/unused-writer-routes? (update graph :fn-map dissoc (id :left-read))
+                                          (id :recipient) #{native})))))

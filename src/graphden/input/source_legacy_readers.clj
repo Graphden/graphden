@@ -184,6 +184,41 @@
             (keys (:fn-map graph))))
 
 
+(defn- positional-reader-id
+  [graph owner {:keys [projection-slot-id value literal]}]
+  (or projection-slot-id
+      (when (and (map? value) (:as value) (not literal))
+        (get-in graph [:slot-by-fn-name [owner (keyword (:as value))] :id]))))
+
+
+(defn- unused-writer-routes?
+  [graph owner routes]
+  (let [targets (into #{owner}
+                      (remove nil?)
+                      (concat (mapcat (juxt :ref-fn-id :resolver-fn-id) (vals (:binding-by-fn-slot graph)))
+                              (keep :ref-fn-id (mapcat val (:items-by-binding graph)))))]
+    (every? (fn [target]
+              (and (contains? (:fn-map graph) target)
+                   (not-any? routes (renames/cache-projection-frees target graph))
+                   (not-any? routes
+                             (for [{:keys [kind binder-fn-id items]}
+                                   (concat (bindings/collect-bindings target graph) (bindings/collect-env-bindings target graph))
+                                   :when (= :seq kind)
+                                   item items]
+                               (positional-reader-id graph (or binder-fn-id target) item)))))
+            targets)))
+
+
+(defn- preserves-writer-reads?
+  [graph owner field slot-id routes]
+  (or (unshadowed-env-readers? graph field routes)
+      ;; A rename can make a native slot UUID part of the write without any
+      ;; runtime read using it. Preserve the actual reader and memo keys.
+      (and (contains? routes slot-id)
+           (unshadowed-env-readers? graph field #{slot-id})
+           (unused-writer-routes? graph owner (disj routes slot-id)))))
+
+
 (defn scoped-reader-witness
   "Verify one legacy environment writer and the readers it shadows. A scalar
    reference is one delayed value shared by those readers. Reject overlapping
@@ -208,7 +243,7 @@
                            (set (lookups/env-binding-route-ids owner writer (bindings/collect-bindings owner original)
                                                                (lookups/fn-owned-slot-ids owner original) original)))]
               (and (= #{slot-id} installed)
-                   (unshadowed-env-readers? free field routes)))))))))
+                   (preserves-writer-reads? free owner field slot-id routes)))))))))
 
 
 (defn captured-input-witness

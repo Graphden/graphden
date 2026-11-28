@@ -101,6 +101,23 @@
                (context/call-with-types snapshot #(types/subtype? actual expected-type)))))))
 
 
+(defn unchanged-field-read?
+  "Recognize a redundant check on an unchanged typed reference or projection."
+  [before after {:keys [address expected-type additional-types] :as check}]
+  (when (and (field-read? check) (empty? additional-types))
+    (let [old (binding-at before address)
+          current (binding-at after address)
+          {:keys [mode actual-type]} (:reference current)
+          facts [:binding-id :origin-fn-id :expression :expected-type]]
+      (and (uuid? (:binding-id old)) (= (select-keys old facts) (select-keys current facts))
+           (= (select-keys (:reference old) [:mode :actual-type :source])
+              (select-keys (:reference current) [:mode :actual-type :source]))
+           (case mode :value (value-use before after address) :projection true false)
+           (some? actual-type) (not (types/type-any? types/type-var? actual-type))
+           (or (= :any expected-type)
+               (and (= expected-type (:expected-type old)) (types/subtype? actual-type expected-type)))))))
+
+
 (defn projected-record-result
   "Return the field type of an unchanged native lookup after its original
    free collection receives a certified record projection."
@@ -128,18 +145,20 @@
                    (= key-expression (:expression (binding-at before key-address)))
                    (= default (:expression (binding-at before default-address)) {:kind :value :value nil})
                    (= :value (:kind key-expression)) (keyword? (:value key-expression))
-                   (= result (:expected-type installed) (get-in installed [:reference :actual-type])
-                      (get-in node [:signature :return])))
+                   (= result (get-in installed [:reference :actual-type]) (get-in node [:signature :return]))
+                   (some? (:expected-type installed))
+                   (types/subtype? result (:expected-type installed)))
           result)))))
 
 
 (defn projected-record-result?
-  "A checked record field discharges the runtime check of the same type."
+  "A checked record field discharges an existing check of an implied type."
   [before after certificates {:keys [address expected-type] :as check}]
   (when-let [result (projected-record-result before after certificates check)]
     (and (= :checked (get-in after [:proofs address :status]))
          (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
-         (= expected-type (:expected-type (binding-at before address)) result))))
+         (= expected-type (:expected-type (binding-at before address)))
+         (types/subtype? result expected-type))))
 
 
 (defn- projection-read-types?

@@ -581,6 +581,11 @@
         proof (cond
                 lookup :checked-lookup
                 (collections/same-declared-map? snapshot address target original expected-type actual) :checked-map
+                (and (= original expected-type) (= :any actual)
+                     (= [:deferred :runtime-type-obligation]
+                        ((juxt :status :reason) (get-in after [:proofs address])))
+                     (every? #(and (types/primitive? %) (not (#{:any :fn :fn-ref} %)))
+                             (or (types/union-members original) [original]))) :checked-value
                 (and (types/list-type? original) (types/type-any? types/type-var? original) (types/list-type? expected-type)
                      (not (types/type-any? types/type-var? expected-type))) :checked-list
                 (and (types/type-var? original) (= original (types/resolve (:substitution before) original))
@@ -589,11 +594,13 @@
                (= :value (:mode reference)) (some #{edge} (:dependencies after))
                (= (types/resolve (:substitution after) original) expected-type)
                (= actual (get-in node [:signature :return]))
-               (or lookup (= expected-type actual)))
+               (or lookup (= :checked-value proof) (= expected-type actual)))
       (let [graph (checked-graph analyze snapshot target true)
             returned (get-in graph [:scopes [] :signature :return])]
-        (when (if lookup (= actual (type-at-use (nested-binders graph after use-scope) returned))
-                  (= expected-type returned))
+        (when (cond
+                lookup (= actual (type-at-use (nested-binders graph after use-scope) returned))
+                (= :checked-value proof) (= :any returned)
+                :else (= expected-type returned))
           [proof (cond-> {:type expected-type :original original :graph graph}
                    lookup (assoc :native-address lookup))])))))
 
@@ -613,7 +620,7 @@
           asserted (when (and (:type-override-fn-id row) (= id (:binding-id binding)) (= (:ref-fn-id row) (get-in binding [:expression :fn-id])))
                      (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
           callable-type (:checked-callable certificate)
-          checked-value (some certificate [:checked-list :checked-open :checked-lookup :checked-map])]
+          checked-value (some certificate [:checked-list :checked-open :checked-lookup :checked-map :checked-value])]
       (when (or callable-type (some #{edge} (:dependencies after)))
         (let [checks (nested-field-checks (or (:external-graph certificate) (:graph checked-value)
                                               (checked-graph analyze snapshot target true))
@@ -781,6 +788,7 @@
                                    (or (ref-checks check) (annotations check)
                                        (and (empty? (:additional-types check))
                                             (or (shared-value-read? after by-address check)
+                                                (reads/unchanged-field-read? before after check)
                                                 (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
 
 
@@ -1251,36 +1259,38 @@
 (defn- preserved-field-checks?
   [before after certificates]
   (let [current (set (:obligations after))
-        certified (into {} (map (juxt :address identity)) certificates)
-        dictionaries (keep #(collections/projected-dictionary before after %) certificates)
-        alias-reads (into {} (map (juxt :alias :current)) dictionaries)
-        native-reads (into {} (map (juxt :native identity)) dictionaries)
-        prior (into #{} (map #(or (current %)
-                                  (when-let [{:keys [original] required :current} (native-reads (:address %))]
-                                    (when (and (reads/field-read? %) (empty? (:additional-types %))
-                                               (= original (:expected-type %)))
-                                      (current (assoc % :expected-type required))))
-                                  (current (specialized-list-reader before after certificates %))
-                                  (current (specialized-list-result before after certificates %))
-                                  (current (specialized-record-lookup before after certified %))
-                                  (when (and (= :any (:expected-type %)) (= :any (:expected-type (reads/binding-at before (:address %)))))
-                                    (when-let [type (reads/projected-record-result before after certified %)]
-                                      (current (assoc % :expected-type type))))
-                                  %)) (:obligations before))
-        sources (into {} (map (fn [{:keys [address row]}]
-                                [address [[(:fn-id before) []] (:projection-path row)]]))
-                      certificates)]
-    (and (every? #(or (prior %) (projected-field-check? before after (certified (:address %)) %)
-                      (when-let [type (alias-reads (:address %))]
-                        (and (reads/field-read? %) (empty? (:additional-types %)) (= type (:expected-type %))))) current)
-         (every? (fn [{:keys [address] :as obligation}]
-                   (or (when-let [source (get sources address)]
-                         (let [check (select-keys obligation [:kind :trigger :expected-type :additional-types])]
-                           (some #(and (= source (:address %))
-                                       (= check (select-keys % [:kind :trigger :expected-type :additional-types]))) current)))
-                       (discharged-forwarded-variable? before after certified obligation)
-                       (reads/projected-record-result? before after certified obligation)))
-                 (remove current prior)))))
+        original (set (:obligations before))]
+    (or (= original current)
+        (let [certified (into {} (map (juxt :address identity)) certificates)
+              dictionaries (keep #(collections/projected-dictionary before after %) certificates)
+              alias-reads (into {} (map (juxt :alias :current)) dictionaries)
+              native-reads (into {} (map (juxt :native identity)) dictionaries)
+              prior (into #{} (map #(or (current %)
+                                        (when-let [{prior-type :original required :current} (native-reads (:address %))]
+                                          (when (and (reads/field-read? %) (empty? (:additional-types %))
+                                                     (= prior-type (:expected-type %)))
+                                            (current (assoc % :expected-type required))))
+                                        (current (specialized-list-reader before after certificates %))
+                                        (current (specialized-list-result before after certificates %))
+                                        (current (specialized-record-lookup before after certified %))
+                                        (when (and (= :any (:expected-type %)) (= :any (:expected-type (reads/binding-at before (:address %)))))
+                                          (when-let [type (reads/projected-record-result before after certified %)]
+                                            (current (assoc % :expected-type type))))
+                                        %)) original)
+              sources (into {} (map (fn [{:keys [address row]}]
+                                      [address [[(:fn-id before) []] (:projection-path row)]]))
+                            certificates)]
+          (and (every? #(or (prior %) (projected-field-check? before after (certified (:address %)) %)
+                            (when-let [type (alias-reads (:address %))]
+                              (and (reads/field-read? %) (empty? (:additional-types %)) (= type (:expected-type %))))) current)
+               (every? (fn [{:keys [address] :as obligation}]
+                         (or (when-let [source (get sources address)]
+                               (let [check (select-keys obligation [:kind :trigger :expected-type :additional-types])]
+                                 (some #(and (= source (:address %))
+                                             (= check (select-keys % [:kind :trigger :expected-type :additional-types]))) current)))
+                             (discharged-forwarded-variable? before after certified obligation)
+                             (reads/projected-record-result? before after certified obligation)))
+                       (remove current prior)))))))
 
 
 (defn verify-forwarded-projections

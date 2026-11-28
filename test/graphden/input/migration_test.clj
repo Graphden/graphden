@@ -28,11 +28,15 @@
 
 (deftest edn-comparison-retains-representation-inside-maps
   (let [owner #uuid "28fb1167-ef10-42d0-86c0-c577ac882567"
-        address [owner [:text]]]
+        address [owner [:text]]
+        first-key (keyword "a/b" "c")
+        second-key (keyword "a" "b/c")]
     (is (migration/same-edn? (array-map :owner owner address ["abc" 23])
                              (array-map address ["abc" 23] :owner owner)))
     (is (migration/same-edn? {:value #{:a :b}} {:value #{:b :a}}))
     (is (not (migration/same-edn? {:value 1} (sorted-map "value" 1))))
+    (is (not (migration/same-edn? (array-map first-key 1 second-key 2)
+                                  (array-map second-key 2 first-key 1))))
     (is (not (migration/same-edn? {:value [1]} {:value '(1)})))
     (is (not (migration/same-edn? {:value [2M]} {:value [2.0M]})))
     (is (not (migration/same-edn? {:value 0.0} {:value -0.0})))

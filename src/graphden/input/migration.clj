@@ -75,7 +75,10 @@
 
 (defn- unambiguous-key?
   [key]
-  (or (keyword? key) (string? key) (uuid? key)
+  (or (string? key) (uuid? key)
+      (and (keyword? key)
+           (re-matches #"[A-Za-z0-9_?!.-]+" (name key))
+           (or (nil? (namespace key)) (re-matches #"[A-Za-z0-9_?!.-]+" (namespace key))))
       (and (vector? key) (every? unambiguous-key? key))))
 
 

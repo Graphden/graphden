@@ -811,6 +811,19 @@
          (= [] parameters call-sites (get-in node [:signature :lambda-params]) (:lambda-params declaration)))))
 
 
+(defn- declared-record-parameter?
+  [analysis scope parameters call-sites callable-type]
+  (let [node (get-in analysis [:scopes (second scope)])
+        declaration (get (::declarations analysis) (:fn-id node))
+        parameter (first parameters)]
+    (and (= (:fn-id node) (:id declaration))
+         (= 1 (count parameters))
+         (= parameters (mapv keyword (:lambda-params declaration))
+            (mapv keyword (get-in node [:signature :lambda-params])))
+         (types/record-type? (get (types/fn-args callable-type) parameter))
+         (seq call-sites) (every? #(seq (:value-path %)) call-sites))))
+
+
 (defn- original-unary-sites?
   [analysis scope binding-id parameters call-sites]
   (let [node (get-in analysis [:scopes (second scope)])
@@ -1051,7 +1064,8 @@
                                                         address analysis))
                        detachable? (and detached-closures? (not recursive?) (empty? captures) (not (contains? root-dependent scope))
                                         (or (empty? external-captures)
-                                            (and (or original-unary? (declared-nullary? analysis scope parameters call-sites))
+                                            (and (or original-unary? (declared-nullary? analysis scope parameters call-sites)
+                                                     (declared-record-parameter? analysis scope parameters call-sites callable-type))
                                                  (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))))]
                    (when-not (and (:capture-resolved? reference)
                                   (or (nil? external-captures) (vector? external-captures)) (vector? parameters)

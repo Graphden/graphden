@@ -85,7 +85,8 @@
          (local-value-writer? snapshot original after use-scope source))))
 
 
-(defn- writers-complete?
+(defn writers-complete?
+  "Every captured physical slot keeps its projected or local legacy writer."
   [snapshot original after [_ prefix :as use-scope] {:keys [captured writes-captured-slot?]}]
   (let [occurrences (for [[scope contract] (get-in after [:public-input :scope-contracts])
                           :when (nested? use-scope scope)

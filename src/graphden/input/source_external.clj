@@ -2,6 +2,7 @@
   "Check the relationship between callable parameters, external inputs and source bindings."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.types.core :as types]))
 
@@ -79,6 +80,66 @@
                (= {:parameters [parameter] :positional {id parameter} :captured {}}
                   (readers slot target (:id row) :environment)))
       {parameter type})))
+
+
+(defn- record-parameter-sites
+  [original [owner prefix] parameter [path record] fields]
+  (let [{:keys [origin-field-id completion-type address type]} record
+        [scope slot] address
+        sites (mapv (fn [[leaf field]]
+                      (let [name (peek leaf)
+                            id (:origin-field-id field)]
+                        (when (and (= path (pop leaf)) (= name (:name field)) (uuid? id)
+                                   (= [scope [origin-field-id id]] (:address field))
+                                   (= :input-field (:kind field)) (true? (:whole-bindable? field))
+                                   (= (get type name) (:completion-type field) (:type field)))
+                          {:target [[owner (into prefix (second scope))] [origin-field-id id]]
+                           :value-path [name] :parameter parameter})))
+                    fields)]
+    (when (and (= (:fn-id original) (first scope)) (= [origin-field-id] slot) (uuid? origin-field-id)
+               (= type completion-type) (true? (:whole-bindable? record))
+               (= (count type) (count fields)) (= (set (keys type)) (set (map (comp peek key) fields)))
+               (every? some? sites))
+      sites)))
+
+
+(defn record-parameter-with-captures
+  "Prove a unary record parameter against every physical reader of the old
+   callback and keep the remaining free fields as independent captures."
+  [snapshot original after use-scope public-path address row rename-type]
+  (let [{:keys [parameters call-sites external-captures]} (get-in after [:closures address])
+        parameter (first parameters)
+        target (:ref-fn-id row)
+        slot (first (second address))
+        direct (:source-callback-readers snapshot)
+        environment (:source-env-callback-readers snapshot)
+        routes (get-in original [:public-input :routes])]
+    (when (and direct (= target (:fn-id original)) (= 1 (count parameters)) (seq external-captures))
+      (let [{:keys [positional captured] :as witness} (direct slot target (:id row) :environment)
+            inputs (leaves routes)
+            children (group-by (comp pop key) inputs)
+            records (filter (fn [[_ route]]
+                              (and (= parameter (:name route) (get positional (:origin-field-id route)))
+                                   (= :input-field (:kind route)) (types/record-type? (:completion-type route))))
+                            routes)
+            types (set (map (comp :completion-type val) records))
+            sites (map (fn [[path :as record]]
+                         (record-parameter-sites original use-scope parameter record (get children path)))
+                       records)]
+        (when (and (= parameters (:parameters witness)) (= 1 (count types))
+                   (= positional (into {} (map (fn [[_ route]] [(:origin-field-id route) parameter])) records))
+                   (every? some? sites) (= (frequencies call-sites) (frequencies (mapcat identity sites)))
+                   (or (= {} captured)
+                       (when-let [writer (when environment (environment slot target (:id row)))]
+                         (and (= witness (select-keys writer [:parameters :positional :captured]))
+                              (mapped-captures/writers-complete? snapshot original after use-scope writer)))))
+          (let [positional-paths (set (map key records))
+                capture-paths (into #{} (comp (remove #(positional-paths (pop %)))
+                                              (mapcat #(map (fn [n] (subvec % 0 n)) (range (inc (count %))))))
+                                    (map key inputs))
+                residual (assoc-in original [:public-input :routes] (select-keys routes capture-paths))]
+            (when (same-inputs? residual after use-scope public-path external-captures rename-type)
+              {parameter (first types)})))))))
 
 
 (defn- lexical-capture-slot

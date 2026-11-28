@@ -524,7 +524,7 @@
   "Validate a unary call site receiving a graph with one explicit positional
    parameter or a graph that ignores the argument. Preserve independently checked
    public inputs of handlers that declare an empty parameter vector."
-  [snapshot before after {:keys [address row public-path external-graph]}]
+  [snapshot before after {:keys [address row public-path external-graph captured-record-parameter]}]
   (let [[[root scope-path]] address
         id (:id row)
         target (:ref-fn-id row)
@@ -536,7 +536,7 @@
         target-node (get-in after [:scopes (second use-scope)])
         signature (:signature target-node)
         lookup (when external-graph (mapped-captures/lookup-parameter snapshot external-graph after address row))
-        nested (or lookup
+        nested (or lookup captured-record-parameter
                    (when (and external-graph (= 1 (count parameters)) (= [] captures external-captures))
                      (external/nested-record-parameter snapshot external-graph use-scope row (first (second address))
                                                        (first parameters) call-sites)))
@@ -546,7 +546,7 @@
                (vector? parameters) (<= (count parameters) 1) (map? (:args signature))
                (= parameters (mapv keyword (:lambda-params signature))) (= [] captures)
                (if (seq external-captures)
-                 (or lookup
+                 (or lookup captured-record-parameter
                      (and (= [] parameters (:lambda-params signature) call-sites) (= target (:fn-id external-graph))
                           (external/same-inputs? external-graph after use-scope public-path external-captures
                                                  (partial type-at-use (nested-binders external-graph after use-scope)))))
@@ -682,7 +682,20 @@
                     (assoc :external-graph (checked-graph analyze snapshot target true)))]
       (if-let [callable (scoped-unary-callable snapshot before after checked)]
         (assoc checked :checked-callable callable)
-        certificate))))
+        (if (and target (= [] captures) (seq external-captures) (seq call-sites)
+                 (= 1 (count parameters)) (= parameters (mapv keyword (:lambda-params signature)))
+                 (every? #(seq (:value-path %)) call-sites)
+                 (:source-callback-readers snapshot))
+          (let [use-scope [(ffirst address) (conj (second (first address)) (:id row))]
+                original (or (:external-graph checked) (checked-graph analyze snapshot target true))
+                parameter (external/record-parameter-with-captures
+                            snapshot original after use-scope (:public-path certificate) address row
+                            (partial type-at-use (nested-binders original after use-scope)))
+                candidate (assoc checked :external-graph original :captured-record-parameter parameter)]
+            (if-let [callable (when parameter (scoped-unary-callable snapshot before after candidate))]
+              (assoc checked :external-graph original :checked-callable callable)
+              certificate))
+          certificate)))))
 
 
 (defn- projected-check

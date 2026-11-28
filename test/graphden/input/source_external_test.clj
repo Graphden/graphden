@@ -38,6 +38,37 @@
     (is (not (prove (assoc original :fn-id (random-uuid)) after [capture])))))
 
 
+(deftest positional-record-readers-keep-independent-captures
+  (let [[owner target ref slot producer record-id leaf-id capture-id] (repeatedly 8 random-uuid)
+        use [owner [ref]]
+        address [[owner []] [slot]]
+        row {:id ref :ref-fn-id target}
+        public-path [:handler]
+        record-type {:query :text}
+        route (fn [name field-id type scope fields]
+                {:name name :origin-field-id field-id :type type :completion-type type
+                 :kind :input-field :whole-bindable? true :address [scope fields]})
+        original {:fn-id target
+                  :public-input {:routes {[:body :request] (route :request record-id record-type [target [producer]] [record-id])
+                                          [:body :request :query] (route :query leaf-id :text [target [producer]] [record-id leaf-id])
+                                          [:body :context] (route :context capture-id :jsonb [target []] [capture-id])}}}
+        leaf [[owner [ref producer]] [record-id leaf-id]]
+        capture [use [capture-id]]
+        after {:public-input {:routes {[:handler :body :context] (route :context capture-id :jsonb use [capture-id])}}
+               :closures {address {:parameters [:request] :call-sites [{:parameter :request :target leaf :value-path [:query]}]
+                                   :external-captures [{:target capture :value-path [:context]}]}}}
+        witness {:parameters [:request] :positional {record-id :request} :captured {}}
+        prove (fn [checked facts]
+                (external/record-parameter-with-captures
+                  {:source-callback-readers (fn [& args] (when (= [slot target ref :environment] (vec args)) facts))}
+                  original checked use public-path address row identity))]
+    (is (= {:request record-type} (prove after witness)))
+    (is (nil? (prove after (assoc witness :positional {(random-uuid) :request}))))
+    (is (nil? (prove after (assoc witness :captured {capture-id :context}))))
+    (is (nil? (prove (update-in after [:closures address :call-sites] into (get-in after [:closures address :call-sites])) witness)))
+    (is (nil? (prove (assoc-in after [:public-input :routes [:handler :body :context] :type] :any) witness)))))
+
+
 (deftest a-scoped-binding-may-consume-only-its-own-external-capture
   (let [[owner edge-id field target parameter capture sibling] (repeatedly 7 random-uuid)
         from [[owner []] [field]]

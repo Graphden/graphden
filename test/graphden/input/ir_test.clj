@@ -94,7 +94,25 @@
              (#'ir/container-validator analysis record {(first address) abi} obligation)))
       (is (thrown? clojure.lang.ExceptionInfo
             (#'ir/container-validator analysis (assoc-in record [direct-leaf :op] :literal)
-                                      {(first address) abi} obligation))))))
+                                      {(first address) abi} obligation))))
+    (let [field-type [:union :null :uuid]
+          nullable-record {:uri field-type}
+          supplied (-> expressions
+                       (assoc-in [source :type] nullable-record)
+                       (assoc-in [address :type] nullable-record)
+                       (assoc-in [leaf :type] field-type))
+          projected (assoc binding :expression {:kind :projection :scope (first source) :path (second source)}
+                           :reference {:mode :projection :actual-type nullable-record :source source}
+                           :expected-type nullable-record)
+          impl (assoc-in abi [:root-entry :args :request] nullable-record)
+          obligation {:address address :expected-type nullable-record :trigger :container-materialization}
+          check #(#'ir/container-validator (assoc-in analysis [:scopes [use-id] :bindings address] %1)
+                                           %2 {(first address) impl} obligation)]
+      (is (= {:source source :required [:uri] :key-type :any} (check projected supplied)))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (check projected (assoc-in supplied [leaf :optional-native-read?] true))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (check (assoc-in projected [:reference :source] address) supplied))))))
 
 
 (deftest projected-lookup-records-keep-nested-supplied-validators

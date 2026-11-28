@@ -525,6 +525,11 @@
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
+        supplied-native? (and native-input? (not flat-record?) (empty? additional-types)
+                              (or (= :record (:op expression))
+                                  (record-projection analysis expressions address expected-type))
+                              (supplied-record? expressions source expected-type)
+                              (validatable-record? expected-type))
         supplied-lookup? (and lookup? (not flat-record?) (empty? additional-types)
                               (empty? (:effects (:root-entry native)))
                               (supplied-record? expressions source expected-type)
@@ -532,6 +537,7 @@
         dictionary (cond
                      (and (= 1 (count additional-types))
                           (obligations/materialized-dictionary? expected-type (first additional-types))) :keyword
+                     supplied-native? :any
                      (and (empty? additional-types)
                           (or supplied-lookup? flat-record?)
                           (or (and native-input? (= :record (:op expression)))
@@ -545,7 +551,7 @@
     (when-not (and (= :container-materialization trigger) (= :record (:op origin))
                    (= expected-type (:type origin)) dictionary
                    (= (set (keys expected-type)) (set (map first fields)))
-                   (or supplied-lookup?
+                   (or supplied-lookup? supplied-native?
                        (every? (fn [[name address]]
                                  (= {:op :supplied :type (get expected-type name)}
                                     (select-keys (get expressions address) [:op :type]))) fields)))

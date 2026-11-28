@@ -398,7 +398,9 @@
                             {:keys [aliases blockers]} (local-arguments original ancestor context rows)
                             certified (merge (get-in context [::source-context/forwarded-parent-links (:id owner)])
                                              (source-context/native-field-links context ancestor (group-by :kind rows)))]
-                        (inherited-links-proved? (:id owner) links aliases certified blockers))))))
+                        (inherited-links-proved? (:id owner) links aliases certified blockers)))
+      (contains? (get context ::source-context/transparent-forwarding) owner-id)
+      (assoc :transparent-links links))))
 
 
 (defn- prepare-inherited-fields
@@ -441,8 +443,14 @@
         states (mapv (::inherited-fields context) lineage)
         occupied (into #{} (mapcat :occupied) states)
         transformed (filter #(contains? % :proven?) states)
-        unproven? (and (seq transformed) (or (not-every? :proven? transformed)
-                                             (not (shared-implementation? states parents))))]
+        unproven? (and (seq transformed)
+                       (or (some (fn [{:keys [owner proven? transparent-links]}]
+                                   (and (not proven?)
+                                        (not (and (seq transparent-links)
+                                                  (= transparent-links
+                                                     (source-context/transparent-parent-links context definition owner))))))
+                                 transformed)
+                           (not (shared-implementation? states parents))))]
     (cond-> (into []
                   (keep (fn [{:keys [origin source-path]}]
                           (when (contains? occupied (:slot-id origin))
@@ -1140,6 +1148,26 @@
   (rewrite-forwarded-fields context entry [field] [certificate]))
 
 
+(defn- transparent-forwarding
+  [owner projections arguments]
+  (let [destinations (group-by (comp first :projection-path :row) projections)
+        declared (into {} (keep (fn [{:keys [kind source-path source-slot-id]}]
+                                  (let [field (peek source-path)]
+                                    (when (and (= :declaration kind) (simple-keyword? field)
+                                               (= [:args field] source-path) (uuid? source-slot-id))
+                                      (let [slot (ids/slot-id owner field)]
+                                        (when (contains? destinations slot) [slot [field source-slot-id]]))))))
+                       arguments)]
+    (when (and (= (set (keys declared)) (set (keys destinations)))
+               (every? (fn [[slot [field source]]]
+                         (let [reads (get destinations slot)]
+                           (and (every? #(and (:named-leaf? %) (nil? (:inherited-reader-slot %))
+                                              (= [field] (:source-names %))) reads)
+                                (some #(= [source] (get-in % [:row :target-path])) reads))))
+                       declared))
+      {:links (update-vals declared second) :fields (into #{} (map first) (vals declared))})))
+
+
 (defn with-forwarded-parent
   "Allow descendants to read the legacy declaration under an already verified
    forwarding proof. Bind only the exact original local and destination IDs."
@@ -1169,8 +1197,11 @@
                            projections))
       (throw (ex-info "Cannot reuse an unchecked parent forwarding"
                       {:type :input/source-verification :code :forwarded-parent-required})))
-    (if terminal? context
-        (assoc-in context [::source-context/forwarded-parent-links owner-id]
-                  (if implicit-legacy
-                    (select-keys links (into #{} (keep #(when (= :slot (:kind %)) (:id %))) (:records legacy)))
-                    links)))))
+    (if terminal?
+      (if-let [proof (transparent-forwarding owner-id projections (:arguments legacy))]
+        (assoc-in context [::source-context/transparent-forwarding owner-id] proof)
+        context)
+      (assoc-in context [::source-context/forwarded-parent-links owner-id]
+                (if implicit-legacy
+                  (select-keys links (into #{} (keep #(when (= :slot (:kind %)) (:id %))) (:records legacy)))
+                  links)))))

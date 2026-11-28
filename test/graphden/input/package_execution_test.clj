@@ -1600,6 +1600,11 @@
 (deftest staged-query-param-preserves-all-original-lookups
   (let [module-ns "web.crud"
         root (ids/fn-id module-ns :query-param)
+        inherited {:namespace "fixture.query" :name :query-forwarded :parent :web.crud/query-param
+                   :args {:request {:as :request} :param-name {:as :param-name}}}
+        writer {:namespace "fixture.query" :name :query-fixed :parent :fixture.query/query-forwarded
+                :args {:param-name {:value "fixed"}}}
+        child (ids/fn-id (:namespace inherited) (:name inherited))
         source (into (declarations "packages/web/crud-delete/fns.edn"
                                    #{:query-param :_query-param-string-key :_query-param-keyword-key
                                      :_query-param-fallback :_query-param-raw})
@@ -1608,24 +1613,29 @@
                              (declarations "packages/core/strings/fns.edn" #{:str-to-keyword})
                              (declarations "packages/core/refinements/fns.edn"
                                            #{:nullable-text :nullable-keyword :path-segment :text-map})
-                             (declarations "packages/web/ring-adapter/fns.edn" #{:ring-request-shape})))
+                             (declarations "packages/web/ring-adapter/fns.edn" #{:ring-request-shape})
+                             [inherited writer]))
         compile-query (fn [package owner roots implementations]
-                        (let [{:keys [blocked] certified :package}
+                        (let [{:keys [blocked source-proof context] certified :package}
                               (certification/verify-plan (:prepared package) source {} roots)
-                              {:keys [verification proposed] original :source} (get-in certified [:closure-baselines owner])
-                              legacy {:namespace module-ns :fns [(dissoc original :namespace)]}
+                              {:keys [verification proposed] original :source} (get-in source-proof [:baselines owner])
+                              parent (get-in source-proof [:baselines root :proposed])
+                              legacy {:namespace (:namespace original) :fns [(dissoc original :namespace)]}
                               staged (assoc legacy :input-format 2 :fns [(dissoc proposed :namespace)])]
                           (is (= :authored-source-equivalent verification) (pr-str (get blocked owner)))
                           (is (= {[:project [:request]] 3 [:project [:param-name]] 3}
-                                 (frequencies (filter #(= :project (first %)) (vals (:bind proposed))))))
+                                 (frequencies (filter #(= :project (first %)) (vals (:bind parent))))))
+                          (is (some #{:inherited-projection-required}
+                                    (map :code (:blockers (source/plan-module [writer] context)))))
                           (execution/compile-staged-module certified owner roots implementations
                                                            (staged-options legacy staged (set (keys (:declarations certified)))))))
         natives (:base-fn-defs (loader/load-packages ["web"]))
-        request {:request-method :get :uri "/" :headers {} :body nil :async-channel nil}
-        {:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
-                                     (sync/register-type-aliases! source)
-                                     (runtimes source root compile-query natives))]
-    (doseq [[params query expected] [[{"q" 7 :q "shadowed"} "q=raw" 7]
+        request {:request-method :get :uri "/" :headers {} :body nil :async-channel nil}]
+    (doseq [id [root child]
+            :let [{:keys [legacy canonical]} (binding [types/*type-aliases-override* (atom {})]
+                                               (sync/register-type-aliases! source)
+                                               (runtimes source id compile-query natives))]
+            [params query expected] [[{"q" 7 :q "shadowed"} "q=raw" 7]
                                      [{:q [1 2]} "q=raw" [1 2]]
                                      [{} "q=raw" "raw"]
                                      [{"q" false :q false} "q=raw" "raw"]

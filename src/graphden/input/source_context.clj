@@ -243,6 +243,26 @@
     links))
 
 
+(defn transparent-parent-links
+  "Use a named-call forwarding proof through a single-parent chain that
+   leaves its inputs free. An argument writer needs a separate scoped proof."
+  [{:keys [defs-by-name] :as context} definition parent]
+  (when-let [{:keys [links] shared-fields :fields} (get-in context [::transparent-forwarding parent])]
+    (loop [child definition seen #{}]
+      (let [{id :fn-id :keys [args]} child
+            inherited (when (empty? (:parents child)) (get defs-by-name (:parent child)))
+            next-id (:fn-id inherited)]
+        (when (and (uuid? next-id) (not (contains? seen id))
+                   (every? (fn [[argument form]]
+                             (or (= {:as argument} form)
+                                 (and (not (contains? shared-fields argument))
+                                      (not (and (map? form) (contains? shared-fields (:as form)))))))
+                           args))
+          (if (= parent next-id)
+            links
+            (recur inherited (conj seen id))))))))
+
+
 (defn- alias-record-rows
   [names aliases]
   (into [] (mapcat #(parse/inline-record-rows-for-return-type (get-in % [:declaration :type]) names)) aliases))
@@ -266,7 +286,9 @@
                                               specs (into (merge (field-specs definition) (update-vals anchors :declaration))
                                                           (map (juxt :alias :declaration)) aliases)
                                               checked-links (when (not= (:id owner) (get-in own [:owner :id]))
-                                                              (get-in source-environment [:context ::forwarded-parent-links (:id owner)]))
+                                                              (let [context (:context source-environment)]
+                                                                (merge (get-in context [::forwarded-parent-links (:id owner)])
+                                                                       (transparent-parent-links context (:definition own) (:id owner)))))
                                               sources (into (merge checked-links links) (map (juxt :alias-id :field-id)) aliases)
                                               extra (alias-record-rows (get-in source-environment [:context :name->id]) aliases)
                                               records (merge-with into records (group-by :kind extra))]

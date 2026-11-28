@@ -107,3 +107,23 @@
              (execution/derive map-root binding
                                {:callback (assoc target :return :int
                                                  :execution #{:jvm-server :browser-main})}))))))
+
+
+(deftest checked-structured-callbacks-retain-jvm-invocation-evidence
+  (let [profiles #{:jvm-server :browser-main}
+        callback (callable profiles)
+        target {:args {} :return :int :lambda-params [:item] :execution profiles}
+        binding {:bound-ref :callback :type callback :checked-callback? true}
+        mapper (root "core.hof" :map {:func (callable :unknown) :coll [:list :int]})
+        const-root (root "core.logic" :const {:value 'a})
+        support #(execution/derive mapper {:func %1} {:callback %2})]
+    (is (= #{:jvm-server} (support binding target)))
+    (is (= :unknown (support (dissoc binding :checked-callback?) target)))
+    (is (= :unknown (support (assoc binding :type (callable :unknown)) target)))
+    (is (= :unknown (support binding (assoc target :execution #{:browser-main}))))
+    (is (= :unknown (support binding (assoc target :return callback))))
+    (is (= :unknown (execution/derive const-root {:value binding} {:callback target})))
+    (let [pred [:fn {:item :int} :bool #{} #{:jvm-server}]
+          every (root "core.hof" :every? {:pred pred :coll [:list :int]})]
+      (is (= #{:jvm-server}
+             (execution/derive every {:pred (assoc binding :type pred)} {:callback (assoc target :return :bool)}))))))

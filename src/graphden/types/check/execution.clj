@@ -49,7 +49,16 @@
                       (some? (types/callable-signature (:type binding))))
         invoked (capabilities/invoked-slots (:fn-id root))
         constructor? (some? (types/callable-signature (:return target-info)))
-        callback (types/callable-signature (:type binding))]
+        callback (types/callable-signature (:type binding))
+        jvm-fallback (if (and (true? (:checked-callback? binding)) target-info
+                              (= target (:bound-ref binding)) (not constructor?)
+                              (capabilities/jvm-invoked-slot? (:fn-id root) arg-name)
+                              (let [stage (:execution target-info)
+                                    call (when callback (types/fn-execution callback))]
+                                (and (set? stage) (contains? stage :jvm-server)
+                                     (set? call) (contains? call :jvm-server))))
+                       #{:jvm-server}
+                       :unknown)]
     (cond
       (= expected :fn-ref) types/execution-profiles
       (and (= capabilities/server-call-id (:fn-id root)) (= :func arg-name))
@@ -66,14 +75,14 @@
         ;; insufficient evidence for that unsupported ABI representation.
         (or (nil? invoked) (nil? target) (nil? target-info)
             (not (proven-browser-lambda-shape? expected target-info))
-            constructor?) :unknown
+            constructor?) jvm-fallback
         (contains? invoked arg-name)
         (if callback (types/fn-execution callback) :unknown)
         ;; The browser ABI currently implements callable bindings only at
         ;; its declared invocation slots. Passing a callback does not call
         ;; it, but cannot establish browser support for an unsupported
         ;; closure/capture representation (for example const/value).
-        :else :unknown)
+        :else jvm-fallback)
       target (reference-support ref-info target)
       (seq (:execution-refs binding))
       (intersect-support (map #(reference-support ref-info %) (:execution-refs binding)))

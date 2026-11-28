@@ -191,6 +191,8 @@
           (cond-> {:type (or (:guarded-read-type binding) (metadata/asserted-read-type (get-in graph [:scopes (second (first address))]) binding actual) actual)
                    :effects (:effects signature) :reference-address address
                    (if (= :graph-callable mode) :bound-ref :ref) (use-id target-scope)}
+            (and (= :graph-callable mode) (true? (:capture-resolved? reference)))
+            (assoc :checked-callback? true)
             list-elements (assoc :list-elements list-elements))))
       (context/reject! :reference-mode-required {:address address :mode mode}))))
 

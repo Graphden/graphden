@@ -47,6 +47,18 @@
   (get-in browser-primitives [fn-id :invoked-slots]))
 
 
+(def ^:private jvm-only-invoked-slots
+  {(ids/fn-id "core.hof" :every?) #{:pred}
+   (ids/fn-id "core.system" :try) #{:body :on-throw}})
+
+
+(defn jvm-invoked-slot?
+  "Whether the native JVM stage invokes the callback at this argument."
+  [fn-id argument]
+  (or (contains? (invoked-slots fn-id) argument)
+      (contains? (get jvm-only-invoked-slots fn-id) argument)))
+
+
 (def ^:private browser-callable-slot-ids
   (into #{}
         (mapcat (fn [[fn-id {callbacks :invoked-slots}]]

@@ -311,13 +311,13 @@ Includes checked named residual routes and the wire type for each supported supp
 :PROPERTIES:
 :CUSTOM_ID: types/infer-use
 :FILE: src/graphden/input/signatures.clj
-:LINE: 451
+:LINE: 453
 :MINS: 3.6
 :END:
 
 Feeds canonical scoped input facts through the existing type-rule engine using explicit implementation argument paths. Frozen registry views preserve rule lookup isolation; implementation functions never run here. Returned substitutions and proofs must join graph checking before the inferred signature can be treated as checked.
 
-- source :: [[file:../../../src/graphden/input/signatures.clj::(defn infer-use][src/graphden/input/signatures.clj:451]]
+- source :: [[file:../../../src/graphden/input/signatures.clj::(defn infer-use][src/graphden/input/signatures.clj:453]]
 - referenced from :: [[file:types.org::#types/resolve-closure][resolve-closure]]
 
 * 24. resolve-closure
@@ -414,13 +414,13 @@ Builds a pure boundary validator from the same supported data declaration used b
 :PROPERTIES:
 :CUSTOM_ID: types/native-execution
 :FILE: src/graphden/executor/capabilities.clj
-:LINE: 63
+:LINE: 75
 :MINS: 1.1
 :END:
 
 A real JVM implementation proves JVM [[file:glossary.org::#term/execution-profile][execution support]]; the canonical identity-keyed browser primitive ABI adds browser support only for implemented operations. Purity, a familiar name and authored type annotations cannot manufacture execution support.
 
-- source :: [[file:../../../src/graphden/executor/capabilities.clj::(defn native-execution][src/graphden/executor/capabilities.clj:63]]
+- source :: [[file:../../../src/graphden/executor/capabilities.clj::(defn native-execution][src/graphden/executor/capabilities.clj:75]]
 
 * 32. make-union
 :PROPERTIES:

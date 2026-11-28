@@ -780,7 +780,9 @@
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
                                   (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check)))
                                   (get by-id (:id check))
-                                  :else (or (projected-check snapshot analyze before after by-address by-id check) check)))) prior)]
+                                  :else (or (projected-check snapshot analyze before after by-address by-id check)
+                                            (reads/transported-identity-check before after by-address by-id check)
+                                            check)))) prior)]
     (and (every? :checked-callable (filter uses-positional? certificates))
          (or (= prior current)
              (and (every? current prior)

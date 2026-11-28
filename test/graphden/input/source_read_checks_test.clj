@@ -1,7 +1,8 @@
 (ns graphden.input.source-read-checks-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.source-read-checks :as reads]))
+    [graphden.input.source-read-checks :as reads]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- check-at
@@ -111,3 +112,49 @@
                (assoc-in after [:dependencies 0 :target-fn-id] (random-uuid))
                (assoc-in after [:scopes [] :bindings source :binding-id] (random-uuid))]]
       (is (nil? (prove g))))))
+
+
+(deftest an-identity-result-check-moves-only-to-its-certified-source-read
+  (let [[owner callee edge-id field source-field row-id target public-field] (repeatedly 8 random-uuid)
+        const-id (ids/fn-id "core.logic" :const)
+        value-path [(ids/slot-id const-id :value)]
+        field-path [source-field]
+        address [[owner []] [field]]
+        use-path [edge-id]
+        scope [owner use-path]
+        source [scope field-path]
+        expected [:union :jsonb :uuid]
+        signature-source {:base-fn-id const-id :argument-paths {:value value-path}
+                          :root-entry {:fn-id const-id :namespace "core.logic" :name :const
+                                       :args {:value 'a} :return 'a}}
+        operand {:expected-type expected :expression {:kind :projection :scope scope :path field-path}
+                 :reference {:mode :projection :source source :actual-type expected}}
+        binding {:binding-id edge-id :expression {:kind :ref :fn-id callee}
+                 :expected-type expected :reference {:mode :value :actual-type expected}}
+        before {:dependencies [{:from address :to scope :target-fn-id callee :binding-id edge-id :mode :value}]
+                :public-input {:routes {[public-field] {:address source :completion-type expected}}}
+                :scopes {[] {:bindings {address binding}}
+                         use-path {:fn-id callee :signature {:return expected} :signature-source signature-source
+                                   :configured-contract {:fields [{:id source-field :type expected}]}
+                                   :bindings {[scope value-path] operand}}}}
+        after (-> before
+                  (assoc-in [:scopes [] :bindings address :expected-type] :any)
+                  (assoc-in [:scopes [] :bindings address :reference :actual-type] :any)
+                  (assoc-in [:scopes use-path :signature :return] :any)
+                  (assoc-in [:scopes use-path :bindings source]
+                            {:binding-id row-id :expression {:kind :ref :fn-id target} :reference {:mode :value}}))
+        certificates {source {:public-path [public-field] :row {:id row-id :expression-kind "ref" :ref-fn-id target}}}
+        old (check-at address expected)
+        replacement (check-at address :any)
+        moved (check-at source expected)
+        current {(:id replacement) replacement (:id moved) moved}
+        verify #(reads/transported-identity-check before %1 %2 %3 old)]
+    (is (= replacement (verify after certificates current)))
+    (is (nil? (verify after {} current)))
+    (is (nil? (verify after certificates (dissoc current (:id moved)))))
+    (is (nil? (verify after certificates (assoc-in current [(:id moved) :expected-type] :jsonb))))
+    (doseq [changed [(assoc-in after [:scopes use-path :signature-source :root-entry :name] :other)
+                     (assoc-in after [:scopes use-path :signature-source :root-entry :effects] #{:io})
+                     (assoc-in after [:scopes use-path :bindings [scope value-path] :expression :path] [field])
+                     (assoc-in after [:scopes use-path :bindings source :binding-id] (random-uuid))]]
+      (is (nil? (verify changed certificates current))))))

@@ -72,22 +72,29 @@
 (def ^:private value-path [(ids/slot-id const-id :value)])
 
 
-(defn identity-record-source
-  "Match the native identity argument and its same-scope, declared record projection."
-  [node [scope path] expected-type]
+(defn identity-projection-source
+  "Match the native identity operand and its same-scope projection."
+  [node scope expected-type]
   (let [{:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
-        arg (get-in node [:bindings [scope path]])
+        arg (get-in node [:bindings [scope value-path]])
         [from field :as source] (get-in arg [:reference :source])]
-    (when (and (types/record-type? expected-type) (= const-id base-fn-id (:fn-id root-entry))
+    (when (and (= const-id base-fn-id (:fn-id root-entry))
                (= "core.logic" (:namespace root-entry)) (= :const (:name root-entry))
                (= {:value 'a} (:args root-entry)) (= 'a (:return root-entry)) (empty? (:effects root-entry))
-               (= {:value value-path} argument-paths) (= value-path path)
+               (= {:value value-path} argument-paths)
                (= scope from) (= 1 (count field))
                (= :projection (get-in arg [:expression :kind]) (get-in arg [:reference :mode]))
                (= source ((juxt :scope :path) (:expression arg)))
-               (= expected-type (get-in node [:signature :return]) (:expected-type arg)
+               (= expected-type (:expected-type arg)
                   (get-in arg [:reference :actual-type]) (:type (descriptor/find-node (:configured-contract node) field))))
       source)))
+
+
+(defn identity-record-source
+  "Match the native identity argument and its same-scope, declared record projection."
+  [node [scope path] expected-type]
+  (when (and (types/record-type? expected-type) (= value-path path) (= expected-type (get-in node [:signature :return])))
+    (identity-projection-source node scope expected-type)))
 
 
 (defn referenced-record-source

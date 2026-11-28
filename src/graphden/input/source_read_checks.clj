@@ -161,6 +161,36 @@
          (types/subtype? result expected-type))))
 
 
+(defn transported-identity-check
+  "Retain a result check at the certified value read by the same native identity."
+  [before after certificates current {:keys [address id expected-type kind trigger additional-types] :as check}]
+  (let [replacement (get current id)]
+    (when (and (field-read? check) (empty? additional-types) (not (types/type-any? types/type-var? expected-type))
+               (not= :any expected-type) (= replacement (assoc check :expected-type :any)))
+      (when-let [scope (value-use before after address)]
+        (let [old (binding-at before address)
+              installed (binding-at after address)
+              prior-node (get-in before [:scopes (second scope)])
+              updated-node (get-in after [:scopes (second scope)])
+              [source-scope field :as source] (lookup-abi/identity-projection-source prior-node scope expected-type)
+              {:keys [row public-path]} (get certificates source)
+              supplied (binding-at after source)]
+          (when (and source (= source (lookup-abi/identity-projection-source updated-node scope expected-type))
+                     (= expected-type (:expected-type old) (get-in old [:reference :actual-type])
+                        (get-in prior-node [:signature :return]))
+                     (= :any (:expected-type installed) (get-in installed [:reference :actual-type])
+                        (get-in updated-node [:signature :return]))
+                     (nil? (binding-at before source))
+                     (= source (get-in before [:public-input :routes public-path :address]))
+                     (= expected-type (get-in before [:public-input :routes public-path :completion-type]))
+                     (uuid? (:id row)) (= (:id row) (:binding-id supplied))
+                     (= "ref" (:expression-kind row)) (= :value (get-in supplied [:reference :mode]))
+                     (= {:kind :ref :fn-id (:ref-fn-id row)} (:expression supplied))
+                     (= (assoc check :id [source kind trigger] :address source :scope source-scope :path field)
+                        (get current [source kind trigger])))
+            replacement))))))
+
+
 (defn- projection-read-types?
   [original projected certificate old current]
   (let [prior (:expected-type old)

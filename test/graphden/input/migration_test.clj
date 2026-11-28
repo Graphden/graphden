@@ -26,6 +26,19 @@
      :binding [{:id binding :fn-id owner :slot-id field :value-present true :value {:ref nil :value false}}]}))
 
 
+(deftest edn-comparison-retains-representation-inside-maps
+  (let [owner #uuid "28fb1167-ef10-42d0-86c0-c577ac882567"
+        address [owner [:text]]]
+    (is (migration/same-edn? (array-map :owner owner address ["abc" 23])
+                             (array-map address ["abc" 23] :owner owner)))
+    (is (migration/same-edn? {:value #{:a :b}} {:value #{:b :a}}))
+    (is (not (migration/same-edn? {:value 1} (sorted-map "value" 1))))
+    (is (not (migration/same-edn? {:value [1]} {:value '(1)})))
+    (is (not (migration/same-edn? {:value [2M]} {:value [2.0M]})))
+    (is (not (migration/same-edn? {:value 0.0} {:value -0.0})))
+    (is (not (migration/same-edn? {:value nil} {:value false})))))
+
+
 (deftest deterministic-origins-inheritance-and-projection-test
   (let [source (fixture)
         plan (migration/plan source)

@@ -73,10 +73,38 @@
   (with-stable-printing #(pr-str (canonical value))))
 
 
+(defn- unambiguous-key?
+  [key]
+  (or (keyword? key) (string? key) (uuid? key)
+      (and (vector? key) (every? unambiguous-key? key))))
+
+
+(defn- structural-edn-equal?
+  [left right]
+  (cond
+    (identical? left right) true
+
+    (and (map? left) (map? right) (not (sorted? right)) (= (count left) (count right)))
+    (every? (fn [[name value]]
+              (when (unambiguous-key? name)
+                (when-let [entry (find right name)]
+                  (and (structural-edn-equal? name (key entry))
+                       (structural-edn-equal? value (val entry))))))
+            left)
+
+    (and (vector? left) (vector? right) (= (count left) (count right)))
+    (every? true? (map structural-edn-equal? left right))
+
+    (and (integer? left) (= (class left) (class right))) (= left right)
+    (or (string? left) (symbol? left) (uuid? left)) (= left right)
+    :else false))
+
+
 (defn same-edn?
   "Compare canonical EDN while retaining collection kind and numeric representation."
   [left right]
-  (= (canonical-edn left) (canonical-edn right)))
+  (or (structural-edn-equal? left right)
+      (= (canonical-edn left) (canonical-edn right))))
 
 
 (defn fingerprint

@@ -440,14 +440,15 @@
         k-value   (get-in bindings-info [:key :value])
         field-kw  (field-keyword-from-literal k-value)
         dflt      (get bindings-info :default)
-        ;; `:default` is genuinely BOUND only when its entry carries a
-        ;; value or a ref. Parent-arg fallback injects a bare
+        ;; A bound nil carries explicit presence in structured input facts.
+        ;; Parent-arg fallback injects a bare
         ;; `{:type T :value nil}` entry for every `:get` child, so
         ;; `(contains? bindings-info :default)` is ALWAYS true and
         ;; can't tell "bound" from "free" — using it silently killed
         ;; the missing-field typo throw below.
         default-bound? (boolean (and dflt
-                                     (or (some? (:value dflt))
+                                     (or (true? (:value-present dflt))
+                                         (some? (:value dflt))
                                          (some? (:ref dflt)))))]
     (if (types/union-type? coll-type)
       ;; Union — narrow each member individually and union the

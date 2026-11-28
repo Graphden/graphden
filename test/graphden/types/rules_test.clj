@@ -276,6 +276,15 @@
                                :any)))))
 
 
+(deftest get-with-explicit-nil-default-accepts-an-absent-field
+  (is (= :null
+         (compute-return-type :get
+                              {:coll {:type {:name :text}}
+                               :key {:type :keyword :value :optional}
+                               :default {:type :null :value nil :value-present true}}
+                              :any))))
+
+
 (deftest get-on-map-type-is-nullable
   (testing ":get of a [:map K V] — key may be absent → [:union :null V]"
     (is (= (t/make-union [:null :int])

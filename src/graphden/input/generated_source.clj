@@ -37,6 +37,34 @@
      :source-path source-path :source-sha256 (source-hash declaration)}))
 
 
+(defn- inline-chain
+  [package owner {:keys [inline-sites proof generated-ids original]}]
+  (let [[source & others] (get-in package [:originals owner])]
+    (when-not (and (empty? others) (migration/same-edn? original source)
+                   (= [[:args :value] [:args :string]] inline-sites))
+      (reject! :unverified-generated-inline-origin))
+    (let [fresh (origins/index (:prepared package) [source])
+          steps (reduce (fn [prior site]
+                          (let [previous (peek prior)
+                                enclosing (get previous :fn-id owner)
+                                path (into (:source-path previous []) site)
+                                {:keys [fn-id declaration root-owner-id enclosing-owner-id source-path] :as step}
+                                (origins/child-at fresh enclosing site)]
+                            (when-not (and step (= step (origins/child-at @(:inline-origins package) enclosing site))
+                                           (= owner root-owner-id) (= enclosing enclosing-owner-id) (= path source-path)
+                                           (uuid? fn-id) (= fn-id (get-in package [:declarations fn-id :fn-id])
+                                                            (ids/fn-id (:namespace declaration) (:name declaration)))
+                                           (some #{fn-id} generated-ids) (nil? (get-in package [:originals fn-id]))
+                                           (contains? (:original-targets proof) fn-id))
+                              (reject! :unverified-generated-inline-origin))
+                            (conj prior {:fn-id fn-id :root-owner-id owner :enclosing-owner-id enclosing
+                                         :source-path path :source-sha256 (source-hash declaration)})))
+                        [] inline-sites)]
+      (when-not (= (get-in steps [1 :fn-id]) (:owner-id proof))
+        (reject! :unverified-generated-inline-origin))
+      {:steps steps})))
+
+
 (defn- check-owner
   [package owner roots]
   (let [package (if (query/cached package owner roots) package
@@ -45,13 +73,17 @@
         expansion (query/cached package owner roots)
         {:keys [generated-ids]} expansion
         kind (get-in package [:closure-baselines owner :kind])]
-    (when-not (and (#{:query-lookup :query-lookup-coercion :query-lookup-inline :response-signature-test} kind)
+    (when-not (and (#{:query-lookup :query-lookup-coercion :query-lookup-inline :query-lookup-inline-chain :response-signature-test} kind)
                    (seq generated-ids) (every? uuid? generated-ids)
                    (= (count generated-ids) (count (set generated-ids))))
       (reject! :generated-source-owner-required))
-    (let [origin (when (= :query-lookup-inline kind) (inline-origin package owner expansion))]
+    (let [origin (case kind
+                   :query-lookup-inline (inline-origin package owner expansion)
+                   :query-lookup-inline-chain (inline-chain package owner expansion)
+                   nil)
+          inline-ids (into #{} (keep :fn-id) (or (:steps origin) [origin]))]
       (when (some #(or (contains? roots %)
-                       (and (not= % (:fn-id origin)) (contains? (:declarations package) %)))
+                       (and (not (contains? inline-ids %)) (contains? (:declarations package) %)))
                   generated-ids)
         (reject! :generated-source-name-collision))
       (let [normalized (reduce #(snapshot/with-certified-owner %1 %2 roots) (:package expansion) generated-ids)]

@@ -138,46 +138,93 @@
                   (migration/same-edn? boundary exposed))))))
 
 
+(defn- imported-baselines
+  [normalized child-package]
+  (let [baselines (:closure-baselines child-package)]
+    (when (every? (fn [id]
+                    (and (migration/same-edn? (get-in normalized [:declarations id])
+                                              (get-in child-package [:declarations id]))
+                         (migration/same-edn? (original-rows normalized id) (original-rows child-package id))))
+                  (keys baselines))
+      ;; These include the child's original retained binding UUID. Replanning
+      ;; the expanded source alone would assign its native-slot binding UUID.
+      (assoc normalized :closure-baselines baselines))))
+
+
 (defn- enclosing-expansion
-  [package {:keys [source owner site child declaration prior support]} roots]
-  (when-let [{child-package :package native :roots :keys [proof] :as expanded}
-             (query/prepare (assoc-in package [:originals child] [declaration]) child roots)]
-    (let [reference (if (seq (:namespace declaration))
-                      (keyword (:namespace declaration) (name (:name declaration)))
-                      (:name declaration))
-          outer (assoc-in source site reference)
-          forms (->> (concat [outer] support (mapcat val (:originals child-package)))
-                     distinct (sort-by (juxt :namespace :name)) vec)
-          prepared (parse/prepare-module forms {} {})
-          normalized (-> (snapshot/package-index prepared forms)
-                         (cond-> (simple-keyword? reference)
-                           (update :prepared source-plan/with-local-reference child reference))
-                         (assoc :legacy-graph (readers/owner-index prepared child))
-                         (as-> context (reduce #(snapshot/with-certified-owner %1 %2 native) context (concat (:certify-first expanded) [child])))
-                         (assoc :legacy-graph (readers/owner-index prepared owner)))
-          graph (:legacy-graph package)
-          origin (wrapper-origin graph owner child (peek site) prior (original-rows normalized owner))]
-      (when (and origin (same-public-readers? graph owner origin proof))
-        (when-let [wrapper (checked-wrapper normalized owner child [(peek site)] expanded native origin)]
-          (-> (merge expanded wrapper {:original source :expanded outer :kind :query-lookup-inline :wrapper-origin origin :inline-site site})
-              (update :generated-ids conj child)
-              (update :donors into (get-in graph [:fn-map owner :parent-ids]))))))))
+  [package {:keys [source owner site child declaration prior support]}
+   {child-package :package roots :roots :keys [proof] :as expanded}]
+  (let [nested? (= :query-lookup-inline (:kind expanded))
+        reference (if (seq (:namespace declaration))
+                    (keyword (:namespace declaration) (name (:name declaration)))
+                    (:name declaration))
+        outer (assoc-in source site reference)
+        forms (->> (concat [outer] support (mapcat val (:originals child-package)))
+                   distinct (sort-by (juxt :namespace :name)) vec)
+        prepared (parse/prepare-module forms {} {})
+        normalized (cond-> (snapshot/package-index prepared forms)
+                     (simple-keyword? reference) (update :prepared source-plan/with-local-reference child reference))
+        normalized (if nested?
+                     (imported-baselines normalized child-package)
+                     (reduce #(snapshot/with-certified-owner %1 %2 roots)
+                             (assoc normalized :legacy-graph (readers/owner-index prepared child))
+                             (concat (:certify-first expanded) [child])))
+        graph (:legacy-graph package)]
+    (when normalized
+      (let [current (original-rows normalized owner)
+            origin (wrapper-origin graph owner child (peek site) prior current)
+            same-readers? (if nested?
+                            (and (= [(ids/fn-id "core.logic" :assert-some)] (get-in graph [:fn-map owner :parent-ids]))
+                                 (= [(ids/fn-id "core.system" :parse-uuid)] (get-in graph [:fn-map child :parent-ids]))
+                                 (migration/same-edn? prior current)
+                                 (= (surface/surface-names owner graph) (surface/surface-names child graph))
+                                 (migration/same-edn? (surface/surface-entries owner graph) (surface/surface-entries child graph)))
+                            (same-public-readers? graph owner origin proof))]
+        (when (and origin same-readers?)
+          (when-let [wrapper (checked-wrapper (assoc normalized :legacy-graph (readers/owner-index prepared owner))
+                                              owner child [(peek site)] expanded roots origin)]
+            (cond-> (-> (merge expanded wrapper {:original source :expanded outer :kind :query-lookup-inline
+                                                 :wrapper-origin origin :inline-site site})
+                        (update :generated-ids conj child)
+                        (update :donors into (get-in graph [:fn-map owner :parent-ids])))
+              nested? (assoc :kind :query-lookup-inline-chain :inline-sites [site (:inline-site expanded)])
+              nested? (update-in [:proof :original-targets] into [owner child]))))))))
+
+
+(defn- uuid-query-site
+  [source]
+  (let [body (get-in source [:args :value])]
+    (when (and (#{:assert-some :core.logic/assert-some} (:parent source))
+               (= #{:value} (set (keys (:args source))))
+               (#{:parse-uuid :core.system/parse-uuid} (:parent body))
+               (= #{:string} (set (keys (:args body))))
+               (#{:query-param :web.crud/query-param} (get-in body [:args :string :parent])))
+      [:args :value])))
+
+
+(defn- prepare-at
+  [{:keys [legacy-graph inline-origins] :as package} owner source site roots prepare-child]
+  (let [graph (or legacy-graph (readers/owner-index (:prepared package) owner))
+        package (assoc package :legacy-graph graph)
+        {child :fn-id declaration :declaration} (origins/child-at @inline-origins owner site)
+        [parent & others] (get-in graph [:fn-map owner :parent-ids])
+        prior (original-rows package owner)]
+    (when (and (uuid? child) (nil? (original package child)) (empty? others) (literal-siblings? prior child))
+      (when-let [support (parent-support package parent (get roots parent))]
+        (when-let [expanded (prepare-child (assoc-in package [:originals child] [declaration]) child roots)]
+          (enclosing-expansion package {:source source :owner owner :site site :child child
+                                        :declaration declaration :prior prior :support support} expanded))))))
 
 
 (defn prepare
-  "Give the expanded child its original parser-generated name and prove that
-   referring to it preserves every enclosing row. Only an enclosing native
-   call with literal siblings and the same public readers qualifies."
-  [{:keys [legacy-graph inline-origins] :as package} owner roots]
+  "Retain each parsed inline identity, original binding, and public reader as a
+   checked query is lifted through its pure native wrapper. A nested UUID
+   lookup retains the certified parse-uuid binding under assert-some."
+  [package owner roots]
   (when-let [source (original package owner)]
-    (when-let [site (query-site source)]
-      (let [legacy-graph (or legacy-graph (readers/owner-index (:prepared package) owner))
-            package (assoc package :legacy-graph legacy-graph)
-            {child :fn-id declaration :declaration} (origins/child-at @inline-origins owner site)
-            [parent & others] (get-in legacy-graph [:fn-map owner :parent-ids])
-            prior (original-rows package owner)]
-        (when (and (uuid? child) (nil? (original package child)) (empty? others)
-                   (literal-siblings? prior child))
-          (when-let [support (parent-support package parent (get roots parent))]
-            (enclosing-expansion package {:source source :owner owner :site site :child child
-                                          :declaration declaration :prior prior :support support} roots)))))))
+    (if-let [site (query-site source)]
+      (prepare-at package owner source site roots query/prepare)
+      (when-let [site (uuid-query-site source)]
+        (when-let [expanded (prepare-at package owner source site roots prepare)]
+          (when (and (= [:value :string :request] (:request-path expanded)) (= :uuid (:result-type expanded)))
+            expanded))))))

@@ -286,3 +286,55 @@
       (is (nil? (response/prepare package owner (dissoc roots (ids/fn-id "core.logic" :coalesce)))))
       (is (nil? (response/prepare (assoc-in package [:originals owner 0 :args :actual :args :resp :args :body] :external)
                                   owner roots))))))
+
+
+(deftest staged-uuid-query-retains-both-inline-origins-and-the-inner-binding
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            types/*type-aliases-override* (atom {})]
+    (let [module "app.queues"
+          original {:name :_pq-param-id :parent :assert-some
+                    :args {:value {:parent :parse-uuid
+                                   :args {:string {:parent :query-param :args {:param-name {:value "message-id"}}}}}}}
+          forms (conj (source (merge-with into query-modules {"core/logic" #{:assert-some} "core/system" #{:parse-uuid}
+                                                              "core/refinements" #{:nullable-uuid}}))
+                      (assoc original :namespace module))
+          package (snapshot/package-index (parse/prepare-module forms {} {}) forms)
+          {:keys [fn-defs base-fn-defs]} (loader/load-packages ["web"])
+          _ (sync/register-type-aliases! fn-defs)
+          impls (into {} (for [[name {ns :namespace :keys [impl] :as base}] base-fn-defs
+                               :let [id (ids/fn-id ns name)]]
+                           (do (registry/record-rich-types! id name base) [id impl])))
+          roots (:by-id @registry/*rich-types-override*)
+          owner (ids/fn-id module (:name original))
+          visible (set (keys (:declarations package)))
+          content (generated/emit package [owner] roots)
+          artifact (edn/read-string (String. ^bytes (:bytes content) StandardCharsets/UTF_8))
+          install #(generated/install package [owner] roots visible %)
+          installed (install content)
+          expansion (get-in installed [:query-lookups owner])
+          [middle leaf] (get-in artifact [:owners 0 :inline-origin :steps])
+          legacy {:namespace module :fns [original]}
+          stage (assoc (pinned-stage (assoc legacy :input-format 2 :fns [(dissoc (:proposed expansion) :namespace)]))
+                       :legacy-module legacy :visible-fn-ids visible :generated-source (assoc content :owner-ids [owner]))
+          ordinary (execution/compile-package installed owner roots impls)
+          staged (execution/compile-staged-module package owner roots impls stage)
+          params {:value {:string {:request {:request-method :get :uri "/" :headers {} :body nil :async-channel nil
+                                             :query-string "message-id=00000000-0000-4000-8000-000000000001"}}}}
+          middle-binding (get-in package [:declarations (:fn-id middle)])
+          old-rows (parse/parse-prepared-module (assoc (:prepared package) :fn-defs [middle-binding]))
+          old-binding (some #(when (= (:fn-id leaf) (:ref-fn-id %)) %) old-rows)]
+      (is (= :query-lookup-inline-chain (:kind expansion)))
+      (is (= [[owner [:args :value]] [(:fn-id middle) [:args :value :args :string]]]
+             (mapv (juxt :enclosing-owner-id :source-path) [middle leaf])))
+      (is (= owner (:root-owner-id middle) (:root-owner-id leaf)))
+      (is (= (:fn-id leaf) (get-in expansion [:proof :owner-id])))
+      (is (uuid? (:id old-binding)))
+      (is (some #(= (:id old-binding) (:id %))
+                (get-in expansion [:package :closure-baselines (:fn-id middle) :v2 :bindings])))
+      (is (= #uuid "00000000-0000-4000-8000-000000000001" ((:invoke ordinary) params {}) ((:invoke staged) params {})))
+      (doseq [changed [(update-in artifact [:owners 0 :inline-origin :steps] pop)
+                       (assoc-in artifact [:owners 0 :inline-origin :steps 1 :enclosing-owner-id] owner)
+                       (assoc-in artifact [:owners 0 :inline-origin :steps 1 :source-sha256] "changed")]]
+        (is (= :generated-source-ledger-mismatch (rejection #(install (pinned-stage changed))))))
+      (is (= :generated-source-not-visible
+             (rejection #(generated/install package [owner] roots (disj visible (:fn-id middle)) content)))))))

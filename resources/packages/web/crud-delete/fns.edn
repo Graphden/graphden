@@ -24,7 +24,7 @@
   {:name :_entity-route-params
    :parent :coalesce
    :args {:value {:parent :get-in
-                  :args {:map {:as :request :type :ring-request-shape}
+                  :args {:map {:as :request :type {:uri :text}}
                          :path [{:value :path-params}] :default nil}}
           :default {:parent :_entity-uri-params
                     :args {:uri {:parent :get
@@ -48,7 +48,7 @@
   {:name :extract-entity-params
    :description "Project a delete route's type/id after enriched path-params or raw URI selection; unknown entity types stay nil."
    :parent :zipmap
-   :args {:request {:type :ring-request-shape}
+   :args {:request {:type {:uri :text}}
           :keys [{:value :type-str} {:value :id-str} {:value :entity-type}]
           :vals [:_entity-type-str
                  :_entity-id-str

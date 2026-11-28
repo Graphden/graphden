@@ -2037,6 +2037,31 @@
                                      (staged-options legacy staged (set (keys (:declarations package)))))))
 
 
+(deftest entity-parameter-extraction-requires-only-the-request-uri
+  (binding [types/*type-aliases-override* (atom {})]
+    (let [base-fn-defs (:base-fn-defs (loader/load-packages ["web"]))
+          source (into (declarations "packages/web/crud-delete/fns.edn"
+                                     #{:extract-entity-params :_entity-route-params :_entity-uri-params
+                                       :_entity-type-from-string :_entity-type-str :_entity-id-str})
+                       cat
+                       [(declarations "packages/core/collections/fns.edn" #{:get :get-in :zipmap})
+                        (declarations "packages/core/logic/fns.edn" #{:coalesce})
+                        (declarations "packages/core/refinements/fns.edn"
+                                      #{:nullable-text :nullable-keyword :keyword-map :nullable-keyword-map
+                                        :path-segment :positive-int :non-negative-int})])
+          root (ids/fn-id "web.crud" :extract-entity-params)
+          _ (sync/register-type-aliases! source)
+          {:keys [legacy canonical]} (runtimes source root (partial compile-certified-staged source) base-fn-defs)]
+      (doseq [[request expected]
+              [[{:uri "/api/entities/slot/y" :path-params {:type "fn" :id "x"}}
+                {:type-str "fn" :id-str "x" :entity-type :fn}]
+               [{:uri "/api/entities/slot/y"} {:type-str "slot" :id-str "y" :entity-type :slot}]
+               [{:uri "/api/entities/slot"} {:type-str "slot" :id-str nil :entity-type :slot}]
+               [{:uri "/api/entities/unknown/x"} {:type-str "unknown" :id-str "x" :entity-type nil}]
+               [{:uri "/api/entities/slot/y" :path-params {}} {:type-str nil :id-str nil :entity-type nil}]]]
+        (is (= expected (legacy {:request request}) (canonical {:request request})))))))
+
+
 (deftest projected-branch-dictionary-retains-all-lookup-results
   (let [root (ids/fn-id "app.branches" :as-json-branch)
         source (into (declarations "packages/app/branches/fns.edn"

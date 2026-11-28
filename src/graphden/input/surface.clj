@@ -26,12 +26,10 @@
   fields)
 
 
-(defn input-at-scope
-  "Residual presentation for one use, retaining source addresses and kinds."
-  [graph scope-path]
+(defn- scope-input
+  [graph dependencies scope-path]
   (let [scope [(:fn-id graph) scope-path]
-        node (get-in graph [:scopes scope-path :remaining-contract])
-        dependencies (into {} (map (juxt :from identity)) (:dependencies graph))]
+        node (get-in graph [:scopes scope-path :remaining-contract])]
     (letfn [(visit
               [node path]
               (let [address [scope path]
@@ -40,14 +38,14 @@
                   (contains? (:hidden-input-addresses graph) address) nil
                   (= :bound (:state node))
                   (when (and edge (get-in graph [:scopes (second (:to edge))]))
-                    (let [child (input-at-scope graph (second (:to edge)))]
+                    (let [child (scope-input graph dependencies (second (:to edge)))
+                          required? (boolean (some :required-now? (:fields child)))]
                       (when (seq (:fields child))
                         {:kind :reference-inputs :name (:name node)
                          :input-scope (:to edge) :result-address address :result-type (:type node)
                          :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
                          :reference-mode (:mode edge)
-                         :required (boolean (some :required-now? (:fields child)))
-                         :required-now? (boolean (some :required-now? (:fields child)))
+                         :required required? :required-now? required?
                          :type (:type child) :fields (:fields child)})))
                   :else
                   (let [fields (when (:fields node)
@@ -64,6 +62,12 @@
                     (when-not (and (seq (:fields node)) (empty? fields))
                       (cond-> route fields (assoc :fields fields)))))))]
       (or (visit node []) {:kind :input-record :type {} :fields []}))))
+
+
+(defn input-at-scope
+  "Residual presentation for one use, retaining source addresses and kinds."
+  [graph scope-path]
+  (scope-input graph (into {} (map (juxt :from identity)) (:dependencies graph)) scope-path))
 
 
 (defn- route-ledger

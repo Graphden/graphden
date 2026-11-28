@@ -286,8 +286,7 @@
    :args {:envelope :_history-restore-preview-envelope}}
 
   {:name :_history-restore-commit-body
-   :parent :parse-json-body
-   :args {:request {:as :request}}}
+   :parent :parse-json-body}
 
   {:name :_history-restore-commit-branch
    :parent :parse-uuid
@@ -922,8 +921,7 @@
   {:name :_partial-mc-body
    :description "JSON request body — `{:conflicts [...] :source <name> :target <name>}`, the shape the failed merge returned to JS. `:parse-json-body` types its return `:nullable-jsonb`; the modal only POSTs a keyword-keyed map, so narrow to `:nullable-keyword-map` for the downstream `:get` reads."
    :parent :parse-json-body
-   :return-type :nullable-keyword-map
-   :args {:request {:as :request}}}
+   :return-type :nullable-keyword-map}
 
   {:name :_partial-mc-conflicts
    :description "The conflict list straight from the POST body — `[{:entity-name :entity-id :source-version :target-version}]`, exactly as the merge's `:merge-conflict` response carried it."

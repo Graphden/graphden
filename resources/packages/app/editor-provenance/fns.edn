@@ -1145,8 +1145,7 @@
 
   {:name :_insp-fn-id
    :description "Selected fn id from `?fn-id=`; nil when absent/malformed."
-   :parent :fn-id-param
-   :args {:request {:as :request}}}
+   :parent :fn-id-param}
 
   {:name :_insp-fn-id-nil?
    :parent :nil?

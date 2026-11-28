@@ -561,8 +561,7 @@
 
   {:name :_fresh-response
    :description "Run the wrapped handler chain to produce a fresh, fully-processed response (used only on cache miss)."
-   :parent :encode-stringify-wrap
-   :args {:base-handler {:as :base-handler}}}
+   :parent :encode-stringify-wrap}
 
   {:name :_fresh-immutable?
    :description "Whether the fresh response should be cached for later hits."

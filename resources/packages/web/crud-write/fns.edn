@@ -74,9 +74,7 @@
 
   {:name :_create-entity-data-attempt
    :description "0-arg `:try` body — invokes the per-type dispatch. Captures the cond shared-args (`:form-data`, `:type-str`) for inner clauses."
-   :parent :_create-entity-data-by-type
-   :args {:form-data {:as :form-data}
-          :type-str {:as :type-str}}}
+   :parent :_create-entity-data-by-type}
 
   {:name :_create-parse-error-shape
    :description "`:try` on-throw branch — surfaces the exception message as `:parse-error` text."

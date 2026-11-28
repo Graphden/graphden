@@ -1496,8 +1496,7 @@
   ;; ---------------------------------------------------------------------
   {:name :_partial-verif-tests
    :description "Every test on the branch with its newest status (`:status` nil = never ran since its last edit)."
-   :parent :_tests-status-apply
-   :args {:request {:as :request}}}
+   :parent :_tests-status-apply}
 
   ;; One status reader for both row kinds — a test row and a run row
   ;; carry `:status` the same way (string or keyword → text).

@@ -347,8 +347,7 @@
   {:name :_partial-execute-result-inline-body
    :description "JSON request body — the execution-row shape `/api/execute` returns inline. `:parse-json-body` types its return as `:nullable-jsonb`; the orchestrator only calls this partial with a keyword-keyed map body, so we narrow to `:nullable-keyword-map` for the downstream `:_er-body` slot."
    :parent :parse-json-body
-   :return-type :nullable-keyword-map
-   :args {:request {:as :request}}}
+   :return-type :nullable-keyword-map}
 
   {:name :_partial-execute-result-inline-fragment
    :description "Same `:_er-body` walker as the id-based GET sibling, but `:exec` comes from the POST body instead of storage."

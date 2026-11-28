@@ -304,8 +304,7 @@
   ;; the JSON body).
 
   {:name :_value-form-body
-   :parent :parse-json-body
-   :args {:request {:as :request}}}
+   :parent :parse-json-body}
 
   {:name :value-form-record
    :description "`{:binding-id :fn-id :slot-id :item-id}` over `:vals` — the value-form parse and the provenance partial's synthesised twin inherit it."
@@ -1855,8 +1854,7 @@
           :then :_value-form-as-raw
           :else {:value nil}}}
   {:name :_value-form-slot-type
-   :parent :resolve-slot-effective-type
-   :args {:parsed {:as :parsed}}}
+   :parent :resolve-slot-effective-type}
   ;; `(or as slot-type)` — a text `as` or the slot's own type expression:
   ;; the declared return pins `:coalesce`'s `a` to the wider of the two
   ;; (first-binding-wins would pin it to `as`'s `:text` and refuse the

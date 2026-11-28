@@ -1116,6 +1116,7 @@
   {:name :list-packages-handler
    :description "Ring handler for GET /api/packages (auth-required) — JSON array of the registry index."
    :parent :json-handler
+   :lambda-params []
    :args {:data :_list-packages-result}}
 
   {:name :api-packages-list
@@ -2280,6 +2281,7 @@
   {:name :list-installed-handler
    :description "Ring handler for GET /api/packages/installed (auth-required) — JSON array of this branch's pins."
    :parent :json-handler
+   :lambda-params []
    :args {:data :_installed-packages-result}}
 
   {:name :api-packages-installed

@@ -27,6 +27,39 @@
     (is (nil? (read-type original '[:union :null {:id :uuid}] :literal)))))
 
 
+(deftest jsonb-read-of-a-mapped-list-preserves-the-sequence-for-serialization
+  (let [[owner binding-id sink-use field] (repeatedly 4 random-uuid)
+        scope [owner []]
+        producer [owner [binding-id]]
+        serializer [owner [sink-use]]
+        mapper-id (ids/fn-id "core.hof" :map)
+        serializer-id (ids/fn-id "core.system" :to-json-string)
+        origin [scope [field]]
+        sink [serializer [(ids/slot-id serializer-id :data)]]
+        list-type [:list {:name :text}]
+        expressions {origin {:op :invoke :type :jsonb :target-id mapper-id :binding-id binding-id :scope producer}
+                     sink {:op :read :type :jsonb :source origin}}
+        abi (fn [module native args returned]
+              (let [id (ids/fn-id module native)]
+                {:base-fn-id id :root-entry {:fn-id id :namespace module :name native :args args :return returned :effects #{}}
+                 :argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys args))}))
+        scopes {scope {:argument-paths {}}
+                producer (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b])
+                serializer (abi "core.system" :to-json-string {:data :jsonb} :text)}
+        binding {:binding-id binding-id :expected-type :jsonb :expression {:kind :ref :fn-id mapper-id}
+                 :reference {:mode :value :actual-type list-type}}
+        analysis {:scopes {[] {:bindings {origin binding}}
+                           [binding-id] {:fn-id mapper-id :signature {:return list-type} :signature-source (scopes producer)}
+                           [sink-use] {:signature-source (scopes serializer)}}}
+        read-type #(#'ir/serialized-map-list-type analysis %1 %2 %3 :jsonb)]
+    (is (= [:list :any] (read-type expressions scopes origin)))
+    (is (= [:list :any] (read-type expressions scopes sink)))
+    (is (nil? (read-type (assoc expressions origin {:op :supplied :type :jsonb}) scopes sink)))
+    (is (nil? (read-type (assoc expressions [scope [(random-uuid)]] (expressions sink)) scopes origin)))
+    (is (nil? (read-type expressions (assoc-in scopes [scope :argument-paths :value] [field]) origin)))
+    (is (nil? (read-type expressions (assoc-in scopes [serializer :root-entry :return] :any) sink)))))
+
+
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity
   (let [owner (random-uuid)
         native (ids/fn-id "fixture" :inspect)

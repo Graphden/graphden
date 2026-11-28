@@ -185,6 +185,38 @@
         expected))))
 
 
+(defn- serialized-map-list-type
+  [analysis expressions scopes address expected]
+  (when (= :jsonb expected (get-in expressions [address :type]))
+    (let [{:keys [source]} (get expressions address)
+          [scope path :as origin] (or source address)
+          [owner use-path] scope
+          {:keys [op binding-id target-id type] child :scope} (get expressions origin)
+          bound (get-in analysis [:scopes use-path :bindings origin])
+          producer (get-in analysis [:scopes (second child)])
+          result (get-in producer [:signature :return])
+          mapper (ids/fn-id "core.hof" :map)
+          serializer (ids/fn-id "core.system" :to-json-string)]
+      ;; Native map returns a sequence. The JSON serializer accepts it as an
+      ;; array, so this private forwarding port can retain a sequence check.
+      (when (and (= :invoke op) (= :jsonb type (:expected-type bound))
+                 (= 1 (count path)) (uuid? binding-id) (= binding-id (:binding-id bound))
+                 (= child [owner (conj use-path binding-id)])
+                 (= {:kind :ref :fn-id target-id} (:expression bound)) (= target-id (:fn-id producer))
+                 (= :value (get-in bound [:reference :mode]))
+                 (types/list-type? result) (= result (get-in bound [:reference :actual-type]))
+                 (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
+                 (list-domain/native? analysis scopes child mapper
+                                      '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b] #{}))
+        (let [[sink & others] (keep (fn [[where expression]] (when (= origin (:source expression)) where)) expressions)]
+          (when (and sink (empty? others) (or (= address origin) (= address sink))
+                     (= {:op :read :type :jsonb :source origin}
+                        (select-keys (get expressions sink) [:op :type :source]))
+                     (= [(ids/slot-id serializer :data)] (second sink))
+                     (list-domain/native? analysis scopes (first sink) serializer {:data :jsonb} :text #{}))
+            [:list :any]))))))
+
+
 (defn- computed-collection-read
   [analysis [[_ scope] :as address] expected op]
   (when (= :invoke op)
@@ -360,6 +392,7 @@
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
                       (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
+                      (serialized-map-list-type analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (= :invoke op)

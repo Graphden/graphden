@@ -1,6 +1,7 @@
 (ns graphden.input.lookup-abi
   "Native lookup arguments whose private map-key variable does not occur elsewhere."
   (:require
+    [graphden.input.asserted-vector :as asserted-vector]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.map-entry-abi :as map-entry]
@@ -581,7 +582,8 @@
    has the item domain checked by its positional lookup readers."
   [analysis expressions scopes closures]
   (let [expressions (zipmap-abi/with-list-domains analysis expressions scopes)
-        expressions (map-entry/with-list-domains analysis expressions scopes)]
+        expressions (map-entry/with-list-domains analysis expressions scopes)
+        expressions (asserted-vector/with-tail-domain analysis expressions scopes)]
     (if (seq closures)
       (single-reader-inputs
         expressions

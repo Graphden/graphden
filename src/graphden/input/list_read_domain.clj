@@ -1,6 +1,7 @@
 (ns graphden.input.list-read-domain
   "Check native signature authority and retain the original type of a list read."
   (:require
+    [graphden.input.list-builder :as lists]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -25,3 +26,37 @@
   [expression expected]
   (when (and (some? expected) (= expected (::declared expression)))
     [:list :any]))
+
+
+(defn generated-argument-list
+  "Match an ordered builder at its physical consumer field, including an
+   inherited binding from the original owner. The caller verifies the native ABI."
+  [analysis expressions scopes [consumer path :as address] binder expected]
+  (let [{child :scope :keys [op type target-id binding-id]} (get expressions address)
+        consumer-node (get-in analysis [:scopes (second consumer)])
+        producer (get-in analysis [:scopes (second child)])
+        {:keys [base-fn-id root-entry argument-paths generated-list]} (get scopes child)
+        {:keys [owner-id operands infer-return?]} generated-list
+        bound (get-in consumer-node [:bindings address])
+        inherited-owner? (and (= owner-id (:origin-fn-id bound))
+                              (some #{owner-id} (:declaration-order consumer-node)))]
+    (when (and (= :invoke op) (uuid? owner-id) (or (= owner-id (:fn-id consumer-node)) inherited-owner?)
+               (true? infer-return?) (seq operands))
+      (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner-id (first path))
+            item-paths (into {} (map #(vector % [(ids/slot-id builder-id %)])) operands)
+            declared (into {:tail [:list binder]}
+                           (map-indexed (fn [index name] [name (symbol (str "operand-" index))])) operands)]
+        (when (and (= builder-id target-id base-fn-id (:fn-id root-entry) (:fn-id producer))
+                   (= (select-keys (:signature-source producer) [:base-fn-id :root-entry :argument-paths :generated-list])
+                      (select-keys (get scopes child) [:base-fn-id :root-entry :argument-paths :generated-list]))
+                   (= binding-id link (:binding-id bound)) (= :value (get-in bound [:reference :mode]))
+                   (= {:kind :ref :fn-id builder-id} (:expression bound))
+                   (= child [(first consumer) (conj (second consumer) link)])
+                   (= operands (mapv #(keyword (str "item-" %)) (range (count operands))))
+                   (= declared (:args root-entry)) (= [:list binder] (:return root-entry)) (empty? (:effects root-entry))
+                   (= (assoc item-paths :tail [tail-id]) argument-paths)
+                   (= expected type (:expected-type bound) (get-in bound [:reference :actual-type])
+                      (get-in producer [:signature :return])))
+          {:operands operands :child child :item-paths item-paths
+           :tail-address [child [tail-id]]
+           :consumer-node consumer-node})))))

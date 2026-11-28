@@ -4,6 +4,7 @@
   (:require
     [graphden.input.capture :as capture]
     [graphden.input.ir :as ir]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.runtime :as input])
   (:import
     (java.io
@@ -61,7 +62,7 @@
               (let [memo-address [anchor address]]
                 (if-let [entry (find @result memo-address)]
                   (val entry)
-                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default]}
+                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default] ::list-domain/keys [tail-cell?]}
                         (get-in ir [:expressions address])
                         type (or memo-type type)
                         known (if (= :supplied op) (get supplied address default) value)
@@ -81,6 +82,10 @@
                                     (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))
                                   [:cell type (get cells address)])
                                 (contains? input-sources address) [:cell type (get input-sources address)]
+                                ;; Different Java objects, Clojure lists and vectors can compare
+                                ;; equal. An asserted vector exposes the original tail elements.
+                                (and tail-cell? (= :supplied op) (contains? supplied address) (get cells address))
+                                [:cell type (get cells address)]
                                 (and (= :supplied op) (input/record-view? known))
                                 [:record-input type (input/cache-token known)]
                                 ;; Ring handles have mutable identity. Two reads of the same

@@ -12,6 +12,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.analysis :as analysis]
+    [graphden.input.asserted-vector :as asserted-vector]
     [graphden.input.compile :as input]
     [graphden.input.ir :as ir]
     [graphden.input.lazy-list-abi :as lazy-list]
@@ -2213,6 +2214,60 @@
     (with-redefs [ir/lower-checked (fn [checked options]
                                      (lower checked (update-in options [:declarations body] dissoc :lambda-params)))]
       (is (= :callback-parameter-type-mismatch (rejection-code replay))))))
+
+
+(deftest an-asserted-vector-preserves-its-supplied-tail-elements
+  (binding [types/*type-aliases-override* (atom {})]
+    (let [name :response-assertion
+          root (ids/fn-id "fixture" name)
+          payload {:status 200 :headers {} :body "answer"}
+          expected [200 nil nil "answer"]
+          forms (vec (concat (declarations "packages/core/logic/fns.edn" #{:assert-eq :coalesce :const})
+                             (declarations "packages/core/collections/fns.edn" #{:get :get-in :vec})
+                             (declarations "packages/core/refinements/fns.edn" #{:path-segment})
+                             (declarations "packages/web/tests/fns.edn" #{:_wt-resp-sig})
+                             [{:namespace "fixture" :name name :parent :assert-eq
+                               :args {:actual {:parent :_wt-resp-sig :args {:resp {:parent :const :args {:value {:value payload}}}}}
+                                      :expected {:value expected}}}]))
+          _ (sync/register-type-aliases! forms)
+          prove asserted-vector/with-tail-domain
+          witness (atom nil)
+          {:keys [legacy canonical]}
+          (with-redefs [asserted-vector/with-tail-domain
+                        (fn [graph expressions scopes]
+                          (let [result (prove graph expressions scopes)]
+                            (when (not= result expressions) (reset! witness [graph expressions scopes]))
+                            result))]
+            (runtimes forms root (partial compile-certified-staged forms)))
+          supplied (fn [tail]
+                     (try (canonical {:actual {:coll {:tail tail}}})
+                          (catch clojure.lang.ExceptionInfo ex (ex-data ex))))]
+      (is (= expected (legacy {}) (canonical {})))
+      (let [[graph expressions scopes] @witness
+            tail (get-in graph [:public-input :routes [:actual :coll :tail] :address])
+            variable (types/list-elem (get-in expressions [tail :type]))
+            actual [[root []] [(ids/slot-id (ids/fn-id "core.logic" :assert-eq) :actual)]]]
+        (is (some? tail))
+        (is (= expressions (prove (assoc-in graph [:substitution variable] :text) expressions scopes)))
+        (is (= expressions (prove graph expressions (assoc-in scopes [[root []] :root-entry :effects] #{:io}))))
+        (is (= expressions (prove (update graph :dependencies #(remove (fn [edge] (= actual (:from edge))) %)) expressions scopes)))
+        (let [shared (assoc expressions [[root []] [(random-uuid)]] {:op :read :source tail})]
+          (is (= shared (prove graph shared scopes)))))
+      (executor/with-fresh-call-cache
+        (fn []
+          (let [v [42] l (list 42)
+                one (java.util.ArrayList. ["same"]) two (java.util.ArrayList. ["same"])]
+            (doseq [element [v l one two nil false]]
+              (let [failure (supplied (list element))]
+                (is (= :execution-error/assertion-failed (:type failure)))
+                (is (identical? element (last (:actual failure))))))
+            (let [first-read (last (:actual (supplied [one])))
+                  next-read (last (:actual (supplied [two])))]
+              (.add one "changed")
+              (is (= ["same" "changed"] first-read))
+              (is (= ["same"] next-read))))))
+      (doseq [invalid [(java.util.ArrayList. [42]) {:item 42}]]
+        (is (= :execution-error/type-mismatch (:type (supplied invalid))))))))
 
 
 (deftest into-preserves-the-decoded-entry-and-the-optional-vector-tail

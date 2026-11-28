@@ -68,45 +68,17 @@
 
 (defn- generated-argument-list
   [analysis expressions scopes [zip path :as address] argument binder expected]
-  (when (and (= [(ids/slot-id zipper argument)] path)
-             (native-zipmap? analysis scopes zip))
-    (let [{child :scope :keys [op type target-id binding-id]} (get expressions address)
-          zip-node (get-in analysis [:scopes (second zip)])
-          producer (get-in analysis [:scopes (second child)])
-          {:keys [base-fn-id root-entry argument-paths generated-list]} (get scopes child)
-          {:keys [owner-id operands infer-return?]} generated-list
-          bound (get-in zip-node [:bindings address])
-          inherited-owner? (and (= owner-id (:origin-fn-id bound))
-                                (some #{owner-id} (:declaration-order zip-node)))]
-      (when (and (= :invoke op) (uuid? owner-id) (or (= owner-id (:fn-id zip-node)) inherited-owner?)
-                 (true? infer-return?) (seq operands))
-        (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner-id (first path))
-              item-paths (into {} (map #(vector % [(ids/slot-id builder-id %)])) operands)
-              declared (into {:tail [:list binder]}
-                             (map-indexed (fn [index name] [name (symbol (str "operand-" index))])) operands)]
-          (when (and (= builder-id target-id base-fn-id (:fn-id root-entry) (:fn-id producer))
-                     (= (select-keys (:signature-source producer) [:base-fn-id :root-entry :argument-paths :generated-list])
-                        (select-keys (get scopes child) [:base-fn-id :root-entry :argument-paths :generated-list]))
-                     (= binding-id link (:binding-id bound)) (= :value (get-in bound [:reference :mode]))
-                     (= {:kind :ref :fn-id builder-id} (:expression bound))
-                     (= child [(first zip) (conj (second zip) link)])
-                     (= operands (mapv #(keyword (str "item-" %)) (range (count operands))))
-                     (= declared (:args root-entry)) (= [:list binder] (:return root-entry)) (empty? (:effects root-entry))
-                     (= (assoc item-paths :tail [tail-id]) argument-paths)
-                     (= expected type (:expected-type bound) (get-in bound [:reference :actual-type])
-                        (get-in producer [:signature :return])))
-            {:operands operands :child child :item-paths item-paths
-             :tail-address [child [tail-id]]
-             :zip-node zip-node}))))))
+  (when (and (= [(ids/slot-id zipper argument)] path) (native-zipmap? analysis scopes zip))
+    (domain/generated-argument-list analysis expressions scopes address binder expected)))
 
 
 (defn closed-values-read-type
   "Validate every value in a complete generated list paired with fixed native zipmap keys."
   [analysis expressions scopes address expected]
   (when (and (types/list-type? expected) (not (types/type-any? types/type-var? expected)))
-    (when-let [{:keys [operands tail-address zip-node]}
+    (when-let [{:keys [operands tail-address consumer-node]}
                (generated-argument-list analysis expressions scopes address :vals 'v expected)]
-      (let [key-facts (get-in zip-node [:signature :resolved-bindings :keys :list-elements])]
+      (let [key-facts (get-in consumer-node [:signature :resolved-bindings :keys :list-elements])]
         (when (and (= {:op :literal :value [] :type [:list :never]} (get expressions tail-address))
                    (vector? key-facts) (= (count operands) (count key-facts))
                    (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) key-facts))

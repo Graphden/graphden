@@ -163,6 +163,14 @@
                    (vals scoped-inputs))))))
 
 
+(defn- inline-use-evidence
+  "Canonicalize binding row order while retaining row identities, paths and multiplicity."
+  [entry]
+  (-> (select-keys entry [:fn-id :input-type-id :declaration-records :contract
+                          :binding-state :bindings :scoped-inputs :configurations])
+      (update :bindings #(vec (sort-by :id %)))))
+
+
 (defn- inline-entry
   "The verified parent's round trip compared the child's original body, use-site
    UUID and authored rows. Match its local or scoped field or stored list position."
@@ -189,12 +197,10 @@
                    (uuid? (:input-type-id child)) (= (:input-type-id child) (get-in entry [:owner :input-type-fn-id]))
                    (= 1 (count (get-in entry [:owner :parent-ids])))
                    (or (and (empty? (:scoped-inputs child)) (not-any? :address (vals (:configurations child))))
-                       (let [proof (get-in package [:closure-baselines id])
-                             evidence [:fn-id :input-type-id :declaration-records :contract
-                                       :binding-state :bindings :scoped-inputs :configurations]]
+                       (let [proof (get-in package [:closure-baselines id])]
                          (and (= :authored-source-equivalent (:verification proof))
-                              (migration/same-edn? (select-keys (:v2 proof) evidence)
-                                                   (select-keys child evidence)))))
+                              (migration/same-edn? (inline-use-evidence (:v2 proof))
+                                                   (inline-use-evidence child)))))
                    ;; Pins on binding rows are checked by check-type-provenance!.
                    (every? (fn [config]
                              (or (nil? (:row config))

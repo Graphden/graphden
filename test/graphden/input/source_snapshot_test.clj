@@ -13,6 +13,7 @@
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-execution :as list-execution]
     [graphden.input.list-signature :as list-signature]
+    [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
     [graphden.input.source-named-types :as named-types]
@@ -533,6 +534,18 @@
     (let [[migrated legacy] (execute-list-comparison package originals owner target)]
       (is (= legacy migrated))
       (is (str/includes? migrated (slurp (io/resource "packages/app/auth-pages/reset.js")))))))
+
+
+(deftest inline-use-compares-complete-binding-rows-in-canonical-order
+  (let [left {:id (random-uuid) :target-path [(random-uuid)] :expression-kind "value" :value ["one" "two"]}
+        right {:id (random-uuid) :target-path [(random-uuid)] :expression-kind "value" :value 42}
+        entry {:fn-id (random-uuid) :bindings [left right]}
+        evidence @#'snapshot/inline-use-evidence
+        same? #(migration/same-edn? (evidence entry) (evidence %))]
+    (is (same? (assoc entry :bindings [right left])))
+    (is (not (same? (assoc entry :bindings [left right right]))))
+    (is (not (same? (assoc-in entry [:bindings 0 :value] ["two" "one"]))))
+    (is (not (same? (assoc-in entry [:bindings 0 :target-path] (:target-path right)))))))
 
 
 (deftest direct-inline-source-freezes-at-its-authored-use

@@ -140,15 +140,26 @@
         (if tail? [:list element] element)))))
 
 
+(defn- validatable-type?
+  [type]
+  (try
+    (= type (validator/checked-type type))
+    (catch clojure.lang.ExceptionInfo e
+      (when-not (= :types/unsupported-validator (:type (ex-data e)))
+        (throw e))
+      false)))
+
+
 (defn- validatable-record?
   [type]
-  (when (types/record-type? type)
-    (try
-      (= type (validator/checked-type type))
-      (catch clojure.lang.ExceptionInfo e
-        (when-not (= :types/unsupported-validator (:type (ex-data e)))
-          (throw e))
-        false))))
+  (and (types/record-type? type) (validatable-type? type)))
+
+
+(defn- supplied-read-type
+  [{:keys [op type optional-native-read?]} expected]
+  (when (and (= :supplied op) (not optional-native-read?) (= expected type)
+             (some? type) (validatable-type? type))
+    type))
 
 
 (defn- jsonb-scalar-union?
@@ -356,7 +367,8 @@
                               binding (get-in node [:bindings address])]
                           (when (= expected-type (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
                             expected-type)))
-                      (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type))))]
+                      (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
+                      (supplied-read-type (get expressions address) expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))

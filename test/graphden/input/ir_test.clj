@@ -218,14 +218,23 @@
                       first-item {:op :literal :value :class :type :keyword}
                       (:item-1 items) {:op :literal :value :method :type :keyword}
                       tail {:op :supplied :type [:list :text]})
-        proof #(zipmap/literal-key-prefix-read-type analysis %1 scopes %2 %3)]
-    (is (= [:list :any] (proof prefix address expected)))
-    (is (= [:list :text] (proof prefix tail [:list :text])))
+        proof #(zipmap/literal-key-prefix-read-type analysis % scopes address expected)]
+    (is (= [:list :any] (proof prefix)))
     (doseq [unproved [(assoc-in prefix [tail :type] [:list :any])
                       (assoc-in prefix [tail :optional-native-read?] true)
                       (assoc prefix first-item {:op :supplied :type :keyword})]]
-      (is (nil? (proof unproved address expected)))
-      (is (nil? (proof unproved tail [:list :text]))))))
+      (is (nil? (proof unproved))))))
+
+
+(deftest supplied-read-obligations-retain-the-same-validator
+  (doseq [type [[:list :text] [:map :keyword :any]]]
+    (let [supplied {:op :supplied :type type}
+          read-type #(#'ir/supplied-read-type % type)]
+      (is (= type (read-type supplied)))
+      (is (nil? (read-type (assoc supplied :optional-native-read? true))))
+      (is (nil? (read-type (assoc supplied :type :any))))
+      (is (nil? (read-type (assoc supplied :op :invoke))))))
+  (is (nil? (#'ir/supplied-read-type {:op :supplied :type 'a} 'a))))
 
 
 (deftest computed-native-record-validates-the-full-declared-value-at-the-invocation

@@ -116,29 +116,18 @@
 (def ^:private prefixed-key-type [:list [:union :keyword :text]])
 
 
-(defn- text-key-tail
-  [analysis expressions scopes address]
-  (when-let [{:keys [child item-paths tail-address]}
-             (generated-argument-list analysis expressions scopes address :keys 'k prefixed-key-type)]
-    (when (and (= {:op :supplied :type [:list :text]} (get expressions tail-address))
-               (every? (fn [path]
-                         (let [{:keys [op value type]} (get expressions [child path])]
-                           (and (= :literal op) (= :keyword type) (keyword? value))))
-                       (vals item-paths)))
-      tail-address)))
-
-
 (defn literal-key-prefix-read-type
-  "Validate supplied text keys at the tail and retain a sequence check on the list of keys."
-  [analysis expressions scopes [[root path] :as address] expected]
-  (cond
-    (= prefixed-key-type expected)
-    (when (text-key-tail analysis expressions scopes address) [:list :any])
-
-    (and (= [:list :text] expected) (seq path))
-    (let [keys-address [[root (pop path)] [(ids/slot-id zipper :keys)]]]
-      (when (= address (text-key-tail analysis expressions scopes keys-address))
-        expected))))
+  "Retain the sequence check when literal keyword keys precede a checked text tail."
+  [analysis expressions scopes address expected]
+  (when (= prefixed-key-type expected)
+    (when-let [{:keys [child item-paths tail-address]}
+               (generated-argument-list analysis expressions scopes address :keys 'k expected)]
+      (when (and (= {:op :supplied :type [:list :text]} (get expressions tail-address))
+                 (every? (fn [path]
+                           (let [{:keys [op value type]} (get expressions [child path])]
+                             (and (= :literal op) (= :keyword type) (keyword? value))))
+                         (vals item-paths)))
+        [:list :any]))))
 
 
 (defn closed-record-operand-type

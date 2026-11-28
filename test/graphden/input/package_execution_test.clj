@@ -85,6 +85,31 @@
   (try (f) nil (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure)))))
 
 
+(deftest native-assert-some-reads-the-result-of-a-reference
+  (let [primitives (into (declarations "packages/core/logic/fns.edn" #{:assert-some})
+                         (declarations "packages/core/collections/fns.edn" #{:get}))
+        outcome (fn [f]
+                  (try {:value (executor/with-fresh-call-cache #(f {}))}
+                       (catch clojure.lang.ExceptionInfo failure
+                         {:message (ex-message failure) :data (ex-data failure)})))]
+    (doseq [[index value] (map-indexed vector [nil false 0 "found"])]
+      (let [lookup (keyword (str "lookup-" index))
+            checked (keyword (str "checked-lookup-" index))
+            root (ids/fn-id "fixture" checked)
+            source (into primitives
+                         [{:namespace "fixture" :name lookup :parent :get
+                           :args {:coll {:value {:item value}} :key {:value :item} :default nil}}
+                          {:namespace "fixture" :name checked :parent :assert-some
+                           :args {:value lookup}}])
+            {:keys [analysis legacy canonical]} (runtimes source root)
+            prior (outcome legacy)]
+        (is (= [:value] (mapv :mode (:dependencies analysis))))
+        (if (nil? value)
+          (is (= :execution-error/nil-assertion (get-in prior [:data :type])))
+          (is (= {:value value} prior)))
+        (is (= prior (outcome canonical)))))))
+
+
 (deftest an-open-optional-if-arm-accepts-the-original-supplied-values
   (let [root (ids/fn-id "fixture" :optional-else)
         forms (into (declarations "packages/core/logic/fns.edn" #{:if})

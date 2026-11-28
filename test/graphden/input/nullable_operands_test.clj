@@ -32,6 +32,24 @@
     (is (not (operands/admits-any? domain)))))
 
 
+(deftest assert-some-evaluates-its-exact-nullable-value-port
+  (let [native (ids/fn-id "core.logic" :assert-some)
+        path [(ids/slot-id native :value)]
+        domain '[:union :null a]
+        implementation {:base-fn-id native :argument-paths {:value path}
+                        :root-entry {:fn-id native :namespace "core.logic" :name :assert-some
+                                     :return 'a :args {:value domain}}}]
+    (is (operands/evaluates-reference? implementation path domain))
+    (is (not (operands/evaluates-reference? implementation [(random-uuid)] domain)))
+    (is (not (operands/evaluates-reference? implementation path '[:union :null [:list a]])))
+    (doseq [altered [(assoc implementation :base-fn-id (random-uuid))
+                     (assoc-in implementation [:root-entry :namespace] "other")
+                     (assoc-in implementation [:root-entry :return] :any)
+                     (assoc-in implementation [:root-entry :args :value] :fn)
+                     (assoc implementation :argument-paths {:other path})]]
+      (is (not (operands/evaluates-reference? altered path domain))))))
+
+
 (deftest the-empty-list-fallback-requires-an-independent-untyped-native-lookup
   (let [owner (random-uuid)
         binding (random-uuid)

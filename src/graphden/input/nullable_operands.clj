@@ -1,5 +1,5 @@
 (ns graphden.input.nullable-operands
-  "Joint evidence for the two nullable operands of the native coalesce ABI."
+  "Reference dispatch for native nullable operands and joint coalesce checks."
   (:require
     [graphden.input.lookup-abi :as lookup]
     [graphden.packages.records.ids :as ids]
@@ -10,6 +10,8 @@
 (def ^:private arguments [:value :default])
 (def ^:private paths (into {} (map #(vector % [(ids/slot-id coalesce-id %)])) arguments))
 (def ^:private fields (set (vals paths)))
+(def ^:private assert-some-id (ids/fn-id "core.logic" :assert-some))
+(def ^:private assertion-path {:value [(ids/slot-id assert-some-id :value)]})
 
 
 (defn- nullable-variable
@@ -28,13 +30,17 @@
 
 
 (defn evaluates-reference?
-  "With this exact native coalesce ABI, a generic nullable operand always
+  "With these exact native ABIs, a generic nullable operand always
    evaluates its reference as a value. Its type still uses the stock checker."
   [{:keys [base-fn-id root-entry argument-paths]} path expected]
-  (and (fields path) (nullable-variable expected)
-       (= coalesce-id base-fn-id (:fn-id root-entry)) (= "core.logic" (:namespace root-entry))
-       (= :coalesce (:name root-entry)) (= 'a (:return root-entry)) (= paths argument-paths)
-       (= (zipmap arguments (repeat '[:union :null a])) (:args root-entry))))
+  (and (nullable-variable expected) (= base-fn-id (:fn-id root-entry))
+       (= "core.logic" (:namespace root-entry)) (= 'a (:return root-entry))
+       (case (:name root-entry)
+         :coalesce (and (= coalesce-id base-fn-id) (fields path) (= paths argument-paths)
+                        (= (zipmap arguments (repeat '[:union :null a])) (:args root-entry)))
+         :assert-some (and (= assert-some-id base-fn-id) (= (:value assertion-path) path)
+                           (= assertion-path argument-paths) (= '{:value [:union :null a]} (:args root-entry)))
+         false)))
 
 
 (defn empty-text-fallback?

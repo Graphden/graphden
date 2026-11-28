@@ -276,13 +276,13 @@ Chooses a [[file:glossary.org::#term/graph-function][graph function]] that rende
 :PROPERTIES:
 :CUSTOM_ID: crud/resolve-form
 :FILE: resources/packages/app/forms/fns.edn
-:LINE: 1031
+:LINE: 1030
 :MINS: 1.4
 :END:
 
 Converts an effective [[file:glossary.org::#term/slot][slot]] type into a pure form descriptor for a record, list, union, or leaf. The graph composes canonical type facts and bounds recursion depth, so the browser need not reimplement the type grammar.
 
-- source :: [[file:../../../resources/packages/app/forms/fns.edn::{:name :resolve-form,][resources/packages/app/forms/fns.edn:1031]]
+- source :: [[file:../../../resources/packages/app/forms/fns.edn::{:name :resolve-form,][resources/packages/app/forms/fns.edn:1030]]
 - same file :: [[file:crud.org::#crud/build-form][build-form]]
 - referenced from :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 
@@ -290,13 +290,13 @@ Converts an effective [[file:glossary.org::#term/slot][slot]] type into a pure f
 :PROPERTIES:
 :CUSTOM_ID: crud/build-form
 :FILE: resources/packages/app/forms/fns.edn
-:LINE: 1743
+:LINE: 1742
 :MINS: 1.8
 :END:
 
 Renders a form descriptor as [[file:glossary.org::#term/hiccup][Hiccup]]: records become field groups, unions get a choice of variant, and leaf types use the registered form functions. This graph function supplies the renderer policy. ~GET /partials/value-form~ returns this [[file:glossary.org::#term/htmx][server-rendered fragment]], which [[file:glossary.org::#term/htmx][HTMX]] inserts into the inspector. See [[file:../../../docs/PARTIALS.md][partials]].
 
-- source :: [[file:../../../resources/packages/app/forms/fns.edn::{:name :build-form,][resources/packages/app/forms/fns.edn:1743]]
+- source :: [[file:../../../resources/packages/app/forms/fns.edn::{:name :build-form,][resources/packages/app/forms/fns.edn:1742]]
 - same file :: [[file:crud.org::#crud/resolve-form][resolve-form]]
 
 * 23. run-captured!

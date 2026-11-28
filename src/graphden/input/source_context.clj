@@ -54,7 +54,9 @@
    per-definition replay. Check the prepared map identity before reuse."
   [{:keys [defs-by-name name->id] :as context} declarations]
   (let [aliases (or (indexed-values name->id (::alias-index context)) (group-names-by-id name->id))]
-    (assoc context ::declaration-index [defs-by-name declarations] ::alias-index [name->id aliases])))
+    (-> context
+        (assoc ::declaration-index [defs-by-name declarations] ::alias-index [name->id aliases])
+        rename/with-type-declaration-index)))
 
 
 (defn environment

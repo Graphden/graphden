@@ -18,18 +18,36 @@
     [graphden.types.expansion :as expansion]))
 
 
+(defn- type-declarations
+  [definitions]
+  (into {} (filter (fn [[_ definition]] (some definition [:type :list :map :union :refine]))) definitions))
+
+
+(defn with-type-declaration-index
+  "Keep the candidate type declarations for repeated source replay in one package."
+  [{:keys [defs-by-name] :as context}]
+  (let [[source] (::type-declaration-index context)]
+    (if (identical? defs-by-name source)
+      context
+      (assoc context ::type-declaration-index [defs-by-name (delay (type-declarations defs-by-name))]))))
+
+
 (defn- visible-aliases
-  [{:keys [defs-by-name name->id fn-defs ::ambiguous-type-ids]}]
-  (let [occurrences (frequencies (map :fn-id fn-defs))]
+  [{:keys [defs-by-name name->id fn-defs ::ambiguous-type-ids ::type-declaration-index]}]
+  (let [[source declarations] type-declaration-index
+        candidates (if (and declarations (identical? defs-by-name source))
+                     @declarations
+                     (type-declarations defs-by-name))
+        occurrences (frequencies (map :fn-id fn-defs))]
     (into {} (keep (fn [[ref d]]
                      ;; Variants normalize their alternatives at declaration time.
                      ;; Only retain bodies that can be frozen before expansion.
-                     (when (and (not (types/primitive? ref)) (some d [:type :list :map :union :refine]))
+                     (when-not (types/primitive? ref)
                        (let [id (ids/fn-id (:namespace d) (:name d))]
                          (when (and (= id (get name->id ref) (:fn-id d id)) (< (get occurrences id 0) 2)
                                     (not (contains? ambiguous-type-ids id)))
                            (when-let [body (type-declaration/type-row-alias-body d)] [ref body]))))))
-          defs-by-name)))
+          candidates)))
 
 
 (defn- known-type?

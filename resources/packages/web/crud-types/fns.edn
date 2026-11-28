@@ -1283,8 +1283,7 @@
    :parent :try
    :args {:body :_apply-create-record-type-body
           :on-throw :_apply-create-record-type-rollback
-          :journal :_apply-create-record-type-journal
-          :parsed {:as :parsed}}}
+          :journal :_apply-create-record-type-journal}}
 
   {:name :_create-list-type-parsed
    :description "Stage 1 of create-list-type — JSON body → `{:name :ns-id :description :element-ref}`."
@@ -1358,8 +1357,7 @@
    :parent :try
    :args {:body :_apply-create-list-type-body
           :on-throw :_apply-create-record-type-rollback
-          :journal :_apply-create-list-type-journal
-          :parsed {:as :parsed}}}
+          :journal :_apply-create-list-type-journal}}
 
   {:name :_update-record-type-parsed
    :description "Stage 1 of update-record-type — JSON body → `{:fn-id :name :has-description? :description :fields}`. `:has-description?` distinguishes a submitted-nil description (clear) from an absent key (leave untouched)."
@@ -1543,5 +1541,4 @@
    :parent :try
    :args {:body :_apply-update-record-type-body
           :on-throw :_apply-update-record-type-rollback
-          :journal :_apply-update-record-type-journal
-          :parsed {:as :parsed}}}]}
+          :journal :_apply-update-record-type-journal}}]}

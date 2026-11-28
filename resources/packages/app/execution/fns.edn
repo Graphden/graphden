@@ -3038,8 +3038,7 @@
   {:name :_sp-sibling-labels
    :parent :map
    :args {:func :_sp-sibling-label
-          :coll :_sp-siblings
-          :branches {:as :branches}}}
+          :coll :_sp-siblings}}
 
   {:name :_sp-sibling-labels-joined
    :parent :str-join :args {:coll :_sp-sibling-labels :separator {:value ", "}}}

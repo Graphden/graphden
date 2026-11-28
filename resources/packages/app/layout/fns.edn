@@ -370,18 +370,14 @@
    :description "Run `:_layout-build-apply` and convert any ExceptionInfo into `:_layout-err-message`. Pure graph `:try`."
    :parent :try
    :args {:body :_layout-build-apply
-          :on-throw :_layout-err-message
-          :graph {:as :graph}
-          :parsed {:as :parsed}}}
+          :on-throw :_layout-err-message}}
 
   {:name :_layout-build-elements
    :description "Stage A — pass an upstream `{:ok false}` parse result through, otherwise build graph `{:nodes :edges}`."
    :parent :if
    :args {:test :_layout-build-parsed-failed?
           :then {:as :parsed}
-          :else :_layout-build-try
-          :graph {:as :graph}
-          :parsed {:as :parsed}}}
+          :else :_layout-build-try}}
 
   {:name :_layout-build-parsed-failed?
    :description "True iff `:parsed` is an upstream `{:ok false}` payload."
@@ -401,9 +397,7 @@
    :parent :if
    :args {:test :_layout-place-failed?
           :then {:as :elements}
-          :else :_layout-strip-facts-apply
-          :elements {:as :elements}
-          :graph {:as :graph}}}
+          :else :_layout-strip-facts-apply}}
 
   ;; build → strip-facts. `:graph` propagates by name into BOTH the
   ;; build stage and the annotate stage.
@@ -420,8 +414,7 @@
    :parent :if
    :args {:test :_layout-place-failed?
           :then {:as :elements}
-          :else :_layout-place-apply
-          :elements {:as :elements}}}
+          :else :_layout-place-apply}}
 
   {:name :_layout-place-failed?
    :description "True iff `:elements` is an upstream `{:ok false}` payload."

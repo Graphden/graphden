@@ -4077,16 +4077,12 @@
   {:name :_bp-rows-hiccup
    :parent :map
    :args {:func :_bp-row
-          :coll :_bp-rows-active
-          :current-name {:as :current-name}
-          :branches {:as :branches}}}
+          :coll :_bp-rows-active}}
 
   {:name :_bp-archived-rows-hiccup
    :parent :map
    :args {:func :_bp-row
-          :coll :_bp-rows-archived
-          :current-name {:as :current-name}
-          :branches {:as :branches}}}
+          :coll :_bp-rows-archived}}
 
   {:name :_bp-archived-summary
    :parent :hiccup

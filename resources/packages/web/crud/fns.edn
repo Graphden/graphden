@@ -527,8 +527,7 @@
   {:name :_graph-index-present-keys
    :parent :filter
    :args {:pred :_graph-index-key-present?
-          :coll {:parent :keys :args {:map {:as :row :type :keyword-map}}}
-          :row {:as :row}}}
+          :coll {:parent :keys :args {:map {:as :row :type :keyword-map}}}}}
 
   {:name :_graph-index-row
    :description "Keep every non-nil field of a viewer-safe fn row, including extensions, false and zero."

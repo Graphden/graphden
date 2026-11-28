@@ -154,6 +154,11 @@
   [expected callable original-use?]
   (and (types/fn-type? callable)
        (or (= callable expected)
+           ;; Checked generated lists can prove a JVM stage for the callback.
+           ;; This supplies evidence for an unspecified stage only.
+           (and (types/fn-type? expected) (= :unknown (types/fn-execution expected))
+                (= callable (types/make-fn-type (types/fn-args expected) (types/fn-ret expected)
+                                                (types/fn-effects expected) #{:jvm-server})))
            (and original-use? (types/fn-type? expected)
                 (not-any? #(types/type-any? types/type-var? %) [expected callable])
                 (types/subtype? callable expected))

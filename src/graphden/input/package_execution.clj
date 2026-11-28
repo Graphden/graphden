@@ -9,7 +9,6 @@
     [graphden.input.ir :as ir]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-execution :as list-execution]
-    [graphden.input.list-signature :as list-signature]
     [graphden.input.metadata :as metadata]
     [graphden.input.query-lookup-inline :as query-inline]
     [graphden.input.query-lookup-package :as query]
@@ -109,7 +108,6 @@
                    (when-not (= prior proof) (ir/reject! :form-source-mismatch {}))
                    frozen)
                  frozen)
-        frozen (update frozen :options list-signature/with-jvm-implementations)
         checked (analysis/analyze-effective-input (:context frozen) owner (:options frozen))
         compiled (compile-frozen frozen checked implementations)]
     (cond-> (assoc compiled :input-origin proof)
@@ -131,8 +129,7 @@
                          (form-query/prepare package root roots)
                          (response-signature/prepare package root roots))]
     (compile-normalized expansion root implementations)
-    (let [frozen (update (snapshot/freeze-source-analysis package [root] roots)
-                         :options list-signature/with-jvm-implementations)]
+    (let [frozen (snapshot/freeze-source-analysis package [root] roots)]
       (compile-frozen frozen (check-legacy-invocation frozen root false) implementations))))
 
 
@@ -183,8 +180,7 @@
           (ir/reject! :staged-function-not-visible {}))
         (assoc (compile-normalized expansion root implementations)
                :staged-source {:sha256 sha256 :namespace (:namespace module)}))
-      (let [frozen (update (snapshot/freeze-source-analysis package [root] roots)
-                           :options list-signature/with-jvm-implementations)
+      (let [frozen (snapshot/freeze-source-analysis package [root] roots)
             executable (get-in frozen [:options :implementations])
             reached-owners (filter executable owners)
             ;; Verified source expansion also introduces anonymous branches.

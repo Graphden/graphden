@@ -58,6 +58,18 @@
     (is (external/captured-input? before snapshot edge supplied))
     (is (not (external/captured-input? before snapshot edge positional)))
     (is (not (external/captured-input? before {} edge supplied)))
+    (let [with-callable (fn [type]
+                          (-> before
+                              (assoc-in [:closures from :callable-type] type)
+                              (assoc-in [:public-input :bindings from :reference :callable-type] type)))
+          checked (assoc contract 4 #{:jvm-server})]
+      (is (external/captured-input? (with-callable checked) snapshot edge supplied))
+      (doseq [changed [(assoc checked 1 {:item :text}) (assoc checked 2 :int)
+                       (assoc checked 3 #{:db}) (assoc checked 4 #{:browser-main})]]
+        (is (not (external/captured-input? (with-callable changed) snapshot edge supplied))))
+      (is (not (external/captured-input?
+                 (assoc-in (with-callable checked) [:public-input :bindings from :expected-type 4] #{:browser-main})
+                 snapshot edge supplied))))
     (is (external/preserves-capture-inputs? before after certs (constantly false)))
     (is (not (external/preserves-capture-inputs? before after [(assoc (first certs) :address positional)] (constantly true))))
     (let [reference (assoc-in (first certs) [:row :ref-fn-id] (random-uuid))

@@ -51,7 +51,9 @@
 (defn- edn-order
   [sort-key values]
   (->> values
-       (map (fn [value] [(pr-str (sort-key value)) value]))
+       (map (fn [value]
+              (let [key (sort-key value)]
+                [(if (keyword? key) (str key) (pr-str key)) value])))
        (sort-by first)
        (mapv second)))
 

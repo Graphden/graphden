@@ -307,6 +307,9 @@
                                            (and (not= i j)
                                                 (not (nth protected? j))
                                                 (not= m other)
+                                                ;; JSONB serialization accepts these scalars. Its
+                                                ;; runtime predicate only accepts decoded JSON values.
+                                                (not (and (= :jsonb other) (#{:uuid :keyword} m)))
                                                 (subtype? m other)
                                                 ;; If two members are
                                                 ;; mutually-subtype

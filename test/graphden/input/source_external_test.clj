@@ -1,7 +1,8 @@
 (ns graphden.input.source-external-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.source-external :as external]))
+    [graphden.input.source-external :as external]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest ignored-handler-argument-keeps-the-complete-independent-input-surface
@@ -118,3 +119,33 @@
     (is (not (prove (assoc-in graph [:closures from :call-sites 0 :parameter] :other))))
     (is (not (prove (assoc-in graph [:closures from :external-captures 1 :target 1] [unrelated]))))
     (is (not (prove (assoc-in graph [:closures from :external-captures 1] (first captures)))))))
+
+
+(deftest map-capture-accepts-a-renamed-positional-parameter-with-an-original-reader
+  (let [[owner use-id target parameter captured] (repeatedly 5 random-uuid)
+        mapper (ids/fn-id "core.hof" :map)
+        func (ids/slot-id mapper :func)
+        from [[owner []] [func]]
+        to [owner [use-id]]
+        address [to [captured]]
+        callable [:fn {:candidate [:union :jsonb :uuid]} :jsonb #{} :unknown]
+        expected [:fn {:item :jsonb} :jsonb :any :unknown]
+        edge {:from from :to to :mode :graph-callable :target-fn-id target :binding-id use-id}
+        closure {:parameters [:candidate] :captures [] :callable-type callable
+                 :call-sites [{:target [to [parameter]] :parameter :candidate :value-path []}]
+                 :external-captures [{:target address :value-path [:axis]}]}
+        bound {:expected-type expected :reference {:mode :graph-callable :capture-resolved? true :callable-type callable}}
+        abi {:base-fn-id mapper :argument-paths {:func [func] :coll [(ids/slot-id mapper :coll)]}
+             :root-entry {:fn-id mapper :args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} :return '[:list b]}}
+        graph {:scopes {[] {:signature-source abi}
+                        [use-id] {:fn-id target :configured-contract {:fields [{:id captured :name :axis}]}}}
+               :closures {from closure} :public-input {:bindings {from bound}}}
+        original (fn [& args]
+                   (when (= [func target use-id] (vec args))
+                     {:parameters [:candidate] :positional {parameter :candidate} :captured {captured :axis}}))
+        snapshot {:fns {target {:lambda-params ["candidate"]}} :source-callback-readers original}
+        verify #(external/captured-input? %1 %2 edge address)]
+    (is (verify graph snapshot))
+    (is (not (verify graph (dissoc snapshot :source-callback-readers))))
+    (is (not (verify (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)) snapshot)))
+    (is (not (verify (assoc-in graph [:public-input :bindings from :expected-type 2] :bool) snapshot)))))

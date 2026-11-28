@@ -2,6 +2,7 @@
   "Check the relationship between callable parameters, external inputs and source bindings."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.types.core :as types]))
 
 
@@ -179,6 +180,22 @@
          (types/subtype? callable expected))))
 
 
+(defn- checked-positional-map?
+  [graph snapshot {:keys [from] :as edge} address {:keys [callable-type] :as closure} expected]
+  (when (and (= from (:func (mapped-reader/native-map-ports graph (first from))))
+             (types/fn-type? expected) (types/fn-type? callable-type)
+             (= 1 (count (types/fn-args expected)) (count (types/fn-args callable-type)))
+             (not-any? #(types/type-any? types/type-var? %) [expected callable-type])
+             (original-call-site? graph snapshot edge address closure))
+    ;; map passes the item positionally. The authored label still identifies
+    ;; the callback's physical readers, as proved by the original call site.
+    (let [parameter (ffirst (types/fn-args callable-type))
+          item-type (first (vals (types/fn-args expected)))]
+      (types/subtype? callable-type
+                      (types/make-fn-type {parameter item-type} (types/fn-ret expected)
+                                          (types/fn-effects expected) (types/fn-execution expected))))))
+
+
 (defn captured-input?
   "Check a captured field against explicit parameters or the original
    compiler's exact positional and external readers for this call site."
@@ -196,7 +213,8 @@
          (let [original-use? (and (nil? declaration) (original-call-site? graph snapshot edge address closure))]
            (and (or original-use? (and (vector? declaration) (= parameters (mapv keyword declaration))))
                 (or (matched-callable? (:expected-type bound) callable-type original-use?)
-                    (explicit-nullary-signature? declaration closure (:expected-type bound))))))))
+                    (explicit-nullary-signature? declaration closure (:expected-type bound))
+                    (checked-positional-map? graph snapshot edge address closure (:expected-type bound))))))))
 
 
 (defn preserves-capture-inputs?

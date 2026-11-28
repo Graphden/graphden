@@ -7,7 +7,8 @@
     [graphden.types.core :as types]))
 
 
-(defn- ports
+(defn native-map-ports
+  "Return the exact operand addresses of a frozen native map invocation."
   [graph scope]
   (let [{:keys [base-fn-id root-entry argument-paths]} (get-in graph [:scopes (second scope) :signature-source])
         mapper (ids/fn-id "core.hof" :map)]
@@ -20,7 +21,7 @@
 
 (defn specialized-route?
   [graph arg address scoped route]
-  (let [native (:func (ports graph (first address)))
+  (let [native (:func (native-map-ports graph (first address)))
         binding (reads/binding-at graph native)]
     (and native scoped (= :ref (first (:expression arg))) (empty? (:policy arg))
          (= :projection (get-in binding [:reference :mode])) (= address (get-in binding [:reference :source]))
@@ -56,7 +57,7 @@
   "Verify the two reads refined by this exact closed callback. Preserve all other obligations."
   [snapshot independent before after {:keys [address public-path] :as certificate}]
   (let [[scope] address
-        {:keys [func coll]} (ports after scope)
+        {:keys [func coll]} (native-map-ports after scope)
         prior (reads/binding-at before func)
         current (reads/binding-at after func)
         required (:expected-type current)
@@ -65,7 +66,7 @@
         result (when (types/fn-type? required) (types/fn-ret required))
         checks (into {} (map (juxt :address identity)) (:obligations before))
         kept [:binding-id :origin-fn-id :expression]]
-    (when (and func (= (ports before scope) (ports after scope))
+    (when (and func (= (native-map-ports before scope) (native-map-ports after scope))
                (checked-call-sites? snapshot after certificate (when (seq (get-in after [:closures address :external-captures])) (independent)))
                (= address (get-in prior [:reference :source]) (get-in current [:reference :source]))
                (= :projection (get-in prior [:reference :mode]) (get-in current [:reference :mode]))

@@ -194,7 +194,7 @@
                           (not (types/type-any? types/type-var? expected))
                           (= expected (types/resolve (:substitution analysis) declared)))
         literal (get-in node [:bindings address])
-        lookup-literal? (and (= :literal op) (contains? lookups base-fn-id)
+        lookup-literal? (and (= :literal op) (dictionary-reader-argument root-entry 'a)
                              (= variable (types/resolve (:substitution analysis) variable))
                              (= :value (get-in literal [:expression :kind]))
                              (= :literal (get-in literal [:reference :mode]))

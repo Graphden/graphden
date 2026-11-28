@@ -542,3 +542,19 @@
            (check (assoc snapshot :source-independent-reader? (constantly true))
                   (update-in graph [:public-input :scope-contracts] dissoc (first reader))
                   proof)))))
+
+
+(deftest a-shared-value-reader-retains-its-producers-field-check
+  (let [[owner first-use second-use slot id] (repeatedly 5 random-uuid)
+        source [[owner [first-use]] [slot]]
+        address [[owner [second-use]] [slot]]
+        type [:union :jsonb :uuid]
+        check {:id [address :value-type :field-read] :address address :scope (first address) :path [slot]
+               :kind :value-type :trigger :field-read :expected-type type}
+        original (assoc check :id [source :value-type :field-read] :address source :scope (first source))
+        graph {:scopes {[second-use] {:bindings {address {:binding-id id :reference {:mode :projection :source source}}}}}}
+        rows {address {:row {:id id} :shared-source {:address source}}}
+        verify #(#'scope/shared-value-read? graph rows % check)]
+    (is (verify #{original}))
+    (is (not (verify #{})))
+    (is (not (verify #{(assoc original :expected-type :jsonb)})))))

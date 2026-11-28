@@ -23,6 +23,18 @@
     (is (= value ((validator/build t) value)))))
 
 
+(deftest a-jsonb-union-keeps-its-authored-scalar-arms
+  (let [type [:union :jsonb :keyword :uuid]
+        value (random-uuid)]
+    (is (= type (types/resolve-alias type)))
+    (is (= type (validator/checked-type type)))
+    (is (= value (validator/validate! type value)))
+    (is (= :axis (validator/validate! type :axis)))
+    (is (= {:value nil} (validator/validate! type {:value nil})))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! :jsonb value)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! [:union :jsonb :uuid] :unrelated)))))
+
+
 (deftest unconstrained-list-validation-does-not-read-its-elements
   (let [never-read (lazy-seq (throw (ex-info "List was realized" {})))
         check (validator/build [:list :any])]

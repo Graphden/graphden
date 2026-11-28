@@ -151,10 +151,17 @@
         false))))
 
 
+(defn- jsonb-scalar-union?
+  [type]
+  (let [arms (set (types/union-members type))]
+    (and (contains? arms :jsonb) (< 1 (count arms)) (every? #{:jsonb :keyword :uuid} arms))))
+
+
 (defn- computed-collection-read
   [analysis [[_ scope] :as address] expected op]
   (when (= :invoke op)
-    (let [{:keys [mode actual-type]} (get-in analysis [:scopes scope :bindings address :reference])
+    (let [{:keys [expected-type reference]} (get-in analysis [:scopes scope :bindings address])
+          {:keys [mode actual-type]} reference
           dictionary [:map [:union :keyword :text] :any]]
       (when (and (= :value mode)
                  (or
@@ -165,13 +172,22 @@
                    (and (= actual-type [:map :any :any])
                         (or (= expected actual-type) (obligations/materializable-record? expected))
                         (native-argument? analysis address "core.logic" :assert-eq :actual))
-                   (and (= [:map :any :any] expected) (types/map-type? actual-type))
+                   (and (= [:map :any :any] expected expected-type) (types/map-type? actual-type))
+                   (and (= :any actual-type) (= expected expected-type)
+                        (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected))
+                        (native-argument? analysis address "core.hof" :map :coll))
                    (and (= actual-type expected)
                         (or (and (or (native-argument? analysis address "core.logic" :if :then)
                                      (native-argument? analysis address "core.logic" :if :else))
                                  (or (= [:map :any :any] expected) (validatable-record? expected)))
                             (and (= [:list :jsonb] expected)
-                                 (native-argument? analysis address "core.collections" :zipmap :vals))))))
+                                 (native-argument? analysis address "core.collections" :zipmap :vals))
+                            (and (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected))
+                                 ;; These native operations already realize their full input.
+                                 (or (native-argument? analysis address "core.collections" :vec :coll)
+                                     (native-argument? analysis address "core.collections" :distinct :coll)
+                                     (native-argument? analysis address "core.hof" :filter :coll)
+                                     (native-argument? analysis address "core.hof" :map :coll)))))))
         expected))))
 
 
@@ -196,8 +212,10 @@
                  (= {:mode :projection :actual-type expected}
                     (select-keys (get-in analysis [:scopes scope :bindings address :reference]) [:mode :actual-type])))
             (and (types/union-type? expected)
-                 (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map :any :any]} #{:null [:map :any :any] [:list :any]}}
+                 (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map :any :any]}
+                              #{:null [:map :any :any] [:list :any]}}
                             (set (types/union-members expected))))
+            (jsonb-scalar-union? expected)
             (and (types/union-type? expected) (seq (types/union-members expected))
                  (every? #{:null :bool :text :int :float :numeric :keyword [:list :any]}
                          (types/union-members expected)))
@@ -787,7 +805,7 @@
 (defn- supplied-record-containers!
   [by-address expressions targets]
   (let [records (into #{} (mapcat (fn [[scope path]]
-                                   (map #(vector scope (subvec path 0 %)) (range 1 (count path))))) targets)]
+                                    (map #(vector scope (subvec path 0 %)) (range 1 (count path))))) targets)]
     (reduce (fn [supplied address]
               (let [{:keys [op type fields]} (get expressions address)
                     [[_ route] & more] (get by-address address)]

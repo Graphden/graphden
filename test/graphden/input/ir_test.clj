@@ -188,7 +188,12 @@
     (is (nil? (read-type "core.logic" :if :test [:map :any :any] [:map :any :any])))
     (doseq [native [:get :contains?]]
       (is (= lookup (read-type "core.collections" native :coll lookup dictionary))))
-    (is (nil? (read-type "core.collections" :get :key lookup dictionary)))))
+    (is (nil? (read-type "core.collections" :get :key lookup dictionary)))
+    (let [items [:list [:union :jsonb :keyword :uuid]]]
+      (doseq [[module native] [["core.collections" :vec] ["core.collections" :distinct]
+                               ["core.hof" :filter] ["core.hof" :map]]]
+        (is (= items (read-type module native :coll items items))))
+      (is (nil? (read-type "core.collections" :first :coll items items))))))
 
 
 (deftest lookup-literal-keeps-the-private-key-domain-at-its-physical-reader
@@ -212,6 +217,23 @@
     (is (nil? (domain (assoc-in graph [:scopes [] :signature :return] binder))))
     (is (nil? (domain (assoc-in graph [:scopes [] :bindings reader :expression :path] [(random-uuid)]))))
     (is (nil? (domain (assoc-in graph [:scopes [] :bindings input :reference :mode] :value))))))
+
+
+(deftest containment-literal-uses-the-native-collection-domain
+  (let [native (ids/fn-id "core.collections" :contains?)
+        scope [(random-uuid) []]
+        path [(ids/slot-id native :coll)]
+        address [scope path]
+        args '{:coll [:union :null [:list :any] [:map a :any]] :key :any}
+        expected (variables/type-in-scope scope (:coll args))
+        node {:signature-source {:base-fn-id native :argument-paths {:coll path}
+                                 :root-entry {:fn-id native :name :contains? :namespace "core.collections"
+                                              :args args :return :bool :effects #{}}}
+              :bindings {address {:expression {:kind :value :value {:effects true}}
+                                  :reference {:mode :literal}}}}
+        domain #(lookup/collection-read-domain {:scopes {[] %}} address expected :literal)]
+    (is (= [:union :null [:list :any] [:map :any :any]] (domain node)))
+    (is (nil? (domain (assoc-in node [:signature-source :root-entry :args :key] 'a))))))
 
 
 (deftest materialized-lookup-uses-the-domain-of-its-sole-projected-input

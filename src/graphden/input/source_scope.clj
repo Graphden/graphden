@@ -703,13 +703,16 @@
 
 
 (defn- shared-value-read?
-  [after by-address {:keys [address expected-type] :as check}]
+  [after by-address checked {:keys [address expected-type kind trigger] :as check}]
   (let [{:keys [row shared-source]} (get by-address address)
-        added (reads/binding-at after address)]
-    (and shared-source (reads/field-read? check) (= :any expected-type)
+        added (reads/binding-at after address)
+        [scope path :as source] (:address shared-source)]
+    (and shared-source (reads/field-read? check)
          (= (:id row) (:binding-id added))
          (= :projection (get-in added [:reference :mode]))
-         (= (:address shared-source) (get-in added [:reference :source])))))
+         (= source (get-in added [:reference :source]))
+         (or (= :any expected-type)
+             (checked (assoc check :id [source kind trigger] :address source :scope scope :path path))))))
 
 
 (defn- specialize-generated-read
@@ -787,7 +790,7 @@
                          (every? (fn [check]
                                    (or (ref-checks check) (annotations check)
                                        (and (empty? (:additional-types check))
-                                            (or (shared-value-read? after by-address check)
+                                            (or (shared-value-read? after by-address ref-checks check)
                                                 (reads/unchanged-field-read? before after check)
                                                 (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
 

@@ -60,6 +60,50 @@
     (is (nil? (read-type expressions (assoc-in scopes [serializer :root-entry :return] :any) sink)))))
 
 
+(deftest equality-preserves-the-value-domain-of-a-proven-dictionary-lookup
+  (let [scope [(random-uuid) []]
+        picked (random-uuid)
+        getter [(first scope) [picked]]
+        entry (fn [module name args return]
+                (let [id (ids/fn-id module name)]
+                  {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return return :effects #{}}
+                   :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
+        comparison (entry "core.logic" :equal? '{:a a :b a} :bool)
+        lookup (entry "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        at (fn [scope abi name] [scope (get-in abi [:argument-paths name])])
+        address (at scope comparison :a)
+        peer (at scope comparison :b)
+        coll (at getter lookup :coll)
+        fallback (at getter lookup :default)
+        source [getter [(random-uuid)]]
+        target (random-uuid)
+        map-type [:map :keyword :any]
+        fields (fn [& entries] {:fields (mapv (fn [[address type]] {:id (first (second address)) :type type}) entries)})
+        literal (fn [type value] {:reference {:mode :literal :actual-type type} :expression {:kind :value :value value}})
+        graph {:substitution {(variables/type-in-scope scope 'a) :keyword}
+               :scopes {[] {:configured-contract (fields [address :keyword] [peer :keyword])
+                            :signature-source comparison
+                            :bindings {address {:address address :binding-id picked :expected-type :keyword
+                                                :reference {:mode :value :actual-type :any}
+                                                :expression {:kind :ref :fn-id target}}
+                                       peer (literal :keyword :known)}}
+                        [picked] {:fn-id target :signature {:return :any} :signature-source lookup
+                                  :configured-contract (fields [coll map-type] [source map-type])
+                                  :bindings {coll {:address coll :binding-id (random-uuid) :expected-type map-type
+                                                   :expression {:kind :projection :scope getter :path (second source)}
+                                                   :reference {:mode :projection :actual-type map-type :source source}}
+                                             (at getter lookup :key) (literal :keyword :field)
+                                             fallback (literal :null nil)}}}}
+        scopes {scope comparison getter lookup}
+        expressions {address {:op :invoke}}
+        check #(#'ir/keyword-comparison-read-type % expressions scopes address :keyword)]
+    (is (= :any (check graph)))
+    (is (= [nil "error" :known] (mapv (validator/build (check graph)) [nil "error" :known])))
+    (is (nil? (check (assoc-in graph [:scopes [picked] :bindings fallback] (literal :text "")))))
+    (is (nil? (check (assoc-in graph [:scopes [] :metadata-proofs] {:proof {:address address}}))))
+    (is (nil? (check (assoc-in graph [:scopes [picked] :bindings coll :reference :source] coll))))))
+
+
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity
   (let [owner (random-uuid)
         native (ids/fn-id "fixture" :inspect)

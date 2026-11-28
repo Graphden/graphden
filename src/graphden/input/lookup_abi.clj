@@ -41,9 +41,7 @@
         {:argument :coll :path [(ids/slot-id fn-id :coll)]})))
 
 
-(defn json-field?
-  "A native get of a literal key from a checked JSON producer falls back
-   to null. Its caller can validate the selected value at the JSON boundary."
+(defn- dynamic-field-lookup
   [graph {[[root path]] :address :keys [binding-id reference expression]}]
   (let [child-path (conj path binding-id)
         node (get-in graph [:scopes child-path])
@@ -51,21 +49,68 @@
         args (into {} (map (fn [[name field]] [name (get-in node [:bindings [[root child-path] field]])])) argument-paths)
         coll (:coll args)
         key (:key args)
-        default (:default args)
-        producer (get-in graph [:scopes (conj child-path (:binding-id coll))])]
-    (and (uuid? binding-id) (uuid? (:fn-id node)) (uuid? (:binding-id coll)) (uuid? (:fn-id producer))
-         (= :value (:mode reference)) (= :any (:actual-type reference) (get-in node [:signature :return]))
-         (= {:kind :ref :fn-id (:fn-id node)} expression)
-         (= base-fn-id (:fn-id root-entry) (ids/fn-id "core.collections" :get))
-         (collection-argument root-entry 'a) (= #{} (:effects root-entry))
-         (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id base-fn-id name)]])) [:coll :key :default]))
-         (empty? (:metadata-proofs node))
-         (= {:mode :value :actual-type :jsonb} (select-keys (:reference coll) [:mode :actual-type]))
-         (= {:kind :ref :fn-id (:fn-id producer)} (:expression coll))
-         (= :jsonb (get-in producer [:signature :return]))
-         (= {:mode :literal :actual-type :keyword} (:reference key))
-         (= :value (get-in key [:expression :kind])) (keyword? (get-in key [:expression :value]))
-         (= {:mode :literal :actual-type :null} (:reference default)) (= {:kind :value :value nil} (:expression default)))))
+        default (:default args)]
+    (when (and (uuid? binding-id) (uuid? (:fn-id node)) (uuid? (:binding-id coll))
+               (= :value (:mode reference)) (= :any (:actual-type reference) (get-in node [:signature :return]))
+               (= {:kind :ref :fn-id (:fn-id node)} expression)
+               (= base-fn-id (:fn-id root-entry) (ids/fn-id "core.collections" :get))
+               (collection-argument root-entry 'a) (= #{} (:effects root-entry))
+               (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id base-fn-id name)]])) [:coll :key :default]))
+               (= {:mode :literal :actual-type :keyword} (:reference key))
+               (= :value (get-in key [:expression :kind])) (keyword? (get-in key [:expression :value])))
+      {:scope [root child-path] :path (:coll argument-paths) :node node :collection coll :default default})))
+
+
+(defn- literal-default?
+  [binding value type]
+  (and (= {:mode :literal :actual-type type} (:reference binding))
+       (= {:kind :value :value value} (:expression binding))))
+
+
+(defn json-field?
+  "A native get of a literal key from a checked JSON producer falls back
+   to null. Its caller can validate the selected value at the JSON boundary."
+  [graph entry]
+  (when-let [{[_ path] :scope coll :collection :keys [node default]} (dynamic-field-lookup graph entry)]
+    (let [producer (get-in graph [:scopes (conj path (:binding-id coll))])]
+      (and (empty? (:metadata-proofs node)) (literal-default? default nil :null)
+           (uuid? (:fn-id producer))
+           (= {:mode :value :actual-type :jsonb} (select-keys (:reference coll) [:mode :actual-type]))
+           (= {:kind :ref :fn-id (:fn-id producer)} (:expression coll))
+           (= :jsonb (get-in producer [:signature :return]))))))
+
+
+(defn- keyword-dictionary-source?
+  [graph {:keys [scope path node collection]}]
+  (let [domain [:map :keyword :any]
+        {:keys [mode source actual-type]} (:reference collection)
+        [source-scope source-path] source]
+    (and (= domain actual-type (:expected-type collection)
+            (:type (descriptor/find-node (:configured-contract node) path)))
+         (every? #(= [scope path] (:address %)) (vals (:metadata-proofs node)))
+         (case mode
+           :projection (and (= {:kind :projection :scope source-scope :path source-path} (:expression collection))
+                            (= (first scope) (first source-scope))
+                            (= domain (:type (descriptor/find-node
+                                               (get-in graph [:scopes (second source-scope) :configured-contract]) source-path))))
+           :value (let [child (conj (second scope) (:binding-id collection))
+                        producer (get-in graph [:scopes child])]
+                    (and (uuid? (:fn-id producer)) (= {:kind :ref :fn-id (:fn-id producer)} (:expression collection))
+                         (= domain (get-in producer [:signature :return]))))
+           false))))
+
+
+(defn keyword-map-field?
+  "Find a checked native lookup from a keyword dictionary, or from a dynamic
+   dictionary field obtained through the same native lookup."
+  [graph entry]
+  (when-let [{:keys [node default collection] :as lookup} (dynamic-field-lookup graph entry)]
+    (and (literal-default? default nil :null)
+         (or (keyword-dictionary-source? graph lookup)
+             (and (empty? (:metadata-proofs node))
+                  (when-let [inner (dynamic-field-lookup graph collection)]
+                    (and (literal-default? (:default inner) {} :empty-map)
+                         (keyword-dictionary-source? graph inner))))))))
 
 
 (def ^:private const-id (ids/fn-id "core.logic" :const))

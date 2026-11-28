@@ -80,8 +80,7 @@
            fields (mapv (partial generated-field slots items type polymorphic?) members)
            owner (some #(when (= builder-id (:id %)) %) declarations)
            args (into {} (map (juxt :name :type)) fields)
-           root-entry (cond-> {:fn-id builder-id :args args :return type :effects #{}
-                               :execution #{:jvm-server} :taint-propagate? true}
+           root-entry (cond-> {:fn-id builder-id :args args :return type :effects #{} :taint-propagate? true}
                         polymorphic? (assoc :return-type-rule polymorphic-list-return))]
        {:owner owner :list-fragment (merge (peek (:fragments recovered)) (select-keys edge [:scope-path :target-path]))
         :input-type-id (:input-type-fn-id owner)
@@ -95,6 +94,18 @@
                  :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)}
           (and (= merge-maps-slot target-id) (= '[:list [:union :null [:map a :any]]] type))
           (assoc :argument-declarations (into {} (map (juxt :name identity)) fields)))}))))
+
+
+(defn jvm-implementation
+  "Attach the JVM stage to a verified generated list when preparing execution."
+  [{:keys [generated-list] :as implementation}]
+  (cond-> implementation
+    generated-list (assoc-in [:root-entry :execution] #{:jvm-server})))
+
+
+(defn with-jvm-implementations
+  [options]
+  (update options :implementations update-vals jvm-implementation))
 
 
 (defn inline-operand?

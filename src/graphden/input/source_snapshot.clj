@@ -730,7 +730,7 @@
       (throw (ex-info "Execution requires proof of the callable field-read contract"
                       {:type :input/source-snapshot :code :callable-self-pin-obligation-required :fn-id id
                        :binding-id (:id row) :target-path (:target-path row) :type-override-fn-id (:type-override-fn-id row)})))
-    {:context context :options (implementation-options context entries roots)}))
+    {:context context :options (list-signature/with-jvm-implementations (implementation-options context entries roots))}))
 
 
 (defn freeze-source-analysis

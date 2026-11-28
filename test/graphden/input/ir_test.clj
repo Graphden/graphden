@@ -64,6 +64,38 @@
                                       {(first address) abi} obligation))))))
 
 
+(deftest projected-lookup-records-keep-nested-supplied-validators
+  (let [owner (random-uuid)
+        lookup (ids/fn-id "core.collections" :get)
+        argument [(ids/slot-id lookup :coll)]
+        scope [owner [(random-uuid)]]
+        address [scope argument]
+        source [scope [(random-uuid)]]
+        nested [scope (conj (second source) (random-uuid))]
+        leaf [scope (conj (second nested) (random-uuid))]
+        mode-type [:refine :text [:in #{"step" "end"}]]
+        type {:inputs {:mode mode-type}}
+        binding {:expression {:kind :projection} :expected-type type
+                 :reference {:mode :projection :actual-type type}}
+        analysis {:scopes {(second scope) {:bindings {address binding}}}}
+        lookup-entry {:fn-id lookup :namespace "core.collections" :name :get :effects #{}
+                      :args '{:coll [:union :null [:list :any] [:map a :any]]
+                              :key :any :default :any}
+                      :return :any}
+        abi {:base-fn-id lookup :root-entry lookup-entry :argument-paths {:coll argument}}
+        expressions {address {:op :read :source source :type type}
+                     source {:op :record :fields [[:inputs nested]] :type type}
+                     nested {:op :record :fields [[:mode leaf]] :type (:inputs type)}
+                     leaf {:op :supplied :type mode-type}}
+        obligation {:address address :expected-type type :trigger :container-materialization}
+        check #(#'ir/container-validator analysis % {scope abi} obligation)]
+    (is (= {:source source :required [:inputs] :key-type :any} (check expressions)))
+    (doseq [unproved [(assoc-in expressions [leaf :type] :text)
+                      (assoc-in expressions [leaf :optional-native-read?] true)
+                      (assoc-in expressions [nested :fields] [])]]
+      (is (thrown? clojure.lang.ExceptionInfo (check unproved))))))
+
+
 (deftest computed-conditional-records-keep-the-closed-branch-validator
   (let [root (random-uuid)
         condition (ids/fn-id "core.logic" :if)
@@ -120,23 +152,23 @@
     (is (nil? (validate graph (assoc-in scopes [item :root-entry :return] :any))))))
 
 
-(deftest zipmap-realizes-a-checked-values-list-only-with-complete-fixed-keys
+(defn- zipmap-list-fixture
+  [argument binder expected]
   (let [owner (random-uuid)
         zip [owner []]
         zipper (ids/fn-id "core.collections" :zipmap)
-        value-slot (ids/slot-id zipper :vals)
-        address [zip [value-slot]]
-        {:keys [builder-id binding-id tail-id]} (lists/origin owner value-slot)
+        slot (ids/slot-id zipper argument)
+        address [zip [slot]]
+        {:keys [builder-id binding-id tail-id]} (lists/origin owner slot)
         child [owner [binding-id]]
-        expected [:list [:union :text {:id :uuid}]]
         tail [child [tail-id]]
         native {:base-fn-id zipper
                 :root-entry {:fn-id zipper :namespace "core.collections" :name :zipmap :effects #{}
                              :args '{:keys [:list k] :vals [:list v]} :return '[:map k v]}
-                :argument-paths {:keys [(ids/slot-id zipper :keys)] :vals [value-slot]}}
+                :argument-paths {:keys [(ids/slot-id zipper :keys)] :vals [(ids/slot-id zipper :vals)]}}
         generated {:base-fn-id builder-id
-                   :root-entry {:fn-id builder-id :args '{:tail [:list v] :item-0 operand-0 :item-1 operand-1}
-                                :return '[:list v] :effects #{}}
+                   :root-entry {:fn-id builder-id :args {:tail [:list binder] :item-0 'operand-0 :item-1 'operand-1}
+                                :return [:list binder] :effects #{}}
                    :generated-list {:owner-id owner :operands [:item-0 :item-1] :infer-return? true}
                    :argument-paths {:tail [tail-id] :item-0 [(ids/slot-id builder-id :item-0)]
                                     :item-1 [(ids/slot-id builder-id :item-1)]}}
@@ -150,6 +182,16 @@
         scopes {zip native child generated}
         expressions {address {:scope child :op :invoke :target-id builder-id :binding-id binding-id :type expected}
                      tail {:op :literal :value [] :type [:list :never]}}
+        item-paths (select-keys (:argument-paths generated) [:item-0 :item-1])]
+    {:analysis analysis :scopes scopes :expressions expressions :address address
+     :owner owner :zipper zipper :tail tail :keys-path keys-path
+     :items (into {} (map (fn [[name path]] [name [child path]]) item-paths))}))
+
+
+(deftest zipmap-realizes-a-checked-values-list-only-with-complete-fixed-keys
+  (let [expected [:list [:union :text {:id :uuid}]]
+        {:keys [analysis scopes expressions address owner zipper tail keys-path]}
+        (zipmap-list-fixture :vals 'v expected)
         proof #(zipmap/closed-values-read-type %1 %2 scopes address expected)]
     (is (= expected (proof analysis expressions)))
     (let [descendant (random-uuid)
@@ -162,10 +204,28 @@
       (is (= expected (proof inherited expressions)))
       (is (nil? (proof (assoc-in inherited origin-path descendant) expressions)))
       (is (nil? (proof (assoc-in inherited order-path [zipper descendant]) expressions))))
-    (is (nil? (proof (assoc-in analysis keys-path (pop key-facts)) expressions)))
+    (is (nil? (proof (update-in analysis keys-path pop) expressions)))
     (is (nil? (proof (assoc-in analysis (into keys-path [0 :value-present]) false) expressions)))
     (is (nil? (proof analysis (assoc expressions tail {:op :supplied :type expected}))))
     (is (nil? (proof analysis (assoc-in expressions [address :binding-id] (random-uuid)))))))
+
+
+(deftest prefixed-zipmap-keys-check-text-at-the-original-supplied-tail
+  (let [expected [:list [:union :keyword :text]]
+        {:keys [analysis scopes expressions address tail items]} (zipmap-list-fixture :keys 'k expected)
+        first-item (:item-0 items)
+        prefix (assoc expressions
+                      first-item {:op :literal :value :class :type :keyword}
+                      (:item-1 items) {:op :literal :value :method :type :keyword}
+                      tail {:op :supplied :type [:list :text]})
+        proof #(zipmap/literal-key-prefix-read-type analysis %1 scopes %2 %3)]
+    (is (= [:list :any] (proof prefix address expected)))
+    (is (= [:list :text] (proof prefix tail [:list :text])))
+    (doseq [unproved [(assoc-in prefix [tail :type] [:list :any])
+                      (assoc-in prefix [tail :optional-native-read?] true)
+                      (assoc prefix first-item {:op :supplied :type :keyword})]]
+      (is (nil? (proof unproved address expected)))
+      (is (nil? (proof unproved tail [:list :text]))))))
 
 
 (deftest computed-native-record-validates-the-full-declared-value-at-the-invocation

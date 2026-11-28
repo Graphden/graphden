@@ -346,6 +346,7 @@
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
                             (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)))
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
+                      (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
                       (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
@@ -434,6 +435,21 @@
          producer (computed-native-record? analysis expressions scopes (assoc entry :address producer)))))
 
 
+(defn- supplied-record?
+  [expressions address expected]
+  (let [{:keys [op type fields]} (get expressions address)]
+    (and (= :record op) (= expected type)
+         (= (count expected) (count fields))
+         (= (set (keys expected)) (set (map first fields)))
+         (every? (fn [[name child]]
+                   (let [field-type (get expected name)
+                         {:keys [op type optional-native-read?]} (get expressions child)]
+                     (if (= :record op)
+                       (and (types/record-type? field-type) (supplied-record? expressions child field-type))
+                       (and (= :supplied op) (= field-type type) (not optional-native-read?)))))
+                 fields))))
+
+
 (defn- container-validator
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (let [[scope path] address
@@ -460,11 +476,16 @@
         origin (get expressions source)
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
+        flat-record? (obligations/materializable-record? expected-type)
+        supplied-lookup? (and lookup? (not flat-record?) (empty? additional-types)
+                              (empty? (:effects (:root-entry native)))
+                              (supplied-record? expressions source expected-type)
+                              (validatable-record? expected-type))
         dictionary (cond
                      (and (= 1 (count additional-types))
                           (obligations/materialized-dictionary? expected-type (first additional-types))) :keyword
                      (and (empty? additional-types)
-                          (obligations/materializable-record? expected-type)
+                          (or supplied-lookup? flat-record?)
                           (or (and native-input? (= :record (:op expression)))
                               (and (or holder
                                        (and (or lookup? lookup-alias? identity-input identity-source? native-input?)
@@ -476,9 +497,10 @@
     (when-not (and (= :container-materialization trigger) (= :record (:op origin))
                    (= expected-type (:type origin)) dictionary
                    (= (set (keys expected-type)) (set (map first fields)))
-                   (every? (fn [[name address]]
-                             (= {:op :supplied :type (get expected-type name)}
-                                (select-keys (get expressions address) [:op :type]))) fields))
+                   (or supplied-lookup?
+                       (every? (fn [[name address]]
+                                 (= {:op :supplied :type (get expected-type name)}
+                                    (select-keys (get expressions address) [:op :type]))) fields)))
       (reject! :runtime-obligations-required {:address address :kind :container-type :trigger trigger}))
     {:source source :required (vec (sort (keys expected-type))) :key-type dictionary}))
 

@@ -18,32 +18,15 @@
 
 (defn- open-list-argument
   [analysis expressions scopes zip argument binder]
-  (let [slot (ids/slot-id zipper argument)
-        address [zip [slot]]
-        {child :scope :keys [binding-id target-id op type]} (get expressions address)
-        node (get-in analysis [:scopes (second child)])
-        {:keys [base-fn-id root-entry argument-paths generated-list]} (get scopes child)
-        {:keys [owner-id operands infer-return?]} generated-list]
-    (when (and (= :invoke op) (uuid? owner-id) (= owner-id (get-in analysis [:scopes (second zip) :fn-id])))
-      (let [{:keys [builder-id tail-id] link :binding-id} (lists/origin owner-id slot)
-            tail [child [tail-id]]
-            variable (types/resolve (:substitution analysis) (variables/type-in-scope child binder))
-            item-type (when (types/list-type? type) (types/list-elem type))
-            bound (get-in analysis [:scopes (second zip) :bindings address])
-            fields (into {:tail [tail-id]} (map #(vector % [(ids/slot-id builder-id %)])) operands)
-            declared (into {:tail [:list binder]}
-                           (map-indexed (fn [index operand] [operand (symbol (str "operand-" index))])) operands)]
-        (when (and (= builder-id target-id base-fn-id (:fn-id root-entry) (:fn-id node))
-                   (= binding-id link (:binding-id bound)) (true? infer-return?)
-                   (seq operands) (= (mapv #(keyword (str "item-" %)) (range (count operands))) operands)
-                   (= declared (:args root-entry)) (= [:list binder] (:return root-entry))
-                   (= fields argument-paths)
-                   (= type (:expected-type bound) (get-in bound [:reference :actual-type]) (get-in node [:signature :return]))
+  (let [address [zip [(ids/slot-id zipper argument)]]
+        type (get-in expressions [address :type])]
+    (when-let [{:keys [child tail-address]} (domain/generated-argument-list analysis expressions scopes address binder type)]
+      (let [variable (types/resolve (:substitution analysis) (variables/type-in-scope child binder))
+            item-type (types/list-elem type)]
+        (when (and (types/type-var? variable)
                    (or (= :any item-type) (= variable item-type) (some #{variable} (types/union-members item-type)))
-                   (= :value (get-in bound [:reference :mode]))
-                   (types/type-var? variable)
-                   (= {:op :supplied :type [:list variable]} (get expressions tail)))
-          {:address address :tail tail :variable variable})))))
+                   (= {:op :supplied :type [:list variable]} (get expressions tail-address)))
+          {:address address :tail tail-address :variable variable})))))
 
 
 (defn with-list-domains

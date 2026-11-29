@@ -563,6 +563,44 @@
     (is (nil? (check (assoc-in expressions [input :binding-id] (random-uuid)))))))
 
 
+(deftest assoc-over-an-open-zipmap-retains-a-dictionary-check
+  (let [[root use nested] (repeatedly 3 random-uuid)
+        reader [root []] assoc-scope [root [use]] zip [root [use nested]]
+        assoc-id (ids/fn-id "core.collections" :assoc)
+        zip-id (ids/fn-id "core.collections" :zipmap)
+        abi (fn [id name args return]
+              {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+               :root-entry {:fn-id id :name name :namespace "core.collections" :args args :return return :effects #{}}})
+        assoc-abi (abi assoc-id :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
+        zip-abi (abi zip-id :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        scopes {assoc-scope assoc-abi zip zip-abi}
+        output [reader [(random-uuid)]]
+        operand [assoc-scope (get-in assoc-abi [:argument-paths :map])]
+        key-address [assoc-scope (get-in assoc-abi [:argument-paths :key])]
+        zip-keys [zip (get-in zip-abi [:argument-paths :keys])]
+        variable (variables/type-in-scope zip 'k)
+        dictionary [:map [:union :keyword variable] :any]
+        optional [:union :null dictionary]
+        reference (fn [id target expected]
+                    {:binding-id id :expression {:kind :ref :fn-id target}
+                     :expected-type expected :reference {:mode :value :actual-type dictionary}})
+        graph {:scopes {[] {:bindings {output (reference use assoc-id dictionary)}}
+                        [use] {:fn-id assoc-id :signature-source assoc-abi :signature {:return dictionary}
+                               :bindings {operand (reference nested zip-id optional)
+                                          key-address {:reference {:mode :literal :actual-type :keyword}}}}
+                        [use nested] {:fn-id zip-id :signature-source zip-abi :signature {:return dictionary}}}}
+        expressions {output {:op :invoke :binding-id use :scope assoc-scope :target-id assoc-id :type dictionary}
+                     operand {:op :invoke :binding-id nested :scope zip :target-id zip-id :type optional}
+                     key-address {:op :literal :value :body :type :any}
+                     zip-keys {::zipmap/open-element-variable variable}}
+        result-check #(lookup/assoc-dictionary-read-type graph % scopes output dictionary)]
+    (is (= [:map :any :any] (result-check expressions)))
+    (is (= [:map :any :any] (lookup/assoc-dictionary-read-type graph expressions scopes operand optional)))
+    (is (nil? (result-check (assoc-in expressions [key-address :value] "body"))))
+    (is (nil? (result-check (dissoc expressions zip-keys))))
+    (is (nil? (result-check (assoc-in expressions [output :target-id] (random-uuid)))))))
+
+
 (deftest generated-merge-operands-require-the-private-map-key-contract
   (let [owner (random-uuid) binding (random-uuid)
         merge-id (ids/fn-id "core.collections" :merge)

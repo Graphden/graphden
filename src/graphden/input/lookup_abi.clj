@@ -226,7 +226,12 @@
       (case op
         :read (when (= expected (get-in binding [:reference :actual-type]))
                 (supplied-empty-operand analysis expressions node scope binding source expected))
-        :invoke (computed-empty-operand analysis scopes node scope binding operand expected)
+        :invoke (or (computed-empty-operand analysis scopes node scope binding operand expected)
+                    (when (and (= expected (variables/type-in-scope scope empty-domain))
+                               (optional-field-lookup? analysis binding))
+                      (let [variable (variables/type-in-scope scope 'a)]
+                        (when (= variable (types/resolve (:substitution analysis) variable))
+                          (independent-dictionary-domain node variable expected empty-field empty-field)))))
         nil))))
 
 
@@ -506,6 +511,46 @@
           :literal expression
           :read (recur source (conj seen address))
           nil)))))
+
+
+(defn- assoc-dictionary-input
+  [analysis expressions scopes assoc-scope native expected]
+  (let [map-address [assoc-scope (get-in native [:argument-paths :map])]
+        entry (get-in analysis [:scopes (second assoc-scope) :bindings map-address])
+        actual (get-in entry [:reference :actual-type])]
+    (when (and (types/map-type? actual) (= :any (types/map-val actual))
+               (= #{:null actual} (set (types/union-members expected)))
+               (= expected (:expected-type entry) (get-in expressions [map-address :type])))
+      (zipmap-abi/open-dictionary-read-type analysis (assoc-in expressions [map-address :type] actual) scopes map-address actual))))
+
+
+(defn assoc-dictionary-read-type
+  "Check a dictionary through a native assoc over an open zipmap. The
+   literal insertion preserves the key domain and the values accept any type."
+  [analysis expressions scopes [scope path :as address] expected]
+  (or (when-let [consumer (verified-assoc analysis scopes scope)]
+        (when (= path (get-in consumer [:argument-paths :map]))
+          (assoc-dictionary-input analysis expressions scopes scope consumer expected)))
+      (when (and (types/map-type? expected) (= :any (types/map-val expected))
+                 (some #{:keyword} (types/union-members (types/map-key expected))))
+        (let [{:keys [binding-id target-id type] producer :scope} (get expressions address)
+              {:keys [argument-paths] :as native} (verified-assoc analysis scopes producer)
+              bound (get-in analysis [:scopes (second scope) :bindings address])
+              node (get-in analysis [:scopes (second producer)])
+              argument [producer (:key argument-paths)]
+              key (get expressions argument)
+              map-type (get-in node [:bindings [producer (:map argument-paths)] :expected-type])]
+          (when (and native (= type expected (:expected-type bound) (get-in bound [:reference :actual-type])
+                               (get-in node [:signature :return]))
+                     (= #{:null expected} (set (types/union-members map-type)))
+                     (uuid? binding-id) (= binding-id (:binding-id bound))
+                     (= producer [(first scope) (conj (second scope) binding-id)])
+                     (uuid? target-id) (= target-id (:fn-id node))
+                     (= :value (get-in bound [:reference :mode]))
+                     (= {:kind :ref :fn-id target-id} (:expression bound))
+                     (= :literal (:op key)) (keyword? (:value key))
+                     (= {:mode :literal :actual-type :keyword} (get-in node [:bindings argument :reference])))
+            (assoc-dictionary-input analysis expressions scopes producer native map-type))))))
 
 
 (defn text-assoc-input-type

@@ -423,6 +423,8 @@
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
+                            (when (empty? additional-types)
+                              (lookup-abi/assoc-dictionary-read-type analysis expressions scopes address expected-type))
                             (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)))
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)

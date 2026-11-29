@@ -125,12 +125,22 @@
                                              fallback (literal :null nil)}}}}
         scopes {scope comparison getter lookup}
         expressions {address {:op :invoke}}
-        check #(#'ir/keyword-comparison-read-type % expressions scopes address :keyword)]
+        check #(#'ir/literal-lookup-comparison-read-type % expressions scopes address :keyword)]
     (is (= :any (check graph)))
     (is (= [nil "error" :known] (mapv (validator/build (check graph)) [nil "error" :known])))
     (is (nil? (check (assoc-in graph [:scopes [picked] :bindings fallback] (literal :text "")))))
     (is (nil? (check (assoc-in graph [:scopes [] :metadata-proofs] {:proof {:address address}}))))
-    (is (nil? (check (assoc-in graph [:scopes [picked] :bindings coll :reference :source] coll))))))
+    (is (nil? (check (assoc-in graph [:scopes [picked] :bindings coll :reference :source] coll))))
+    (let [text-graph (-> graph
+                         (assoc-in [:substitution (variables/type-in-scope scope 'a)] :text)
+                         (assoc-in [:scopes [] :configured-contract] (fields [address :text] [peer :text]))
+                         (assoc-in [:scopes [] :bindings address :expected-type] :text)
+                         (assoc-in [:scopes [] :bindings peer] (literal :text "known")))
+          text-check #(#'ir/literal-lookup-comparison-read-type % expressions scopes address :text)]
+      (is (= :any (text-check text-graph)))
+      (is (= [nil false 42 "known"] (mapv (validator/build (text-check text-graph)) [nil false 42 "known"])))
+      (is (nil? (text-check (assoc-in text-graph [:scopes [picked] :bindings fallback] (literal :text "")))))
+      (is (nil? (text-check (assoc-in text-graph [:scopes [] :metadata-proofs] {:proof {:address address}})))))))
 
 
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity

@@ -380,9 +380,9 @@
   (into {} (map (fn [name] [[(ids/slot-id equal-id name)] name])) (keys equal-args)))
 
 
-(defn- keyword-comparison-read-type
+(defn- literal-lookup-comparison-read-type
   [analysis expressions scopes [scope path :as address] expected]
-  (when-let [side (and (= :keyword expected) (equal-fields path))]
+  (when-let [side (and (#{:keyword :text} expected) (equal-fields path))]
     (let [node (get-in analysis [:scopes (second scope)])
           peer (if (= :a side) :b :a)
           peer-path [(ids/slot-id equal-id peer)]
@@ -392,12 +392,18 @@
       (when (and (= :invoke (get-in expressions [address :op]))
                  (list-domain/native? analysis scopes scope equal-id equal-args :bool #{})
                  (empty? (:metadata-proofs node))
-                 (= :keyword (:type (descriptor/find-node configured path))
+                 (= expected (:type (descriptor/find-node configured path))
                     (:type (descriptor/find-node configured peer-path))
                     (types/resolve (:substitution analysis) variable))
-                 (= {:mode :literal :actual-type :keyword} (:reference literal))
-                 (= :value (get-in literal [:expression :kind])) (keyword? (get-in literal [:expression :value]))
-                 (lookup-abi/keyword-map-field? analysis (get-in node [:bindings address])))
+                 (= {:mode :literal :actual-type expected} (:reference literal))
+                 (= :value (get-in literal [:expression :kind]))
+                 (let [value (get-in literal [:expression :value])
+                       input (get-in node [:bindings address])]
+                   ;; A comparison literal constrains the binder, while
+                   ;; the raw lookup still supplies its own value or nil.
+                   (case expected
+                     :keyword (and (keyword? value) (lookup-abi/keyword-map-field? analysis input))
+                     :text (and (string? value) (lookup-abi/optional-field-lookup? analysis input)))))
         :any))))
 
 
@@ -425,7 +431,7 @@
                         (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type))
                       (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
-                      (keyword-comparison-read-type analysis expressions scopes address expected-type)
+                      (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)

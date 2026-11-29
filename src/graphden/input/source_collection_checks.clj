@@ -133,6 +133,49 @@
       physical)))
 
 
+(defn repeated-lookup-read?
+  "Keep the same native collection check when a certified shared producer
+   instantiates its reader's private dictionary key binder."
+  [before after certificates old current]
+  (let [original (:expected-type old)
+        expected (:expected-type current)
+        [scope path :as address] (:address old)
+        before-node (get-in before [:scopes (second scope)])
+        after-node (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as native} (:signature-source before-node)
+        previous (reads/binding-at before address)
+        reader (reads/binding-at after address)
+        source (get-in reader [:reference :source])
+        {:keys [row repeated-occurrences shared-source]} (get certificates source)
+        producer (reads/binding-at after source)]
+    (and (seq repeated-occurrences) (reads/field-read? current) (empty? (:additional-types old))
+         (= old (assoc current :expected-type original))
+         (lookup/jsonb-get-collection-type? original)
+         (= expected (types/resolve (:substitution after) original))
+         (= native (:signature-source after-node)) (= base-fn-id (:fn-id root-entry))
+         (= #{} (:effects root-entry))
+         (= {:argument :coll :path path} (lookup/collection-argument root-entry 'a))
+         (= path (:coll argument-paths))
+         (= (select-keys previous [:binding-id :origin-fn-id :expression])
+            (select-keys reader [:binding-id :origin-fn-id :expression]))
+         (= :projection (get-in previous [:reference :mode]) (get-in reader [:reference :mode]))
+         (= source (get-in previous [:reference :source]))
+         (nil? (reads/binding-at before source))
+         (= original (:expected-type previous) (get-in previous [:reference :actual-type]))
+         (= expected (:expected-type reader) (get-in reader [:reference :actual-type]) (:expected-type producer))
+         (= [:deferred :runtime-type-obligation]
+            ((juxt :status :reason) (get-in before [:proofs address]))
+            ((juxt :status :reason) (get-in after [:proofs address])))
+         (= (:id row) (:binding-id producer))
+         (if shared-source
+           (let [primary (get certificates (:address shared-source))]
+             (and (= :projection (get-in producer [:reference :mode]))
+                  (= (:address shared-source) (get-in producer [:reference :source]))
+                  (= "ref" (get-in primary [:row :expression-kind]))
+                  (= repeated-occurrences (:repeated-occurrences primary))))
+           (and (= "ref" (:expression-kind row)) (= :value (get-in producer [:reference :mode])))))))
+
+
 (defn open-zipmap-lookup
   "Specialize only the private binder of the original get reader from the
    exact native zipmap and its checked key-list element type."

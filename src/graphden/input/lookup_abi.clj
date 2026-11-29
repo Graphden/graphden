@@ -68,6 +68,13 @@
        (= {:kind :value :value value} (:expression binding))))
 
 
+(defn optional-field-lookup?
+  "Match a raw native lookup whose missing key returns nil."
+  [graph entry]
+  (when-let [{:keys [node default]} (dynamic-field-lookup graph entry)]
+    (and (empty? (:metadata-proofs node)) (literal-default? default nil :null))))
+
+
 (defn json-field?
   "A native get of a literal key from a checked JSON producer falls back
    to null. Its caller can validate the selected value at the JSON boundary."
@@ -430,25 +437,42 @@
 
 
 (defn zipmap-read-type
-  "Keep a checked zipmap result at its original native get collection reader."
+  "Retain a checked zipmap result at the native get reader, through a local
+   alias that can project the same field from a shared producer."
   [analysis expressions scopes [scope :as address] expected]
   (let [node (get-in analysis [:scopes (second scope)])
         {:keys [base-fn-id root-entry argument-paths] :as native} (get scopes scope)
         operand [scope (:coll argument-paths)]
-        {:keys [op source]} (get expressions address)
-        source (case op :read source :invoke address nil)
+        projected (get-in node [:bindings operand])
+        alias (get-in projected [:reference :source])
+        alias-expression (get expressions alias)
+        alias-binding (get-in node [:bindings alias])
+        shared (:source alias-expression)
+        source (case (:op alias-expression)
+                 :invoke alias
+                 :read (when (and (= (ffirst alias) (ffirst shared)) (= (second alias) (second shared))
+                                  (not= alias shared) (= expected (:type alias-expression))
+                                  (not (:nil-when-absent? alias-expression))
+                                  (= :projection (get-in alias-binding [:reference :mode]))
+                                  (= shared (get-in alias-binding [:reference :source]))
+                                  (= {:kind :projection :scope (first shared) :path (second shared)}
+                                     (:expression alias-binding)))
+                         shared)
+                 nil)
         {zip :scope :keys [type target-id binding-id] :as producer} (get expressions source)
         zip-node (get-in analysis [:scopes (second zip)])
         result (get-in zip-node [:signature :return])
-        bound (get-in node [:bindings source])
-        projected (get-in node [:bindings operand])]
+        bound (get-in analysis [:scopes (second (first source)) :bindings source])]
     (when (and source (= :invoke (:op producer)) (verified-native? node native)
                (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
                (= {:argument :coll :path (:coll argument-paths)} (collection-argument root-entry 'a))
-               (= source (get-in projected [:reference :source]))
+               (= scope (first alias))
                (= :projection (get-in projected [:reference :mode]))
-               (= {:kind :projection :scope (first source) :path (second source)} (:expression projected))
-               (or (= source address) (= operand address))
+               (= {:kind :projection :scope (first alias) :path (second alias)} (:expression projected))
+               (or (= alias address)
+                   (and (= operand address) (= :read (get-in expressions [address :op]))
+                        (= alias (get-in expressions [address :source]))
+                        (not (get-in expressions [address :nil-when-absent?]))))
                (= expected (get-in node [:bindings address :expected-type]))
                (uuid? binding-id) (= binding-id (:binding-id bound))
                (= target-id (:fn-id zip-node))

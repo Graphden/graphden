@@ -469,18 +469,25 @@
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
   (let [addresses (occurrences before slot-id)
         field (peek (:source-path arg))
-        shared (shared-value-readers snapshot before origin addresses)]
+        shared (shared-value-readers snapshot before origin addresses)
+        overridable (when (and (next addresses) (uuid? ref-fn-id) (empty? (:policy arg)))
+                      (when-let [witness (:source-overridable-value-readers snapshot)]
+                        (when-let [{:keys [readers overridable] :as routes} (witness field binding)]
+                          (when (= #{slot-id} (into #{} (remove overridable) readers))
+                            routes))))]
     (cond
       shared shared
 
-      (and (next addresses) reader-witness (or value-present (uuid? ref-fn-id)) (empty? (:policy arg))
-           (every? (fn [[_ contract]]
-                     (every? #(or (not= field (:name %)) (= slot-id (:id %))) (:fields contract)))
-                   (get-in before [:public-input :scope-contracts]))
-           (reader-witness field binding))
+      (or overridable
+          (and (next addresses) reader-witness (or value-present (uuid? ref-fn-id)) (empty? (:policy arg))
+               (every? (fn [[_ contract]]
+                         (every? #(or (not= field (:name %)) (= slot-id (:id %))) (:fields contract)))
+                       (get-in before [:public-input :scope-contracts]))
+               (reader-witness field binding)))
       (let [addresses (sort-by context/address-sort-key addresses)
             [primary & others :as readers] (map (partial binding-certificate snapshot before origin) addresses)
-            primary (assoc primary :repeated-occurrences (set addresses))]
+            primary (cond-> (assoc primary :repeated-occurrences (set addresses))
+                      overridable (assoc ::overridable-readers overridable))]
         (when (and (not value-present) (some :captured-input (mapcat :edges readers)))
           (reject! :nonunique-reference-input))
         (into [primary] (map (partial repeated-binding-certificate primary value-present)) others))
@@ -667,7 +674,14 @@
         node (get-in after [:scopes (second use-scope)])
         actual (:actual-type reference)
         zipmap-lookup (collections/open-zipmap-lookup before after address use-scope original expected-type actual)
-        lookup (or zipmap-lookup
+        repeated-lookup (when (and (:repeated-occurrences certificate) (= [:map :keyword :any] actual))
+                          (let [operand [(first address) (get-in after [:scopes scope-path :signature-source :argument-paths :coll])]
+                                id [operand :value-type :field-read]
+                                find-check (fn [graph] (some #(when (= id (:id %)) %) (:obligations graph)))]
+                            (when (collections/repeated-lookup-read? before after {address certificate}
+                                                                     (find-check before) (find-check after))
+                              operand)))
+        lookup (or zipmap-lookup repeated-lookup
                    (when (some #(= address (:captured-input %)) (:edges certificate))
                      (collections/captured-lookup before after address original expected-type actual)))
         proof (cond
@@ -888,7 +902,8 @@
                                       (and nullable? (nullable-readers/discharged? before after by-address check))
                                       (and (not (contains? by-id (:id check)))
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
-                                  (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check)))
+                                  (or (collections/repeated-lookup-read? before after by-address check (get by-id (:id check)))
+                                      (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check))))
                                   (get by-id (:id check))
                                   :else (or (projected-check snapshot analyze before after by-address by-id check)
                                             (reads/transported-identity-check before after by-address by-id check)
@@ -968,25 +983,31 @@
   [snapshot seed [arg binding] [primary & copies]]
   (let [witness (:source-overridable-value-readers snapshot)
         field (peek (:source-path arg))
+        repeated (::overridable-readers primary)
         routes (filter (fn [{:keys [kind name origin-field-id]}]
                          (and (= :input-field kind) (= field name) (not= (:slot-id binding) origin-field-id)))
-                       (vals (get-in seed [:public-input :routes])))]
-    (when (and witness (uuid? (:ref-fn-id binding)) (empty? copies) (seq routes) (empty? (:policy arg)))
-      (when-let [{:keys [overridable]} (witness field binding)]
-        (let [matches (filterv #(contains? overridable (:origin-field-id %)) routes)]
-          (when (and (= overridable (set (map :origin-field-id matches)))
-                     (every? (fn [{[[_ scope] path] :address}]
-                               (let [node (descriptor/find-node (get-in seed [:scopes scope :configured-contract]) path)]
-                                 (and node (not (:fields node)) (not (contains? node :default)) (not (:default-source node)))))
-                             matches))
-            (let [defaults (mapv (fn [{:keys [address origin-field-id completion-type]}]
-                                   (let [reader (binding-certificate snapshot seed
-                                                                     [(assoc-in arg [:target :type] completion-type)
-                                                                      (assoc binding :slot-id origin-field-id)] address)]
-                                     (default-binding-certificate primary reader)))
-                                 matches)]
-              (when-not (some :captured-input (mapcat :edges defaults))
-                defaults))))))))
+                       (vals (get-in seed [:public-input :routes])))
+        proof (or repeated (when (and witness (uuid? (:ref-fn-id binding)) (empty? copies) (seq routes)
+                                      (empty? (:policy arg)))
+                             (witness field binding)))
+        defaults (when-let [{:keys [overridable]} proof]
+                   (let [matches (filterv #(contains? overridable (:origin-field-id %)) routes)]
+                     (when (and (= overridable (set (map :origin-field-id matches)))
+                                (every? (fn [{[[_ scope] path] :address}]
+                                          (let [node (descriptor/find-node (get-in seed [:scopes scope :configured-contract]) path)]
+                                            (and node (not (:fields node)) (not (contains? node :default)) (not (:default-source node)))))
+                                        matches))
+                       (let [defaults (mapv (fn [{:keys [address origin-field-id completion-type]}]
+                                              (let [reader (binding-certificate snapshot seed
+                                                                                [(assoc-in arg [:target :type] completion-type)
+                                                                                 (assoc binding :slot-id origin-field-id)] address)]
+                                                (default-binding-certificate primary reader)))
+                                            matches)]
+                         (when-not (some :captured-input (mapcat :edges defaults))
+                           defaults)))))]
+    (when (and repeated (empty? defaults))
+      (reject! :scope-replay-mismatch))
+    defaults))
 
 
 (defn- verify-bindings*
@@ -1024,7 +1045,7 @@
                      (preserves-scoped-checks? snapshot analyze before after certificates))
         (reject! :scope-replay-mismatch))
       (mapv (fn [{:keys [address] :as certificate}]
-              (cond-> (assoc (dissoc certificate ::mapped-checks) :obligations (:obligations after))
+              (cond-> (assoc (dissoc certificate ::mapped-checks ::overridable-readers) :obligations (:obligations after))
                 (nil? (get-in after [:closures address :original-parameters])) (dissoc :original-parameters)))
             (into certificates defaults)))))
 

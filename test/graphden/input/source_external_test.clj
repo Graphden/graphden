@@ -218,3 +218,35 @@
                      (assoc-in cells [0 :target 1 1] (random-uuid))
                      (assoc-in cells [0 :value-path] [:right])]]
       (is (nil? (prove (assoc-in graph [:closures from :external-captures] changed) physical))))))
+
+
+(deftest native-map-record-readers-retain-every-field-at-its-position
+  (let [owner (random-uuid) callback (random-uuid) use (random-uuid) scope [owner []] child [owner [use]]
+        native (ids/fn-id "core.hof" :map)
+        args (into {} (map (fn [name] [name [(ids/slot-id native name)]])) [:func :coll])
+        from [scope (:func args)] id (random-uuid) label (random-uuid) external (random-uuid)
+        row {:id id :name :row :type {:label :text} :fields [{:id label :name :label :type :text}]}
+        site {:target [child [id label]] :value-path [:label] :parameter :row}
+        capture [child [external]] target-type [:fn {:row {:label :text}} :text #{} :unknown]
+        edge {:from from :to child :binding-id use :target-fn-id callback :mode :graph-callable}
+        snapshot {:source-callback-readers (fn [slot target binding]
+                                             (when (= [(first (:func args)) callback use] [slot target binding])
+                                               {:parameters [:row] :positional {id :row} :captured {external :paths}}))}
+        graph {:fn-id owner
+               :scopes {[] {:fn-id owner
+                            :signature-source {:base-fn-id native :root-entry {:fn-id native :name :map :namespace "core.hof"
+                                                                              :args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]}
+                                                                              :return '[:list b] :effects #{}}
+                                               :argument-paths args}}
+                        [use] {:fn-id callback :configured-contract {:fields [row {:id external :name :paths :type :text}]}}}
+               :public-input {:bindings {from {:origin-fn-id owner :expected-type [:fn {:item {:label :text}} :text :any :unknown]
+                                               :reference {:mode :graph-callable :capture-resolved? true :callable-type target-type}}}}
+               :closures {from {:parameters [:row] :call-sites [site] :captures [] :callable-type target-type
+                                :external-captures [{:target capture :value-path [:paths]}]}}}
+        prove #(external/captured-input? % snapshot edge capture)]
+    (is (prove graph))
+    (doseq [changed [(assoc-in graph [:closures from :call-sites] [site site])
+                     (assoc-in graph [:closures from :call-sites 0 :value-path] [:other])
+                     (assoc-in graph [:scopes [use] :configured-contract :fields 0 :type] {:label :text :missing :bool})
+                     (assoc-in graph [:scopes [use] :configured-contract :fields 0 :fields 0 :id] (random-uuid))]]
+      (is (not (prove changed))))))

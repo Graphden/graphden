@@ -227,6 +227,34 @@
           (range (count callback-path) (count path)))))
 
 
+(defn- whole-record-site
+  [graph [[scope field parameter] routes]]
+  (let [record (descriptor/find-node (get-in graph [:scopes (second scope) :configured-contract]) [field])
+        children (:fields record)
+        shape (:type record)
+        sites (mapv (fn [{:keys [id name]}]
+                      {:target [scope [field id]] :value-path [name] :parameter parameter}) children)]
+    (when (and (= field (:id record)) (uuid? field) (= parameter (:name record))
+               (types/record-type? shape) (seq children)
+               (= (count children) (count shape) (count (set (map :id children))))
+               (every? (fn [{:keys [name id type fields]}]
+                         (and (uuid? id) (simple-keyword? name) (contains? shape name) (= type (get shape name))
+                              (empty? fields))) children)
+               (= (frequencies sites) (frequencies routes)))
+      {:target [scope [field]] :parameter parameter :value-path []})))
+
+
+(defn- positional-record-sites
+  [graph from [owner callback-path] call-sites]
+  (when (and (seq call-sites) (= from (:func (mapped-reader/native-map-ports graph (first from))))
+             (every? (fn [{[[root path] fields] :target}]
+                       (and (= root owner) (= 2 (count fields)) (<= (count callback-path) (count path))
+                            (= callback-path (subvec path 0 (count callback-path))))) call-sites))
+    (let [groups (group-by (fn [{[scope [field]] :target :keys [parameter]}] [scope field parameter]) call-sites)
+          sites (mapv (partial whole-record-site graph) groups)]
+      (when (every? some? sites) sites))))
+
+
 (defn- original-call-site?
   [graph snapshot {:keys [from to binding-id target-fn-id]} address {:keys [parameters call-sites external-captures]}]
   (let [[[_ caller-path] [slot :as fields]] from
@@ -242,6 +270,7 @@
             (when (= fields [slot])
               (readers slot target-fn-id binding-id))
             [slot-id :as path] (second address)
+            call-sites (or (positional-record-sites graph from to call-sites) call-sites)
             positional-uses (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) call-sites)
             installed-slot (fn [target]
                              (let [[id :as fields] (second target)]
@@ -314,15 +343,18 @@
   (when (and (= from (:func (mapped-reader/native-map-ports graph (first from))))
              (types/fn-type? expected) (types/fn-type? callable-type)
              (= 1 (count (types/fn-args expected)) (count (types/fn-args callable-type)))
-             (not-any? #(types/type-any? types/type-var? %) [expected callable-type])
              (original-call-site? graph snapshot edge address closure))
     ;; map passes the item positionally. The authored label still identifies
     ;; the callback's physical readers, as proved by the original call site.
     (let [parameter (ffirst (types/fn-args callable-type))
-          item-type (first (vals (types/fn-args expected)))]
-      (types/subtype? callable-type
-                      (types/make-fn-type {parameter item-type} (types/fn-ret expected)
-                                          (types/fn-effects expected) (types/fn-execution expected))))))
+          item-type (first (vals (types/fn-args expected)))
+          aligned (types/make-fn-type {parameter item-type} (types/fn-ret expected)
+                                      (types/fn-effects expected) (types/fn-execution expected))]
+      (and (or (not-any? #(types/type-any? types/type-var? %) [expected callable-type])
+               (and (positional-record-sites graph from (:to edge) (:call-sites closure))
+                    (= (types/fn-args aligned) (types/fn-args callable-type))
+                    (= (types/fn-ret aligned) (types/fn-ret callable-type))))
+           (types/subtype? callable-type aligned)))))
 
 
 (defn captured-input?

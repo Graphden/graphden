@@ -441,6 +441,37 @@
     (= (select-keys implementation abi-fields) (select-keys (:signature-source node) abi-fields))))
 
 
+(defn projected-dictionary-result
+  "Retain the declared dictionary check when a projected initializer reads
+   this exact field from a typed native result and defaults to an empty map."
+  [analysis expressions scopes address expected]
+  (let [{:keys [op source]} (get expressions address)
+        reader (get-in analysis [:scopes (second (first address)) :bindings address])
+        {read-op :op scope :scope target :target-id} (get expressions source)
+        node (get-in analysis [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
+        field #(get expressions [scope (get argument-paths %)])
+        key-slot (field :key) default-slot (field :default)
+        {coll-op :op producer :scope producer-id :target-id} (field :coll)
+        produced (get-in analysis [:scopes (second producer)])
+        native (:signature-source produced)
+        result (get-in produced [:signature :return])
+        id (ids/fn-id "core.collections" :get)]
+    (when (and (= :read op) (= source (get-in reader [:reference :source]))
+               (= :projection (get-in reader [:reference :mode])) (= expected (:expected-type reader))
+               (types/map-type? expected) (not (types/type-any? types/type-var? expected))
+               (= :invoke read-op coll-op) (= target (:fn-id node)) (verified-native? node (get scopes scope))
+               (= id base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= {:argument :coll :path [(ids/slot-id id :coll)]} (collection-argument root-entry 'a))
+               (= argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) [:coll :key :default]))
+               (= :literal (:op key-slot) (:op default-slot)) (keyword? (:value key-slot)) (= {} (:value default-slot))
+               (= producer-id (:fn-id produced) (:base-fn-id native) (get-in native [:root-entry :fn-id]))
+               (verified-native? produced (get scopes producer))
+               (types/record-type? result) (= result (get-in produced [:signature-source :root-entry :return]))
+               (= expected (get result (:value key-slot))))
+      expected)))
+
+
 (defn zipmap-read-type
   "Retain a checked zipmap result at the native get reader, through a local
    alias that can project the same field from a shared producer."

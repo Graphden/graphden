@@ -107,3 +107,31 @@
       (is (nil? (proof (assoc-in graph [:scopes [] :signature :return] variable) exprs scopes)))
       (is (nil? (proof graph (assoc-in exprs [address :target-id] (random-uuid)) scopes)))
       (is (nil? (proof graph exprs (assoc-in scopes [child :root-entry :effects] #{:db-read})))))))
+
+
+(deftest projected-dictionary-keeps-the-typed-reader-and-the-original-default
+  (let [owner (random-uuid) scope [owner []] source [scope [(random-uuid)]]
+        getter [owner [(random-uuid)]] producer [owner (conj (second getter) (random-uuid))]
+        field [(random-uuid)] address [scope field]
+        native (ids/fn-id "core.collections" :get) producer-id (random-uuid) type [:map :uuid :text]
+        paths (into {} (map (fn [name] [name [(ids/slot-id native name)]])) [:coll :key :default])
+        abi {:base-fn-id native :argument-paths paths
+             :root-entry {:fn-id native :name :get :namespace "core.collections" :effects #{} :return :any
+                          :args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}}}
+        facts {:base-fn-id producer-id :root-entry {:fn-id producer-id :return {:paths type}} :argument-paths {}}
+        arguments {[getter (:key paths)] {:op :literal :value :paths} [getter (:default paths)] {:op :literal :value {}}
+                   [getter (:coll paths)] {:op :invoke :scope producer :target-id producer-id}}
+        expressions (assoc arguments address {:op :read :source source} source {:op :invoke :scope getter :target-id native})
+        scopes {getter abi producer facts}
+        analysis {:scopes {[] {:bindings {address {:reference {:mode :projection :source source} :expected-type type}}}
+                           (second getter) {:fn-id native :signature-source abi}
+                           (second producer) {:fn-id producer-id :signature-source facts :signature {:return {:paths type}}}}}
+        prove #(lookup/projected-dictionary-result analysis % scopes address type)]
+    (is (= type (prove expressions)))
+    (doseq [drift [(assoc-in expressions [[getter (:default paths)] :value] {:foreign 1})
+                   (assoc-in expressions [[getter (:key paths)] :value] :foreign)
+                   (assoc-in expressions [[getter (:coll paths)] :target-id] (random-uuid))
+                   (assoc-in expressions [address :source] [scope [(random-uuid)]])]]
+      (is (nil? (prove drift))))
+    (is (nil? (lookup/projected-dictionary-result (assoc-in analysis [:scopes (second producer) :signature :return] {:paths :text})
+                                                  expressions scopes address type)))))

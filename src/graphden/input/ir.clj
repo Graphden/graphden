@@ -482,6 +482,8 @@
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
+                      (when (empty? additional-types)
+                        (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (projected-null-test-type analysis expressions address expected-type)
                       (when (= :invoke op)
                         (let [node (get-in analysis [:scopes (second (first address))])
@@ -1288,7 +1290,8 @@
                                             (original-unary-sites? analysis scope binding-id parameters call-sites))
                        positional-unary? (or original-unary?
                                              (and (= 1 (count parameters)) (seq call-sites)
-                                                  (every? #(= [] (:value-path %)) call-sites)
+                                                  (or (every? #(= [] (:value-path %)) call-sites)
+                                                      (declared-record-parameter? analysis scope parameters call-sites callable-type))
                                                   (lookup-abi/positional-map-callback? analysis scopes address)))
                        recursive? (and recursive-parameters?
                                        (= recursion/parameters parameters)

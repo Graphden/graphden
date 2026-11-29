@@ -100,6 +100,12 @@
     (and (vector? left) (vector? right) (= (count left) (count right)))
     (every? true? (map structural-edn-equal? left right))
 
+    (and (set? left) (set? right) (not (sorted? right)) (= (count left) (count right)))
+    (every? (fn [value]
+              (and (unambiguous-key? value)
+                   (structural-edn-equal? value (get right value))))
+            left)
+
     (and (integer? left) (= (class left) (class right))) (= left right)
     (or (string? left) (symbol? left) (uuid? left)) (= left right)
     :else false))

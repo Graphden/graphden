@@ -9,6 +9,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.registry.core :as registry]
     [graphden.input.analysis :as analysis]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.legacy-use :as legacy-use]
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-execution :as list-execution]
@@ -56,7 +57,7 @@
                                                         (filter #(#{:get :zipmap :vec} (:name %)) (sources "collections"))
                                                         (filter #(#{:str :str-trim :re-find?} (:name %)) (sources "strings"))
                                                         (filter #(#{:shipped-asset :to-json-string :throw} (:name %)) (sources "system"))
-                                                        (filter #(contains? #{:deref :cell :sleep} (:name %)) (sources "concurrency")))]
+                                                        (filter #(contains? #{:deref :cell :sleep :future} (:name %)) (sources "concurrency")))]
           (registry/record-rich-types! (ids/fn-id ns-id name) name (get loaded name)))
         (:by-id @registry/*rich-types-override*)))))
 
@@ -237,6 +238,42 @@
             graph (analysis/analyze-effective-input context owner options)]
         (is (= :checked (:status graph)))
         (is (= return-type (get-in graph [:scopes [] :signature :return])))))))
+
+
+(deftest callable-returns-retain-their-original-inline-type-declaration
+  (let [base (some #(when (= :future (:name %)) %) (sources "concurrency"))
+        owner (ids/fn-id "core.concurrency" :future)
+        package (snapshot/package-index (parse/prepare-module [base] {} {}) [base])
+        {:keys [context options]} (snapshot/freeze-closure package [owner] @roots)
+        graph (analysis/analyze-effective-input context owner options)
+        returned (get-in graph [:scopes [] :signature :return])]
+    (is (= :checked (:status graph)))
+    (is (types/fn-type? returned))
+    (is (= {} (types/fn-args returned)))
+    (is (= :null (types/fn-ret returned)))))
+
+
+(deftest a-source-scalar-marker-retains-the-inner-storage-id
+  (is (descriptor/stored-source-type? [:secret :text] (ids/primitive-fn-id :text)))
+  (is (descriptor/stored-source-type? [:union :null [:secret :text]] (ids/primitive-fn-id :any)))
+  (is (not (descriptor/stored-source-type? [:secret :text] (ids/primitive-fn-id :int))))
+  (is (not (descriptor/stored-source-type? [:undeclared-marker :text] (ids/primitive-fn-id :text)))))
+
+
+(deftest an-unqualified-return-keeps-the-owning-namespaces-type
+  (let [base (some #(when (= :const (:name %)) %) (sources "logic"))
+        owner (ids/fn-id "fixture" :message)
+        local-type (ids/fn-id "fixture" :result)
+        definitions [base {:namespace "fixture" :name :result :type {:value :text}}
+                     {:namespace "other" :name :result :type {:value :int}}
+                     {:namespace "fixture" :name :message :parent :const :return-type :result
+                      :args {:value {:value {:value "ok"}}}}]
+        prepared (parse/prepare-module definitions {} {})
+        package (snapshot/package-index prepared definitions)
+        {:keys [context options]} (snapshot/freeze-closure package [owner] @roots)
+        graph (analysis/analyze-effective-input context owner options)]
+    (is (= local-type (get-in context [:fns owner :return-type-fn-id])))
+    (is (= {:value :text} (get-in graph [:scopes [] :signature :return])))))
 
 
 (deftest the-refinement-on-an-inherited-field-is-frozen-by-id

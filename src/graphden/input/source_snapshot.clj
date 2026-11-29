@@ -606,6 +606,14 @@
     (first roots)))
 
 
+(defn- local-return-name
+  [{:keys [source owner]}]
+  (let [{module-ns :namespace type :return-type} source]
+    (when (and (string? module-ns) (simple-keyword? type) (not (types/primitive? type))
+               (= (:return-type-fn-id owner) (ids/fn-id module-ns type)))
+      (keyword module-ns (name type)))))
+
+
 (defn- check-type-provenance!
   [named-ids type-rows {:keys [source contract owner configurations bindings] :as entry}]
   (let [primitives (ids/primitive-fn-ids)
@@ -630,7 +638,10 @@
     (when-not (and (or (and (seq (:parent-ids owner)) (nil? return))
                        (and (contains? type-ids return)
                             (= (get type-ids return) (:return-type-fn-id owner)))
+                       (when-let [qualified (local-return-name entry)]
+                         (= (get type-ids qualified) (:return-type-fn-id owner)))
                        (rich/erased-return? (:return-type-fn-id owner) return named-ids)
+                       (rich/callable-field? type-rows (:return-type-fn-id owner) return named-ids)
                        (rich/inline-record-return? type-rows (:return-type-fn-id owner) return type-ids))
                    (every? (fn [{:keys [type type-id declaration]}]
                              (and (or (= type declaration)
@@ -673,11 +684,15 @@
 
 (defn- verified-context
   [package entries resolve-named roots]
-  (let [type-forms (concat (mapcat (comp vals :record-parents) (vals entries)) (rule-type-forms entries roots))
+  (let [type-forms (concat (mapcat (comp vals :record-parents) (vals entries))
+                           (keep local-return-name (vals entries)) (rule-type-forms entries roots))
         named (named-types/evidence entries resolve-named (rule-type-aliases entries roots) type-forms)
         rows-by-id (group-by :id (mapcat :declaration-records (vals entries)))]
-    (doseq [entry (vals entries) :when (nil? (:list-implementation entry))]
-      (check-type-provenance! (:alias-ids named) rows-by-id entry))
+    (context/call-with-types
+      (assoc named :markers (:markers package))
+      (fn []
+        (doseq [entry (vals entries) :when (nil? (:list-implementation entry))]
+          (check-type-provenance! (:alias-ids named) rows-by-id entry))))
     (let [frozen (snapshot entries (:markers package) named roots)
           graph (:legacy-graph package)
           incoming (or (::writers/incoming graph) (delay (writers/incoming-uses graph)))

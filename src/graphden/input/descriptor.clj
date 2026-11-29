@@ -98,14 +98,18 @@
 (declare ^:private resolve-node)
 
 
+(defn- source-type-leaf?
+  [named-ids type]
+  (or (types/primitive? type) (= :never type) (types/type-var? type) (uuid? (get named-ids type))
+      (and (types/marker-type? type) (types/primitive? (types/marker-inner type)))))
+
+
 (defn stored-source-type?
-  "A frozen field declaration may retain generic collection shapes erased
-   to a primitive by storage. Its leaves and actual FK must be accounted for."
+  "Retain a verified rich collection or marked scalar when storage uses a
+   primitive FK. Check the authored leaves and the actual field identity."
   ([type field-type-id] (stored-source-type? type field-type-id {}))
   ([type field-type-id named-ids]
-   (and (format/collection-with-record-leaves?
-          #(or (types/primitive? %) (= :never %) (types/type-var? %) (uuid? (get named-ids %)))
-          type)
+   (and (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) type)
         (or (not (keyword? type)) (contains? primitive-ids type) (= :never type) (uuid? (get named-ids type)))
         (= field-type-id (records/resolve-type-ref type named-ids)))))
 
@@ -118,8 +122,7 @@
     (expansion/assert-finite! type))
   (letfn [(leaf?
             [value]
-            (or (types/primitive? value) (types/type-var? value) (= :never value)
-                (uuid? (get named-ids value))
+            (or (source-type-leaf? named-ids value)
                 (and (types/record-type? value) (seq value)
                      (every? simple-keyword? (keys value))
                      (every? (partial format/collection-type? leaf?) (vals value)))))]

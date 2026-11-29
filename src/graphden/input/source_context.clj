@@ -602,12 +602,22 @@
    The new syntax reader handles :bind separately. Remove this legacy
    lowering adapter when the v2 package loader replaces the v1 loader."
   [{:keys [context definition-by-id] :as source-environment} definition]
-  (let [projections (into (array-map) (keep (fn [[arg form]]
-                                              (when (and (simple-keyword? arg) (format/local-projection? form))
-                                                [arg (first (second form))])))
+  (let [id (ids/fn-id (:namespace definition) (:name definition))
+        original (get definition-by-id id)
+        lexical (when (and original (some vector? (keys (:bind definition))))
+                  (let [grouped (group-by :kind ((:records-of source-environment) original))
+                        own (some #(when (= id (:id %)) %) (:fn grouped))]
+                    (into {} (keep (fn [[field spec]]
+                                     (when-let [c (:lexical-certificate (rename/origin context original own grouped field spec))]
+                                       (when (= [:project (:source-names c)] (get-in definition [:bind (:public-path c)]))
+                                         [(:public-path c) [field (first (:source-names c))]])))) (:args original))))
+        projections (into (into (array-map) (vals lexical)) (keep (fn [[arg form]]
+                                                                    (when (and (simple-keyword? arg) (format/local-projection? form))
+                                                                      [arg (first (second form))])))
                           (when (map? (:bind definition)) (:bind definition)))
         rename-form (fn [arg exposed]
-                      (merge {:as exposed} (get-in definition [:configure [arg]])))
+                      (let [path (or (some (fn [[p [field]]] (when (= arg field) p)) lexical) [arg])]
+                        (merge {:as exposed} (get-in definition [:configure path]))))
         source (dissoc definition :input :bind :configure)
         source (if (contains? definition :input)
                  (let [declaration (:input definition)]

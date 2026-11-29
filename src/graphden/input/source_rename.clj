@@ -5,6 +5,7 @@
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.nullable-operands :as nullable]
+    [graphden.input.source-lexical-rename :as lexical]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.records.ids :as ids]
@@ -147,9 +148,12 @@
           slot (some #(when (= alias-id (:id %)) %) (:slot records))
           alias-type (or (:type prepared) (slots/ancestor-type-pin author field defs-by-name) :any)
           pin? (contains? spec :type)
+          lexical (when (and target slot pin? (= #{:as :type} (set (keys spec)))
+                             (= lexical/nullable-text (:type-fn-id slot)) (not (some #{target} (rest (slots/chain-of author defs-by-name)))))
+                    (lexical/certificate context definition owner records field spec target alias-id slot alias-type))
           inherited? (and (not pin?) (not= target-type alias-type)
                           (inherited-callable-pin? context author target key alias-type))]
-      (when (and field-id (= field key) (some #{target} (rest (slots/chain-of author defs-by-name)))
+      (when (and field-id (= field key) (or lexical (some #{target} (rest (slots/chain-of author defs-by-name))))
                  (format/projection-input-type? alias-type)
                  (or (= 1 (count (:parent-ids owner))) inherited?)
                  (if pin? (and (or (format/configuration-type? (:type spec))
@@ -172,6 +176,7 @@
                (= :value key) (= (ids/fn-id "core.refinements" :nullable-text) (:type-fn-id slot))
                (= :nullable-text (:type spec)))
           (assoc-in [:declaration :default] nil)
+          lexical (assoc :lexical-certificate lexical :declaration {:type (:type spec) :required false :default nil})
           pin? (assoc :pin-id (:type-fn-id slot))
           (contains? spec :description) (assoc :description (:description spec)))))))
 

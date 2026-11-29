@@ -231,7 +231,8 @@
                   pin (assoc :self-pin pin)
                   annotation (assoc :annotation annotation)
                   scoped-annotation (assoc :scoped-annotation scoped-annotation)
-                  rename (assoc :rename rename :expression [:project [(:alias rename)]])))))
+                  rename (assoc :rename rename :expression [:project [(:alias rename)]])
+                  (:lexical-certificate rename) (assoc :scope-certificate (:lexical-certificate rename))))))
           (:args definition))))
 
 
@@ -302,7 +303,7 @@
       (conj (problem :field-projection-required))
       (and (= :binding (:kind entry)) (nil? (:binding-id origin)))
       (conj (problem :missing-binding-origin))
-      (and (= :binding (:kind entry)) (not (contains? ancestor-ids (:owner target))))
+      (and (= :binding (:kind entry)) (not (get-in entry [:rename :lexical-certificate])) (not (contains? ancestor-ids (:owner target))))
       (conj (problem :ref-scope-required))
       (and (or (:list-append policy) (:list-closed policy)) (not= :list-builder (first expression)))
       (conj (problem :list-builder-required))
@@ -464,10 +465,12 @@
   (let [declarations (into (array-map) (filter (comp authored-own-field? val)) (:args source))
         declarations (into (into declarations (map (juxt :alias :declaration)) aliases) (positions/declarations arguments))
         binds (filter #(and (= :binding (:kind %)) (not (:self-pin %)) (not (:annotation %))) arguments)
-        configuration (field-assertions source arguments)
+        lexical (into {} (keep (fn [{:keys [source-path scope-certificate]}]
+                                 (when (:lexical-rename scope-certificate) [(second source-path) (:public-path scope-certificate)]))) arguments)
+        configuration (into {} (map (fn [[path v]] [(get lexical (first path) path) v])) (field-assertions source arguments))
         bindings (into (array-map)
                        (map (fn [{:keys [source-path expression]}]
-                              [(second source-path) expression])) binds)]
+                              [(get lexical (second source-path) (second source-path)) expression])) binds)]
     (cond-> (dissoc source :args)
       (seq declarations) (assoc :input declarations)
       (or (seq bindings) (and (contains? source :args) (empty? declarations) (empty? configuration)))
@@ -724,6 +727,7 @@
         defaults (into #{} (comp (filter (comp :default val)) (map (comp :row val))) (:configurations parsed))
         certified (into (set (map :row (vals (:scoped-inputs parsed))))
                         (comp (map val) (filter :address) (map :row)) configurations)
+        lexical-renames (into #{} (comp (map val) (filter :lexical-rename) (map :row)) (:scoped-inputs parsed))
         derived (into defaults (comp (filter #(or (:source-names %) (:copy-of %))) (map :row)) (vals (:scoped-inputs parsed)))
         bindings (mapv (fn [binding]
                          (cond
@@ -731,6 +735,8 @@
                            (do (when-not (migration/same-edn? row binding)
                                  (throw (ex-info "Legacy initializer differs from replay" {:code :legacy-leaf-binding-mismatch})))
                                (assoc (migration/legacy-binding binding) :slot-id slot-id))
+                           (lexical-renames binding)
+                           (rename/legacy-binding (:declaration-records parsed) (assoc binding :scope-path []))
                            (contains? certified binding)
                            (migration/legacy-binding (assoc binding :scope-path []))
                            :else (rename/legacy-binding (:declaration-records parsed) binding)))

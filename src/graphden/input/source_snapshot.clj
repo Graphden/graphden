@@ -474,6 +474,21 @@
       binding)))
 
 
+(defn- exact-scoped-rename-pin?
+  [type-ids {:keys [fn-id owner contract source scoped-inputs]} path {:keys [row type address type-override-fn-id]}]
+  (let [parsed (get scoped-inputs path)
+        [alias] (:lexical-source-names parsed)
+        [field] (:projection-path row)
+        slot (some #(when (= field (:id %)) %) (:fields contract))]
+    (and (:lexical-rename parsed) (= row (:row parsed)) (= address (:address parsed))
+         (= (or (:id owner) fn-id) (:fn-id row)) (= "projection" (:expression-kind row))
+         (= (:id row) (ids/binding-id (:fn-id row) (first (:target-path row))))
+         (= field (ids/slot-id (:fn-id row) alias)) (= [alias] (get-in source [:bind path 1]))
+         (= {:type type} (get-in source [:configure path]))
+         (= type-override-fn-id (:type-override-fn-id row) (:type-id slot))
+         (descriptor/stored-source-type? type type-override-fn-id type-ids))))
+
+
 (defn- exact-scoped-reference-pin?
   [type-ids {:keys [source scoped-inputs]} path {:keys [row type address type-override-fn-id]}]
   (let [binding (get scoped-inputs path)]
@@ -601,6 +616,7 @@
                          :when type-override-fn-id
                          :let [binding (if row
                                          (when (or (exact-annotation? owner contract config)
+                                                   (exact-scoped-rename-pin? (:alias-ids named) (get entries (:id owner)) path config)
                                                    (exact-scoped-reference-pin? (:alias-ids named)
                                                                                 (get entries (:id owner)) path config))
                                            row)
@@ -655,6 +671,7 @@
                                  (or (exact-scoped-default? entry path config)
                                      (exact-annotation? owner contract config)
                                      (rich/exact-self-pin? owner field config type-rows)
+                                     (exact-scoped-rename-pin? type-ids entry path config)
                                      (exact-scoped-reference-pin? type-ids entry path config))))
                           (original-type-pin type-ids owner source contract bindings config type-rows)))
                       configurations)

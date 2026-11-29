@@ -148,13 +148,15 @@
 (defn- parse-route
   [ctx local-state public-path form]
   (let [{:keys [address row owner use-path field-id copy-of configuration shared-source] :as certificate} (checked-route ctx local-state public-path)
-        pin? (and (= "ref" (:expression-kind row)) (= #{:type} (set (keys configuration)))
+        lexical? (true? (:lexical-rename certificate))
+        pin? (and (or (= "ref" (:expression-kind row)) (and lexical? (= "projection" (:expression-kind row)))) (= #{:type} (set (keys configuration)))
                   (uuid? (:type-override-fn-id row))
                   (migration/same-edn? configuration (get-in ctx [:authored-configurations public-path])))]
     (when (and configuration (not pin?)) (reject! :unsupported-scoped-expression public-path))
     (let [expression (read-leaf ctx certificate public-path form)
           projection? (= :projection (:kind expression))
           id (cond
+               lexical? (ids/binding-id owner field-id)
                shared-source (let [[[source-owner _] [source-field :as source-path]] (:address shared-source)]
                                (when-not (and (or projection? (= :value (:kind expression))) (= owner source-owner) (uuid? source-field)
                                               (= [source-field] source-path) (if (:default-of shared-source)
@@ -184,9 +186,10 @@
         copy-of (assoc :copy-of copy-of)
         shared-source (assoc :shared-source shared-source)
         (and (= :ref (:kind expression)) (map? (second form))) (assoc :inline-body (second form))
+        lexical? (assoc :lexical-rename true :lexical-source-names (:source-names certificate))
         (:named-leaf? certificate) (assoc :named-leaf? true)
         (:inherited-reader-slot certificate) (assoc :inherited-reader-slot (:inherited-reader-slot certificate))
-        (and projection? (not shared-source)) (assoc :source-names (:source-names certificate))))))
+        (and projection? (not shared-source) (not lexical?)) (assoc :source-names (:source-names certificate))))))
 
 
 (defn parse-bindings
@@ -249,6 +252,8 @@
         bound (get-in ctx [:parsed-scoped-bindings path :row])
         expected (cond-> {:kind :input-binding :id (ids/binding-id owner field-id) :fn-id owner
                           :scope-path use-path :target-path [field-id] :expression-kind nil :value-present false}
+                   (and (:lexical-rename (get-in ctx [:scoped-inputs path])) (= "projection" (:expression-kind bound)))
+                   (merge (select-keys bound [:expression-kind :projection-path :projection-scope-path]))
                    (= "ref" (:expression-kind bound)) (assoc :expression-kind "ref" :ref-fn-id (:ref-fn-id bound))
                    (:org-id row) (assoc :org-id (:org-id row))
                    (contains? spec :description) (assoc :description (:description spec))
@@ -277,9 +282,9 @@
 
 (defn emit-bindings
   [local routes id->name]
-  (reduce-kv (fn [form path {:keys [expression source-names inline-body shared-source]}]
+  (reduce-kv (fn [form path {:keys [expression source-names inline-body shared-source lexical-source-names]}]
                (assoc form path (case (:kind expression)
                                   :value [:value (:value expression)]
                                   :ref [:ref (or inline-body (get id->name (:fn-id expression)) (reject! :unresolved-scoped-reference path))]
-                                  :projection [:project (or (:public-path shared-source) source-names)])))
+                                  :projection [:project (or (:public-path shared-source) lexical-source-names source-names)])))
              local routes))

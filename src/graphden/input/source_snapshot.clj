@@ -20,11 +20,13 @@
     [graphden.input.source-context :as source-context]
     [graphden.input.source-joint :as joint]
     [graphden.input.source-legacy-readers :as readers]
+    [graphden.input.source-list-ends :as list-ends]
     [graphden.input.source-named-types :as named-types]
     [graphden.input.source-origins :as origins]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-primitive :as primitive]
     [graphden.input.source-query-parameters :as query-parameters]
+    [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-reference-alias :as reference-alias]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-rich-types :as rich]
@@ -676,7 +678,11 @@
         rows-by-id (group-by :id (mapcat :declaration-records (vals entries)))]
     (doseq [entry (vals entries) :when (nil? (:list-implementation entry))]
       (check-type-provenance! (:alias-ids named) rows-by-id entry))
-    (let [frozen (snapshot entries (:markers package) named roots)]
+    (let [frozen (snapshot entries (:markers package) named roots)
+          graph (:legacy-graph package)
+          incoming (or (::writers/incoming graph) (delay (writers/incoming-uses graph)))
+          ends (list-ends/certificates graph incoming (vals (:source-list-fragments frozen)))
+          frozen (cond-> frozen (seq ends) (assoc :source-list-ends ends))]
       (doseq [[id entry] entries
               {:keys [positional-pin]} (vals (:configurations entry))
               :when positional-pin]

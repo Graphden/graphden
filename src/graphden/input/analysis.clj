@@ -9,6 +9,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inference :as inference]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.list-builder :as lists]
     [graphden.input.metadata :as metadata]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
@@ -131,7 +132,8 @@
                                                  :origin-fn-id (or (:origin-fn-id %) (:fn-id %))))
                          (concat (map #(assoc % :origin-use-path (second scope)) bindings) additional-rows
                                  (get-in ctx [::use-bindings fn-id])))
-             terminal (get legacy-list-ends scope)
+             terminal (or (get legacy-list-ends scope)
+                          (lists/certified-terminal-row ctx fn-id scope contract (get implementations fn-id)))
              local (filterv #(empty? (:scope-path %)) owned)
              local (if (and (= fn-id (:fn-id terminal)) (not-any? #(= (:target-path terminal) (:target-path %)) local))
                      (conj local terminal)

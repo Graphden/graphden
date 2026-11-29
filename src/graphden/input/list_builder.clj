@@ -6,7 +6,8 @@
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (defn- reject!
@@ -193,6 +194,30 @@
   (rows/normalize {:kind :input-binding :id (ids/binding-id builder-id tail-id)
                    :fn-id builder-id :scope-path [] :target-path [tail-id]
                    :expression-kind "value" :value [] :value-present true}))
+
+
+(defn certified-terminal-row
+  "Identify the original invocation at the generated builder's own address."
+  [ctx id [root path] contract implementation]
+  (when-let [{:keys [origin uses polymorphic?]} (get-in ctx [:source-list-ends id])]
+    (let [{:keys [binding-id builder-id owner-id tail-id]} origin
+          fragment (get-in ctx [:source-list-fragments id])
+          caller-id (when (<= 2 (count path)) (peek (pop path)))
+          tail (some #(when (= tail-id (:id %)) %) (:fields contract))
+          type (:type tail)]
+      (when (and (= :open (:tail fragment)) (= origin (select-keys fragment (keys origin)))
+                 (= id builder-id (:base-fn-id implementation))
+                 (= owner-id (get-in implementation [:generated-list :owner-id]))
+                 (= polymorphic? (get-in implementation [:generated-list :infer-return?]))
+                 (= [tail-id] (get-in implementation [:argument-paths :tail]))
+                 (= [:tail false] ((juxt :name :required) tail))
+                 (if polymorphic?
+                   (and (types/list-type? type) (types/type-var? (types/list-elem type)))
+                   (= [:list :numeric] type))
+                 (= binding-id (peek path))
+                 (or (and (= 1 (count path)) (= owner-id root))
+                     (and (contains? uses caller-id) (= owner-id (get-in ctx [:bindings caller-id :ref-fn-id])))))
+        (empty-tail-binding fragment)))))
 
 
 (defn link-fragments

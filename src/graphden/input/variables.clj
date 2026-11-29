@@ -47,7 +47,8 @@
     @renaming))
 
 
-(defn- canonical-value-binders
+(defn canonical-value-binders
+  "Normalize bound value-variable names while preserving the type structure."
   [type]
   (let [names (volatile! {})]
     (types/freshen-with

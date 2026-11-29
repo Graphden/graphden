@@ -23,6 +23,7 @@
     [graphden.input.source-origins :as origins]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-primitive :as primitive]
+    [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-reference-alias :as reference-alias]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-rich-types :as rich]
@@ -919,7 +920,8 @@
   (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots)
          :source-nested-callback-readers (memoize #(readers/callback-readers (:prepared package) % roots))
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
-         :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))))
+         :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))
+         :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
 
 
 (defn- scoped-analysis

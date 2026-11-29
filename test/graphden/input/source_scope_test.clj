@@ -10,6 +10,7 @@
     [graphden.input.source-external :as external]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-nullable-readers :as nullable-readers]
+    [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-scope :as scope]
     [graphden.input.variables :as variables]
@@ -589,3 +590,32 @@
                                 [lookup [predicate-slot]]) reads)))
     (is (not (matches (assoc-in graph [:scopes (second predicate) :signature-source :root-entry :effects]
                                 #{:db}) reads)))))
+
+
+(deftest a-normalized-query-keeps-only-the-proven-original-parameter-readers
+  (let [[owner handler query wrapper use request-type slot extra] (repeatedly 8 random-uuid)
+        readers (repeatedly 3 random-uuid)
+        literals (repeatedly 3 random-uuid)
+        type {:uri :text}
+        boundary {:address [[query [use]] [slot]] :completion-type type :whole-bindable? true}
+        proof {:owner-id query :request-type-id request-type
+               :reads (mapv (fn [reader literal] {:request reader :param-name literal}) readers literals)}
+        known (query-parameters/boundaries {query {:request-path [:value :request] :request-boundary boundary :proof proof}})
+        original {:scopes {[wrapper] {:fn-id query}}
+                  :public-input {:routes {[:test :value :request] {:kind :input-field :name :request :origin-field-id slot
+                                                                   :address [[handler [wrapper use]] [slot]] :completion-type type}}}}
+        address [[owner []] [(random-uuid)]]
+        after {:closures {address {:parameters [:request]}}}
+        row {:id (random-uuid) :ref-fn-id handler}
+        witness {:parameters [:request] :positional (zipmap readers (repeat :request))
+                 :captured (assoc (zipmap literals (repeat :param-name)) extra :string)}
+        snapshot {:source-query-parameters known :source-callback-readers (constantly witness)}
+        context #(query-parameters/callback-context %1 %2 after [:handler] address row)
+        rebased (context snapshot original)]
+    (is (= {:parameters [:request] :positional {slot :request} :captured {extra :string}}
+           ((:source-callback-readers rebased) (first (second address)) handler (:id row) :environment)))
+    (is (nil? (context (assoc snapshot :source-callback-readers
+                              (constantly (update witness :positional dissoc (first readers)))) original)))
+    (is (nil? (context snapshot (assoc-in original [:scopes [wrapper] :fn-id] (random-uuid)))))
+    (is (nil? (context snapshot (assoc-in original [:public-input :routes [:test :value :request] :completion-type]
+                                          {:uri :uuid}))))))

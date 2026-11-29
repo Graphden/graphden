@@ -75,6 +75,7 @@
                 {:original source :expanded expanded :proposed (:proposed entry) :entry entry
                  :package normalized :roots roots :donors donors :proof proof :kind kind
                  :request-path request-path :result-type result-type :certify-first certify-first
+                 :request-boundary (select-keys input [:address :completion-type :whole-bindable?])
                  :generated-ids (mapv #(ids/fn-id (:namespace %) (:name %)) helpers)
                  :visibility (set (keys (:declarations normalized)))}))))))))
 

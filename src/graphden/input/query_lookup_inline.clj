@@ -124,6 +124,7 @@
                        (:dependencies checked)))
         {:proposed (:proposed entry) :entry entry :package normalized
          :request-path request-path :result-type (get-in checked [:scopes [] :signature :return])
+         :request-boundary (select-keys input [:address :completion-type :whole-bindable?])
          :visibility (set (keys (:declarations normalized)))}))))
 
 

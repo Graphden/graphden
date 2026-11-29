@@ -4,6 +4,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
+    [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.variables :as variables]
     [graphden.types.core :as types]))
 
@@ -113,9 +114,7 @@
       sites)))
 
 
-(defn record-parameter-with-captures
-  "Prove a unary record parameter against every physical reader of the old
-   callback and keep the remaining free fields as independent captures."
+(defn- checked-record-parameter
   [snapshot original after use-scope public-path address row rename-type]
   (let [{:keys [parameters call-sites external-captures]} (get-in after [:closures address])
         parameter (first parameters)
@@ -147,6 +146,15 @@
                 residual (restrict-to-leaves original routes (remove #(positional-paths (pop (key %))) inputs))]
             (when (same-inputs? residual after use-scope public-path external-captures rename-type)
               {parameter (first types)})))))))
+
+
+(defn record-parameter-with-captures
+  "Prove a unary record parameter against every physical reader of the old
+   callback and retain the remaining free fields as independent captures."
+  [snapshot original after use-scope public-path address row rename-type]
+  (or (checked-record-parameter snapshot original after use-scope public-path address row rename-type)
+      (when-let [normalized (query-parameters/callback-context snapshot original after public-path address row)]
+        (checked-record-parameter normalized original after use-scope public-path address row rename-type))))
 
 
 (defn- captured-writers-match?

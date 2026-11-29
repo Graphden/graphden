@@ -73,6 +73,18 @@
     (is (= (get scope-keys a) (get scope-keys b)))))
 
 
+(deftest an-empty-map-literal-shares-across-alpha-equivalent-readers
+  (let [a [:root [:a]] b [:root [:b]] c [:root [:c]]
+        expressions {[a [:x]] {:op :literal :value {} :type '[:union :null [:map a$left :any]]}
+                     [b [:x]] {:op :literal :value {} :type '[:union :null [:map a$right :any]]}
+                     [c [:x]] {:op :literal :value {} :type '[:union :null [:map :text :any]]}}
+        invocation (frame expressions {a {:x [:x]} b {:x [:x]} c {:x [:x]}})
+        scope-keys (memo/scope-keys invocation)]
+    (is (= (get scope-keys a) (get scope-keys b)))
+    (is (not= (get scope-keys a) (get scope-keys c)))
+    (is (not-any? realized? (vals (:cells invocation))))))
+
+
 (deftest callback-memo-identity-is-fresh-and-does-not-force-captures
   (let [root [:root []] callback [:root [:callback]]
         closure [root [:func]] item [callback [:item]]

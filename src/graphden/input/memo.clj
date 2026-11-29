@@ -5,7 +5,8 @@
     [graphden.input.capture :as capture]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
-    [graphden.input.runtime :as input])
+    [graphden.input.runtime :as input]
+    [graphden.input.variables :as variables])
   (:import
     (java.io
       InputStream)
@@ -93,7 +94,12 @@
                                 (and (= :supplied op) (or (instance? InputStream known) (instance? AsyncChannel known))
                                      (get cells address))
                                 [:cell type (get cells address)]
-                                (capture/safe-value? known) [:value type known]
+                                (capture/safe-value? known)
+                                [:value (if (and (= :literal op) (= {} known))
+                                          ;; An authored empty map has no entries to validate against a scoped binder.
+                                          (variables/canonical-value-binders type)
+                                          type)
+                                 known]
                                 :else (ir/reject! :opaque-input-key-required {:address address}))]
                     (vswap! result assoc memo-address value)
                     value))))]

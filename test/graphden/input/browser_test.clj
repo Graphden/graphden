@@ -353,6 +353,40 @@
     (is (= "Value does not match the required graph input type" (:error invalid)))))
 
 
+(defn- projected-default-model
+  [field]
+  (let [source (-> definitions
+                   (assoc-in [:root :optional] #{[:default]})
+                   (assoc-in [:root :bindings [:key] :value] :missing)
+                   (update-in [:root :bindings] dissoc [:default]))
+        {:keys [options]} (checked-model source)
+        owner (fixture/id :root)
+        row {:id (fixture/id :projected-default) :fn-id owner :scope-path []
+             :target-path (fixture/field-path :root [:default])
+             :value-present false :projection-scope-path []
+             :projection-path (fixture/field-path :root [:coll field])}
+        ctx (assoc-in (:context options) [:bindings (:id row)] row)]
+    {:analysis (analysis/analyze-effective-input ctx owner {:check-expression check/check-input-binding})
+     :options (assoc options :context ctx)}))
+
+
+(deftest browser-and-jvm-use-the-same-lazy-field-default
+  (let [{:keys [analysis options]} (projected-default-model :name)
+        invoke (jvm/compile-named analysis options)
+        plan (browser/export-named analysis options)
+        inputs [{} {:default nil} {:default false} {:default "provided"}]
+        expected ["Ada" nil false "provided"]]
+    (is (= expected (mapv #(invoke % nil) inputs)))
+    (is (= (mapv wire/encode-value expected) (mapv :value (run-browser plan inputs)))))
+  (let [{:keys [analysis options]} (projected-default-model :unsafe)
+        invoke (jvm/compile-named analysis options)
+        plan (browser/export-named analysis options)
+        [overridden forced] (run-browser plan [{:default nil} {}])]
+    (is (nil? (invoke {:default nil} nil)))
+    (is (= (wire/encode-value nil) (:value overridden)))
+    (is (some? (:error forced)))))
+
+
 (defn- shipped-declaration
   [module name]
   (let [source (edn/read-string (slurp (io/resource (str "packages/core/" module "/fns.edn"))))]

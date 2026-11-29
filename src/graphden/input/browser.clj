@@ -54,9 +54,10 @@
 
 (defn- wire-presence
   [{:keys [presence-program required-addresses]} address-ids]
-  {:presence (mapv (fn [{:keys [address kind sources required-fields default-present?]}]
+  {:presence (mapv (fn [{:keys [address kind sources required-fields default-present? default-members]}]
                      (cond-> {:id (get address-ids address) :kind (if default-present? "always" (name kind))
                               :sources (mapv address-ids sources)}
+                       (seq default-members) (assoc :default-members (vec (sort (map address-ids default-members))))
                        (seq required-fields) (assoc :required-fields (mapv address-ids required-fields))))
                    presence-program)
    :required (vec (sort (map address-ids required-addresses)))})
@@ -83,7 +84,7 @@
 
 
 (defn- browser-expression
-  [{:keys [op value source scope fields type nil-when-absent?] :as expression}
+  [{:keys [op value source scope fields type nil-when-absent? default-source] :as expression}
    address {:keys [address-ids scope-ids encode closures] :as wire}]
   (case op
     :literal {:kind "literal" :value (encode value)}
@@ -96,7 +97,9 @@
     :closure (closure-expr (get closures address) wire)
     :supplied (cond-> {:kind "supplied" :slot (get address-ids address) :type (supplied-type! type)}
                 (contains? expression :default)
-                (assoc :kind "supplied-default" :fallback (encode (:default expression))))
+                (assoc :kind "supplied-default" :fallback (encode (:default expression)))
+                default-source
+                (assoc :kind "supplied-reference-default" :source (get address-ids default-source)))
     :record (cond-> {:kind "record"
                      :fields (mapv (fn [[key child]]
                                      (let [field-id (get address-ids child)]
@@ -128,9 +131,10 @@
                   (case kind
                     :scope (doseq [path (vals (get-in scopes [key :argument-paths]))]
                              (visit :address [key path] child-depth))
-                    :address (let [{:keys [op source scope fields]} (get expressions key)]
+                    :address (let [{:keys [op source scope fields default-source]} (get expressions key)]
                                (case op
                                  :read (visit :address source child-depth)
+                                 :supplied (when default-source (visit :address default-source child-depth))
                                  (:invoke :closure) (visit :scope scope child-depth)
                                  :record (doseq [[_ child] fields]
                                            (visit :address child child-depth))
@@ -197,8 +201,6 @@
 (defn- check-defaults!
   [analysis {:keys [expressions root-scope frame-layouts parameters]} options]
   (let [occurrence? (browser-default/occurrence-checker options (disj browser-input-types :any))]
-    (when (some :default-source (vals expressions))
-      (ir/reject! :browser-field-default-unsupported {}))
     (doseq [[[scope path :as address] expression] expressions
             :when (contains? expression :default)]
       (let [node-scope (get-in analysis [:scopes (second scope)])

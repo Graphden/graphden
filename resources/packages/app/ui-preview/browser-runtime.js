@@ -465,11 +465,13 @@
   function structuredPresence(input, slots, tick, inherited) {
     const present = new Set();
     const hasSource = (source) => present.has(source) || inherited?.has(source);
+    const explicitlySupplied = (source) => slots.has(source);
     for (const rule of input.presence) {
       tick();
       if (rule.kind === 'always' || (rule.kind === 'supplied' && slots.has(rule.id))
-          || (rule.kind === 'supplied-record' && (slots.has(rule.id) || rule.sources.some(hasSource)))
-          || (rule.kind === 'any-present' && rule.sources.some(hasSource))) {
+          || (rule.kind === 'supplied-record' && slots.has(rule.id))
+          || ((rule.kind === 'supplied-record' || rule.kind === 'any-present')
+              && (rule.sources.some(hasSource) || rule['default-members']?.some(explicitlySupplied)))) {
         present.add(rule.id);
       }
     }
@@ -663,6 +665,15 @@
               throw new Error('Invalid browser field default');
             }
             const input = frame.slots.has(value.slot) ? frame.slots.get(value.slot) : decode(value.fallback);
+            return checkedInput(input, value.type, tick);
+          }
+          case 'supplied-reference-default': {
+            if (!structured || typeof value.source !== 'string'
+                || functions.get(value.source)?.frame !== frame.frame) {
+              throw new Error('Unsupported browser expression');
+            }
+            const input = frame.slots.has(value.slot)
+              ? force(frame.slots.get(value.slot)) : call(value.source, frame);
             return checkedInput(input, value.type, tick);
           }
           case 'validate':

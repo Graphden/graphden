@@ -108,14 +108,18 @@
 
 (defn- resolve-expression
   [frame address ctx]
-  (let [{:keys [op value source fields scope target-id default nil-when-absent?]}
+  (let [{:keys [op value source fields scope target-id default default-source nil-when-absent?]}
         (get-in frame [:ir :expressions address])]
     (case op
       :literal value
       :closure (lexical-callable frame address target-id ctx)
       :supplied (if-let [cell (get (:input-sources frame) address)]
                   @cell
-                  (get (:supplied frame) address default))
+                  (if-let [entry (find (:supplied frame) address)]
+                    (val entry)
+                    (if default-source
+                      @(get-in frame [:cells default-source])
+                      default)))
       :read (when (or (not nil-when-absent?) (get-in frame [:present source]))
               @(get-in frame [:cells source]))
       :record (let [view (if (= :any (get-in frame [:ir :whole-record-inputs address]))

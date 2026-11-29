@@ -272,6 +272,81 @@
                   readers)))))))))
 
 
+(defn- locally-shadowed-reader-routes?
+  "The old compiler writes local environment routes before any free native
+   argument reads them. Check the evaluated reference and list-item frames
+   separately, because their initializers may restore the caller's cells."
+  [graph owner routes]
+  (loop [pending [owner] seen #{}]
+    (if-let [id (peek pending)]
+      (if (seen id)
+        (recur (pop pending) seen)
+        (let [native (bindings/collect-bindings id graph)
+              env (bindings/collect-env-bindings id graph)
+              arguments (concat native env)
+              owned (lookups/fn-owned-slot-ids id graph)
+              reads (into #{} (comp (filter #(= :free (:kind %)))
+                                    (map #(lookups/effective-reader-slot-id id (:slot-id %) graph))
+                                    (filter routes))
+                          native)
+              writes (into #{} (mapcat #(lookups/env-binding-route-ids id % native owned graph)) env)
+              positional (for [{:keys [kind binder-fn-id items]} arguments
+                               :when (= :seq kind)
+                               item items]
+                           (positional-reader-id graph (or binder-fn-id id) item))
+              targets (reduce (fn [result {:keys [kind ref-id items]}]
+                                (case kind
+                                  :ref (conj result ref-id)
+                                  :seq (into result (keep :ref-fn-id) items)
+                                  result))
+                              #{} arguments)]
+          (when (and (contains? (:fn-map graph) id) (every? writes reads)
+                     (every? uuid? targets)
+                     (not-any? routes positional)
+                     (not-any? #(= :resolved-value (:kind %)) arguments))
+            (recur (into (pop pending) targets) (conj seen id)))))
+      true)))
+
+
+(defn overridable-value-reader-witness
+  "Identify readers that get an initializer only when the caller
+   supplies no value at their physical UUID."
+  [prepared owner roots legacy-graph]
+  (when legacy-graph
+    (let [rows (delay (owner-rows prepared owner))
+          indexed (delay (index-rows @rows))]
+      (fn [field {:keys [id slot-id ref-fn-id value-present value] :as binding}]
+        (when (or (uuid? ref-fn-id) (and (true? value-present) (string? value)))
+          (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                    registry/*per-org-rich-override* (atom {})]
+            (let [full @indexed
+                  writer (env-reader field binding)
+                  native (bindings/collect-bindings owner full)]
+              (when (and (= binding (get-in full [:binding-by-fn-slot [owner slot-id]])
+                            (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]]))
+                         (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner full))))
+                (let [free (index-rows (remove #(= id (:id %)) @rows))
+                      entries (renames/deep-free-ext-entries owner free)
+                      readers (reader-ids entries field)
+                      written (set (lookups/env-binding-route-ids owner writer native (lookups/fn-owned-slot-ids owner full) full))
+                      overridable (into #{} (remove written) readers)
+                      aliases (into #{} (remove readers) written)
+                      public (surface/surface-entries owner full)
+                      translated (surface/translate-arguments public {field true})]
+                  (when (and (seq overridable) (readers slot-id) (written slot-id)
+                             (= overridable (reader-ids public field) (disj (set (keys translated)) field))
+                             (not-any? #(or (= field (:source-name %))
+                                            (and (readers (:slot-id %)) (not= field (:ext-name %)))) entries)
+                             (unshadowed-env-readers? free field readers)
+                             (or (empty? aliases)
+                                 (and (locally-shadowed-reader-routes? free owner aliases)
+                                      (or value-present (locally-shadowed-reader-routes? full ref-fn-id aliases))))
+                             (or value-present
+                                 (not-any? (conj readers field)
+                                           (renames/cache-projection-frees ref-fn-id full))))
+                    {:readers readers :overridable overridable}))))))))))
+
+
 (defn captured-input-witness
   "Verify the exact environment slot used by a root callback. Other bindings
    may share a native source slot while addressing distinct renamed readers."

@@ -720,9 +720,11 @@
 (defn- v2-authored-meaning
   [definition parsed {:keys [row slot-id]}]
   (let [traces (or (:list-builders parsed) {})
+        configurations (remove (comp :default val) (:configurations parsed))
+        defaults (into #{} (comp (filter (comp :default val)) (map (comp :row val))) (:configurations parsed))
         certified (into (set (map :row (vals (:scoped-inputs parsed))))
-                        (comp (filter :address) (map :row)) (vals (:configurations parsed)))
-        derived (into #{} (comp (filter #(or (:source-names %) (:copy-of %))) (map :row)) (vals (:scoped-inputs parsed)))
+                        (comp (map val) (filter :address) (map :row)) configurations)
+        derived (into defaults (comp (filter #(or (:source-names %) (:copy-of %))) (map :row)) (vals (:scoped-inputs parsed)))
         bindings (mapv (fn [binding]
                          (cond
                            (and row (= (:id row) (:id binding)))
@@ -736,7 +738,7 @@
     (assoc (authored-meaning definition parsed bindings)
            :list-builders traces
            :asserted-types (into {} (map (fn [[path assertion]] [(get assertion :legacy-path path) (:type assertion)]))
-                                 (:configurations parsed)))))
+                                 configurations))))
 
 
 (defn- read-emitted

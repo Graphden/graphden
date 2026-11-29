@@ -407,6 +407,20 @@
                            :projection-scope-path source-scope :projection-path source-path))))))
 
 
+(defn- default-binding-certificate
+  [primary {:keys [address row] :as reader}]
+  (let [[[owner use-path] [slot-id]] address
+        [[_ source-scope] source-path] (:address primary)]
+    (assoc reader
+           :fallback-origin (get-in primary [:row :id])
+           :configuration {:default [:project (:public-path primary)]}
+           :row (rows/normalize
+                  (assoc (dissoc row :ref-fn-id :value)
+                         :id (migration/derived-id :default-projection owner use-path slot-id)
+                         :expression-kind nil :value-present false
+                         :projection-scope-path source-scope :projection-path source-path)))))
+
+
 (defn- original-parameters
   [snapshot {:keys [row]} type]
   (when (and (types/fn-type? type) (= 1 (count (get-in snapshot [:fns (:ref-fn-id row) :lambda-params]))))
@@ -510,20 +524,42 @@
          (migration/same-edn? literal (:expression added)))))
 
 
+(defn- verified-default?
+  [before after binding address public-path row]
+  (let [[scope path] address
+        source [[(first scope) (:projection-scope-path row)] (:projection-path row)]
+        producer (reads/binding-at after source)
+        configured (descriptor/find-node (get-in after [:scopes (second scope) :configured-contract]) path)
+        quantities [:address :completion-type :required :required-now? :whole-bindable?]]
+    (and (rows/default-source? row) (= source (:default-source configured))
+         (= (:id binding) (:binding-id producer))
+         (if (:value-present binding)
+           (and (= :literal (get-in producer [:reference :mode]))
+                (migration/same-edn? {:kind :value :value (:value binding)} (:expression producer)))
+           (and (= :value (get-in producer [:reference :mode]))
+                (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression producer))))
+         (migration/same-edn? (select-keys (get-in before [:public-input :routes public-path]) quantities)
+                              (select-keys (get-in after [:public-input :routes public-path]) quantities)))))
+
+
 (defn- verified-addition?
-  [before after binding {:keys [address row public-path repeated-occurrences shared-source] :as certificate}]
+  [before after binding {:keys [address row public-path repeated-occurrences shared-source fallback-origin] :as certificate}]
   (let [added (get-in after [:public-input :bindings address])
         expression (if (:value-present binding)
                      {:kind :value :value (:value binding)}
                      {:kind :ref :fn-id (:ref-fn-id binding)})]
-    (and (= (:id binding) (or (:copy-of certificate) (:id row)))
-         (if repeated-occurrences
-           (= repeated-occurrences (set (occurrences after (:slot-id binding))))
-           (= address (occurrence after (:slot-id binding))))
-         (if shared-source
+    (and (= (:id binding) (or (:copy-of certificate) fallback-origin (:id row)))
+         (cond
+           fallback-origin (some #{address} (occurrences after (first (second address))))
+           repeated-occurrences (= repeated-occurrences (set (occurrences after (:slot-id binding))))
+           :else (= address (occurrence after (:slot-id binding))))
+         (cond
+           fallback-origin (and (nil? added) (verified-default? before after binding address public-path row))
+           shared-source
            (if (:value-present binding)
              (verified-shared-literal? after binding added certificate)
              (verified-shared-projection? after binding added certificate))
+           :else
            (and (if (nil? (:expression-kind row))
                   (let [quantities [:address :completion-type :required :required-now? :whole-bindable?]]
                     (and (nil? added)
@@ -634,8 +670,10 @@
         {:keys [expected-type reference]} (get-in after [:scopes scope-path :bindings address])
         node (get-in after [:scopes (second use-scope)])
         actual (:actual-type reference)
-        lookup (when (some #(= address (:captured-input %)) (:edges certificate))
-                 (collections/captured-lookup before after address original expected-type actual))
+        zipmap-lookup (collections/open-zipmap-lookup before after address use-scope original expected-type actual)
+        lookup (or zipmap-lookup
+                   (when (some #(= address (:captured-input %)) (:edges certificate))
+                     (collections/captured-lookup before after address original expected-type actual)))
         proof (cond
                 lookup :checked-lookup
                 (collections/same-declared-map? snapshot address target original expected-type actual) :checked-map
@@ -656,6 +694,8 @@
       (let [graph (checked-graph analyze snapshot target true)
             returned (get-in graph [:scopes [] :signature :return])]
         (when (cond
+                zipmap-lookup (= actual (types/resolve (:substitution after)
+                                                       (type-at-use (nested-binders graph after use-scope) returned)))
                 lookup (= actual (type-at-use (nested-binders graph after use-scope) returned))
                 (= :checked-value proof) (= :any returned)
                 :else (= expected-type returned))
@@ -928,6 +968,31 @@
       certificate)))
 
 
+(defn- overridable-defaults
+  [snapshot seed [arg binding] [primary & copies]]
+  (let [witness (:source-overridable-value-readers snapshot)
+        field (peek (:source-path arg))
+        routes (filter (fn [{:keys [kind name origin-field-id]}]
+                         (and (= :input-field kind) (= field name) (not= (:slot-id binding) origin-field-id)))
+                       (vals (get-in seed [:public-input :routes])))]
+    (when (and witness (empty? copies) (seq routes) (empty? (:policy arg)))
+      (when-let [{:keys [overridable]} (witness field binding)]
+        (let [matches (filterv #(contains? overridable (:origin-field-id %)) routes)]
+          (when (and (= overridable (set (map :origin-field-id matches)))
+                     (every? (fn [{[[_ scope] path] :address}]
+                               (let [node (descriptor/find-node (get-in seed [:scopes scope :configured-contract]) path)]
+                                 (and node (not (:fields node)) (not (contains? node :default)) (not (:default-source node)))))
+                             matches))
+            (let [defaults (mapv (fn [{:keys [address origin-field-id completion-type]}]
+                                   (let [reader (binding-certificate snapshot seed
+                                                                     [(assoc-in arg [:target :type] completion-type)
+                                                                      (assoc binding :slot-id origin-field-id)] address)]
+                                     (default-binding-certificate primary reader)))
+                                 matches)]
+              (when-not (some :captured-input (mapcat :edges defaults))
+                defaults))))))))
+
+
 (defn- verify-bindings*
   "Check a group of legacy bindings whose complete omitted set is known.
    Resolve all addresses in one frozen baseline. Replay all rows together so
@@ -939,16 +1004,24 @@
         before (checked-graph analyze snapshot owner true)
         grouped (mapv (partial binding-certificates snapshot before reader-witness) omitted)
         certificates (into [] cat grouped)
-        additions (into {} (map (juxt :id identity)) (map :row certificates))]
+        additions (into #{} (map (comp :id :row)) certificates)]
     (when-not (= (count certificates) (count additions) (count (set (map :address certificates))))
       (reject! :scope-replay-mismatch))
     (let [updated (with-certificate-rows snapshot certificates)
-          after (checked-graph analyze updated owner true)
+          seed (checked-graph analyze updated owner true)
+          default-groups (mapv (partial overridable-defaults updated seed) omitted grouped)
+          defaults (into [] cat default-groups)
+          _ (when-not (= (+ (count certificates) (count defaults))
+                         (count (into #{} (map :address) (concat certificates defaults))))
+              (reject! :scope-replay-mismatch))
+          after (if (seq defaults) (checked-graph analyze (with-certificate-rows updated defaults) owner true) seed)
           certificates (mapv (partial mapped-certificate snapshot analyze before after) certificates)
           prior (get-in before [:public-input :bindings])
           current (get-in after [:public-input :bindings])]
       (when-not (and (every? true? (map (fn [[_ binding] group]
                                           (every? (partial verified-addition? before after binding) group)) omitted grouped))
+                     (every? true? (map (fn [[_ binding] group]
+                                          (every? (partial verified-addition? seed after binding) group)) omitted default-groups))
                      (preserves-projection-readers? after projections)
                      (preserves-occupancy? prior current certificates)
                      (external/preserves-capture-inputs? before after certificates (partial replacement-inputs? snapshot analyze after))
@@ -957,7 +1030,7 @@
       (mapv (fn [{:keys [address] :as certificate}]
               (cond-> (assoc (dissoc certificate ::mapped-checks) :obligations (:obligations after))
                 (nil? (get-in after [:closures address :original-parameters])) (dissoc :original-parameters)))
-            certificates))))
+            (into certificates defaults)))))
 
 
 (defn verify-bindings

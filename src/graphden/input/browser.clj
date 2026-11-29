@@ -197,6 +197,8 @@
 (defn- check-defaults!
   [analysis {:keys [expressions root-scope frame-layouts parameters]} options]
   (let [occurrence? (browser-default/occurrence-checker options (disj browser-input-types :any))]
+    (when (some :default-source (vals expressions))
+      (ir/reject! :browser-field-default-unsupported {}))
     (doseq [[[scope path :as address] expression] expressions
             :when (contains? expression :default)]
       (let [node-scope (get-in analysis [:scopes (second scope)])

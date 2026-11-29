@@ -64,3 +64,23 @@
              :expression-kind "value" :value-present true :value {}}]
     (is (thrown? clojure.lang.ExceptionInfo (input-storage/validate-row! view row)))
     (is (= row (input-storage/validate-row! (assoc-in view [:fns descriptor :org-id] nil) row)))))
+
+
+(deftest a-default-source-validates-both-persisted-addresses-without-occupying-the-reader
+  (let [[owner descriptor type reader source] (repeatedly 5 random-uuid)
+        field (fn [id] {:id id :org-id "mine" :type-fn-id type})
+        view {:fns {owner {:id owner :org-id "mine" :input-type-fn-id descriptor}
+                    descriptor {:id descriptor :org-id "mine"}}
+              :fields {reader (field reader) source (field source)}
+              :members {descriptor [{:slot-id reader} {:slot-id source}]}
+              :bindings {}}
+        row {:id (random-uuid) :fn-id owner :org-id "mine" :scope-path [] :target-path [(str reader)]
+             :value-present false :projection-scope-path [] :projection-path [(str source)]}
+        persisted (input-storage/validate-row! view row)]
+    (is (= [reader] (:target-path persisted)))
+    (is (= [source] (:projection-path persisted)))
+    (is (empty? (rows/state [persisted])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (rows/normalize (dissoc row :projection-scope-path))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (input-storage/validate-row! (assoc-in view [:fields source :org-id] "other") row)))))

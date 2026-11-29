@@ -88,7 +88,7 @@
         (when-not (valid-reference? row target)
           (reject! :invalid-reference))))
     (resolve-path! view row (:scope-path row) (:target-path row))
-    (when (= "projection" (:expression-kind row))
+    (when (or (rows/default-source? row) (= "projection" (:expression-kind row)))
       (resolve-path! view row (:projection-scope-path row) (:projection-path row)))
     row))
 

@@ -35,9 +35,12 @@
 (defn- field-configuration?
   [[path spec]]
   (and (vector? path) (seq path) (every? simple-keyword? path)
-       (map? spec) (every? #{:type :description} (keys spec))
-       (or (not (contains? spec :description)) (string? (:description spec)))
-       (or (not (contains? spec :type)) (format/configuration-type? (:type spec)) (rich/callable-shape? (:type spec)) (rich/closed-callable-shape? (:type spec)))))
+       (map? spec)
+       (or (and (< 1 (count path)) (scoped/projected-default? spec))
+           (and (every? #{:type :description} (keys spec))
+                (or (not (contains? spec :description)) (string? (:description spec)))
+                (or (not (contains? spec :type)) (format/configuration-type? (:type spec))
+                    (rich/callable-shape? (:type spec)) (rich/closed-callable-shape? (:type spec)))))))
 
 
 (defn- validate-source!

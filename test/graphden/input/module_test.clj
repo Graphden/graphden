@@ -4,7 +4,9 @@
     [graphden.input.core :as input]
     [graphden.input.format :as format]
     [graphden.input.list-records :as list-records]
+    [graphden.input.migration :as migration]
     [graphden.input.module :as module]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as records]))
 
@@ -334,3 +336,46 @@
                                                 options))))
     (is (= :unsupported-scoped-inline-declaration
            (error-code #(module/parse-module-v2 source (assoc options :context-for context-for)))))))
+
+
+(deftest a-scoped-default-round-trips-with-an-unoccupied-reader
+  (let [owner (ids/fn-id "fixture" :main)
+        parent (ids/fn-id "fixture" :base)
+        target (ids/fn-id "fixture" :leaf)
+        slot (field-id :value)
+        edge (ids/binding-id owner slot)
+        source-field (ids/slot-id target :source)
+        reader-field (ids/slot-id target :reader)
+        from [:value :source]
+        to [:value :reader]
+        configuration {:default [:project from]}
+        certificate (fn [path id row]
+                      {:public-path path :snapshot-id (random-uuid)
+                       :address [[owner [edge]] [id]] :field-owner target :owner-parents [parent]
+                       :edges [{:from [[owner []] [slot]] :name :value
+                                :origin-fn-id owner :target-fn-id target :binding-id edge}]
+                       :row (merge {:kind :input-binding :fn-id owner :scope-path [edge] :target-path [id]} row)})
+        source-cert (certificate from source-field {:id (ids/binding-id owner source-field)
+                                                    :expression-kind "value" :value-present true :value 42})
+        default-cert (assoc (certificate to reader-field
+                                         {:id (migration/derived-id :default-projection owner [edge] reader-field)
+                                          :expression-kind nil :value-present false
+                                          :projection-scope-path [edge] :projection-path [source-field]})
+                            :configuration configuration :fallback-origin (get-in source-cert [:row :id]))
+        options {:context-for (fn [definition]
+                                (-> (context-for definition)
+                                    (assoc-in [:declaration-records 0 :parent-ids] [parent])
+                                    (assoc :binding-id (fn [[id] [field]] (ids/binding-id id field))
+                                           :scoped-inputs {from source-cert to default-cert})))}
+        authored (source-module {:bind {:value [:ref :leaf] from [:value 42]}
+                                 :configure {to configuration}})
+        parsed (module/parse-module-v2 authored options)
+        root (first (:definitions parsed))
+        emitted (module/emit-module-v2 parsed options)]
+    (is (= (:row default-cert) (get-in root [:configurations to :row])))
+    (is (not (contains? (rows/state (:bindings root)) (:address default-cert))))
+    (is (= authored emitted))
+    (doseq [change [#(update-in % [:fns 0 :configure] dissoc to)
+                    #(assoc-in % [:fns 0 :configure to :default] [:project to])
+                    #(assoc-in % [:fns 0 :bind to] [:value 0])]]
+      (is (some? (error-code #(module/parse-module-v2 (change authored) options)))))))

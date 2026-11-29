@@ -402,7 +402,7 @@
 
 
 (defn- read-validator
-  [analysis expressions scopes closures {:keys [address kind trigger expected-type]}]
+  [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
         details {:address address :kind kind :trigger trigger}
         closure (compiled-closure-origin expressions closures address)
@@ -421,6 +421,8 @@
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
+                      (when (and (empty? additional-types) (types/union-type? expected-type))
+                        (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type))
                       (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (keyword-comparison-read-type analysis expressions scopes address expected-type)
@@ -673,8 +675,10 @@
                                                             (comp (filter :required)
                                                                   (map #(vector scope (conj path (:id %)))))
                                                             (:fields node))}
-                     :else (assoc (select-keys node [:default]) :op :supplied))
+                     :else (assoc (select-keys node [:default :default-source]) :op :supplied))
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
+    (when (and (:default-source node) (not= :supplied (:op expression)))
+      (reject! :occupied-field-default {:address address}))
     (into {address (assoc expression :type type)}
           (when (= :record (:op expression))
             (mapcat (fn [field]
@@ -715,19 +719,22 @@
 
 (defn- references!
   [expressions]
-  (doseq [[address {:keys [op source]}] expressions]
+  (doseq [[address {:keys [op source default-source]}] expressions]
     (when (and (= :read op) (not (contains? expressions source)))
       ;; Reading a descendant of an opaque whole-record producer needs an
       ;; explicit projection operation with presence semantics, not flattening.
-      (reject! :projection-source-required {:address address :source source})))
+      (reject! :projection-source-required {:address address :source source}))
+    (when (and default-source (not (contains? #{:literal :invoke} (get-in expressions [default-source :op]))))
+      (reject! :invalid-default-source {:address address :source default-source})))
   (let [done (volatile! #{})]
     (letfn [(visit
               [address pending]
               (when (contains? pending address)
                 (reject! :expression-cycle {:address address}))
               (when-not (contains? @done address)
-                (let [{:keys [op source scope fields]} (get expressions address)
+                (let [{:keys [op source scope fields default-source]} (get expressions address)
                       children (case op :read [source] :invoke [[scope []]]
+                                     :supplied (when default-source [default-source])
                                      :record (mapv second fields) [])]
                   (doseq [child children] (visit child (conj pending address)))
                   (vswap! done conj address))))]
@@ -737,6 +744,7 @@
 (defn- presence-dependencies
   [expression]
   (case (:op expression)
+    :supplied (if-let [source (:default-source expression)] [source] [])
     :read [(:source expression)]
     :record (mapv second (:fields expression))
     []))
@@ -755,7 +763,8 @@
                 (let [expression (get expressions address)
                       sources (presence-dependencies expression)
                       default-members (when (and (= :record (:op expression)) (seq (second address)))
-                                        (into #{} (filter #(contains? (get expressions %) :default)) sources))
+                                        (into #{} (filter #(let [child (get expressions %)]
+                                                             (or (contains? child :default) (:default-source child)))) sources))
                       kind (case (:op expression)
                              :supplied :supplied
                              :read (if (:nil-when-absent? expression) :always :any-present)
@@ -768,7 +777,7 @@
                   (vswap! rules conj (cond-> {:address address :kind kind :sources sources}
                                        (seq default-members) (assoc :sources (into [] (remove default-members) sources)
                                                                     :default-members default-members)
-                                       (contains? expression :default) (assoc :default-present? true)
+                                       (or (contains? expression :default) (:default-source expression)) (assoc :default-present? true)
                                        (= :supplied-record kind)
                                        (assoc :required-fields (:required-fields expression)))))))]
       (doseq [address (sort-by pr-str (keys expressions))] (visit address))
@@ -1172,7 +1181,7 @@
             [destination source] capture-sources]
       (when-not (and (= scope (owner (first destination))) (= (owner (first creator)) (address-owner source)))
         (reject! :closure-capture-route-mismatch {:address creator})))
-    (doseq [[address {:keys [op source scope]}] expressions]
+    (doseq [[address {:keys [op source scope default-source]}] expressions]
       (let [local (address-owner address)]
         (when (case op
                 :read (and (not= local (if (external source) (owner (first source)) (address-owner source)))
@@ -1183,6 +1192,7 @@
                                                   (direct-list-operand? scopes address source))))
                                     (not= source (get-in callbacks [local :capture-sources address])))))
                 :invoke (not= local (owner scope))
+                :supplied (and default-source (not= local (address-owner default-source)))
                 false)
           (reject! :cross-frame-expression {:address address}))))
     (into {} (map (fn [[frame scopes]]

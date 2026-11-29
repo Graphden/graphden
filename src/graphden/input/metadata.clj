@@ -5,6 +5,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.rows :as rows]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.markers :as markers]
@@ -104,6 +105,19 @@
     {:node node :proof {:status :checked :substitution substitution}}))
 
 
+(defn- with-default-source
+  [node row [owner :as scope]]
+  (if (rows/default-source? row)
+    (let [source [[owner (into (or (:origin-use-path row) []) (:projection-scope-path row))]
+                  (:projection-path row)]
+          previous (:default-source node)]
+      (when (or (:fields node) (contains? node :default)
+                (and previous (not= previous source)))
+        (context/reject! :conflicting-field-default {:address [scope (:target-path row)]}))
+      (assoc node :default-source source))
+    node))
+
+
 (defn apply-overlays
   "Apply declared and inherited metadata before checking occupancy. Required
    flags only strengthen; type overrides use existing subtype/unification
@@ -125,8 +139,10 @@
               {:keys [node proof]} (narrow-type ctx node row scope check-expression substitution)
               _ (when-not (contains? #{:checked :deferred} (:status proof))
                   (context/reject! :invalid-checker-result {:address [scope path]}))
-              updated (merge node (into {} (filter (comp some? val))
-                                        (select-keys row [:required :terminal :description])))]
+              updated (with-default-source
+                        (merge node (into {} (filter (comp some? val))
+                                          (select-keys row [:required :terminal :description])))
+                        row scope)]
           (-> result
               (assoc :contract (descriptor/update-node contract path (constantly updated))
                      :substitution (:substitution proof))

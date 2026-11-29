@@ -429,6 +429,40 @@
     (= (select-keys implementation abi-fields) (select-keys (:signature-source node) abi-fields))))
 
 
+(defn zipmap-read-type
+  "Keep a checked zipmap result at its original native get collection reader."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [node (get-in analysis [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as native} (get scopes scope)
+        operand [scope (:coll argument-paths)]
+        {:keys [op source]} (get expressions address)
+        source (case op :read source :invoke address nil)
+        {zip :scope :keys [type target-id binding-id] :as producer} (get expressions source)
+        zip-node (get-in analysis [:scopes (second zip)])
+        result (get-in zip-node [:signature :return])
+        bound (get-in node [:bindings source])
+        projected (get-in node [:bindings operand])]
+    (when (and source (= :invoke (:op producer)) (verified-native? node native)
+               (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= {:argument :coll :path (:coll argument-paths)} (collection-argument root-entry 'a))
+               (= source (get-in projected [:reference :source]))
+               (= :projection (get-in projected [:reference :mode]))
+               (= {:kind :projection :scope (first source) :path (second source)} (:expression projected))
+               (or (= source address) (= operand address))
+               (= expected (get-in node [:bindings address :expected-type]))
+               (uuid? binding-id) (= binding-id (:binding-id bound))
+               (= target-id (:fn-id zip-node))
+               (= {:kind :ref :fn-id target-id} (:expression bound))
+               (= :value (get-in bound [:reference :mode]))
+               (= result (get-in bound [:reference :actual-type])))
+      (cond
+        (and (jsonb-get-collection-type? expected)
+             (zipmap-abi/closed-record-result? analysis expressions scopes zip result)) result
+        (and (types/map-type? result) (= #{:null [:list :any] result} (set (types/union-members expected)))
+             (or (= type result) (= type expected)))
+        (zipmap-abi/open-dictionary-read-type analysis (assoc-in expressions [source :type] result) scopes source result)))))
+
+
 (defn- verified-assoc
   [analysis scopes scope]
   (let [{:keys [base-fn-id root-entry] :as native} (get scopes scope)

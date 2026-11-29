@@ -1,15 +1,44 @@
 (ns graphden.input.ir-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.runtime :as runtime]
     [graphden.input.arguments :as arguments]
     [graphden.input.compiler-fixture :as fixture]
+    [graphden.input.frame :as frame]
     [graphden.input.ir :as ir]
     [graphden.input.list-builder :as lists]
     [graphden.input.lookup-abi :as lookup]
+    [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.validator :as validator]))
+
+
+(deftest projected-defaults-read-one-cell-on-demand
+  (let [root [:root []]
+        child [:root [:producer]]
+        source [root [:source]]
+        left [root [:left]]
+        right [root [:right]]
+        expressions {source {:op :invoke :scope child :target-id :producer :type :text}
+                     left {:op :supplied :type :text :default-source source}
+                     right {:op :supplied :type :text :default-source source}}
+        calls (atom 0)
+        scopes {root {:argument-paths {:left [:left] :right [:right]}
+                      :impl (fn [args _] [(runtime/resolve-arg args :left) (runtime/resolve-arg args :right)])}
+                child {:argument-paths {} :impl (fn [_ _] (swap! calls inc) "computed")}}
+        program (ir/presence-program {:expressions expressions :root-scope root})
+        plan {:root-scope root :expressions expressions :scopes scopes
+              :frame-layouts {root {:scopes [root child] :presence-program program :parameters #{left right}}}}
+        instantiate (fn [supplied captures] (frame/instantiate plan {} supplied captures {}))]
+    (let [invocation (instantiate {} {})]
+      (is (zero? @calls))
+      (is (= ["computed" "computed"] (frame/invoke-root invocation {})))
+      (is (= 1 @calls)))
+    (let [invocation (instantiate {left nil right nil} {right (input/value-cell "captured")})]
+      (is (= [nil "captured"] (frame/invoke-root invocation {})))
+      (is (= 1 @calls)))))
 
 
 (deftest a-literal-empty-map-can-inhabit-an-open-map-arm-without-binding-its-key-type

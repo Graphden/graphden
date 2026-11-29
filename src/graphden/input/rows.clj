@@ -22,21 +22,30 @@
             :else (reject! :invalid-path))) path))
 
 
+(defn default-source?
+  "A metadata row may name an address to read when the input is absent."
+  [{:keys [expression-kind projection-path projection-scope-path]}]
+  (and (nil? expression-kind) (or (some? projection-path) (some? projection-scope-path))))
+
+
 (defn normalize
   [row]
   (when-not (and (uuid? (:id row)) (uuid? (:fn-id row)))
     (reject! :invalid-owner))
   (let [kind (:expression-kind row)
+        default? (default-source? row)
         row (-> row
                 (update :scope-path uuid-path)
                 (update :target-path uuid-path))]
     (when (or (and (not= "value" kind)
                    (or (some? (:value row)) (some? (:resolver-fn-id row))))
-              (and (not= "projection" kind)
+              (and (not= "projection" kind) (not default?)
                    (or (some? (:projection-path row)) (some? (:projection-scope-path row)))))
       (reject! :invalid-expression))
     (when-not (case kind
-                nil (and (not (:value-present row)) (nil? (:ref-fn-id row)))
+                nil (and (not (:value-present row)) (nil? (:ref-fn-id row))
+                         (or (not default?) (and (false? (:value-present row)) (vector? (:projection-path row))
+                                                 (seq (:projection-path row)))))
                 "value" (and (true? (:value-present row)) (nil? (:ref-fn-id row))
                              (or (nil? (:resolver-fn-id row)) (uuid? (:resolver-fn-id row))))
                 "ref" (and (uuid? (:ref-fn-id row)) (not (:value-present row))
@@ -46,7 +55,7 @@
                 false)
       (reject! :invalid-expression))
     (cond-> row
-      (= "projection" kind)
+      (or default? (= "projection" kind))
       (-> (update :projection-scope-path uuid-path)
           (update :projection-path uuid-path)))))
 

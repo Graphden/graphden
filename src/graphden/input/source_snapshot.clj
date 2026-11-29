@@ -12,6 +12,7 @@
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
     [graphden.input.nullable-operands :as nullable-operands]
+    [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.signatures :as signatures]
     [graphden.input.source :as source]
@@ -475,6 +476,24 @@
          (descriptor/stored-source-type? type type-override-fn-id type-ids))))
 
 
+(defn- exact-scoped-default?
+  [{:keys [source owner scoped-inputs bindings]} path {:keys [row default address]}]
+  (let [from (second default)
+        producer (get scoped-inputs from)
+        producer-row (:row producer)
+        [[id uses] [field]] address]
+    (and (= {:default default} (get-in source [:configure path]))
+         (scoped-source/projected-default? {:default default})
+         (nil? (get scoped-inputs path))
+         (= id (:id owner) (:fn-id row) (:fn-id producer-row))
+         (contains? #{"value" "ref"} (:expression-kind producer-row))
+         (some #{row} bindings) (some #{producer-row} bindings)
+         (rows/default-source? row)
+         (= address [[id (:scope-path row)] (:target-path row)])
+         (= (:id row) (migration/derived-id :default-projection id uses field))
+         (= (:address producer) [[id (:projection-scope-path row)] (:projection-path row)]))))
+
+
 (defn- optional-rename-bindings
   [entries fields roots]
   (let [any-id (ids/primitive-fn-id :any)
@@ -596,7 +615,8 @@
                             (and (some #{row} bindings)
                                  (or (nil? (:named-refinement-pin config))
                                      (= (:type-override-fn-id config) (get named-ids (:type config))))
-                                 (or (exact-annotation? owner contract config)
+                                 (or (exact-scoped-default? entry path config)
+                                     (exact-annotation? owner contract config)
                                      (rich/exact-self-pin? owner field config type-rows)
                                      (exact-scoped-reference-pin? type-ids entry path config))))
                           (original-type-pin type-ids owner source contract bindings config type-rows)))
@@ -921,6 +941,7 @@
          :source-nested-callback-readers (memoize #(readers/callback-readers (:prepared package) % roots))
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
          :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))
+         :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
 
 

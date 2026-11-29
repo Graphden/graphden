@@ -5,6 +5,7 @@
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.source-read-checks :as reads]
     [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
@@ -130,6 +131,43 @@
                (= expected (types/resolve {variable :any} original) (types/resolve (:substitution after) original))
                (= expected (get-in after [:scopes (second scope) :bindings physical :expected-type])))
       physical)))
+
+
+(defn open-zipmap-lookup
+  "Specialize only the private binder of the original get reader from the
+   exact native zipmap and its checked key-list element type."
+  [before after [scope :as address] use-scope original expected actual]
+  (let [node (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as native} (:signature-source node)
+        operand [scope (:coll argument-paths)]
+        old (reads/binding-at before operand)
+        reader (reads/binding-at after operand)
+        zip (get-in after [:scopes (second use-scope)])
+        zip-id (ids/fn-id "core.collections" :zipmap)
+        key-type (when (types/map-type? actual) (types/map-key actual))
+        keys (set (types/union-members key-type))
+        variable (first (disj keys :keyword))]
+    (when (and (lookup/jsonb-get-collection-type? original)
+               (= native (get-in before [:scopes (second scope) :signature-source]))
+               (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= {:argument :coll :path (:coll argument-paths)} (lookup/collection-argument root-entry 'a))
+               (= (select-keys old [:binding-id :origin-fn-id :expression])
+                  (select-keys reader [:binding-id :origin-fn-id :expression]))
+               (= :projection (get-in old [:reference :mode]) (get-in reader [:reference :mode]))
+               (= address (get-in old [:reference :source]) (get-in reader [:reference :source]))
+               (= original (:expected-type old)) (= expected (:expected-type reader))
+               (= zip-id (get-in zip [:signature-source :base-fn-id]) (get-in zip [:signature-source :root-entry :fn-id]))
+               (= '["core.collections" :zipmap #{} {:keys [:list k] :vals [:list v]} [:map k v]]
+                  ((juxt :namespace :name :effects :args :return) (get-in zip [:signature-source :root-entry])))
+               (= {:keys [(ids/slot-id zip-id :keys)] :vals [(ids/slot-id zip-id :vals)]}
+                  (get-in zip [:signature-source :argument-paths]))
+               (empty? (:metadata-proofs zip))
+               (types/type-var? variable) (= #{:keyword variable} keys)
+               (= actual [:map key-type :any] (get-in zip [:signature :return]))
+               (= [:list key-type] (get-in zip [:signature :resolved-bindings :keys :type]))
+               (let [old-key (some #(when (types/map-type? %) (types/map-key %)) (types/union-members original))]
+                 (= expected (types/resolve {old-key key-type} original) (types/resolve (:substitution after) original))))
+      operand)))
 
 
 (defn projected-dictionary

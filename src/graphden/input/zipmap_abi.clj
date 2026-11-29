@@ -102,6 +102,20 @@
         [:list :any]))))
 
 
+(defn closed-record-result?
+  "The native zipmap has fixed keyword keys and a complete values list."
+  [analysis expressions scopes scope type]
+  (let [node (get-in analysis [:scopes (second scope)])
+        fixed-keys (get-in node [:signature :resolved-bindings :keys :list-elements])
+        values [scope [(ids/slot-id zipper :vals)]]]
+    (and (types/record-type? type) (not (types/type-any? types/type-var? type))
+         (= type (get-in node [:signature :return]))
+         (native-zipmap? analysis scopes scope)
+         (vector? fixed-keys) (= (set (keys type)) (set (map :value fixed-keys)))
+         (every? #(and (true? (:value-present %)) (= :keyword (:type %))) fixed-keys)
+         (closed-values-read-type analysis expressions scopes values (get-in expressions [values :type])))))
+
+
 (defn closed-record-operand-type
   "Keep the exact record check on a sealed zipmap result read by an ordered values list."
   [analysis expressions scopes [[root use-path :as list-scope] path :as address] expected]
@@ -119,12 +133,9 @@
                     (get-in result-scope [:signature :return]))
                  (uuid? binding-id) (= binding-id (:binding-id operand)) (= result [root (conj use-path binding-id)])
                  (= target-id (:fn-id result-scope) (get-in operand [:expression :fn-id]))
-                 (native-zipmap? analysis scopes result)
                  (some #(= path (get (:argument-paths builder) %)) (get-in builder [:generated-list :operands]))
                  (closed-values-read-type analysis expressions scopes vals-address list-type)
-                 (let [fixed-keys (get-in result-scope [:signature :resolved-bindings :keys :list-elements])]
-                   (and (vector? fixed-keys) (= (set (keys expected)) (set (map :value fixed-keys)))
-                        (every? #(and (true? (:value-present %)) (= :keyword (:type %))) fixed-keys))))
+                 (closed-record-result? analysis expressions scopes result expected))
         expected))))
 
 

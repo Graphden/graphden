@@ -18,12 +18,22 @@
   (if (map? bind) (reduce dissoc bind (filter vector? (keys bind))) bind))
 
 
+(defn projected-default?
+  "An absent scoped input can read a bound address in its owner."
+  [spec]
+  (let [form (:default spec)]
+    (and (map? spec) (= #{:default} (set (keys spec))) (vector? form) (= 2 (count form))
+         (let [[tag path] form]
+           (and (= :project tag) (vector? path) (seq path) (every? simple-keyword? path))))))
+
+
 (defn proposed-expression
   "Materialize a certified binding with the original value or an explicit projection."
-  [{:keys [row shared-source]} original]
-  (if (and shared-source (= "projection" (:expression-kind row)))
-    [:project (:public-path shared-source)]
-    original))
+  [{:keys [row shared-source fallback-origin]} original]
+  (cond
+    fallback-origin nil
+    (and shared-source (= "projection" (:expression-kind row))) [:project (:public-path shared-source)]
+    :else original))
 
 
 (defn- read-leaf
@@ -146,6 +156,10 @@
 
 (defn parse-bindings
   [ctx state bind]
+  (doseq [[path {:keys [fallback-origin configuration]}] (:scoped-inputs ctx)
+          :when fallback-origin]
+    (when-not (= configuration (get-in ctx [:authored-configurations path]))
+      (reject! :scoped-origin-mismatch path)))
   (let [parsed (into {} (keep (fn [[path form]]
                                 (when (vector? path) [path (parse-route ctx state path form)])))
                      (when (map? bind) bind))
@@ -166,7 +180,30 @@
     parsed))
 
 
-(defn parse-annotation
+(defn- parse-default
+  [ctx state path spec]
+  (let [from (second (:default spec))
+        {:keys [address row owner use-path field-id field-owner configuration fallback-origin]} (checked-route ctx state path)
+        source (checked-route ctx state from)
+        parsed (get-in ctx [:parsed-scoped-bindings from])
+        [[source-owner source-use] source-path] (:address source)
+        expected (rows/normalize
+                   (merge (select-keys row [:org-id])
+                          {:kind :input-binding :id (migration/derived-id :default-projection owner use-path field-id)
+                           :fn-id owner :scope-path use-path :target-path [field-id]
+                           :expression-kind nil :value-present false
+                           :projection-scope-path source-use :projection-path source-path}))]
+    (when-not (and (= spec configuration) (= owner source-owner) (not= address (:address source))
+                   (not (contains? (:parsed-scoped-bindings ctx) path))
+                   (= expected row) (= (:address source) (:address parsed))
+                   (= fallback-origin (get-in parsed [:row :id]))
+                   (= (:row source) (:row parsed))
+                   (contains? #{"value" "ref"} (get-in parsed [:row :expression-kind])))
+      (reject! :unproved-default-source path))
+    [path (assoc spec :row expected :address address :target-path [field-id] :field-owner field-owner)]))
+
+
+(defn- parse-field-policy
   [ctx state path spec]
   (when-not (contains? (get-in ctx [:scoped-inputs path]) :configuration)
     (reject! :unsupported-field-configuration path))
@@ -185,6 +222,13 @@
       (reject! :scoped-origin-mismatch path))
     [path (assoc spec :row expected :address address :target-path [field-id] :field-owner field-owner
                  :legacy-path [(peek path)] :type-override-fn-id pin)]))
+
+
+(defn parse-annotation
+  [ctx state path spec]
+  (if (projected-default? spec)
+    (parse-default ctx state path spec)
+    (parse-field-policy ctx state path spec)))
 
 
 (defn binding-state

@@ -145,3 +145,19 @@
                      (open-map-component (types/map-val expected) val-variable)]]
         (when (and (not= expected checked) (not (types/type-any? types/type-var? checked)))
           checked)))))
+
+
+(defn direct-lookup-read-type
+  "Validate a native zipmap read directly as the dictionary arm of a native get."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [get-id (ids/fn-id "core.collections" :get)
+        args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        result (get-in bound [:reference :actual-type])
+        zip (domain/value-scope analysis expressions address)]
+    (when (and zip (types/map-type? result) (= path [(ids/slot-id get-id :coll)])
+               (domain/native? analysis scopes scope get-id args :any #{})
+               (= expected (:expected-type bound))
+               (= #{:null [:list :any] result} (set (types/union-members expected)))
+               (contains? #{result expected} (get-in expressions [address :type])))
+      (open-dictionary-read-type analysis (assoc-in expressions [address :type] result) scopes address result))))

@@ -16,6 +16,19 @@
             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
 
 
+(defn value-scope
+  "Follow an invocation only when its implementation address and checked value edge agree."
+  [analysis expressions [scope :as address]]
+  (let [{op :op child :scope :keys [target-id binding-id]} (get expressions address)
+        bound (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (= :invoke op) (= :value (get-in bound [:reference :mode]))
+               (uuid? binding-id) (= binding-id (:binding-id bound))
+               (= child [(first scope) (conj (second scope) binding-id)])
+               (= target-id (get-in analysis [:scopes (second child) :fn-id]))
+               (= {:kind :ref :fn-id target-id} (:expression bound)))
+      child)))
+
+
 (defn retain-sequence-check
   [expressions address]
   (let [{::keys [declared] :keys [type]} (get expressions address)]

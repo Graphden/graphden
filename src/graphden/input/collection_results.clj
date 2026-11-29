@@ -1,0 +1,145 @@
+(ns graphden.input.collection-results
+  "Carry concrete mapped result types through native sequence readers."
+  (:require
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
+
+
+(def ^:private nullable-text [:union :null :text])
+
+
+(def ^:private preserving-inputs
+  {:vec '{:coll [:list a]}
+   :distinct '{:coll [:list a]}
+   :take '{:count [:refine :int [:>= 0]] :coll [:list a]}
+   :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]}})
+
+
+(defn- native-reader?
+  [analysis scopes scope name]
+  (let [hof? (#{:map :filter} name)
+        id (ids/fn-id (if hof? "core.hof" "core.collections") name)]
+    (if (= :map name)
+      (domain/native? analysis scopes scope id '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b] #{})
+      (when-let [args (preserving-inputs name)]
+        (domain/native? analysis scopes scope id args '[:list a] #{})))))
+
+
+(defn- optional-native-input?
+  [analysis [scope path] name]
+  (let [node (get-in analysis [:scopes (second scope)])
+        {:keys [base-fn-id argument-paths root-entry]} (:signature-source node)
+        declaration (descriptor/find-node (:configured-contract node) path)]
+    (and (uuid? base-fn-id) (= base-fn-id (:fn-id root-entry))
+         (= path [(ids/slot-id base-fn-id name)] (get argument-paths name))
+         (= name (:name declaration)) (false? (:required declaration)))))
+
+
+(defn- closed-argument?
+  [analysis expressions scope]
+  (let [[owner path] scope
+        inside? (fn [[root use-path]]
+                  (and (= owner root) (<= (count path) (count use-path))
+                       (= path (subvec use-path 0 (count path)))))]
+    ;; An enclosing binding can supply the argument through a projection.
+    ;; Its source must also belong to this closed computation.
+    (and scope
+         (not-any? (fn [[_ {:keys [address kind required name]}]]
+                     (and (= :input-field kind) (inside? (first address))
+                          (not (and (false? required) (optional-native-input? analysis address name)))))
+                   (get-in analysis [:public-input :routes]))
+         (not-any? (fn [[[at _] {:keys [op source]}]]
+                     (and (inside? at) (= :read op) (not (inside? (first source)))
+                          (not= :literal (get-in expressions [source :op]))))
+                   expressions))))
+
+
+(defn- mapped-result
+  [analysis expressions scopes closures scope]
+  (let [paths (get-in scopes [scope :argument-paths])
+        {:keys [parameters type] callback :scope} (get closures [scope (:func paths)])
+        entry (get-in scopes [callback :root-entry])
+        result (:return entry)
+        coll (domain/value-scope analysis expressions [scope (:coll paths)])]
+    (when (and (= [:item] parameters) (= nullable-text (types/fn-ret type) result)
+               (domain/native? analysis scopes callback (:fn-id entry) (:args entry) result #{})
+               (closed-argument? analysis expressions coll))
+      nullable-text)))
+
+
+(defn- element-type
+  [analysis expressions scopes closures scope]
+  (loop [current scope]
+    (let [{:keys [root-entry argument-paths]} (get scopes current)
+          name (:name root-entry)]
+      (when (and current (native-reader? analysis scopes current name))
+        (if (= :map name)
+          (mapped-result analysis expressions scopes closures current)
+          (when-let [child (domain/value-scope analysis expressions [current (:coll argument-paths)])]
+            (recur child)))))))
+
+
+(defn- empty-reader?
+  [analysis scopes [scope path]]
+  (let [id (ids/fn-id "core.collections" :empty?)]
+    (and (= path [(ids/slot-id id :coll)])
+         (domain/native? analysis scopes scope id '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool #{}))))
+
+
+(defn filter-parameters
+  "Keep a closed mapped element's existing runtime check on its private filter parameter."
+  [analysis expressions scopes closures]
+  (let [readers (delay (group-by (comp :source val) (filter #(= :read (:op (val %))) expressions)))
+        public (delay (into #{} (map :address) (vals (get-in analysis [:public-input :routes]))))
+        parameters-by-address (delay (frequencies (mapcat #(map :address (:call-sites %)) (vals closures))))]
+    (reduce-kv
+      (fn [result [scope path] {:keys [parameters call-sites]}]
+        (let [[{param :address name :name} & more] call-sites
+              input (get expressions param)
+              declared (:type input)
+              arms (set (types/union-members declared))
+              paths (get-in scopes [scope :argument-paths])]
+          (if (and (= path (:pred paths)) (= [:item] parameters) (= :item name) (empty? more)
+                   (= :supplied (:op input)) (arms :null) (arms :text) (types/type-any? types/type-var? declared)
+                   (native-reader? analysis scopes scope :filter)
+                   (not (contains? @public param)) (= 1 (get @parameters-by-address param)))
+            (let [[[site expr] & other-reads] (get @readers param)
+                  bound (get-in analysis [:scopes (second (first site)) :bindings site])]
+              (if (and site (empty? other-reads) (empty-reader? analysis scopes site)
+                       (= declared (:type expr) (:expected-type bound) (get-in bound [:reference :actual-type]))
+                       (= :projection (get-in bound [:reference :mode]))
+                       (= param (:source expr) (get-in bound [:reference :source]))
+                       (= nullable-text (element-type analysis expressions scopes closures
+                                                      (domain/value-scope analysis expressions [scope (:coll paths)]))))
+                (-> result (assoc-in [param :type] nullable-text) (assoc-in [site ::element] nullable-text))
+                result))
+            result)))
+      expressions closures)))
+
+
+(defn read-type
+  "Validate materialized text and sequence results at their original native reads."
+  [analysis expressions scopes closures address expected generated-zipmap-value?]
+  (let [[scope path] address
+        {:keys [root-entry argument-paths]} (get scopes scope)
+        child (domain/value-scope analysis expressions address)
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        arms (set (types/union-members expected))]
+    (cond
+      (and (contains? arms :text) (contains? arms :null) (empty-reader? analysis scopes address))
+      (or (get-in expressions [address ::element])
+          (let [entry (get-in scopes [child :root-entry])]
+            (when (and child (= :text (get-in bound [:reference :actual-type])
+                                (get-in analysis [:scopes (second child) :signature :return]))
+                       (domain/native? analysis scopes child (:fn-id entry) (:args entry) :text #{}))
+              :text)))
+
+      (and child (types/list-type? expected)
+           (let [elements (set (types/union-members (types/list-elem expected)))]
+             (and (elements :null) (elements :text)))
+           (or (and (= path (:coll argument-paths)) (native-reader? analysis scopes scope (:name root-entry)))
+               (and (= :vec (get-in scopes [child :root-entry :name])) (generated-zipmap-value?))))
+      (when-let [element (element-type analysis expressions scopes closures child)]
+        [:list element]))))

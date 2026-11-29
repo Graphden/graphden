@@ -2,6 +2,7 @@
   "Pure lowering of a checked input plan for the fixture compiler. This is
    an internal execution IR, not authoring syntax or a production entry point."
   (:require
+    [graphden.input.collection-results :as collection-results]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
@@ -435,7 +436,8 @@
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
                       (when (and (empty? additional-types) (types/union-type? expected-type))
-                        (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type))
+                        (or (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type)
+                            (zipmap/direct-lookup-read-type analysis expressions scopes address expected-type)))
                       (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
@@ -448,6 +450,10 @@
                           (or (when (= expected-type (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
                                 expected-type)
                               (nullable-operands/assertion-read-type (:signature-source node) (second address) expected-type binding))))
+                      (when (empty? additional-types)
+                        (collection-results/read-type analysis expressions scopes closures address expected-type
+                                                      #(when-let [source (generated-list-source analysis address :operand)]
+                                                         (native-argument? analysis source "core.collections" :zipmap :vals))))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
@@ -1357,6 +1363,7 @@
           expressions (optional-native-inputs expressions scopes original-projections)
           closures (closure-plans analysis expressions scopes routes detached-closures?)
           expressions (lookup-abi/single-list-inputs analysis expressions scopes closures)
+          expressions (collection-results/filter-parameters analysis expressions scopes closures)
           record-inputs (into (public-record-inputs analysis expressions)
                               (mapcat :record-addresses) (vals closures))
           program (presence-program {:expressions expressions :root-scope root :record-inputs record-inputs})

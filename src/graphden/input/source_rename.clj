@@ -149,7 +149,7 @@
           alias-type (or (:type prepared) (slots/ancestor-type-pin author field defs-by-name) :any)
           pin? (contains? spec :type)
           lexical (when (and target slot pin? (= #{:as :type} (set (keys spec)))
-                             (= lexical/nullable-text (:type-fn-id slot)) (not (some #{target} (rest (slots/chain-of author defs-by-name)))))
+                             (= lexical/nullable-text (:type-fn-id slot)) (not-any? #{target} (rest (slots/chain-of author defs-by-name))))
                     (lexical/certificate context definition owner records field spec target alias-id slot alias-type))
           inherited? (and (not pin?) (not= target-type alias-type)
                           (inherited-callable-pin? context author target key alias-type))]

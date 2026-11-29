@@ -253,23 +253,23 @@
     (let [rows (delay (owner-rows prepared owner))
           indexed (delay (index-rows @rows))]
       (fn [field {:keys [id slot-id ref-fn-id value-present value] :as binding}]
-        (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
-                  registry/*per-org-rich-override* (atom {})]
-          (let [writer (env-reader field binding)
-                full @indexed]
-            (when (and (or (uuid? ref-fn-id) (and (true? value-present) (string? value)))
-                       (= binding (get-in full [:binding-by-fn-slot [owner slot-id]])
-                          (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]]))
-                       (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner full))))
-              (let [free (index-rows (remove #(= id (:id %)) @rows))
-                    entries (renames/deep-free-ext-entries owner free)
-                    readers (reader-ids entries field)]
-                (when (and (next readers) (contains? readers slot-id)
-                           (not-any? #(or (= field (:source-name %))
-                                          (and (readers (:slot-id %)) (not= field (:ext-name %)))) entries)
-                           (unshadowed-env-readers? free field readers)
-                           (writers/closed-value-writer? legacy-graph owner field writer readers))
-                  readers)))))))))
+        (when (and (or (uuid? ref-fn-id) (and (true? value-present) (string? value)))
+                   (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
+          (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                    registry/*per-org-rich-override* (atom {})]
+            (let [writer (env-reader field binding)
+                  full @indexed]
+              (when (and (= binding (get-in full [:binding-by-fn-slot [owner slot-id]]))
+                         (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner full))))
+                (let [free (index-rows (remove #(= id (:id %)) @rows))
+                      entries (renames/deep-free-ext-entries owner free)
+                      readers (reader-ids entries field)]
+                  (when (and (next readers) (contains? readers slot-id)
+                             (not-any? #(or (= field (:source-name %))
+                                            (and (readers (:slot-id %)) (not= field (:ext-name %)))) entries)
+                             (unshadowed-env-readers? free field readers)
+                             (writers/closed-value-writer? legacy-graph owner field writer readers))
+                    readers))))))))))
 
 
 (defn- locally-shadowed-reader-routes?
@@ -316,14 +316,13 @@
     (let [rows (delay (owner-rows prepared owner))
           indexed (delay (index-rows @rows))]
       (fn [field {:keys [id slot-id ref-fn-id] :as binding}]
-        (when (uuid? ref-fn-id)
+        (when (and (uuid? ref-fn-id) (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
           (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
                     registry/*per-org-rich-override* (atom {})]
             (let [full @indexed
                   writer (env-reader field binding)
                   native (bindings/collect-bindings owner full)]
-              (when (and (= binding (get-in full [:binding-by-fn-slot [owner slot-id]])
-                            (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]]))
+              (when (and (= binding (get-in full [:binding-by-fn-slot [owner slot-id]]))
                          (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner full))))
                 (let [free (index-rows (remove #(= id (:id %)) @rows))
                       entries (renames/deep-free-ext-entries owner free)

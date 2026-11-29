@@ -470,7 +470,7 @@
   (let [addresses (occurrences before slot-id)
         field (peek (:source-path arg))
         shared (shared-value-readers snapshot before origin addresses)
-        overridable (when (and (next addresses) (uuid? ref-fn-id) (empty? (:policy arg)))
+        overridable (when (and (not shared) (next addresses) (uuid? ref-fn-id) (empty? (:policy arg)))
                       (when-let [witness (:source-overridable-value-readers snapshot)]
                         (when-let [{:keys [readers overridable] :as routes} (witness field binding)]
                           (when (= #{slot-id} (into #{} (remove overridable) readers))

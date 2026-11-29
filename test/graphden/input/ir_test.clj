@@ -899,7 +899,7 @@
         address [callback [target]]
         creator [owner [(random-uuid)]]
         binding {:expression {:kind :projection :scope owner :path [key]} :reference {:mode :projection :source source}}
-        enclosing (#'ir/enclosing-projection #{callback} address binding)
+        enclosing (#'ir/enclosing-projection-scope #{callback} address binding)
         scopes {root {} owner {} callback {}}
         expressions {source {:op :supplied} address {:op :read :source source :enclosing-projection enclosing}}
         layouts (fn [expressions detachable?]
@@ -907,10 +907,10 @@
                                                       {creator {:scope callback :record-addresses #{} :detachable? detachable?}} [] #{})))
                        (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
     (is (= owner enclosing))
-    (is (nil? (#'ir/enclosing-projection #{} address binding)))
-    (is (nil? (#'ir/enclosing-projection #{owner callback} address binding)))
-    (is (nil? (#'ir/enclosing-projection #{callback} address (assoc-in binding [:expression :path] [(random-uuid)]))))
-    (is (nil? (#'ir/enclosing-projection #{callback} [[id [(random-uuid)]] [target]] binding)))
+    (is (nil? (#'ir/enclosing-projection-scope #{} address binding)))
+    (is (nil? (#'ir/enclosing-projection-scope #{owner callback} address binding)))
+    (is (nil? (#'ir/enclosing-projection-scope #{callback} address (assoc-in binding [:expression :path] [(random-uuid)]))))
+    (is (nil? (#'ir/enclosing-projection-scope #{callback} [[id [(random-uuid)]] [target]] binding)))
     (is (= #{root callback} (layouts expressions false)))
     (is (= :cross-frame-expression (layouts expressions true)))
     (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) false)))))

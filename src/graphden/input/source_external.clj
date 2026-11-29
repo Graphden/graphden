@@ -381,10 +381,10 @@
                     new (get-in after [:closures from])
                     readers (set (map :captured-input edges))
                     targets (into #{} (filter #(get-in by-address [% :row :expression-kind])) readers)
-                    leaves (into targets (mapcat (fn [{:keys [captured-input captured-record-fields]}]
+                    consumed (into targets (mapcat (fn [{:keys [captured-input captured-record-fields]}]
                                                    (when (= "projection" (get-in by-address [captured-input :row :expression-kind]))
                                                      captured-record-fields))) edges)
-                    remaining (remove #(contains? leaves (:target %)) (:external-captures old))
+                    remaining (remove #(contains? consumed (:target %)) (:external-captures old))
                     installed (:external-captures new)
                     extras (remove (set remaining) installed)
                     [target & more] targets

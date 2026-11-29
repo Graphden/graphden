@@ -754,7 +754,7 @@
         lexical-value-owner))))
 
 
-(defn- enclosing-projection
+(defn- enclosing-projection-scope
   "The read crosses an active callback, while its exact source lives in an
    ordinary invocation of this root frame."
   [callbacks [[root use-path]] {:keys [expression reference]}]
@@ -773,7 +773,7 @@
     :literal {:op :literal :value (:value expression)}
     :identity {:op :literal :value (:fn-id expression)}
     :projection (cond-> {:op :read :source (:source reference)}
-                  (enclosing-projection (::callback-scopes analysis) address binding) (assoc :enclosing-projection (first (:source reference)))
+                  (enclosing-projection-scope (::callback-scopes analysis) address binding) (assoc :enclosing-projection (first (:source reference)))
                   (:nil-when-absent? reference) (assoc :nil-when-absent? true))
     (:value :callable-producer :graph-callable)
     (let [dependency (get (::dependencies analysis) address)]

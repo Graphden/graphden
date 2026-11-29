@@ -8,10 +8,10 @@
 
 
 (defn- native
-  [namespace name args result]
-  (let [id (ids/fn-id namespace name)]
+  [module-ns name args result]
+  (let [id (ids/fn-id module-ns name)]
     {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
-     :root-entry {:fn-id id :name name :namespace namespace :args args :return result :effects #{}}}))
+     :root-entry {:fn-id id :name name :namespace module-ns :args args :return result :effects #{}}}))
 
 
 (defn- bind-use
@@ -28,9 +28,9 @@
 
 (defn- prefix
   [graph scope argument facts]
-  (let [native (get-in graph [:scopes (second scope) :signature-source])
+  (let [signature-source (get-in graph [:scopes (second scope) :signature-source])
         owner (get-in graph [:scopes (second scope) :fn-id])
-        field (first (get-in native [:argument-paths argument]))
+        field (first (get-in signature-source [:argument-paths argument]))
         {:keys [builder-id binding-id]} (builder/origin owner field)
         items [:item-0 :item-1]
         node [:scopes (conj (second scope) binding-id)]]

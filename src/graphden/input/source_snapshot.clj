@@ -5,11 +5,12 @@
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.form-callback :as form-callback]
     [graphden.input.format :as format]
+    [graphden.input.form-callback :as form-callback]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.legacy-use :as legacy-use]
     [graphden.input.list-signature :as list-signature]
+    [graphden.input.map-positional-projections :as positional]
     [graphden.input.migration :as migration]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.rows :as rows]
@@ -17,6 +18,7 @@
     [graphden.input.signatures :as signatures]
     [graphden.input.source :as source]
     [graphden.input.source-annotations :as annotations]
+    [graphden.input.source-composed-readers :as composed]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-joint :as joint]
     [graphden.input.source-legacy-readers :as readers]
@@ -786,9 +788,33 @@
   [package function-ids roots]
   (let [{:keys [context entries]} (freeze-declarations package function-ids roots)
         frozen {:context context :options (implementation-options context entries roots)}]
-    (if (form-callback/decoder-use? frozen)
-      (form-callback/with-decoder frozen (plan-entry package form-callback/callback-id))
-      frozen)))
+    (let [frozen (if (form-callback/decoder-use? frozen)
+                   (form-callback/with-decoder frozen (plan-entry package form-callback/callback-id)) frozen)]
+      (if (or (:staged-proposals package) (:installed-positional-projections package))
+        (positional/replay frozen (:positional-products package) (:installed-positional-projections package))
+        (positional/install frozen (:prepared package) roots)))))
+
+
+(defn positional-product
+  "Collect only positional projection rows owned by one verified source definition or its inline declarations."
+  [package entry roots]
+  (when (and (= :authored-source-equivalent (:verification entry))
+             (positional/potential-owner? (:prepared package) (:source entry)))
+    (let [root (:identity entry)
+          nodes (tree-seq (comp seq :inline-definitions) (comp vals :inline-definitions) (:v2 entry))
+          family (into #{} (map :fn-id) nodes)
+          ordinary (dissoc package :staged-proposals :installed-positional-projections)
+          verified (freeze-source-analysis ordinary [root] roots)
+          rows (filterv (comp family :fn-id) (:positional-projections verified))]
+      (when (seq rows) {:rows (vec (sort-by :id rows)) :source (:source entry) :proposed (:proposed entry)}))))
+
+
+(defn source-positional-product
+  "Recheck a known positional owner against its actual original declaration and native signatures."
+  [package owner roots]
+  (let [[original & duplicates] (get-in package [:originals owner])]
+    (when (and original (empty? duplicates) (positional/potential-owner? (:prepared package) original))
+      (positional-product package (plan-entry package owner) roots))))
 
 
 (defn- freeze-legacy-use
@@ -1136,12 +1162,11 @@
       (source/rewrite-forwarded-fields prepared original fields certificates))))
 
 
-(defn- original-public-projections
-  [prepared roots graph owner routes [names source]]
+(defn- public-projection-paths
+  [graph owner routes [names source]]
   (let [field (first names)
         paths (filter (fn [[path route]]
                         (and (< 1 (count path)) (= field (peek path)) (= :input-field (:kind route)))) routes)
-        originals (when (seq paths) (readers/public-reader-ids prepared roots owner field))
         [root [slot]] (:address source)
         proofs (mapv (fn [[_ {:keys [address completion-type origin-field-id]}]]
                        (let [[[id uses] fields] address]
@@ -1154,8 +1179,14 @@
                             :projection-id (migration/derived-id :forwarded-field owner uses origin-field-id)
                             :multiple-readers? true :nested-reader? true :named-leaf? true})))
                      paths)]
-    (when (and (= [owner []] root) (= :input-field (:kind source)) (uuid? slot) (seq originals)
-               (every? some? proofs) (= originals (set (map :target-field-id proofs))))
+    (when (and (= [owner []] root) (= :input-field (:kind source)) (uuid? slot) (seq proofs) (every? some? proofs))
+      proofs)))
+
+
+(defn- original-public-projections
+  [prepared roots graph owner routes [names :as input]]
+  (when-let [proofs (public-projection-paths graph owner routes input)]
+    (when (= (readers/public-reader-ids prepared roots owner (first names)) (set (map :target-field-id proofs)))
       proofs)))
 
 
@@ -1199,6 +1230,38 @@
       (assoc-in package [:closure-baselines owner] verified))))
 
 
+(defn- composed-list-forwarding
+  [{:keys [prepared] :as package} owner [field & more] roots]
+  (let [original (plan-entry package owner)]
+    (when-let [operands (and (nil? more) (composed/operands original field (:name->id prepared)))]
+      (let [child-id (get-in operands [:primary :ref-fn-id])
+            child (plan-entry package child-id)
+            _ (when-not (= :authored-source-equivalent (:verification child))
+                (reject! :unverified-source-declaration child-id))
+            entry (source/public-forwarding-baseline prepared original [field])
+            baseline (assoc-in package [:closure-baselines owner] entry)
+            {:keys [context options]} (freeze-source-analysis baseline [owner] roots)
+            analyze #(analysis/analyze-effective-input %1 %2 options)
+            before (analyze context owner)
+            routes (get-in before [:public-input :routes])
+            candidates (public-projection-paths before owner routes (find routes [field]))]
+        (when-let [{:keys [proofs children]} (composed/plan prepared roots owner field before operands child candidates)]
+          (let [snapshot (assoc context :source-independent-reader? (partial composed/preserved? children))
+                replay (fn [ctx id]
+                         (let [graph (if (identical? ctx snapshot) before (analyze ctx id))]
+                           (when-not (every? #(composed/preserved? children graph %) (keys children))
+                             (reject! :unproved-forwarded-readers owner))
+                           graph))
+                certs (scope/verify-forwarded-projections snapshot proofs replay)
+                draft (source/with-checked-projections entry proofs certs)
+                verify #(first (:definitions (source/verify-module {:definitions [%1]} %2)))
+                checked (verify draft prepared)
+                retained (assoc-in draft [:legacy :records] (get-in original [:legacy :records]))]
+            (when (= :authored-source-equivalent (:verification checked))
+              (let [strict (verify retained (source/with-forwarded-parent prepared checked))]
+                (when (= :authored-source-equivalent (:verification strict)) strict)))))))))
+
+
 (defn migrate-forwarded-fields
   "Replay each exact physical reader. When a declared field has several
    named readers, use the original invocation surface to authenticate them."
@@ -1215,7 +1278,8 @@
                  candidate (source/with-checked-projections entry proofs certificates)
                  verified (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
              (if (= :authored-source-equivalent (:verification verified)) verified (throw original)))
-           (catch clojure.lang.ExceptionInfo _ (throw original))))))
+           (catch clojure.lang.ExceptionInfo _
+             (or (composed-list-forwarding package owner fields roots) (throw original)))))))
 
 
 (defn migrate-forwarded-field

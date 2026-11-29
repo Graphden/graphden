@@ -287,6 +287,11 @@
                          :keyword :uuid :timestamptz :bytes :jsonb [:list :any]} expected)
             (and (= :literal op) (literal-text-enum? expected))
             (and (= [:map :keyword :any] expected) (#{:invoke :literal :read} op))
+            (and (= :read op) (= [:map [:union :keyword :text] :any] expected)
+                 (let [{:keys [expression reference expected-type]} (get-in analysis [:scopes scope :bindings address])]
+                   (and (= [:projection :projection] [(:kind expression) (:mode reference)])
+                        (= expected expected-type (:actual-type reference))
+                        (= (:source reference) [(:scope expression) (:path expression)]))))
             (and (= :read op) (= [:map :any :any] expected)
                  (= {:mode :projection :actual-type expected}
                     (select-keys (get-in analysis [:scopes scope :bindings address :reference]) [:mode :actual-type])))

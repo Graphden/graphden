@@ -112,6 +112,7 @@
   (let [proofs (keep #(get-in states [% :source-proof]) (:dependencies package))]
     {:definitions (vec (distinct (mapcat :definitions proofs)))
      :baselines (reduce into {} (map :baselines proofs))
+     :positional-products (reduce into {} (map :positional-products proofs))
      :query-lookups (reduce into {} (map :query-lookups proofs))}))
 
 
@@ -199,7 +200,9 @@
         selected (into (sorted-map)
                        (keep (fn [{:keys [identity source]}]
                                (let [path (:source-file source)]
-                                 (when (and (paths path) (get-in package [:query-lookups identity :generated-ids]))
+                                 (when (and (paths path)
+                                            (or (get-in package [:query-lookups identity :generated-ids])
+                                                (get-in package [:positional-products identity])))
                                    [identity path]))))
                        entries)]
     (when (seq selected)

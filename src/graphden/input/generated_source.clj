@@ -103,14 +103,30 @@
     (assoc products id proposed)))
 
 
+(defn- projection-rows
+  [products]
+  (vals (reduce (fn [by-id {:keys [id] :as row}]
+                  (when-let [previous (get by-id id)]
+                    (when-not (migration/same-edn? previous row)
+                      (reject! :generated-source-binding-collision)))
+                  (assoc by-id id row))
+                (sorted-map) (mapcat :rows (vals products)))))
+
+
 (defn- collect-source
   [package owner-ids roots]
   (when-not (and (coll? owner-ids) (seq owner-ids) (every? uuid? owner-ids)
                  (= (count owner-ids) (count (set owner-ids))))
     (reject! :generated-source-owner-required))
   (let [owners (sort owner-ids)
-        package (reduce #(check-owner %1 %2 roots) package owners)
-        entries (select-keys (:query-lookups package) owners)
+        positional (into {} (keep (fn [id] (when-let [product (snapshot/source-positional-product package id roots)]
+                                               [id product]))) owners)
+        package (update package :positional-products (fnil into {}) positional)
+        functions (filter #(or (not (contains? positional %))
+                               (seq (get-in package [:query-lookups % :generated-ids])))
+                          owners)
+        package (reduce #(check-owner %1 %2 roots) package functions)
+        entries (select-keys (:query-lookups package) functions)
         products (reduce (fn [products {:keys [package generated-ids]}]
                            (reduce #(add-product %1 package %2) products generated-ids))
                          {} (vals entries))
@@ -119,12 +135,17 @@
                          :fns (mapv #(dissoc % :namespace) (sort-by :name forms))})
                       (sort-by key (group-by :namespace (vals products))))
         ledger (mapv (fn [owner]
-                       (let [{:keys [original proposed generated-ids inline-product-origin]} (get entries owner)]
-                         (cond-> {:owner-id owner :source-sha256 (source-hash original) :proposal-sha256 (source-hash proposed)
-                                  :generated-ids (vec (sort generated-ids))}
-                           inline-product-origin (assoc :inline-origin inline-product-origin))))
+                       (let [{:keys [original proposed generated-ids inline-product-origin]} (get entries owner)
+                             positional-product (get positional owner)]
+                         (cond-> {:owner-id owner
+                                  :source-sha256 (source-hash (or original (:source positional-product)))
+                                  :proposal-sha256 (source-hash (or proposed (:proposed positional-product)))}
+                           (contains? entries owner) (assoc :generated-ids (vec (sort generated-ids)))
+                           inline-product-origin (assoc :inline-origin inline-product-origin)
+                           positional-product (assoc :binding-ids (mapv :id (:rows positional-product))))))
                      owners)]
-    {:package package :artifact {:artifact-format 1 :owners ledger :modules modules}}))
+    {:package package :artifact (cond-> {:artifact-format 1 :owners ledger :modules modules}
+                                  (seq positional) (assoc :input-bindings (vec (projection-rows positional))))}))
 
 
 (defn emit
@@ -161,13 +182,16 @@
         {:keys [artifact package]} (collect-source original owner-ids roots)]
     (when-not (migration/same-edn? artifact received)
       (reject! :generated-source-ledger-mismatch))
-    (reduce (fn [context {:keys [owner-id generated-ids]}]
-              (let [entry (get-in context [:query-lookups owner-id])
+    (reduce (fn [context {:keys [owner-id binding-ids generated-ids]}]
+              (let [rows (filterv (comp (set binding-ids) :id) (:input-bindings received))
+                    entry (get-in context [:query-lookups owner-id])
                     required (into (get-in entry [:proof :original-targets]) (:donors entry))]
-                (when-not (and (set? visible) (contains? visible owner-id) (every? visible required))
+                (when-not (and (set? visible) (contains? visible owner-id)
+                               (every? visible required) (every? (comp visible :fn-id) rows))
                   (reject! :generated-source-not-visible))
-                (-> context
-                    (update-in [:query-lookups owner-id :package]
-                               replay-products (set generated-ids) (:modules received))
-                    (assoc-in [:query-lookups owner-id :generated-source] {:sha256 sha256}))))
+                (cond-> context
+                  (seq rows) (update :installed-positional-projections (fnil into {}) (map (juxt :id identity)) rows)
+                  generated-ids (update-in [:query-lookups owner-id :package]
+                                           replay-products (set generated-ids) (:modules received))
+                  generated-ids (assoc-in [:query-lookups owner-id :generated-source] {:sha256 sha256}))))
             package (:owners received))))

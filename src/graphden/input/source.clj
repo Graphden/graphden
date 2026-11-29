@@ -1176,7 +1176,7 @@
 (defn with-forwarded-parent
   "Allow descendants to read the legacy declaration under an already verified
    forwarding proof. Bind only the exact original local and destination IDs."
-  [context {owner-id :identity :keys [verification v2 legacy implicit-legacy]}]
+  [context {owner-id :identity :keys [verification v2 legacy implicit-legacy proposed]}]
   (let [projections (filter :source-names (vals (:scoped-inputs v2)))
         rows (set (:bindings v2))
         terminal? (some #(and (:named-leaf? %) (nil? (:inherited-reader-slot %))) projections)
@@ -1206,7 +1206,11 @@
       (if-let [proof (transparent-forwarding owner-id projections (:arguments legacy))]
         (assoc-in context [::source-context/transparent-forwarding owner-id] proof)
         context)
-      (assoc-in context [::source-context/forwarded-parent-links owner-id]
+      (cond-> (assoc-in context [::source-context/forwarded-parent-links owner-id]
                 (if implicit-legacy
                   (select-keys links (into #{} (keep #(when (= :slot (:kind %)) (:id %))) (:records legacy)))
-                  links)))))
+                  links))
+        (some (fn [{:keys [composed-reader? inherited-reader-slot row]}]
+                (and composed-reader? (= [inherited-reader-slot] (:target-path row)) (contains? rows row)))
+              (mapcat :forwarded-certificates (:arguments legacy)))
+        (assoc-in [::source-context/composed-owner owner-id] {:links links :syntax (select-keys proposed [:parent :parents :input :bind :configure])})))))

@@ -1222,7 +1222,7 @@
 (defn- forwarded-certificate
   [snapshot before {:keys [owner-id source-address target-address projection-id
                            field-id source-type target-type target-fn-id target-field-id root-use-id
-                           multiple-readers? nested-reader? generic-reference list-operand untyped-rename? named-leaf? inherited-reader-slot]}]
+                           multiple-readers? nested-reader? generic-reference list-operand untyped-rename? named-leaf? inherited-reader-slot composed-reader?]}]
   (let [address (if nested-reader? target-address (occurrence before target-field-id (when multiple-readers? root-use-id)))
         [[root uses] target-path] address
         source-type (context/call-with-types snapshot #(types/resolve-alias source-type))
@@ -1264,6 +1264,7 @@
                                      :projection-scope-path [] :projection-path [field-id]})
                :edges edges :field-owner field-owner :owner-parents (get-in snapshot [:fns owner-id :parent-ids])
                :address address :public-path target-names :source-names source-names}
+        composed-reader? (assoc :composed-reader? true)
         generic-reference (assoc :generic-reference generic-reference)
         pattern (assoc :target-pattern pattern)
         named-leaf? (assoc :named-leaf? true)
@@ -1349,6 +1350,16 @@
                         (get-in after [:public-input :routes source-names :completion-type]))]
       (or (and (= [:value-type :field-read] [kind trigger])
                (or (= :any expected-type) (and (types/list-type? expected-type) unchanged?)
+                   (and unchanged? (:composed-reader? certificate)
+                        (= (:inherited-reader-slot certificate) (first (second address)))
+                        (= [:map [:union :keyword :text] :any] expected-type)
+                        (= [address kind trigger] (:id check))
+                        (= [:deferred :runtime-type-obligation]
+                           ((juxt :status :reason) (get-in after [:proofs address])))
+                        (= {:mode :projection :actual-type expected-type
+                            :source (get-in after [:public-input :routes source-names :address])}
+                           (select-keys (get-in after [:public-input :bindings address :reference])
+                                        [:mode :actual-type :source])))
                    (and unchanged? (contains? #{[:map :any :any] [:union :null [:map :keyword :any]]} expected-type)
                         (= expected-type (get-in after [:public-input :bindings address :reference :actual-type]))
                         (= :projection (get-in after [:public-input :bindings address :reference :mode])))))

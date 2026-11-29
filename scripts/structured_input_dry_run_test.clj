@@ -382,6 +382,21 @@
           (is (nil? (get-in artifact [:report :packages 0 :generated-patch]))))))))
 
 
+(deftest generated-projections-require-their-exact-binding-ledger
+  (let [owner (random-uuid)
+        id (random-uuid)
+        field (random-uuid)
+        row {:id id :fn-id owner :kind :input-binding :expression-kind "projection"
+             :scope-path [owner field] :target-path [field] :projection-scope-path [owner] :projection-path [field]}
+        artifact {:owners [{:owner-id owner :binding-ids [id]}] :input-bindings [row]}
+        valid? #'stage/binding-ledger?]
+    (is (valid? artifact))
+    (is (not (valid? (assoc artifact :input-bindings []))))
+    (is (not (valid? (update artifact :input-bindings conj row))))
+    (is (not (valid? (assoc-in artifact [:input-bindings 0 :projection-path] [:wrong]))))
+    (is (not (valid? (assoc-in artifact [:owners 0 :binding-ids] [(random-uuid)]))))))
+
+
 (deftest verified-artifact-is-staged-without-touching-source
   (with-repository
     (fn [root roots]

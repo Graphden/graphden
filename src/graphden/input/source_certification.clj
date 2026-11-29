@@ -123,18 +123,29 @@
           (vals baselines)))
 
 
+(defn- positional-product
+  [package roots [id entry]]
+  (try
+    (when-let [product (snapshot/positional-product package entry roots)]
+      [id product])
+    (catch clojure.lang.ExceptionInfo failure
+      ;; An unavailable dependency can prevent this optional product from being proved.
+      (when-not (= :unverified-source-declaration (:code (ex-data failure)))
+        (throw failure)))))
+
+
 (defn verify-plan
   "Verify local scope rewrites using source proofs from the declaring packages.
    An imported declaration keeps its original name resolution and verified
    rows even when the importing package uses a different reference spelling."
-  [prepared originals {:keys [definitions baselines legacy-graph query-lookups]} roots]
+  [prepared originals {:keys [definitions baselines legacy-graph query-lookups positional-products]} roots]
   (let [visible (into originals definitions)
         legacy-graph (when legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph))))
         prepared (cond-> (shared-forwarding prepared baselines)
                    legacy-graph (assoc ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)))
         package (snapshot/package-index prepared visible)
         package (-> package
-                    (assoc :closure-baselines baselines :query-lookups query-lookups)
+                    (assoc :closure-baselines baselines :query-lookups query-lookups :positional-products positional-products)
                     (cond-> legacy-graph (assoc :legacy-graph legacy-graph
                                                 :incoming-legacy-targets (delay (legacy-readers/incoming-targets legacy-graph))))
                     (update :prepared assoc ::source/originals-by-id (:originals package) ::legacy-readers/frozen-roots roots))
@@ -150,11 +161,13 @@
         local-proofs (into {} (comp (filter #(= :authored-source-equivalent (:verification %)))
                                     (map (juxt :identity identity)))
                            (:definitions verified))
+        package (update package :positional-products (fnil into {})
+                        (keep (partial positional-product package roots) local-proofs))
         inline-ids (for [entry (vals local-proofs)
                          child (rest (tree-seq (comp seq :inline-definitions) (comp vals :inline-definitions) (:v2 entry)))]
                      (:fn-id child))]
     {:context context :plan verified :certified certified :blocked blocked :package package
      ;; Replaying a certified parent in a dependent package rechecks its
      ;; inline occurrences against their independently certified child rows.
-     :source-proof {:definitions visible :query-lookups (:query-lookups package)
+     :source-proof {:definitions visible :query-lookups (:query-lookups package) :positional-products (:positional-products package)
                     :baselines (merge baselines (select-keys (:closure-baselines package) inline-ids) local-proofs)}}))

@@ -295,7 +295,8 @@
                                               anchors (positions/inputs (:id owner) records (get-in source-environment [:context :name->id]))
                                               specs (into (merge (field-specs definition) (update-vals anchors :declaration))
                                                           (map (juxt :alias :declaration)) aliases)
-                                              checked-links (when (not= (:id owner) (get-in own [:owner :id]))
+                                              checked-links (if (= (:id owner) (get-in own [:owner :id]))
+                                                              (get-in source-environment [:context ::composed-owner (:id owner) :links])
                                                               (let [context (:context source-environment)]
                                                                 (merge (get-in context [::forwarded-parent-links (:id owner)])
                                                                        (transparent-parent-links context (:definition own) (:id owner)))))
@@ -569,6 +570,24 @@
             source (:configure definition))))
 
 
+(defn- composed-declaration-rows
+  [{:keys [context records-of]} definition original rows]
+  (if-let [{:keys [links syntax]} (get-in context [::composed-owner (:fn-id original)])]
+    (let [originals (into {} (map (juxt :id identity)) (records-of original))]
+      (when-not (= syntax (select-keys definition [:parent :parents :input :bind :configure]))
+        (reject! :forwarded-certificate-mismatch [:bind]))
+      (mapv (fn [{:keys [id] :as row}]
+              (if-let [anchor (get links id)]
+                (let [saved (originals id)]
+                  (when-not (and (= :slot (:kind row)) (= anchor (:source-slot-id saved))
+                                 (= (dissoc saved :source-slot-id) (dissoc row :source-slot-id))
+                                 (or (nil? (:source-slot-id row)) (= anchor (:source-slot-id row))))
+                    (reject! :forwarded-certificate-mismatch [:input]))
+                  saved)
+                row)) rows))
+    rows))
+
+
 (defn lower-declarations
   "Temporary offline compatibility with the existing declaration lowerer.
    The new syntax reader handles :bind separately. Remove this legacy
@@ -618,4 +637,4 @@
       (let [origin (rename/origin context normalized own grouped arg (rename-form arg exposed))]
         (when-not (and origin (= (get-in definition [:input exposed]) (:declaration origin)))
           (reject! :rename-origin-mismatch [:bind arg]))))
-    [normalized rows]))
+    [normalized (composed-declaration-rows source-environment definition original rows)]))

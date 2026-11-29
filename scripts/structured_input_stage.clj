@@ -46,6 +46,27 @@
     {:path path :text text :sha256 (:target-sha256 patch)}))
 
 
+(defn- binding-ledger?
+  [{:keys [owners input-bindings]}]
+  (let [declared (vec (mapcat :binding-ids owners))
+        actual (mapv :id input-bindings)]
+    (if (seq declared)
+      (and (vector? input-bindings)
+           (every? (fn [{:keys [binding-ids]}]
+                     (or (nil? binding-ids)
+                         (and (vector? binding-ids) (seq binding-ids)
+                              (= (count binding-ids) (count (set binding-ids))))))
+                   owners)
+           (= (count actual) (count (set actual)))
+           (= (set declared) (set actual))
+           (every? (fn [{:keys [id fn-id kind expression-kind scope-path target-path projection-scope-path projection-path]}]
+                     (and (uuid? id) (uuid? fn-id) (= :input-binding kind) (= "projection" expression-kind)
+                          (every? #(and (vector? %) (seq %) (every? uuid? %))
+                                  [scope-path target-path projection-scope-path projection-path])))
+                   input-bindings))
+      (nil? input-bindings))))
+
+
 (defn- verify-generated
   [packages staged-paths {package-name :package :keys [owners module-paths sha256 text]}]
   (let [known-owners (get packages package-name)
@@ -62,7 +83,10 @@
     (let [source (inventory/read-edn path text)]
       (when-not (and (= 1 (:artifact-format source))
                      (= owners (mapv :owner-id (:owners source)))
-                     (vector? (:modules source)) (seq (:modules source))
+                     (vector? (:modules source))
+                     (or (seq (:modules source))
+                         (and (vector? (:input-bindings source)) (seq (:input-bindings source))))
+                     (binding-ledger? source)
                      (every? #(= 2 (:input-format %)) (:modules source)))
         (refuse :invalid-generated-source-ledger)))
     {:path path :sha256 sha256 :text text :owners owners}))

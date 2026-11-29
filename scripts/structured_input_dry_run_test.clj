@@ -339,7 +339,7 @@
             report (with-redefs [cst/entry-operations (fn [entry]
                                                         (if (= :mixed (get-in entry [:source :name]))
                                                           (throw (ex-info "Fixture writer refusal"
-                                                                          {:definition :mixed :reason :fixture-cst-refusal}))
+                                                                          {:reason :fixture-cst-refusal}))
                                                           (entry-operations entry)))]
                      (dry/dry-run roots))
             entries (into {} (map (juxt (comp second :definition) identity)) (get-in report [:packages 0 :definitions]))]

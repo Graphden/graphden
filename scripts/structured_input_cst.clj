@@ -9,6 +9,7 @@
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
+    [graphden.input.scoped-source :as scoped-source]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-list :as source-list]
     [graphden.input.source-rich-types :as rich]
@@ -414,7 +415,7 @@
 
 (defn- partition-composed-edit
   [source starts loc {:keys [definition path declarations position-inputs operators forwarded-bindings
-                             scoped-paths copied-bindings shared-inputs]}]
+                             scoped-paths copied-bindings shared-inputs scoped-defaults]}]
   (when-not (and (= [:args] path) (or (key-loc loc :parent) (key-loc loc :parents))
                  (not-any? #(key-loc loc %) [:input :bind :configure])
                  (vector? declarations) (= (count declarations) (count (set declarations)))
@@ -430,7 +431,12 @@
                      (and (map? scoped-paths)
                           (every? (fn [[field target]] (and (contains? operators field) (scoped-path? target) (= field (peek target))))
                                   scoped-paths)))
-                 (or (nil? copied-bindings) (copied-bindings? copied-bindings)))
+                 (or (nil? copied-bindings) (copied-bindings? copied-bindings))
+                 (every? (fn [[target spec]]
+                           (and (scoped-path? target) (scoped-source/projected-default? spec)
+                                (not= target (second (:default spec)))
+                                (some #{(second (:default spec))} (vals scoped-paths))))
+                         scoped-defaults))
     (refuse :invalid-field-partition {:definition definition}))
   (let [args (value-at loc path)
         extra-fields (map (fn [[field spec]] (str (pr-str field) " " (pr-str spec))) (concat position-inputs shared-inputs))
@@ -470,7 +476,8 @@
         binds (concat (map second (filter (comp bindable? first) chunks))
                       (keep #(when (seq %) (binding-insertions %)) [forwarded-bindings copied-bindings]))
         configs (concat (map second (filter (comp annotation-fields first) chunks))
-                        (keep :configuration spans))]
+                        (keep :configuration spans)
+                        (when (seq scoped-defaults) [(binding-insertions scoped-defaults)]))]
     (when-not (and (= :map (z/tag args)) (= (set (keys by-field)) (into owns? (keys operators))))
       (refuse :invalid-field-partition {:definition definition}))
     {:start (:start key-edit) :end (:end map-span)
@@ -813,14 +820,19 @@
   (into {}
         (mapcat
           (fn [{:keys [source-path scope-certificate scoped-copies expression]}]
-            (for [{:keys [public-path row copy-of shared-source edges]} scoped-copies
+            (for [{:keys [public-path row copy-of shared-source edges address field-owner fallback-origin]} scoped-copies
+                  :when (not fallback-origin)
                   :let [{primary :public-path original :row} scope-certificate]]
               (do
                 (when-not (and (= copy-of (:id original)) (uuid? copy-of)
                                (= (count public-path) (inc (count edges)))
                                (= (peek public-path) (peek primary) (peek source-path))
                                (= (:scope-path row) (mapv :binding-id edges))
-                               (= (:target-path original) (:target-path row)))
+                               (or (= (:target-path original) (:target-path row))
+                                   (and (= shared-source (select-keys scope-certificate [:address :public-path]))
+                                        (uuid? field-owner) (= (:fn-id original) (:fn-id row))
+                                        (= address [[(:fn-id row) (:scope-path row)] (:target-path row)])
+                                        (= [(ids/slot-id field-owner (peek public-path))] (:target-path row)))))
                   (refuse :planner-ledger-mismatch {:path source-path}))
                 [public-path
                  (case (:expression-kind row)
@@ -839,6 +851,32 @@
           arguments)))
 
 
+(defn- scoped-default-configurations
+  [{:keys [legacy v2 verification]}]
+  (into {}
+        (for [{:keys [source-path scope-certificate scoped-copies]} (:arguments legacy)
+              {:keys [public-path row address configuration fallback-origin edges]} scoped-copies
+              :when fallback-origin
+              :let [producer (:row scope-certificate)
+                    source (:public-path scope-certificate)
+                    configured (get-in v2 [:configurations public-path])]]
+          (do
+            (when-not (and (= :authored-source-equivalent verification)
+                           (= fallback-origin (:id producer)) (uuid? fallback-origin)
+                           (scoped-path? public-path) (scoped-path? source) (not= public-path source)
+                           (= (peek public-path) (peek source-path) (peek source))
+                           (= configuration {:default [:project source]})
+                           (= row (:row configured)) (= address (:address configured))
+                           (= configuration (select-keys configured [:default]))
+                           (= (:fn-id row) (:fn-id producer))
+                           (= (:scope-path row) (mapv :binding-id edges))
+                           (nil? (:expression-kind row)) (false? (:value-present row))
+                           (= (:scope-path producer) (:projection-scope-path row))
+                           (= (:target-path producer) (:projection-path row)))
+              (refuse :planner-ledger-mismatch {:path source-path}))
+            [public-path configuration]))))
+
+
 (defn- self-pin-operation
   [source proposed [argument & more] pin]
   (let [path (:source-path argument)
@@ -852,7 +890,7 @@
 
 
 (defn- composed-entry-operations
-  [source proposed legacy annotations has-args? rename]
+  [source proposed legacy annotations has-args? rename scoped-defaults]
   (let [arguments (:arguments legacy)
         paths (mapv :source-path arguments)
         {fields :declaration binding-entries :binding} (group-by :kind arguments)
@@ -887,14 +925,14 @@
                               :configuration (annotations/configuration annotation)}
                              :else (binding-operation source argument)))
                          binding-entries)
-        configuration (into {} (keep (fn [{:keys [op path configuration]}]
-                                       (cond
-                                         (= :field-annotation op) [[(second path)] configuration]
-                                         (or (= :typed-expression op)
-                                             (and (= :inline-ref op) (contains? (get-in source path) :type))
-                                             (and (= :local-projection op)
-                                                  (some #(contains? (get-in source path) %) [:type :description])))
-                                         [[(second path)] (select-keys (get-in source path) (if (= :local-projection op) [:type :description] [:type]))])))
+        configuration (into scoped-defaults (keep (fn [{:keys [op path configuration]}]
+                                                    (cond
+                                                      (= :field-annotation op) [[(second path)] configuration]
+                                                      (or (= :typed-expression op)
+                                                          (and (= :inline-ref op) (contains? (get-in source path) :type))
+                                                          (and (= :local-projection op)
+                                                               (some #(contains? (get-in source path) %) [:type :description])))
+                                                      [[(second path)] (select-keys (get-in source path) (if (= :local-projection op) [:type :description] [:type]))])))
                             operations)]
     (when-not (and (or (not has-args?) (map? (:args source)))
                    (vector? arguments) (= (count paths) (count (set paths)))
@@ -920,13 +958,14 @@
               operations))
 
       (or (seq fields) (seq configuration) (seq position-inputs))
-      [{:op :partition-composed-args :definition (:name source) :path [:args]
-        :declarations (vec (remove (set (keys position-inputs)) (keys declarations)))
-        :position-inputs position-inputs
-        :forwarded-bindings forwarded
-        :scoped-paths (into {} (map (juxt (comp second :path) :public-path)) scopes)
-        :copied-bindings copies
-        :operators (into {} (map (juxt (comp second :path) identity)) operations)}]
+      [(cond-> {:op :partition-composed-args :definition (:name source) :path [:args]
+                :declarations (vec (remove (set (keys position-inputs)) (keys declarations)))
+                :position-inputs position-inputs
+                :forwarded-bindings forwarded
+                :scoped-paths (into {} (map (juxt (comp second :path) :public-path)) scopes)
+                :copied-bindings copies
+                :operators (into {} (map (juxt (comp second :path) identity)) operations)}
+         (seq scoped-defaults) (assoc :scoped-defaults scoped-defaults))]
       :else (cond-> (into (into (rename :rename-bind) scopes) operations)
               (seq copies) (conj {:op :scoped-copies :definition (:name source) :path [:args]
                                   :bindings copies})))))
@@ -967,7 +1006,7 @@
    The semantic planner owns reference resolution. Ref spellings are retained;
    value payloads and the proposed form must agree exactly with its ledger.
    The caller binds this entry to the original file snapshot before calling plan."
-  [{owner-id :identity :keys [source proposed status kind legacy implicit-legacy blockers existing-input-projections verification v2]}]
+  [{owner-id :identity :keys [source proposed status kind legacy implicit-legacy blockers existing-input-projections verification v2] :as entry}]
   (when-not (and (= :supported status) (empty? blockers) (map? source) (map? proposed)
                  (keyword? (:name source))
                  (not-any? #(contains? source %) [:input :bind :configure]))
@@ -1039,18 +1078,18 @@
                                         (select-keys (get-in v2 [:scoped-inputs (:public-path certificate)]) facts))))
                                  existing-input-projections))
             (refuse :planner-ledger-mismatch {}))
-          (conj (composed-entry-operations source stripped legacy annotations has-args? rename)
+          (conj (composed-entry-operations source stripped legacy annotations has-args? rename (scoped-default-configurations entry))
                 {:op :existing-input-projections :definition (:name source) :path [:args] :bindings bindings}))
 
         implicit-legacy
         (let [expanded (surface/declare-fields source)
               fields (:args (surface/declare-fields {}))
-              [op & more] (composed-entry-operations expanded proposed implicit-legacy annotations has-args? rename)]
+              [op & more] (composed-entry-operations expanded proposed implicit-legacy annotations has-args? rename {})]
           (when-not (and (surface/exact-additions? owner-id legacy implicit-legacy)
                          (= :partition-composed-args (:op op)) (empty? more))
             (refuse :planner-ledger-mismatch {}))
           [(-> op (update :declarations #(filterv (complement (set (keys fields))) %)) (assoc :shared-inputs fields))])
-        :else (composed-entry-operations source proposed legacy annotations has-args? rename))
+        :else (composed-entry-operations source proposed legacy annotations has-args? rename (scoped-default-configurations entry)))
 
       (refuse :unsupported-source-entry {}))))
 

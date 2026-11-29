@@ -29,13 +29,23 @@
       (throw (ex-info "List item identity changed" {:code :list-item-origin-mismatch})))))
 
 
+(defn- entry-operations
+  [entry]
+  (try
+    (vec (cst/entry-operations entry))
+    (catch clojure.lang.ExceptionInfo error
+      (throw (ex-info (ex-message error)
+                      (assoc (ex-data error) :definition (get-in entry [:source :name]))
+                      error)))))
+
+
 (defn- verify-file-once
   [read-source file entries name->id]
   (let [ops (vec (mapcat (partial candidates name->id) entries))]
     (when (seq ops)
       (let [whole (filter #(seq (get-in % [:v2 :list-builders])) entries)
             migrated (into #{} (map #(get-in % [:source :name])) whole)
-            edits (into (into [] (mapcat cst/entry-operations) whole)
+            edits (into (into [] (mapcat entry-operations) whole)
                         (comp (map first) (remove #(contains? migrated (:definition %)))) ops)
             text (read-source file)
             module-ns (get-in (first entries) [:source :namespace])

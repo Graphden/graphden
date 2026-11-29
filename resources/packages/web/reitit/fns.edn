@@ -105,7 +105,7 @@
   {:name :proceed
    :description "Delegate the Ring request to the next handler supplied by the middleware chain."
    :args {:request {:type :ring-request-shape :description "Request to pass through to the next handler."}
-          :next-handler {:type :any :description "Ring handler supplied by Reitit."}}
+          :next-handler {:type :any :required false :description "Ring handler supplied by Reitit."}}
    :return-type :ring-response-shape
    :effects #{}}
 

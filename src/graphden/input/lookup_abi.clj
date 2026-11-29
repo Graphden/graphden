@@ -599,6 +599,13 @@
       {:name name :paths argument-paths})))
 
 
+(defn positional-map-callback?
+  "The exact native map invokes its function argument with one positional value."
+  [analysis scopes [scope path]]
+  (let [{:keys [name paths]} (collection-abi analysis scopes scope)]
+    (and (= :map name) (= path (:func paths)))))
+
+
 (defn- fixed-keyword-rows?
   [analysis expressions scopes closures address]
   (let [edge (get expressions address)

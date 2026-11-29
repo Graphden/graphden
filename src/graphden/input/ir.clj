@@ -1087,7 +1087,7 @@
 
 
 (defn- closure-plans
-  [analysis expressions routes detached-closures?]
+  [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
         addresses (into #{} (keep (fn [[address expr]] (when (= :closure (:op expr)) address))) expressions)
         root-dependent (when (and detached-closures? (seq plans))
@@ -1114,6 +1114,10 @@
                        original-unary? (and original-parameters
                                             (= original-parameters (get-in analysis [::scoped-references binding-id :original-parameters]))
                                             (original-unary-sites? analysis scope binding-id parameters call-sites))
+                       positional-unary? (or original-unary?
+                                             (and (= 1 (count parameters)) (seq call-sites)
+                                                  (every? #(= [] (:value-path %)) call-sites)
+                                                  (lookup-abi/positional-map-callback? analysis scopes address)))
                        recursive? (and recursive-parameters?
                                        (= recursion/parameters parameters)
                                        (recursion/step? (get-in analysis [:scopes (second owner) :signature-source :root-entry])
@@ -1128,7 +1132,7 @@
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
                      (reject! :unsupported-closure-scope {:address address}))
                    (when-not (and (= callable-type (:callable-type reference))
-                                  (checked-closure-subtype? callable-type type original-unary?))
+                                  (checked-closure-subtype? callable-type type positional-unary?))
                      (reject! :unproved-closure-contract {:address address}))
                    (doseq [{:keys [from source role via] :as capture} captures]
                      (when-not (and (= :capture role) (= binding-id via) (= owner (first source))
@@ -1313,7 +1317,7 @@
     (let [scopes (native-list-delivery analysis expressions scopes)
           expressions (lookup-abi/single-collection-inputs analysis expressions scopes)
           expressions (optional-native-inputs expressions scopes original-projections)
-          closures (closure-plans analysis expressions routes detached-closures?)
+          closures (closure-plans analysis expressions scopes routes detached-closures?)
           expressions (lookup-abi/single-list-inputs analysis expressions scopes closures)
           record-inputs (into (public-record-inputs analysis expressions)
                               (mapcat :record-addresses) (vals closures))

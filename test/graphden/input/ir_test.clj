@@ -755,6 +755,21 @@
     (is (not (fits? actual (assoc expected 4 #{:browser-main}))))))
 
 
+(deftest only-the-exact-native-map-function-field-is-positional
+  (let [native (ids/fn-id "core.hof" :map)
+        scope [(random-uuid) []]
+        paths (into {} (map (fn [k] [k [(ids/slot-id native k)]])) [:func :coll])
+        abi {:base-fn-id native :argument-paths paths
+             :root-entry {:fn-id native :name :map :namespace "core.hof" :effects #{}
+                          :args '{:coll [:list a] :func [:fn {:item a} b :any :unknown]}
+                          :return '[:list b]}}
+        graph {:scopes {[] {:signature-source abi}}}
+        check #(lookup/positional-map-callback? graph {scope %1} [scope %2])]
+    (is (check abi (:func paths)))
+    (is (not (check abi (:coll paths))))
+    (is (not (check (assoc-in abi [:root-entry :args :func] :any) (:func paths))))))
+
+
 (deftest explicit-zero-parameter-closure-has-only-lexical-captures
   (let [definitions {:root {:input {:callback [:fn {} :any #{}] :config :any} :return :any
                             :bindings {[:callback] {:ref :child :id :callback-use} [:config] {:value nil}}}

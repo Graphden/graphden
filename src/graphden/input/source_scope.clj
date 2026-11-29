@@ -690,8 +690,7 @@
                             (when (collections/repeated-lookup-read? before after {address certificate}
                                                                      (find-check before) (find-check after))
                               operand)))
-        lookup (or zipmap-lookup repeated-lookup
-                   (reads/projected-null-test before after address original expected-type actual)
+        lookup (or zipmap-lookup repeated-lookup (get (::projected-null-reads snapshot) address)
                    (when (some #(= address (:captured-input %)) (:edges certificate))
                      (collections/captured-lookup before after address original expected-type actual)))
         proof (cond
@@ -869,7 +868,7 @@
       check)))
 
 
-(defn- preserves-scoped-checks?
+(defn- scoped-checks-match?
   [snapshot analyze before after certificates]
   (let [current (set (:obligations after))
         mapped-checks (keep ::mapped-checks certificates)
@@ -932,6 +931,25 @@
                                                 (and nullable? (nullable-readers/shared-collection-check? before after by-address check))
                                                 (reads/unchanged-field-read? before after check)
                                                 (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
+
+
+(defn- projected-null-reads
+  [before after certificates]
+  (into {}
+        (keep (fn [{:keys [address public-path row]}]
+                (when (:ref-fn-id row)
+                  (let [original (get-in before [:public-input :routes public-path :completion-type])
+                        {:keys [expected-type reference]} (reads/binding-at after address)]
+                    (when-let [reader (reads/projected-null-test before after address original expected-type (:actual-type reference))]
+                      [address reader])))))
+        certificates))
+
+
+(defn- preserves-scoped-checks?
+  [snapshot analyze before after certificates]
+  (or (scoped-checks-match? snapshot analyze before after certificates)
+      (when-let [null-reads (not-empty (projected-null-reads before after certificates))]
+        (scoped-checks-match? (assoc snapshot ::projected-null-reads null-reads) analyze before after certificates))))
 
 
 (defn- preserves-projection-readers?

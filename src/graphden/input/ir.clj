@@ -158,6 +158,36 @@
   (and (types/record-type? type) (validatable-type? type)))
 
 
+(defn- projected-null-test-type
+  "Keep the nullable record check at both the native predicate and its
+   exact, same-scope value producer."
+  [analysis expressions [scope :as address] expected]
+  (when (types/union-type? expected)
+    (let [arms (set (types/union-members expected))
+          record (first (disj arms :null))
+          node (get-in analysis [:scopes (second scope)])
+          {:keys [argument-paths root-entry]} (:signature-source node)
+          reader [scope (:value argument-paths)]
+          {:keys [op source]} (get expressions reader)
+          producer (get expressions source)
+          projected (get-in node [:bindings reader])
+          installed (get-in node [:bindings source])
+          name (:name root-entry)]
+      (when (and (types/record-type? record) (= #{:null record} arms)
+                 (#{:nil? :some?} name) (native-argument? analysis reader "core.logic" name :value)
+                 (= ['{:value a} :bool #{}] ((juxt :args :return :effects) root-entry))
+                 (contains? #{reader source} address) (= scope (first source))
+                 (= :read op) (= :invoke (:op producer))
+                 (= {:kind :projection :scope scope :path (second source)} (:expression projected))
+                 (= :projection (get-in projected [:reference :mode]))
+                 (= source (get-in projected [:reference :source]))
+                 (= :value (get-in installed [:reference :mode]))
+                 (= expected (:type producer) (:expected-type projected) (:expected-type installed)
+                    (get-in projected [:reference :actual-type]) (get-in installed [:reference :actual-type]))
+                 (validatable-type? expected))
+        expected))))
+
+
 (defn- supplied-read-type
   [{:keys [op type optional-native-read?]} expected]
   (when (and (= :supplied op) (not optional-native-read?) (= expected type)
@@ -447,6 +477,7 @@
                       (field-read-type analysis address expected-type op)
                       (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
+                      (projected-null-test-type analysis expressions address expected-type)
                       (when (= :invoke op)
                         (let [node (get-in analysis [:scopes (second (first address))])
                               binding (get-in node [:bindings address])]
@@ -552,6 +583,64 @@
                  fields))))
 
 
+(defn- expression-origin
+  [expressions address]
+  (loop [at address]
+    (let [{:keys [op source]} (get expressions at)]
+      (if (= :read op) (recur source) at))))
+
+
+(defn- looked-up-record
+  [analysis expressions scopes [consumer-scope :as source] expected]
+  (let [{:keys [op scope target-id binding-id type]} (get expressions source)
+        site (get-in analysis [:scopes (second consumer-scope) :bindings source])
+        looked-up (get-in analysis [:scopes (second scope)])
+        native (get scopes scope)
+        {:keys [root-entry base-fn-id argument-paths]} native
+        lookup-id (ids/fn-id "core.collections" :get)
+        {coll-path :path argument :argument} (lookup-abi/collection-argument root-entry 'a)
+        keyed [scope (:key argument-paths)]
+        collection [scope (:coll argument-paths)]
+        key-expression (get expressions keyed)
+        key-binding (get-in looked-up [:bindings keyed])
+        key-value (:value key-expression)
+        envelope (expression-origin expressions collection)
+        {record-op :op :keys [fields required-fields] record-type :type} (get expressions envelope)
+        selected (some (fn [[field child]] (when (= field key-value) child)) fields)]
+    (when (and (= :invoke op) (= :record record-op)
+               (= type expected) (types/record-type? expected)
+               (= binding-id (:binding-id site)) (= :value (get-in site [:reference :mode]))
+               (= target-id (get-in site [:expression :fn-id]) (:fn-id looked-up))
+               (= scope [(first consumer-scope) (conj (second consumer-scope) binding-id)])
+               (= lookup-id base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+               (= (select-keys native [:base-fn-id :root-entry :argument-paths])
+                  (select-keys (:signature-source looked-up) [:base-fn-id :root-entry :argument-paths]))
+               (= :coll argument) (= coll-path (:coll argument-paths))
+               (= :literal (:op key-expression)) (keyword? key-value)
+               (= {:kind :value :value key-value} (:expression key-binding))
+               (= expected (get record-type key-value) (get-in expressions [selected :type]))
+               (some #{selected} required-fields)
+               (supplied-record? expressions selected expected))
+      selected)))
+
+
+(defn- whole-record-lookup-source
+  [analysis expressions scopes {:keys [address expected-type additional-types kind trigger]}]
+  (let [[scope path] address
+        native (get scopes scope) owner (get-in analysis [:scopes (second scope)])
+        projected (record-projection analysis expressions address expected-type)
+        origin (expression-origin expressions address)]
+    (when (and (= [:container-type :container-materialization] [kind trigger])
+               (empty? additional-types) projected (validatable-record? expected-type)
+               (= (:base-fn-id native) (ids/fn-id "core.collections" :get))
+               (= #{} (get-in native [:root-entry :effects]))
+               (= {:argument :coll :path path} (lookup-abi/collection-argument (:root-entry native) 'a))
+               (= path (get-in native [:argument-paths :coll]))
+               (= (select-keys native [:base-fn-id :root-entry :argument-paths])
+                  (select-keys (:signature-source owner) [:base-fn-id :root-entry :argument-paths])))
+      (looked-up-record analysis expressions scopes origin expected-type))))
+
+
 (defn- container-validator
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (let [[scope path] address
@@ -629,7 +718,9 @@
                          (lookup-native-record? analysis expressions scopes entry)))
                 (assoc-in plan [:value-obligations address] [expected-type])
                 (= :container-type kind)
-                (let [{:keys [source key-type] :as proof} (container-validator analysis expressions scopes entry)]
+                (let [{:keys [source key-type] :as proof} (if-let [record (whole-record-lookup-source analysis expressions scopes entry)]
+                                                            {:source record :required (vec (sort (keys expected-type))) :key-type :any}
+                                                            (container-validator analysis expressions scopes entry))]
                   (cond-> (assoc-in plan [:container-obligations address] (dissoc proof :source))
                     (contains? whole source) (update-in [:whole-record-inputs source]
                                                         #(if (= :keyword %) :keyword key-type))))
@@ -746,13 +837,28 @@
   (and (= :record op) default-source))
 
 
+(defn- verified-zipmap-record?
+  [analysis expressions scopes [scope :as source] expected]
+  (let [{use :scope :keys [op binding-id target-id]} (get expressions source)
+        bound (get-in analysis [:scopes (second scope) :bindings source])
+        target (get-in analysis [:scopes (second use)])
+        actual (get-in bound [:reference :actual-type])]
+    (and (= :invoke op) (= :value (get-in bound [:reference :mode]))
+         (uuid? binding-id) (= binding-id (:binding-id bound))
+         (= use [(first scope) (conj (second scope) binding-id)])
+         (= target-id (:fn-id target)) (= {:kind :ref :fn-id target-id} (:expression bound))
+         (= expected actual (get-in target [:signature :return]))
+         (zipmap/closed-record-result? analysis expressions scopes use expected))))
+
+
 (defn- record-defaults!
-  [expressions]
+  [analysis expressions scopes]
   (when-let [defaults (seq (filter (comp record-default? val) expressions))]
     (let [referred (into #{} (mapcat (juxt :source :default-source)) (vals expressions))]
       (doseq [[address {:keys [default-source fields type]}] defaults]
         (when-not (and (validatable-record? type)
-                       (= type (get-in expressions [default-source :type]))
+                       (or (= type (get-in expressions [default-source :type]))
+                           (verified-zipmap-record? analysis expressions scopes default-source type))
                        (every? (fn [[name child]]
                                  (let [cell (get expressions child)]
                                    (and (= :supplied (:op cell)) (= (type name) (:type cell))
@@ -1360,7 +1466,7 @@
                    (select-keys (get expressions address) [:op :source]))
         (reject! :input-route-not-lowered {:address address})))
     (references! expressions)
-    (let [default-members (record-defaults! expressions)
+    (let [default-members (record-defaults! analysis expressions scopes)
           scopes (native-list-delivery analysis expressions scopes)
           expressions (lookup-abi/single-collection-inputs analysis expressions scopes)
           expressions (optional-native-inputs expressions scopes original-projections)

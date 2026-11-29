@@ -34,6 +34,7 @@
     [graphden.input.source-rich-types :as rich]
     [graphden.input.source-scope :as scope]
     [graphden.input.source-surface :as surface]
+    [graphden.input.source-terminal-bindings :as terminals]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check :as check]
     [graphden.types.check.literals :as literals]
@@ -815,6 +816,35 @@
   (let [[original & duplicates] (get-in package [:originals owner])]
     (when (and original (empty? duplicates) (positional/potential-owner? (:prepared package) original))
       (positional-product package (plan-entry package owner) roots))))
+
+
+(defn terminal-product
+  "Certify caller-owned literal rows after source equivalence. An import can
+   recheck the row addresses against a separately authenticated V2 receipt."
+  ([package entry roots] (terminal-product package entry roots false))
+  ([package entry roots importing?]
+   (when (and (= :authored-source-equivalent (:verification entry))
+              (or importing? (:legacy-graph package))
+              (some scoped-source/projected-default? (vals (get-in entry [:proposed :configure]))))
+     (let [root (:identity entry)
+           frozen (freeze-source-analysis (dissoc package :staged-proposals) [root] roots)
+           rows (context/call-with-types (:context frozen) #(terminals/binding-rows frozen root (when-not importing? (:legacy-graph package))))]
+       (when (seq rows) {:rows rows :source (:source entry) :proposed (:proposed entry)})))))
+
+
+(defn terminal-source-product
+  [package root roots importing?]
+  (terminal-product package (plan-entry package root) roots importing?))
+
+
+(defn freeze-invocation
+  "Apply certified ordinary input bindings after declaration and source checking."
+  [package root roots]
+  (let [frozen (freeze-source-analysis package [root] roots)
+        products (:terminal-products package)
+        certified (into {} (map (juxt :id identity)) (mapcat :rows (vals products)))
+        installed (if (:staged-proposals package) (:installed-terminal-bindings package) certified)]
+    (positional/replay frozen products installed)))
 
 
 (defn- freeze-legacy-use

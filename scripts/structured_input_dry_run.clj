@@ -113,6 +113,7 @@
     {:definitions (vec (distinct (mapcat :definitions proofs)))
      :baselines (reduce into {} (map :baselines proofs))
      :positional-products (reduce into {} (map :positional-products proofs))
+     :terminal-products (reduce into {} (map :terminal-products proofs))
      :query-lookups (reduce into {} (map :query-lookups proofs))}))
 
 
@@ -202,7 +203,8 @@
                                (let [path (:source-file source)]
                                  (when (and (paths path)
                                             (or (get-in package [:query-lookups identity :generated-ids])
-                                                (get-in package [:positional-products identity])))
+                                                (get-in package [:positional-products identity])
+                                                (get-in package [:terminal-products identity])))
                                    [identity path]))))
                        entries)]
     (when (seq selected)

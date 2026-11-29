@@ -129,7 +129,7 @@
                          (form-query/prepare package root roots)
                          (response-signature/prepare package root roots))]
     (compile-normalized expansion root implementations)
-    (let [frozen (snapshot/freeze-source-analysis package [root] roots)]
+    (let [frozen (snapshot/freeze-invocation package root roots)]
       (compile-frozen frozen (check-legacy-invocation frozen root false) implementations))))
 
 
@@ -180,7 +180,7 @@
           (ir/reject! :staged-function-not-visible {}))
         (assoc (compile-normalized expansion root implementations)
                :staged-source {:sha256 sha256 :namespace (:namespace module)}))
-      (let [frozen (snapshot/freeze-source-analysis package [root] roots)
+      (let [frozen (snapshot/freeze-invocation package root roots)
             executable (get-in frozen [:options :implementations])
             reached-owners (filter executable owners)
             ;; Verified source expansion also introduces anonymous branches.

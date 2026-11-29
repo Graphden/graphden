@@ -82,6 +82,30 @@
            (= :checked (get-in after [:proofs address :status]))))))
 
 
+(defn projected-null-test
+  "Find the same native null test after its private input receives a checked
+   nullable row. Keep both the binding's type and the original field check."
+  [before after [scope :as source] original expected actual]
+  (when (and (types/type-var? original) (types/union-type? expected) (= expected actual)
+             (not (types/type-any? types/type-var? expected))
+             (= expected (types/resolve (:substitution after) original)))
+    (let [arms (types/union-members expected)
+          record (first (remove #{:null} arms))
+          path (get-in before [:scopes (second scope) :signature-source :argument-paths :value])
+          reader [scope path]
+          [prior current] (map (fn [graph]
+                                 (some #(when (= [reader :value-type :field-read] (:id %)) %) (:obligations graph)))
+                               [before after])]
+      (when (and (types/record-type? record) (= #{:null record} (set arms))
+                 (some? path) (= original (:expected-type prior))
+                 (= expected (:expected-type (binding-at after reader)))
+                 (nil? (binding-at before source))
+                 (= source (get-in (binding-at before reader) [:reference :source])
+                    (get-in (binding-at after reader) [:reference :source]))
+                 (specialized-null-test? before after prior current))
+        reader))))
+
+
 (defn installed-literal?
   "Match the certified literal row to its installed binding and expression."
   [after {:keys [address row]}]

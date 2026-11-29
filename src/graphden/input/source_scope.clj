@@ -687,6 +687,7 @@
                                                                      (find-check before) (find-check after))
                               operand)))
         lookup (or zipmap-lookup repeated-lookup
+                   (reads/projected-null-test before after address original expected-type actual)
                    (when (some #(= address (:captured-input %)) (:edges certificate))
                      (collections/captured-lookup before after address original expected-type actual)))
         proof (cond
@@ -985,8 +986,38 @@
       certificate)))
 
 
+(defn- default-reader-index
+  [graph]
+  {:reads (group-by (comp :source :reference) (mapcat (comp vals :bindings val) (:scopes graph)))
+   :invocations (into #{} (keep (fn [{:keys [from to mode binding-id]}]
+                                  (when (= :value mode) [(first from) to binding-id])))
+                      (:dependencies graph))})
+
+
+(defn- default-reader-origin
+  [index old-ids {:keys [address origin-field-id completion-type]}]
+  (if (contains? old-ids origin-field-id)
+    origin-field-id
+    (let [[source-scope source-path] address
+          [root uses] source-scope
+          {:keys [reads invocations]} @index
+          [reader & others] (get reads address)
+          {[[reader-root reader-scope] [id :as field-path]] :address
+           :keys [reference expression expected-type]} reader]
+      (when (and reader (empty? others) (= root reader-root) (= [id] field-path) (contains? old-ids id)
+                 (< (count uses) (count reader-scope)) (= uses (subvec reader-scope 0 (count uses)))
+                 (= :projection (:mode reference))
+                 (= {:kind :projection :scope source-scope :path source-path} expression)
+                 (= completion-type expected-type (:actual-type reference))
+                 (every? (fn [n]
+                           (let [child (subvec reader-scope 0 n)]
+                             (contains? invocations [[root (pop child)] [root child] (peek child)])))
+                         (range (inc (count uses)) (inc (count reader-scope)))))
+        id))))
+
+
 (defn- overridable-defaults
-  [snapshot seed [arg binding] [primary & copies]]
+  [snapshot seed reader-index [arg binding] [primary & copies]]
   (let [witness (:source-overridable-value-readers snapshot)
         field (peek (:source-path arg))
         repeated (::overridable-readers primary)
@@ -997,11 +1028,19 @@
                                       (empty? (:policy arg)))
                              (witness field binding)))
         defaults (when-let [{:keys [overridable]} proof]
-                   (let [matches (filterv #(contains? overridable (:origin-field-id %)) routes)]
-                     (when (and (= overridable (set (map :origin-field-id matches)))
-                                (every? (fn [{[[_ scope] path] :address}]
+                   (let [matches (into [] (keep (fn [route]
+                                                  (when-let [id (default-reader-origin reader-index overridable route)]
+                                                    (assoc route ::original-reader id)))) routes)]
+                     (when (and (= overridable (set (map ::original-reader matches)))
+                                (every? (fn [{[[_ scope] path] :address :as route}]
                                           (let [node (descriptor/find-node (get-in seed [:scopes scope :configured-contract]) path)]
-                                            (and node (not (:fields node)) (not (contains? node :default)) (not (:default-source node)))))
+                                            (and node
+                                                 (or (not (:fields node))
+                                                     (and (:whole-bindable? route)
+                                                          (types/record-type? (:type node))
+                                                          (= (:type node) (:completion-type route))
+                                                          (not-any? :fields (:fields node))))
+                                                 (not (contains? node :default)) (not (:default-source node)))))
                                         matches))
                        (let [defaults (mapv (fn [{:keys [address origin-field-id completion-type]}]
                                               (let [reader (binding-certificate snapshot seed
@@ -1032,7 +1071,8 @@
       (reject! :scope-replay-mismatch))
     (let [updated (with-certificate-rows snapshot certificates)
           seed (checked-graph analyze updated owner true)
-          default-groups (mapv (partial overridable-defaults updated seed) omitted grouped)
+          reader-index (delay (default-reader-index seed))
+          default-groups (mapv (partial overridable-defaults updated seed reader-index) omitted grouped)
           defaults (into [] cat default-groups)
           _ (when-not (= (+ (count certificates) (count defaults))
                          (count (into #{} (map :address) (concat certificates defaults))))

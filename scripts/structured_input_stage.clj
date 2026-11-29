@@ -3,6 +3,7 @@
    checkouts, even when dirty, are read-only inputs to this command."
   (:require
     [babashka.fs :as fs]
+    [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
     [structured-input-cst :as cst]
     [structured-input-inventory :as inventory])
@@ -48,23 +49,28 @@
 
 (defn- binding-ledger?
   [{:keys [owners input-bindings]}]
-  (let [declared (vec (mapcat :binding-ids owners))
-        actual (mapv :id input-bindings)]
-    (if (seq declared)
-      (and (vector? input-bindings)
-           (every? (fn [{:keys [binding-ids]}]
-                     (or (nil? binding-ids)
-                         (and (vector? binding-ids) (seq binding-ids)
-                              (= (count binding-ids) (count (set binding-ids))))))
-                   owners)
-           (= (count actual) (count (set actual)))
-           (= (set declared) (set actual))
-           (every? (fn [{:keys [id fn-id kind expression-kind scope-path target-path projection-scope-path projection-path]}]
-                     (and (uuid? id) (uuid? fn-id) (= :input-binding kind) (= "projection" expression-kind)
-                          (every? #(and (vector? %) (seq %) (every? uuid? %))
-                                  [scope-path target-path projection-scope-path projection-path])))
-                   input-bindings))
-      (nil? input-bindings))))
+  (let [ledger (for [{:keys [owner-id binding-ids terminal-binding-ids]} owners
+                     [kind ids] [[:projection binding-ids] [:terminal terminal-binding-ids]]
+                     id ids] [id [kind owner-id]])
+        by-id (into {} ledger)
+        valid-ids? (fn [xs] (or (nil? xs) (and (vector? xs) (seq xs) (every? uuid? xs))))
+        path? (fn [p] (and (vector? p) (seq p) (every? uuid? p)))]
+    (and (every? #(and (valid-ids? (:binding-ids %)) (valid-ids? (:terminal-binding-ids %))) owners)
+         (if (seq ledger)
+           (and (vector? input-bindings) (= (count ledger) (count by-id) (count input-bindings))
+                (= (set (keys by-id)) (set (map :id input-bindings)))
+                (every? (fn [{:keys [id fn-id kind expression-kind scope-path target-path
+                                     projection-scope-path projection-path value value-present] :as row}]
+                          (let [[product owner] (by-id id)]
+                            (and (uuid? fn-id) (= :input-binding kind) (path? scope-path) (path? target-path)
+                                 (case product
+                                   :terminal (and (= fn-id owner) (= 1 (count target-path)) (= "value" expression-kind)
+                                                  (true? value-present) (= [] value)
+                                                  (= id (migration/derived-id :scoped-literal-read owner scope-path (first target-path)))
+                                                  (= #{:kind :id :fn-id :scope-path :target-path :expression-kind :value :value-present} (set (keys row))))
+                                   :projection (and (= "projection" expression-kind) (path? projection-path) (path? projection-scope-path))
+                                   false)))) input-bindings))
+           (nil? input-bindings)))))
 
 
 (defn- verify-generated

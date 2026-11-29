@@ -206,7 +206,8 @@
                   (get-in zip [:signature-source :argument-paths]))
                (empty? (:metadata-proofs zip))
                (types/type-var? variable) (= #{:keyword variable} keys)
-               (= actual [:map key-type :any] (get-in zip [:signature :return]))
+               (= actual (get-in zip [:signature :return]))
+               (types/subtype? actual expected)
                (= [:list key-type] (get-in zip [:signature :resolved-bindings :keys :type]))
                (let [old-key (some #(when (types/map-type? %) (types/map-key %)) (types/union-members original))]
                  (= expected (types/resolve {old-key key-type} original) (types/resolve (:substitution after) original))))

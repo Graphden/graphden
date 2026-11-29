@@ -103,26 +103,35 @@
     (assoc products id proposed)))
 
 
-(defn- projection-rows
+(defn- binding-rows
   [products]
   (vals (reduce (fn [by-id {:keys [id] :as row}]
                   (when-let [previous (get by-id id)]
                     (when-not (migration/same-edn? previous row)
                       (reject! :generated-source-binding-collision)))
                   (assoc by-id id row))
-                (sorted-map) (mapcat :rows (vals products)))))
+                (sorted-map) (mapcat (comp :rows val) products))))
 
 
 (defn- collect-source
-  [package owner-ids roots]
+  [package owner-ids roots importing]
   (when-not (and (coll? owner-ids) (seq owner-ids) (every? uuid? owner-ids)
                  (= (count owner-ids) (count (set owner-ids))))
     (reject! :generated-source-owner-required))
   (let [owners (sort owner-ids)
-        positional (into {} (keep (fn [id] (when-let [product (snapshot/source-positional-product package id roots)]
-                                               [id product]))) owners)
+        positional (into {} (keep (fn [id]
+                                    (when-let [product (snapshot/source-positional-product package id roots)]
+                                      [id product]))) owners)
+        terminals (into {}
+                        (keep (fn [id]
+                                (when-let [product (or (get-in package [:terminal-products id])
+                                                       (when (contains? importing id)
+                                                         (snapshot/terminal-source-product package id roots (nil? (:legacy-graph package)))))]
+                                  [id product])))
+                        owners)
+        package (assoc package :terminal-products (merge (:terminal-products package) terminals))
         package (update package :positional-products (fnil into {}) positional)
-        functions (filter #(or (not (contains? positional %))
+        functions (filter #(or (and (not (contains? positional %)) (not (contains? terminals %)))
                                (seq (get-in package [:query-lookups % :generated-ids])))
                           owners)
         package (reduce #(check-owner %1 %2 roots) package functions)
@@ -136,23 +145,24 @@
                       (sort-by key (group-by :namespace (vals products))))
         ledger (mapv (fn [owner]
                        (let [{:keys [original proposed generated-ids inline-product-origin]} (get entries owner)
-                             positional-product (get positional owner)]
+                             positional-product (get positional owner) terminal (get terminals owner)]
                          (cond-> {:owner-id owner
-                                  :source-sha256 (source-hash (or original (:source positional-product)))
-                                  :proposal-sha256 (source-hash (or proposed (:proposed positional-product)))}
+                                  :source-sha256 (source-hash (or original (:source positional-product) (:source terminal)))
+                                  :proposal-sha256 (source-hash (or proposed (:proposed positional-product) (:proposed terminal)))}
                            (contains? entries owner) (assoc :generated-ids (vec (sort generated-ids)))
                            inline-product-origin (assoc :inline-origin inline-product-origin)
+                           terminal (assoc :terminal-binding-ids (mapv :id (:rows terminal)))
                            positional-product (assoc :binding-ids (mapv :id (:rows positional-product))))))
                      owners)]
     {:package package :artifact (cond-> {:artifact-format 1 :owners ledger :modules modules}
-                                  (seq positional) (assoc :input-bindings (vec (projection-rows positional))))}))
+                                  (or (seq positional) (seq terminals)) (assoc :input-bindings (vec (binding-rows (concat positional terminals)))))}))
 
 
 (defn emit
   "Produce checksum-pinned UTF-8 EDN for an explicit set of verified original
    owners. Each generated declaration is emitted once in its true namespace."
   [package owner-ids roots]
-  (let [artifact (:artifact (collect-source package owner-ids roots))
+  (let [artifact (:artifact (collect-source package owner-ids roots nil))
         text (migration/stable-edn artifact)]
     {:sha256 (ids/digest-hex "SHA-256" text) :bytes (String/.getBytes text StandardCharsets/UTF_8)}))
 
@@ -176,20 +186,24 @@
 (defn install
   "Replay pinned sidecar bytes against trusted package sources, native signatures
    and an independently supplied owner set. Return a package for ordinary
-   compile-staged-module. Generated functions remain private to their owners."
+   compile-staged-module. The receiver supplies the SHA-256 and owners from
+   its trusted staging receipt. A V2-only receiver rechecks terminal UUID paths.
+   When the original graph is available, its continuation proof is required."
   [original owner-ids roots visible {payload :bytes :keys [sha256]}]
   (let [received (staged/read-pinned payload sha256)
-        {:keys [artifact package]} (collect-source original owner-ids roots)]
+        {:keys [artifact package]} (collect-source original owner-ids roots (into #{} (keep #(when (seq (:terminal-binding-ids %)) (:owner-id %))) (:owners received)))]
     (when-not (migration/same-edn? artifact received)
       (reject! :generated-source-ledger-mismatch))
-    (reduce (fn [context {:keys [owner-id binding-ids generated-ids]}]
+    (reduce (fn [context {:keys [owner-id binding-ids terminal-binding-ids generated-ids]}]
               (let [rows (filterv (comp (set binding-ids) :id) (:input-bindings received))
+                    ends (filterv (comp (set terminal-binding-ids) :id) (:input-bindings received))
                     entry (get-in context [:query-lookups owner-id])
                     required (into (get-in entry [:proof :original-targets]) (:donors entry))]
                 (when-not (and (set? visible) (contains? visible owner-id)
-                               (every? visible required) (every? (comp visible :fn-id) rows))
+                               (every? visible required) (every? (comp visible :fn-id) (concat rows ends)))
                   (reject! :generated-source-not-visible))
                 (cond-> context
+                  (seq ends) (update :installed-terminal-bindings (fnil into {}) (map (juxt :id identity)) ends)
                   (seq rows) (update :installed-positional-projections (fnil into {}) (map (juxt :id identity)) rows)
                   generated-ids (update-in [:query-lookups owner-id :package]
                                            replay-products (set generated-ids) (:modules received))

@@ -43,13 +43,18 @@
     :else false))
 
 
-(defn- fixed-owner?
-  [graph owner parent prefixes rows]
+(defn- terminal-owner?
+  [graph owner prefixes rows]
   (let [slots (set (map :target-id prefixes))]
     (and (empty? (get-in graph [:children-by-fn owner]))
-         (fixed-operands? parent prefixes) (= slots (set (keys rows)))
+         (= slots (set (keys rows)))
          (every? (partial original-prefix? graph rows) prefixes)
          (not-any? (comp slots :slot-id) (surface/surface-entries owner graph)))))
+
+
+(defn- fixed-owner?
+  [graph owner parent prefixes rows]
+  (and (fixed-operands? parent prefixes) (terminal-owner? graph owner prefixes rows)))
 
 
 (defn- original-bindings
@@ -103,3 +108,29 @@
       (reduce (fn [result [builder-id evidence]]
                 (update result builder-id #(if % (update % :targets merge (:targets evidence)) evidence)))
               {} targets))))
+
+
+(defn record-default-ends
+  "Recover both original continuations only at a checked use of a terminal
+   record-producing invocation. Other callers keep their independent inputs."
+  [graph incoming fragments requested]
+  (when (and graph (seq requested))
+    (let [by-owner (group-by :owner-id fragments)]
+      (into #{}
+            (for [[owner calls] requested
+                  :let [prefixes (get by-owner owner)
+                        by-slot (into {} (map (juxt :target-id :items)) prefixes)
+                        literals (get by-slot zipmap-keys)
+                        values (get by-slot zipmap-vals)]
+                  :when (and (= [zipmap-id] (get-in graph [:fn-map owner :parent-ids]))
+                             (= 2 (count prefixes)) (= zipmap-slots (set (keys by-slot)))
+                             (seq literals) (= (count literals) (count values) (count (set (map :value literals))))
+                             (every? #(and (= :value (:kind %)) (keyword? (:value %))) literals)
+                             (every? #(and (= :ref (:kind %)) (nil? (:type %))) values)
+                             (terminal-owner? graph owner prefixes (original-bindings graph owner)))
+                  :let [uses (into #{} (comp (filter #(= :ref-fn-id (:kind %)))
+                                             (map (comp :id :row)) (filter calls))
+                                   (get @incoming owner))]
+                  call uses
+                  {:keys [builder-id]} prefixes]
+              [owner call builder-id])))))

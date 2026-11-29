@@ -46,7 +46,8 @@
 (defn value-order
   "Dependency-first order without recursive stack growth. Cycles reject."
   [edges]
-  (let [roots (reverse (sort-by context/address-sort-key (keys edges)))]
+  (let [address-key (memoize context/address-sort-key)
+        roots (reverse (sort-by address-key (keys edges)))]
     (loop [pending (mapv #(vector % false) roots) active #{} visited #{} result []]
       (if-let [[address exit?] (peek pending)]
         (cond
@@ -56,7 +57,7 @@
           :else
           (recur (into (conj (pop pending) [address true])
                        (map #(vector % false))
-                       (reverse (sort-by context/address-sort-key (get edges address))))
+                       (reverse (sort-by address-key (get edges address))))
                  (conj active address) visited result))
         result))))
 

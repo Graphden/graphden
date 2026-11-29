@@ -153,7 +153,13 @@
 
 (defn- narrow-numeric-to-int
   [bindings-info default-ret]
-  (if (= :int (nums-elem-type bindings-info)) :int default-ret))
+  (let [element-type (nums-elem-type bindings-info)
+        elements (get-in bindings-info [:nums :list-elements])]
+    (if (or (= :int element-type)
+            (and element-type (vector? elements) (seq elements)
+                 (every? #(= :int (:type %)) elements)))
+      :int
+      default-ret)))
 
 
 (defn add-return-rule
@@ -187,6 +193,12 @@
 (defn abs-return-rule
   [bindings-info default-ret]
   (if (= :int (get-in bindings-info [:number :type])) :int default-ret))
+
+
+(defn round-return-rule
+  [bindings-info default-ret]
+  (let [{:keys [value-present value]} (:decimals bindings-info)]
+    (if (and value-present (integer? value) (zero? value)) :int default-ret)))
 
 
 ;; === Bounds, roots, powers ===
@@ -246,7 +258,8 @@
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :abs {:impl abs-fn :return-type-rule abs-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :round {:impl round-fn :taint-propagate? true}
+   :round {:impl round-fn :return-type-rule round-return-rule
+           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :neq {:impl neq :taint-propagate? true}
    :lt {:impl lt :taint-propagate? true}
    :lte {:impl lte :taint-propagate? true}

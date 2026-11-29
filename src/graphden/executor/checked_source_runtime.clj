@@ -21,7 +21,7 @@
      update-vals-return-rule vals-return-rule zipmap-return-rule]
    'graphden.packages.core.strings.impls '[name-return-rule str-to-keyword-return-rule]
    'graphden.packages.core.arithmetic.impls
-   '[abs-return-rule add-return-rule mod-return-rule mul-return-rule neg-return-rule sub-return-rule]
+   '[abs-return-rule add-return-rule mod-return-rule mul-return-rule neg-return-rule round-return-rule sub-return-rule]
    'graphden.packages.core.system.impls '[invoke-return-rule]
    'graphden.packages.web.html.impls '[encode-view-return-rule]})
 

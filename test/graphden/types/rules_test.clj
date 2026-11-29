@@ -621,6 +621,14 @@
                               {:nums {:type [:list :int]}} :numeric))))
 
 
+(deftest arithmetic-narrows-on-complete-integer-operands
+  (let [facts {:nums {:type [:list :numeric] :list-elements [{:type :int} {:type :int}]}}]
+    (doseq [operation [:add :sub :mul]]
+      (is (= :int (compute-return-type operation facts :numeric)))
+      (is (= :numeric (compute-return-type operation (assoc-in facts [:nums :list-elements 1 :type] :float)
+                                           :numeric))))))
+
+
 (deftest mod-narrows-on-int-int
   (is (= :int
          (compute-return-type :mod
@@ -642,6 +650,15 @@
   (is (= :int
          (compute-return-type :abs
                               {:number {:type :int}} :numeric))))
+
+
+(deftest round-narrows-when-the-decimal-count-is-a-known-integer-zero
+  (let [facts {:number {:type :numeric} :decimals {:type :int :value-present true :value 0}}]
+    (is (= :int (compute-return-type :round facts :numeric)))
+    (is (= :numeric (compute-return-type :round (assoc-in facts [:decimals :value] 1) :numeric)))
+    (is (= :numeric (compute-return-type :round (update facts :decimals dissoc :value-present) :numeric)))
+    (is (= :numeric (compute-return-type :round (assoc-in facts [:decimals :value] 0.0) :numeric)))
+    (is (= [:secret :int] (compute-return-type :round (assoc-in facts [:number :type] [:secret :numeric]) :numeric)))))
 
 
 ;; -----------------------------------------------------------------------------

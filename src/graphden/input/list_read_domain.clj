@@ -5,13 +5,18 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(defn native-source?
+  [{:keys [base-fn-id root-entry argument-paths]} id fields returned effects]
+  (and (= id base-fn-id (:fn-id root-entry)) (= fields (:args root-entry)) (= returned (:return root-entry))
+       (= effects (:effects root-entry)) (string? (:namespace root-entry)) (simple-keyword? (:name root-entry))
+       (= id (ids/fn-id (:namespace root-entry) (:name root-entry)))
+       (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys fields)))))
+
+
 (defn native?
   [analysis scopes scope id fields returned effects]
-  (let [{:keys [base-fn-id root-entry argument-paths] :as source} (get-in analysis [:scopes (second scope) :signature-source])]
-    (and (= id base-fn-id (:fn-id root-entry)) (= fields (:args root-entry)) (= returned (:return root-entry))
-         (= effects (:effects root-entry)) (string? (:namespace root-entry)) (simple-keyword? (:name root-entry))
-         (= id (ids/fn-id (:namespace root-entry) (:name root-entry)))
-         (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys fields)))
+  (let [source (get-in analysis [:scopes (second scope) :signature-source])]
+    (and (native-source? source id fields returned effects)
          (= (select-keys source [:root-entry :base-fn-id :argument-paths])
             (select-keys (get scopes scope) [:root-entry :base-fn-id :argument-paths])))))
 

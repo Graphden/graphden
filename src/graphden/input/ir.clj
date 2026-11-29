@@ -2,6 +2,7 @@
   "Pure lowering of a checked input plan for the fixture compiler. This is
    an internal execution IR, not authoring syntax or a production entry point."
   (:require
+    [graphden.input.asserted-dictionary :as asserted-dictionary]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
@@ -457,6 +458,10 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or recursive
+                      (when (and (#{:invoke :literal} op) (empty? additional-types) (types/record-type? expected-type))
+                        (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type))
+                      (when (and (= :literal op) (empty? additional-types))
+                        (asserted-dictionary/literal-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)

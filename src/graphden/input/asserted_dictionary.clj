@@ -1,0 +1,154 @@
+(ns graphden.input.asserted-dictionary
+  "Infer a joint map domain for an assertion of a physical zipmap against a literal record."
+  (:require
+    [graphden.input.collection-results :as collected]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.list-read-domain :as domain]
+    [graphden.input.variables :as variables]
+    [graphden.input.zipmap-abi :as zipmap-abi]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
+
+
+(def ^:private assertion (ids/fn-id "core.logic" :assert-eq))
+(def ^:private zipper (ids/fn-id "core.collections" :zipmap))
+(def ^:private actual-path [(ids/slot-id assertion :actual)])
+(def ^:private expected-path [(ids/slot-id assertion :expected)])
+(def ^:private assertion-args '{:actual a :expected a})
+
+
+(defn- invoked-scope
+  [graph scope path]
+  (let [address [scope path]
+        bound (get-in graph [:scopes (second scope) :bindings address])
+        id (:binding-id bound)
+        child [(first scope) (conj (second scope) id)]
+        target (get-in graph [:scopes (second child) :fn-id])]
+    (when (and (uuid? id) (uuid? target) (= {:kind :ref :fn-id target} (:expression bound))
+               (= :value (get-in bound [:reference :mode]))
+               (some #{{:from address :to child :mode :value :binding-id id :target-fn-id target}} (:dependencies graph)))
+      child)))
+
+
+(defn- ordered-prefix
+  [graph scope argument]
+  (let [field (ids/slot-id zipper argument)
+        path [field]
+        bound (get-in graph [:scopes (second scope) :bindings [scope path]])]
+    (when-let [child (invoked-scope graph scope path)]
+      (let [node (get-in graph [:scopes (second child)])
+            {:keys [generated-list argument-paths base-fn-id]} (:signature-source node)
+            {:keys [owner-id operands infer-return?]} generated-list
+            {:keys [builder-id binding-id]} (when (uuid? owner-id) (builder/origin owner-id field))
+            facts (get-in node [:signature :resolved-bindings])]
+        (when (and (uuid? builder-id) (= builder-id (:fn-id node) base-fn-id)
+                   (= owner-id (:origin-fn-id bound)) (= binding-id (:binding-id bound))
+                   (true? infer-return?) (vector? operands) (seq operands) (map? facts)
+                   (every? #(= [(ids/slot-id builder-id %)] (get argument-paths %)) operands))
+          {:scope child :facts (mapv facts operands)
+           :addresses (mapv #(vector child (get argument-paths %)) operands)})))))
+
+
+(defn- compatible-literal?
+  [value typed actual]
+  (or (types/subtype? typed actual)
+      (and (vector? value) (empty? value) (types/list-type? actual))))
+
+
+(defn- reconcile-root
+  "A closed expected record may instantiate the assertion variable before its other operand is known.
+   Preserve the known dictionary when every literal field fits its corresponding checked prefix value."
+  [solution graph]
+  (let [root (:root-scope graph)
+        node (get-in graph [:scopes (second root)])
+        native (:signature-source node)
+        expected (get-in node [:bindings [root expected-path]])
+        literal (get-in expected [:expression :value])
+        variable (variables/type-in-scope root 'a)
+        narrow (get solution variable)]
+    (if (and (= assertion (:base-fn-id native)) (empty? (:metadata-proofs node))
+             (map? literal) (seq literal) (every? keyword? (keys literal))
+             (= {:kind :value :value literal} (:expression expected)) (= :literal (get-in expected [:reference :mode]))
+             (types/record-type? narrow) (= narrow (get-in expected [:reference :actual-type]))
+             (= variable (get-in node [:configured-contract :type :actual]) (get-in node [:configured-contract :type :expected]))
+             (= (set (keys literal)) (set (keys narrow)))
+             (domain/native-source? native assertion assertion-args 'a #{}))
+      (let [child (invoked-scope graph root actual-path)
+            result (get-in graph [:scopes (second child)])
+            native (:signature-source result)
+            broad (types/resolve solution (get-in node [:bindings [root actual-path] :reference :actual-type]))]
+        (if (and child (or (types/map-type? broad)
+                           (and (types/record-type? broad) (= (set (keys narrow)) (set (keys broad)))))
+                 (= broad (get-in result [:signature :return]))
+                 (domain/native-source? native zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+                 (let [resolved (get-in result [:signature :resolved-bindings])
+                       key-facts (or (get-in resolved [:keys :list-elements]) (:facts (ordered-prefix graph child :keys)))
+                       values (or (get-in resolved [:vals :list-elements]) (:facts (ordered-prefix graph child :vals)))]
+                   (and (= (count literal) (count key-facts) (count values))
+                        (every? #(and (:value-present %) (= :keyword (:type %))) key-facts)
+                        (= (set (keys literal)) (set (map :value key-facts)))
+                        (every? true? (map (fn [{k :value} {t :type}]
+                                             (compatible-literal? (get literal k) (get narrow k) t)) key-facts values)))))
+          (assoc solution variable broad)
+          solution))
+      solution)))
+
+
+(defn reconcile
+  [solution graph]
+  (if (= assertion (get-in graph [:scopes [] :signature-source :base-fn-id]))
+    (reconcile-root solution graph)
+    solution))
+
+
+(defn literal-read-type
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [expression (get expressions address)
+        bound (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (= path expected-path) (= scope (:root-scope analysis)) (types/map-type? expected)
+               (= :literal (:op expression)) (map? (:value expression)) (every? keyword? (keys (:value expression)))
+               (= {:kind :value :value (:value expression)} (:expression bound))
+               (= :literal (get-in bound [:reference :mode]))
+               (types/record-type? (:expected-type bound))
+               (= (:expected-type bound) (get-in bound [:reference :actual-type]))
+               (= (set (keys (:value expression))) (set (keys (:expected-type bound))))
+               (= expected (:type expression))
+               (domain/native? analysis scopes scope assertion assertion-args 'a #{}))
+      (when-let [checked (zipmap-abi/open-dictionary-read-type analysis expressions scopes [scope actual-path] expected)]
+        [:map :keyword (types/map-val checked)]))))
+
+
+(defn record-read-type
+  [graph expressions scopes closures [root path :as address] expected]
+  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
+             (domain/native? graph scopes root assertion assertion-args 'a #{}))
+    (let [other [root actual-path]
+          zip (domain/value-scope graph expressions other)
+          node (get-in graph [:scopes (second zip)])
+          facts (get-in node [:signature :resolved-bindings])
+          fixed-keys (get-in facts [:keys :list-elements])
+          fixed-values (get-in facts [:vals :list-elements])
+          builder (ordered-prefix graph zip :vals)
+          values (domain/value-scope graph expressions [zip [(ids/slot-id zipper :vals)]])
+          addresses (:addresses builder)
+          typed (zipmap (map :value fixed-keys) (map :type fixed-values))]
+      (when (and zip values (domain/native? graph scopes zip zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+                 (= values (:scope builder)) (seq addresses)
+                 (= (count expected) (count fixed-keys) (count fixed-values) (count addresses))
+                 (every? #(and (:value-present %) (= :keyword (:type %))) fixed-keys)
+                 (= expected typed (get-in node [:signature :return])) (= expected (get-in expressions [address :type])))
+        (if (= expected-path path)
+          (let [e (get expressions address)
+                bound (get-in graph [:scopes [] :bindings address])
+                narrow (get-in bound [:reference :actual-type])]
+            (when (and (= :literal (:op e)) (map? (:value e)) (= (set (keys (:value e))) (set (keys expected)))
+                       (= {:kind :value :value (:value e)} (:expression bound)) (= :literal (get-in bound [:reference :mode]))
+                       (= narrow (:expected-type bound)) (types/record-type? narrow)
+                       (not (types/type-any? types/type-var? narrow))) narrow))
+          (let [verified (set addresses)
+                checked (mapv (fn [address {t :type}]
+                                (if (types/type-any? types/type-var? t)
+                                  (collected/read-type graph expressions scopes closures address t #(contains? verified address))
+                                  t))
+                              addresses fixed-values)]
+            (when (every? some? checked) (zipmap (map :value fixed-keys) checked))))))))

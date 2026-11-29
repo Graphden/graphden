@@ -135,13 +135,13 @@
                    (not (:value-present row))
                    (or (empty? (:policy argument)) (pinned-reference? name->id source argument row))
                    (or conditional?
-                       (when-let [verify (::captured-reader? prepared)]
-                         (verify owner-id row (:field-id target)))
                        (and (or (format/configuration-type? expected) origin)
                             (format/configuration-type? return-type)
                             (= :value (:mode (reference/classify expected {:return return-type}))))
                        (when-let [verify (::value-edge? prepared)]
-                         (verify owner-id row))))
+                         (verify owner-id row))
+                       (when-let [verify (::captured-reader? prepared)]
+                         (verify owner-id row (:field-id target)))))
       (reject! :unproved-reference-binding))
     (cond-> {:binding-id (:id row)} origin (assoc :generic-reference origin))))
 

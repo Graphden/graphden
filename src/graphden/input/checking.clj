@@ -1,6 +1,7 @@
 (ns graphden.input.checking
   "Adapters to the existing checker, including one solution across use scopes."
   (:require
+    [graphden.input.asserted-dictionary :as asserted-dictionary]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup]
@@ -187,7 +188,9 @@
                               :expression {:kind :value :value value}
                               :reference {:mode :literal :actual-type actual-type}}))
                       (:resolver-arguments graph))
-        initial (nullable-operands/reconcile (equality-solution initial entries graph) entries graph)
+        initial (-> (equality-solution initial entries graph)
+                    (asserted-dictionary/reconcile graph)
+                    (nullable-operands/reconcile entries graph))
         first-pass (check-entries entries check-expression initial)
         final-pass (check-entries entries check-expression (:substitution first-pass))
         solution (:substitution final-pass)

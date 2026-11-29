@@ -1,0 +1,76 @@
+(ns graphden.input.asserted-dictionary-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.asserted-dictionary :as asserted]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]))
+
+
+(defn- native
+  [namespace name args result]
+  (let [id (ids/fn-id namespace name)]
+    {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+     :root-entry {:fn-id id :name name :namespace namespace :args args :return result :effects #{}}}))
+
+
+(defn- bind-use
+  [graph scope path binding-id owner target]
+  (let [address [scope path]
+        to [(first scope) (conj (second scope) binding-id)]]
+    (-> graph
+        (assoc-in [:scopes (second scope) :bindings address]
+                  {:binding-id binding-id :origin-fn-id owner :reference {:mode :value}
+                   :expression {:kind :ref :fn-id target}})
+        (assoc-in [:scopes (second to) :fn-id] target)
+        (update :dependencies conj {:from address :to to :mode :value :binding-id binding-id :target-fn-id target}))))
+
+
+(defn- prefix
+  [graph scope argument facts]
+  (let [native (get-in graph [:scopes (second scope) :signature-source])
+        owner (get-in graph [:scopes (second scope) :fn-id])
+        field (first (get-in native [:argument-paths argument]))
+        {:keys [builder-id binding-id]} (builder/origin owner field)
+        items [:item-0 :item-1]
+        node [:scopes (conj (second scope) binding-id)]]
+    (-> (bind-use graph scope [field] binding-id owner builder-id)
+        (assoc-in (conj node :signature-source)
+                  {:base-fn-id builder-id :argument-paths (into {} (map #(vector % [(ids/slot-id builder-id %)])) items)
+                   :generated-list {:owner-id owner :operands items :infer-return? true}})
+        (assoc-in (conj node :signature :resolved-bindings) (zipmap items facts)))))
+
+
+(deftest compare-a-keyword-record-with-its-checked-zipmap-prefix
+  (let [root-id (random-uuid)
+        root [root-id []]
+        assertion (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
+        zipped (native "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        selected (:argument-paths assertion)
+        binding (random-uuid)
+        child [root-id [binding]]
+        actual [root (:actual selected)]
+        expected [root (:expected selected)]
+        narrow {:status :text :tags [:list :any]}
+        domain '[:map [:union :keyword k] :any]
+        variable (variables/type-in-scope root 'a)
+        solution {variable narrow}
+        graph (-> {:root-scope root :dependencies []
+                   :scopes {[] {:signature-source assertion :configured-contract {:type {:actual variable :expected variable}}
+                                :bindings {expected {:reference {:mode :literal :actual-type narrow}
+                                                     :expression {:kind :value :value {:status "ok" :tags []}}}}}}}
+                  (bind-use root (:actual selected) binding root-id (random-uuid))
+                  (assoc-in [:scopes [] :bindings actual :reference :actual-type] domain)
+                  (assoc-in [:scopes [binding] :signature :return] domain)
+                  (assoc-in [:scopes [binding] :signature-source] zipped)
+                  (prefix child :keys [{:value :status :value-present true :type :keyword}
+                                       {:value :tags :value-present true :type :keyword}])
+                  (prefix child :vals [{:type :text} {:type [:list :text]}]))]
+    (is (= {variable domain} (asserted/reconcile solution graph)))
+    (doseq [mutant [(assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid))
+                    (assoc-in graph [:scopes [] :bindings actual :binding-id] (random-uuid))
+                    (assoc-in graph [:scopes [] :bindings expected :expression :value] {:unrelated "ok" :tags []})
+                    (assoc graph :dependencies [])]]
+      (is (= solution (asserted/reconcile solution mutant))))
+    (let [incorrect {variable (assoc narrow :status :int)}]
+      (is (= incorrect (asserted/reconcile incorrect graph))))))

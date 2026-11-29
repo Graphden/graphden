@@ -93,3 +93,15 @@
           (is (= (if hidden? [:ui-view :text] :text) (descriptor/read-type-at node [id])))
           (is (= [:ui-view {:name :text}] (:type node)))
           (is (= [:ui-view {:name :text}] (descriptor/read-type-at node []))))))))
+
+
+(deftest a-direct-field-read-keeps-its-own-label-and-any-whole-record-label
+  (let [method (random-uuid)
+        token (random-uuid)
+        shape {:method :text :token [:secret :text]}
+        record {:type shape :fields [{:id method :name :method :type :text}
+                                     {:id token :name :token :type [:secret :text]}]}]
+    (is (= :text (descriptor/read-type-at record [method])))
+    (is (= [:secret :text] (descriptor/read-type-at record [token])))
+    (is (= shape (descriptor/read-type-at record [])))
+    (is (= [:secret :text] (descriptor/read-type-at (assoc record :type [:secret shape]) [method])))))

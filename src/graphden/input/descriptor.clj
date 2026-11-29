@@ -246,12 +246,14 @@
 
 
 (defn read-type-at
-  "Type of a field read, retaining content markers from its containers through
-   the existing type-rule taint propagator. Whole-record constraints remain
-   obligations on the container rather than invented constraints on the leaf."
+  "Type of an addressed field. A marker on a whole record follows its field
+   reads. Fields in an unmarked record keep their own independently declared
+   types. Whole-record constraints remain checks on the container."
   [descriptor path]
   (if (empty? path)
     (:type descriptor)
-    (types/taint-with-secret-if-tainted
-      {:container {:type (:type descriptor)}}
-      (read-type-at (node-at descriptor [(first path)]) (subvec path 1)))))
+    (let [container (:type descriptor)
+          selected (read-type-at (node-at descriptor [(first path)]) (subvec path 1))]
+      (if (types/record-type? container)
+        selected
+        (types/taint-with-secret-if-tainted {:container {:type container}} selected)))))

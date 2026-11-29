@@ -81,13 +81,20 @@
         (captures/prepare-edge ctx graph (assoc edge :mode mode))))))
 
 
+(defn- reference-index
+  [dependencies]
+  (reduce-kv (fn [index offset {:keys [from to mode] :as edge}]
+               (let [target (second to)]
+                 (cond-> (update-in index [:outgoing (second (first from))] (fnil conj []) offset)
+                   (and (= :resolved-value mode) (not (contains? (:resolvers index) target)))
+                   (assoc-in [:resolvers target] edge))))
+             {:outgoing {} :resolvers {}} dependencies))
+
+
 (defn- infer-scope
-  [ctx implementations infer-signature graph path]
-  (let [outgoing (keep-indexed (fn [index edge]
-                                 (when (= path (second (first (:from edge)))) index)) (:dependencies graph))
-        graph (reduce (partial prepare-reference ctx) graph outgoing)
-        incoming (some #(when (and (= path (second (:to %))) (= :resolved-value (:mode %))) %)
-                       (:dependencies graph))
+  [ctx implementations infer-signature references graph path]
+  (let [graph (reduce (partial prepare-reference ctx) graph (get-in references [:outgoing path]))
+        incoming (get-in references [:resolvers path])
         graph (if incoming (resolvers/bind-argument graph incoming) graph)
         graph (conditional-reads/install graph path implementations (::conditional-reads/baseline-readers ctx))
         graph (list-signature/check-index-operand ctx implementations graph path)
@@ -115,7 +122,9 @@
   [ctx graph {:keys [implementations infer-signature]}]
   (when-not (and (map? implementations) (fn? infer-signature))
     (context/reject! :signature-provider-required {}))
-  (-> (reduce (partial infer-scope ctx implementations infer-signature)
+  ;; Inference changes edge modes in place. Their order and endpoints are
+  ;; fixed by traversal, and stored-value resolver edges keep their mode.
+  (-> (reduce (partial infer-scope ctx implementations infer-signature (reference-index (:dependencies graph)))
               (signatures/with-inference-view ctx (captures/initialize (resolvers/mark-boundaries graph)))
               (dependency-order graph))
       (dissoc ::signatures/inference-view)

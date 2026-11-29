@@ -27,18 +27,18 @@
 
 
 (defn- scope-input
-  [graph dependencies scope-path]
+  [graph edge-at scope-path]
   (let [scope [(:fn-id graph) scope-path]
         node (get-in graph [:scopes scope-path :remaining-contract])]
     (letfn [(visit
               [node path]
               (let [address [scope path]
-                    edge (get dependencies address)]
+                    edge (edge-at address)]
                 (cond
                   (contains? (:hidden-input-addresses graph) address) nil
                   (= :bound (:state node))
                   (when (and edge (get-in graph [:scopes (second (:to edge))]))
-                    (let [child (scope-input graph dependencies (second (:to edge)))
+                    (let [child (scope-input graph edge-at (second (:to edge)))
                           required? (boolean (some :required-now? (:fields child)))]
                       (when (seq (:fields child))
                         {:kind :reference-inputs :name (:name node)
@@ -66,8 +66,11 @@
 
 (defn input-at-scope
   "Residual presentation for one use, retaining source addresses and kinds."
-  [graph scope-path]
-  (scope-input graph (into {} (map (juxt :from identity)) (:dependencies graph)) scope-path))
+  [{:keys [dependencies] ::keys [dependency-indices] :as graph} scope-path]
+  (let [edge-at (if dependency-indices
+                  #(get dependencies (get dependency-indices %))
+                  (into {} (map (juxt :from identity)) dependencies))]
+    (scope-input graph edge-at scope-path)))
 
 
 (defn- route-ledger

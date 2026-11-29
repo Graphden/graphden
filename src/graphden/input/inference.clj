@@ -10,6 +10,7 @@
     [graphden.input.projections :as projections]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.signatures :as signatures]
+    [graphden.input.surface :as surface]
     [graphden.types.reference :as reference]))
 
 
@@ -85,10 +86,12 @@
   [dependencies]
   (reduce-kv (fn [index offset {:keys [from to mode] :as edge}]
                (let [target (second to)]
-                 (cond-> (update-in index [:outgoing (second (first from))] (fnil conj []) offset)
+                 (cond-> (-> index
+                             (update-in [:outgoing (second (first from))] (fnil conj []) offset)
+                             (assoc-in [:by-address from] offset))
                    (and (= :resolved-value mode) (not (contains? (:resolvers index) target)))
                    (assoc-in [:resolvers target] edge))))
-             {:outgoing {} :resolvers {}} dependencies))
+             {:outgoing {} :by-address {} :resolvers {}} dependencies))
 
 
 (defn- infer-scope
@@ -124,8 +127,13 @@
     (context/reject! :signature-provider-required {}))
   ;; Inference changes edge modes in place. Their order and endpoints are
   ;; fixed by traversal, and stored-value resolver edges keep their mode.
-  (-> (reduce (partial infer-scope ctx implementations infer-signature (reference-index (:dependencies graph)))
-              (signatures/with-inference-view ctx (captures/initialize (resolvers/mark-boundaries graph)))
-              (dependency-order graph))
-      (dissoc ::signatures/inference-view)
-      (assoc-in [:coverage :signatures] true)))
+  (let [references (reference-index (:dependencies graph))
+        initial (-> graph
+                    resolvers/mark-boundaries
+                    captures/initialize
+                    (assoc ::surface/dependency-indices (:by-address references)))]
+    (-> (reduce (partial infer-scope ctx implementations infer-signature references)
+                (signatures/with-inference-view ctx initial)
+                (dependency-order graph))
+        (dissoc ::signatures/inference-view ::surface/dependency-indices)
+        (assoc-in [:coverage :signatures] true))))

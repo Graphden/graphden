@@ -470,7 +470,8 @@
   (let [addresses (occurrences before slot-id)
         field (peek (:source-path arg))
         shared (shared-value-readers snapshot before origin addresses)
-        overridable (when (and (not shared) (next addresses) (uuid? ref-fn-id) (empty? (:policy arg)))
+        overridable (when (and (not shared) (next addresses) (empty? (:policy arg))
+                               (or (uuid? ref-fn-id) (and value-present (string? (:value binding)))))
                       (when-let [witness (:source-overridable-value-readers snapshot)]
                         (when-let [{:keys [readers overridable] :as routes} (witness field binding)]
                           (when (= #{slot-id} (into #{} (remove overridable) readers))
@@ -539,8 +540,12 @@
         configured (descriptor/find-node (get-in after [:scopes (second scope) :configured-contract]) path)
         quantities [:address :completion-type :required :required-now? :whole-bindable?]]
     (and (rows/default-source? row) (= source (:default-source configured))
-         (= (:id binding) (:binding-id producer)) (= :value (get-in producer [:reference :mode]))
-         (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression producer))
+         (= (:id binding) (:binding-id producer))
+         (if (:value-present binding)
+           (and (string? (:value binding)) (= :literal (get-in producer [:reference :mode]))
+                (migration/same-edn? {:kind :value :value (:value binding)} (:expression producer)))
+           (and (= :value (get-in producer [:reference :mode]))
+                (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression producer))))
          (migration/same-edn? (select-keys (get-in before [:public-input :routes public-path]) quantities)
                               (select-keys (get-in after [:public-input :routes public-path]) quantities)))))
 

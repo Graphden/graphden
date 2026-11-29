@@ -8,7 +8,9 @@
 
 
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
-(def ^:private zipmap-slots (set (map #(ids/slot-id zipmap-id %) [:keys :vals])))
+(def ^:private zipmap-keys (ids/slot-id zipmap-id :keys))
+(def ^:private zipmap-vals (ids/slot-id zipmap-id :vals))
+(def ^:private zipmap-slots #{zipmap-keys zipmap-vals})
 (def ^:private sub-id (ids/fn-id "core.arithmetic" :sub))
 (def ^:private sub-slot (ids/slot-id sub-id :nums))
 
@@ -50,19 +52,54 @@
          (not-any? (comp slots :slot-id) (surface/surface-entries owner graph)))))
 
 
+(defn- original-bindings
+  [graph owner]
+  (into {} (map (juxt :slot-id identity)) (get-in graph [:bindings-by-fn owner])))
+
+
+(defn- inherited-table
+  [graph by-owner leaf value-prefix leaf-rows]
+  (let [[parent :as parents] (get-in graph [:fn-map leaf :parent-ids])
+        [key-prefix :as inherited] (get by-owner parent)]
+    (when (and (= [parent] parents) (= [zipmap-id] (get-in graph [:fn-map parent :parent-ids]))
+               (= [key-prefix] inherited) (= zipmap-keys (:target-id key-prefix))
+               (= #{zipmap-vals} (set (keys leaf-rows))))
+      (let [parent-rows (original-bindings graph parent)
+            operands [key-prefix value-prefix]]
+        (when (and (= #{zipmap-keys} (set (keys parent-rows)))
+                   (fixed-owner? graph leaf zipmap-id operands (merge parent-rows leaf-rows)))
+          operands)))))
+
+
+(defn- terminal-targets
+  [graph by-owner owner fragments]
+  (let [[parent :as parents] (get-in graph [:fn-map owner :parent-ids])
+        [prefix] fragments]
+    (when (= 1 (count parents))
+      (cond
+        (#{zipmap-id sub-id} parent)
+        (when (fixed-owner? graph owner parent fragments (original-bindings graph owner))
+          [parent fragments])
+
+        (and (= [prefix] fragments) (= zipmap-vals (:target-id prefix)))
+        (when-let [table (inherited-table graph by-owner owner prefix (original-bindings graph owner))]
+          [zipmap-id table])))))
+
+
 (defn certificates
   "Recover empty tails only for complete, unchanged prefixes of audited
    native operands. Retain the exact original inbound reference identities."
   [graph incoming fragments]
   (when graph
-    (into {}
-          (mapcat (fn [[owner prefixes]]
-                    (let [[parent :as parents] (get-in graph [:fn-map owner :parent-ids])
-                          rows (into {} (map (juxt :slot-id identity)) (get-in graph [:bindings-by-fn owner]))]
-                      (when (and (= 1 (count parents)) (fixed-owner? graph owner parent prefixes rows))
-                        (let [uses (into #{} (comp (filter #(= :ref-fn-id (:kind %))) (map (comp :id :row))) (get @incoming owner))]
-                          (map (fn [{:keys [builder-id target-id]}]
-                                 [builder-id {:origin (builder/origin owner target-id) :uses uses
-                                              :polymorphic? (= parent zipmap-id)}])
-                               prefixes))))))
-          (group-by :owner-id fragments))))
+    (let [by-owner (group-by :owner-id fragments)
+          targets (for [[target fragments] by-owner
+                        :let [[native operands] (terminal-targets graph by-owner target fragments)]
+                        :when operands
+                        :let [uses (into #{} (comp (filter #(= :ref-fn-id (:kind %))) (map (comp :id :row))) (get @incoming target))]
+                        {:keys [builder-id owner-id target-id]} operands]
+                    [builder-id {:origin (builder/origin owner-id target-id)
+                                 :targets {target uses}
+                                 :polymorphic? (= native zipmap-id)}])]
+      (reduce (fn [result [builder-id evidence]]
+                (update result builder-id #(if % (update % :targets merge (:targets evidence)) evidence)))
+              {} targets))))

@@ -619,3 +619,24 @@
     (is (nil? (context snapshot (assoc-in original [:scopes [wrapper] :fn-id] (random-uuid)))))
     (is (nil? (context snapshot (assoc-in original [:public-input :routes [:test :value :request] :completion-type]
                                           {:uri :uuid}))))))
+
+
+(deftest repeated-text-default-keeps-the-original-literal-and-optional-reader
+  (let [owner (demo-id :owner) use (demo-id :use) writer (demo-id :writer)
+        slot (demo-id :kind) glyph (demo-id :glyph)
+        source [[owner []] [slot]] target [[owner [use]] [glyph]]
+        path [:glyph :kind]
+        route {:address target :completion-type [:union :null :text] :required false :required-now? false :whole-bindable? true}
+        before {:public-input {:routes {path route}}}
+        after (assoc before :scopes {[] {:bindings {source {:binding-id writer :reference {:mode :literal}
+                                                            :expression {:kind :value :value "added"}}}}
+                                     [use] {:configured-contract {:fields [{:id glyph :default-source source}]}}})
+        binding {:id writer :value-present true :value "added"}
+        row {:projection-scope-path [] :projection-path [slot]}
+        matches? (fn [graph binding row] (#'scope/verified-default? before graph binding target path row))]
+    (is (true? (matches? after binding row)))
+    (doseq [changed [(assoc binding :id (demo-id :other)) (assoc binding :value "modified") (assoc binding :value nil)]]
+      (is (not (matches? after changed row))))
+    (is (not (matches? after binding (assoc row :projection-path [glyph]))))
+    (is (not (matches? (assoc-in after [:scopes [] :bindings source :reference :mode] :value) binding row)))
+    (is (not (matches? (assoc-in after [:public-input :routes path :whole-bindable?] false) binding row)))))

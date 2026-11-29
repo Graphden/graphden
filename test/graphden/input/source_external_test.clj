@@ -235,8 +235,8 @@
         graph {:fn-id owner
                :scopes {[] {:fn-id owner
                             :signature-source {:base-fn-id native :root-entry {:fn-id native :name :map :namespace "core.hof"
-                                                                              :args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]}
-                                                                              :return '[:list b] :effects #{}}
+                                                                               :args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]}
+                                                                               :return '[:list b] :effects #{}}
                                                :argument-paths args}}
                         [use] {:fn-id callback :configured-contract {:fields [row {:id external :name :paths :type :text}]}}}
                :public-input {:bindings {from {:origin-fn-id owner :expected-type [:fn {:item {:label :text}} :text :any :unknown]

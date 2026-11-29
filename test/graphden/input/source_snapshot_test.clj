@@ -79,6 +79,36 @@
   (try (f) nil (catch clojure.lang.ExceptionInfo error (ex-data error))))
 
 
+(deftest string-predicate-lexical-write-retains-its-original-identity
+  (let [native (concat (filter #(#{:str-contains? :str-starts-with? :str-lower} (:name %)) (sources "strings"))
+                       (filter #(= :const (:name %)) (sources "logic"))
+                       (filter #(= :nullable-text (:name %)) (sources "refinements")))
+        owners (mapv #(assoc % :namespace "fixture")
+                     [{:name :haystack :parent :const :args {:value "Alpha"}}
+                      {:name :needle :parent :const :args {:value "zz"}}
+                      {:name :lower-a :parent :str-lower :args {:string :haystack}}
+                      {:name :lower-b :parent :str-lower :args {:string :needle}}
+                      {:name :contains :parent :str-contains? :args {:string :lower-a :substring :lower-b}}
+                      {:name :prefix :parent :str-starts-with? :args {:string :lower-a :prefix :lower-b}}])
+        prepared (parse/prepare-module (into owners native) {} {})
+        records (group-by :kind (parse/parse-prepared-module prepared))
+        graph {:fns (:fn records) :slots (:slot records) :fn-slots (:fn-slot records)
+               :bindings (:binding records) :list-items (:binding-list-item records)}
+        original (lookups/build-lookups graph)
+        stored (ids/slot-id (ids/fn-id "core.strings" :str-lower) :string)]
+    (doseq [[name base] [[:contains :str-contains?] [:prefix :str-starts-with?]]
+            :let [owner (ids/fn-id "fixture" name) source (ids/fn-id "fixture" :lower-a)
+                  target (ids/slot-id (ids/fn-id "core.strings" base) :string)
+                  chosen (legacy-use/select-binding original owner)]]
+      (is (= stored (:stored-slot chosen)))
+      (is (= [(ids/binding-id owner stored) source [target]]
+             ((juxt :id :ref-fn-id :target-path) (:binding chosen))))
+      (doseq [now-open [source (ids/fn-id "fixture" :lower-b)]
+              :let [trimmed (update graph :bindings (fn [rows]
+                                                      (remove #(= [now-open stored] ((juxt :fn-id :slot-id) %)) rows)))]]
+        (is (nil? (legacy-use/select-binding (lookups/build-lookups trimmed) owner)))))))
+
+
 (deftest a-verified-record-parent-contributes-fields-to-one-executable-base
   (let [record {:namespace "fixture" :name :ExtraInput :type {:code :uuid}}
         child {:namespace "fixture" :name :upper-with-code :parents [:core.strings/str-upper :ExtraInput]}

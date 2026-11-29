@@ -4,6 +4,7 @@
     [graphden.executor.compile.bindings :as legacy]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]))
 
@@ -82,6 +83,40 @@
                  [(:ref-id writer) (:ref-id index)]))))
 
 
+(defn- independent-string-predicate?
+  "Route a locally bound str-lower initializer to the native predicate reader when
+   both operand graphs are independent of its lexical name and physical routes."
+  [graph owner writer reader arguments routes]
+  (let [base (:id (lookups/root-fn owner (:fn-map graph) graph))
+        sibling-name ({(ids/fn-id "core.strings" :str-contains?) :substring
+                       (ids/fn-id "core.strings" :str-starts-with?) :prefix} base)
+        [sibling & more] (remove #{reader} arguments)
+        lower (ids/fn-id "core.strings" :str-lower)
+        source (:ref-id writer)
+        original-sibling (get-in graph [:binding-by-fn-slot [owner (:slot-id sibling)]])
+        stored (:slot-id writer)
+        routes (conj (set routes) (:env-name writer))]
+    (and sibling-name (empty? more)
+         (= :string (:env-name writer) (:base-name reader) (:ext-name reader))
+         (= (:slot-id reader) (ids/slot-id base :string))
+         (= sibling-name (:base-name sibling) (:ext-name sibling))
+         (= (:slot-id sibling) (ids/slot-id base sibling-name))
+         (= (:id original-sibling) (ids/binding-id owner (:slot-id sibling)))
+         (= (:ref-id sibling) (:ref-fn-id original-sibling))
+         (= :ref (:kind writer) (:kind sibling))
+         (every? false? [(:is-fn writer) (:is-fn sibling)])
+         (not-any? :produces-callable? [writer sibling])
+         (not (contains? (:accepted (surface/surface-names owner graph)) :string))
+         (= lower (:id (lookups/root-fn source (:fn-map graph) graph)))
+         (= stored (ids/slot-id lower :string))
+         (some #(and (= stored (:slot-id %)) (= :ref (:kind %)) (false? (:is-fn %)))
+               (legacy/collect-bindings source graph))
+         (every? (fn [target]
+                   (and (uuid? target) (empty? (renames/build-ref-renames target owner graph))
+                        (not-any? routes (renames/cache-projection-frees target graph))))
+                 [source (:ref-id sibling)]))))
+
+
 (defn select-binding
   "Select a legacy lexical initializer separately for each final function.
    Return the exact stored row identity and a use-local binding for the
@@ -99,18 +134,19 @@
             reader-slot (:slot-id reader)
             routes (lookups/env-binding-route-ids final-id winner arguments
                                                   (lookups/fn-owned-slot-ids final-id graph) graph)
-            lookup? (delay (independent-get-key? graph final-id winner reader arguments routes))]
+            pure-use? (delay (or (independent-get-key? graph final-id winner reader arguments routes)
+                                 (independent-string-predicate? graph final-id winner reader arguments routes)))]
         (when (and reader (empty? other-readers) (uuid? reader-slot) (not= reader-slot slot-id)
                    (= (hash-set slot-id reader-slot) (set routes))
                    (or (every? #(or (= :value (:kind %)) (= reader %)) arguments)
                        (coalesce-default? graph final-id winner reader arguments)
                        (independent-rename? graph final-id winner reader arguments)
-                       @lookup?)
+                       @pure-use?)
                    (plain-origin? winner origin)
                    (= (:id origin) (ids/binding-id (:fn-id origin) slot-id)))
           {:stored-slot slot-id
            :stored-owner (:fn-id origin)
-           :pure-lookup? @lookup?
+           :pure-lookup? @pure-use?
            :declarations (mapv #(vector (:fn-id %) env-name) sources)
            :binding (rows/normalize
                       (merge (select-keys origin [:id :fn-id :org-id])

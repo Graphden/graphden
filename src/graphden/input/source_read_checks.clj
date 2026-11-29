@@ -2,7 +2,10 @@
   "Static evidence for field-read checks changed by scoped bindings."
   (:require
     [graphden.input.context :as context]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
 
@@ -37,6 +40,46 @@
                          (some #{edge} (:dependencies before))
                          (= fn-id (get-in before [:scopes (second to) :fn-id]) (get-in after [:scopes (second to) :fn-id])))
                 to)) (:dependencies after)))))
+
+
+(defn specialized-null-test?
+  "Match a private type binder becoming known at the same native null test.
+   The resulting field-read check or its ordinary checker proof stays in place."
+  [before after {:keys [address expected-type] :as prior} current]
+  (let [[scope path] address
+        old (get-in before [:scopes (second scope)])
+        new (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as implementation} (:signature-source old)
+        {:keys [name]} root-entry
+        left (binding-at before address)
+        right (binding-at after address)
+        reference (:reference right)
+        field (descriptor/find-node (:declared-contract old) path)
+        resolved (:expected-type right)]
+    (and (field-read? prior) (empty? (:additional-types prior))
+         (#{:nil? :some?} name) (= "core.logic" (:namespace root-entry))
+         (= base-fn-id (:fn-id root-entry) (ids/fn-id "core.logic" name))
+         (= '{:value a} (:args root-entry)) (= :bool (:return root-entry)) (= #{} (:effects root-entry))
+         (= path [(ids/slot-id base-fn-id :value)] (:value argument-paths))
+         (= implementation (:signature-source new)) (= (:fn-id old) (:fn-id new))
+         (= 'a (:type field)) (= field (descriptor/find-node (:declared-contract new) path))
+         (every? #(empty? (:metadata-proofs %)) [old new])
+         (= expected-type (:expected-type left))
+         (or (= :any expected-type) (= expected-type (variables/type-in-scope scope 'a))
+             (= expected-type (variables/type-in-scope (variables/implementation-scope base-fn-id scope) 'a)))
+         (uuid? (:binding-id left))
+         (= (select-keys left [:binding-id :origin-fn-id :expression])
+            (select-keys right [:binding-id :origin-fn-id :expression]))
+         (case (:mode reference)
+           :value (value-use before after address)
+           :projection (and (= :projection (get-in left [:reference :mode]))
+                            (= (:source reference) (get-in left [:reference :source])))
+           false)
+         (some? resolved) (= resolved (:actual-type reference))
+         (if current
+           (and (= current (assoc prior :expected-type resolved))
+                (= :deferred (get-in after [:proofs address :status])))
+           (= :checked (get-in after [:proofs address :status]))))))
 
 
 (defn installed-literal?

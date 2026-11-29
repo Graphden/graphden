@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.source-read-checks :as reads]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -9,6 +10,38 @@
   [[scope path :as address] type]
   {:id [address :value-type :field-read] :scope scope :path path :address address
    :kind :value-type :trigger :field-read :expected-type type})
+
+
+(deftest specializing-a-null-test-preserves-the-exact-field-read
+  (let [native (ids/fn-id "core.logic" :nil?)
+        scope [(random-uuid) []]
+        field (ids/slot-id native :value)
+        path [field]
+        address [scope path]
+        source [scope [(random-uuid)]]
+        original (variables/type-in-scope scope 'a)
+        resolved [:union :null :text]
+        abi {:base-fn-id native :argument-paths {:value path}
+             :root-entry {:fn-id native :namespace "core.logic" :name :nil?
+                          :args '{:value a} :return :bool :effects #{}}}
+        entry {:binding-id (random-uuid) :origin-fn-id native :expected-type original
+               :expression {:kind :projection :scope scope :path (second source)}
+               :reference {:mode :projection :source source :actual-type original}}
+        node {:fn-id native :signature-source abi :declared-contract {:fields [{:id field :type 'a}]}
+              :bindings {address entry}}
+        before {:scopes {[] node}}
+        after (-> before (assoc-in [:scopes [] :bindings address :expected-type] resolved)
+                  (assoc-in [:scopes [] :bindings address :reference :actual-type] resolved)
+                  (assoc-in [:proofs address :status] :deferred))
+        prior (check-at address original)
+        current (check-at address resolved)
+        preserved? #(reads/specialized-null-test? before %1 prior %2)]
+    (is (preserved? after current))
+    (is (not (preserved? after nil)))
+    (is (preserved? (assoc-in after [:proofs address :status] :checked) nil))
+    (is (not (preserved? (assoc-in after [:scopes [] :metadata-proofs field] {:address address}) current)))
+    (is (not (preserved? (assoc-in after [:scopes [] :bindings address :reference :source] [scope [(random-uuid)]]) current)))
+    (is (not (preserved? after (assoc current :additional-types [:text]))))))
 
 
 (deftest a-frozen-literal-must-pass-the-check-at-its-own-binding

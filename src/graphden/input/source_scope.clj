@@ -902,7 +902,8 @@
                                       (and nullable? (nullable-readers/discharged? before after by-address check))
                                       (and (not (contains? by-id (:id check)))
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
-                                  (or (collections/repeated-lookup-read? before after by-address check (get by-id (:id check)))
+                                  (or (reads/specialized-null-test? before after check (get by-id (:id check)))
+                                      (collections/repeated-lookup-read? before after by-address check (get by-id (:id check)))
                                       (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check))))
                                   (get by-id (:id check))
                                   :else (or (projected-check snapshot analyze before after by-address by-id check)

@@ -117,3 +117,21 @@
                      (assoc-in entry [:source :bind :value] [:project [:other]])
                      (assoc-in entry [:owner :parent-ids] [(random-uuid)])]]
       (is (not (check roots altered target))))))
+
+
+(deftest assert-evaluates-its-exact-nullable-value-port
+  (let [native (ids/fn-id "core.logic" :assert)
+        path [(ids/slot-id native :value)]
+        domain '[:union :null a]
+        implementation {:base-fn-id native :argument-paths {:value path}
+                        :root-entry {:fn-id native :namespace "core.logic" :name :assert
+                                     :return 'a :args {:value domain} :effects #{}}}]
+    (is (operands/evaluates-reference? implementation path domain))
+    (is (not (operands/evaluates-reference? implementation [(random-uuid)] domain)))
+    (is (not (operands/evaluates-reference? implementation path '[:union :null [:fn {} a]])))
+    (doseq [altered [(assoc implementation :base-fn-id (random-uuid))
+                     (assoc-in implementation [:root-entry :effects] #{:io})
+                     (assoc-in implementation [:root-entry :return] :any)
+                     (assoc-in implementation [:root-entry :args :value] :fn)
+                     (assoc implementation :argument-paths {:other path})]]
+      (is (not (operands/evaluates-reference? altered path domain))))))

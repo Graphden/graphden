@@ -11,6 +11,8 @@
 (def ^:private paths (into {} (map #(vector % [(ids/slot-id coalesce-id %)])) arguments))
 (def ^:private fields (set (vals paths)))
 (def ^:private assert-some-id (ids/fn-id "core.logic" :assert-some))
+(def ^:private assert-id (ids/fn-id "core.logic" :assert))
+(def ^:private assert-path {:value [(ids/slot-id assert-id :value)]})
 (def ^:private assertion-path {:value [(ids/slot-id assert-some-id :value)]})
 
 
@@ -40,6 +42,9 @@
                         (= (zipmap arguments (repeat '[:union :null a])) (:args root-entry)))
          :assert-some (and (= assert-some-id base-fn-id) (= (:value assertion-path) path)
                            (= assertion-path argument-paths) (= '{:value [:union :null a]} (:args root-entry)))
+         :assert (and (= assert-id base-fn-id) (= (:value assert-path) path)
+                      (= assert-path argument-paths) (= #{} (:effects root-entry))
+                      (= '{:value [:union :null a]} (:args root-entry)))
          false)))
 
 

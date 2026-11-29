@@ -106,6 +106,20 @@
           (if parent (invoke-scope local scope ctx) (invoke-frame local scope ctx)))))))
 
 
+(defn- fallback-record
+  [frame address source fields]
+  (let [value @(get-in frame [:cells source])
+        required (set (get-in frame [:ir :expressions address :required-fields]))
+        view (if (= :any (get-in frame [:ir :whole-record-inputs address])) input/dictionary-view input/record-view)]
+    (when-not (and (map? value) (every? (fn [[name child]] (or (not (required child)) (contains? value name))) fields))
+      (ir/reject! :missing-required-input {:address address}))
+    (let [by-name (into {} fields)
+          cell (fn [name]
+                 (let [validate (get-in frame [:validators (by-name name)])]
+                   (input/field-cell #(let [v (get value name)] (if validate (validate v) v)))))]
+      (view (into {} (map (juxt identity cell)) (keys value))))))
+
+
 (defn- resolve-expression
   [frame address ctx]
   (let [{:keys [op value source fields scope target-id default default-source nil-when-absent?]}
@@ -122,14 +136,17 @@
                       default)))
       :read (when (or (not nil-when-absent?) (get-in frame [:present source]))
               @(get-in frame [:cells source]))
-      :record (let [view (if (= :any (get-in frame [:ir :whole-record-inputs address]))
-                           input/dictionary-view input/record-view)
-                    extras (get (:supplied frame) address {})
-                    extra-cells (if (input/record-view? extras) (input/cache-token extras) (update-vals extras input/value-cell))]
-                (view (into extra-cells (keep (fn [[name child]]
-                                                (when (get-in frame [:present child])
-                                                  [name (get-in frame [:cells child])])))
-                            fields)))
+      :record (if (and default-source
+                       (not (ir/record-override-supplied? (:supplied frame) address fields)))
+                (fallback-record frame address default-source fields)
+                (let [view (if (= :any (get-in frame [:ir :whole-record-inputs address]))
+                             input/dictionary-view input/record-view)
+                      extras (get (:supplied frame) address {})
+                      extra-cells (if (input/record-view? extras) (input/cache-token extras) (update-vals extras input/value-cell))]
+                  (view (into extra-cells (keep (fn [[name child]]
+                                                  (when (get-in frame [:present child])
+                                                    [name (get-in frame [:cells child])])))
+                              fields))))
       :invoke (let [{:keys [base-fn-id argument-paths name delayed-list?]} (get-in frame [:ir :scopes scope])]
                 (executor/check-cancel!)
                 (eager/invoke-compiled
@@ -140,10 +157,16 @@
 
 
 (defn- required-on-entry
-  [program supplied]
-  (into #{} (comp (filter #(and (= :supplied-record (:kind %)) (contains? supplied (:address %))))
-                  (mapcat :required-fields))
-        program))
+  [program required supplied]
+  (reduce (fn [required {:keys [address kind sources required-fields default-present?]}]
+            (if (= :supplied-record kind)
+              (cond
+                (contains? supplied address) (into required required-fields)
+                (and default-present? (not-any? #(contains? supplied %) sources))
+                (reduce disj required required-fields)
+                :else required)
+              required))
+          required program))
 
 
 (defn- instantiate-frame
@@ -163,7 +186,7 @@
                             supplied)
             (ir/reject! :unknown-supplied-address {}))
         present (ir/present-addresses presence-program supplied (:present inherited {}))
-        required (into required-addresses (required-on-entry presence-program supplied))
+        required (required-on-entry presence-program required-addresses supplied)
         missing (filterv #(not (get present %)) required)]
     (when (seq missing) (ir/reject! :missing-required-input {:addresses missing}))
     (let [frozen (volatile! nil)

@@ -387,6 +387,37 @@
     (is (some? (:error forced)))))
 
 
+(deftest browser-and-jvm-use-the-same-whole-record-default
+  (let [stored {:name "Ada" :unsafe 3}
+        supplied {:name "Grace" :unsafe 2}
+        source (-> definitions
+                   (assoc-in [:root :input :default] {:name :text :unsafe :int})
+                   (assoc-in [:root :optional] #{[:default]})
+                   (update-in [:root :bindings] dissoc [:default] [:coll :name] [:coll :unsafe])
+                   (assoc-in [:root :bindings [:coll] :value] stored)
+                   (assoc-in [:root :bindings [:key] :value] :missing))
+        {:keys [options]} (checked-model source)
+        owner (fixture/id :root)
+        row {:id (fixture/id :whole-record-default) :fn-id owner :scope-path []
+             :target-path (fixture/field-path :root [:default])
+             :value-present false :projection-scope-path []
+             :projection-path (fixture/field-path :root [:coll])}
+        context (assoc-in (:context options) [:bindings (:id row)] row)
+        checked (analysis/analyze-effective-input context owner {:check-expression check/check-input-binding})
+        options (assoc options :context context)
+        invoke (jvm/compile-named checked options)
+        plan (browser/export-named checked options)
+        [default overridden empty-record invalid explicit-nil]
+        (run-browser plan [{} {:default supplied} {:default {}} {:default (assoc supplied :name false)} {:default nil}])]
+    (is (= stored (invoke {} nil)))
+    (is (= supplied (invoke {:default supplied} nil)))
+    (is (= (wire/encode-value stored) (:value default)))
+    (is (= (wire/encode-value supplied) (:value overridden)))
+    (is (= "Missing graph input field" (:error empty-record)))
+    (is (= "Value does not match the required graph input type" (:error invalid)))
+    (is (= "Expected a graph input record" (:error explicit-nil)))))
+
+
 (defn- shipped-declaration
   [module name]
   (let [source (edn/read-string (slurp (io/resource (str "packages/core/" module "/fns.edn"))))]

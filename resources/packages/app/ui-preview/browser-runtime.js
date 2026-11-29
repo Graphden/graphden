@@ -466,8 +466,16 @@
     const present = new Set();
     const hasSource = (source) => present.has(source) || inherited?.has(source);
     const explicitlySupplied = (source) => slots.has(source);
+    const deferredRequired = new Set();
     for (const rule of input.presence) {
       tick();
+      if (rule['fallback-members'] && !slots.has(rule.id)
+          && !rule['fallback-members'].some(explicitlySupplied)) {
+        for (const child of rule['required-fields'] || []) {
+          tick();
+          deferredRequired.add(child);
+        }
+      }
       if (rule.kind === 'always' || (rule.kind === 'supplied' && slots.has(rule.id))
           || (rule.kind === 'supplied-record' && slots.has(rule.id))
           || ((rule.kind === 'supplied-record' || rule.kind === 'any-present')
@@ -475,7 +483,7 @@
         present.add(rule.id);
       }
     }
-    for (const id of input.required) if (!present.has(id)) throw new Error('Missing graph input field');
+    for (const id of input.required) if (!deferredRequired.has(id) && !present.has(id)) throw new Error('Missing graph input field');
     for (const rule of input.presence) {
       if (slots.has(rule.id) && rule['required-fields']?.some((id) => !present.has(id))) {
         throw new Error('Missing graph input field');
@@ -687,6 +695,33 @@
           case 'record': {
             if (plan.format !== 2 || !Array.isArray(value.fields) || value.fields.length > valueNodeLimit) {
               throw new Error('Invalid browser input record');
+            }
+            if (value.fallbackRecord && !frame.slots.has(value.fallbackRecord.slot)
+                && !value.fields.some(field => frame.slots.has(field.present))) {
+              const source = value.fallbackRecord.source;
+              if (typeof source !== 'string' || functions.get(source)?.frame !== frame.frame) {
+                throw new Error('Invalid browser record source');
+              }
+              const fallback = call(source, frame);
+              if (!(fallback instanceof Map)) throw new Error('Missing graph input field');
+              const checked = new Map();
+              for (const field of value.fields) {
+                tick();
+                const key = mapKey(decodeValue(field.key, {nodes: 1}, 0));
+                if (checked.has(key)) throw new Error('Duplicate browser input field');
+                if (field.required && !fallback.has(key)) throw new Error('Missing graph input field');
+                checked.set(key, field.checks);
+              }
+              const cells = new Map();
+              for (const key of fallback.keys()) {
+                tick();
+                cells.set(key, new Thunk(() => {
+                  const item = fallback.get(key);
+                  for (const check of checked.get(key) || []) checkedInput(item, check, tick);
+                  return item;
+                }));
+              }
+              return new DeferredRecord(cells);
             }
             const extras = value.wholeSlot ? frame.slots.get(value.wholeSlot) : null;
             const fields = new Map(extras || []);

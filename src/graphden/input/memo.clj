@@ -73,6 +73,9 @@
                                                (if (= :value (first source-key))
                                                  [:value type (last source-key)]
                                                  [:read type source-key]))
+                                (and (= :record op) default-source
+                                     (not (ir/record-override-supplied? supplied address fields)))
+                                [:cell type (get cells default-source)]
                                 (= :record op)
                                 (cond-> [:record (into {} (map (fn [[name child]] [name (token anchor child)])) fields)]
                                   (seq (get supplied address)) (conj [:whole-input (get cells address)]))

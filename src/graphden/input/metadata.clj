@@ -111,7 +111,9 @@
     (let [source [[owner (into (or (:origin-use-path row) []) (:projection-scope-path row))]
                   (:projection-path row)]
           previous (:default-source node)]
-      (when (or (:fields node) (contains? node :default)
+      (when (or (and (:fields node) (not (and (types/record-type? (:type node))
+                                              (not-any? :fields (:fields node)))))
+                (contains? node :default)
                 (and previous (not= previous source)))
         (context/reject! :conflicting-field-default {:address [scope (:target-path row)]}))
       (assoc node :default-source source))

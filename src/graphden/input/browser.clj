@@ -57,6 +57,8 @@
   {:presence (mapv (fn [{:keys [address kind sources required-fields default-present? default-members]}]
                      (cond-> {:id (get address-ids address) :kind (if default-present? "always" (name kind))
                               :sources (mapv address-ids sources)}
+                       (and (= :supplied-record kind) default-present?)
+                       (assoc :fallback-members (mapv address-ids (concat sources default-members)))
                        (seq default-members) (assoc :default-members (vec (sort (map address-ids default-members))))
                        (seq required-fields) (assoc :required-fields (mapv address-ids required-fields))))
                    presence-program)
@@ -103,8 +105,12 @@
     :record (cond-> {:kind "record"
                      :fields (mapv (fn [[key child]]
                                      (let [field-id (get address-ids child)]
-                                       {:key (encode key) :present field-id :expr (call-expr field-id)}))
+                                       (cond-> {:key (encode key) :present field-id :expr (call-expr field-id)}
+                                         default-source
+                                         (assoc :checks (mapv supplied-type! (distinct (cons (get type key) (get-in wire [:value-obligations child]))))
+                                                :required (boolean (some #{child} (:required-fields expression)))))))
                                    fields)}
+              default-source (assoc :fallbackRecord {:slot (get address-ids address) :source (get address-ids default-source)})
               (contains? (:whole-record-inputs wire) address) (assoc :wholeSlot (get address-ids address)))))
 
 
@@ -136,8 +142,8 @@
                                  :read (visit :address source child-depth)
                                  :supplied (when default-source (visit :address default-source child-depth))
                                  (:invoke :closure) (visit :scope scope child-depth)
-                                 :record (doseq [[_ child] fields]
-                                           (visit :address child child-depth))
+                                 :record (do (when default-source (visit :address default-source child-depth))
+                                             (doseq [[_ child] fields] (visit :address child child-depth)))
                                  nil))))))]
       (visit :scope root 1))))
 

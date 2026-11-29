@@ -672,6 +672,15 @@
     (reject! :reference-mode-required {:address address :mode (:mode reference)})))
 
 
+(defn- lower-record
+  [scope path {:keys [fields default-source]}]
+  (let [address #(vector scope (conj path (:id %)))]
+    (cond-> {:op :record
+             :fields (mapv (juxt :name address) fields)
+             :required-fields (into [] (comp (filter :required) (map address)) fields)}
+      default-source (assoc :default-source default-source))))
+
+
 (defn- lower-tree
   [analysis routes scope node path]
   (let [address [scope path]
@@ -680,17 +689,10 @@
         expression (cond
                      entry (lower-binding analysis address entry)
                      route {:op :read :source (:source route)}
-                     (:fields node) {:op :record :fields
-                                     (mapv (fn [field]
-                                             [(:name field) [scope (conj path (:id field))]])
-                                           (:fields node))
-                                     :required-fields (into []
-                                                            (comp (filter :required)
-                                                                  (map #(vector scope (conj path (:id %)))))
-                                                            (:fields node))}
+                     (:fields node) (lower-record scope path node)
                      :else (assoc (select-keys node [:default :default-source]) :op :supplied))
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
-    (when (and (:default-source node) (not= :supplied (:op expression)))
+    (when (and (:default-source node) (not (#{:supplied :record} (:op expression))))
       (reject! :occupied-field-default {:address address}))
     (into {address (assoc expression :type type)}
           (when (= :record (:op expression))
@@ -730,6 +732,28 @@
       scopes)))
 
 
+(defn- record-default?
+  [{:keys [op default-source]}]
+  (and (= :record op) default-source))
+
+
+(defn- record-defaults!
+  [expressions]
+  (when-let [defaults (seq (filter (comp record-default? val) expressions))]
+    (let [referred (into #{} (mapcat (juxt :source :default-source)) (vals expressions))]
+      (doseq [[address {:keys [default-source fields type]}] defaults]
+        (when-not (and (validatable-record? type)
+                       (= type (get-in expressions [default-source :type]))
+                       (every? (fn [[name child]]
+                                 (let [cell (get expressions child)]
+                                   (and (= :supplied (:op cell)) (= (type name) (:type cell))
+                                        (not (contains? cell :default)) (not (:default-source cell))
+                                        (not (referred child)))))
+                               fields))
+          (reject! :unproved-whole-record-default {:address address :source default-source})))
+      (into #{} (comp (mapcat (comp :fields val)) (map second)) defaults))))
+
+
 (defn- references!
   [expressions]
   (doseq [[address {:keys [op source default-source]}] expressions]
@@ -748,7 +772,7 @@
                 (let [{:keys [op source scope fields default-source]} (get expressions address)
                       children (case op :read [source] :invoke [[scope []]]
                                      :supplied (when default-source [default-source])
-                                     :record (mapv second fields) [])]
+                                     :record (cond-> (mapv second fields) default-source (conj default-source)) [])]
                   (doseq [child children] (visit child (conj pending address)))
                   (vswap! done conj address))))]
       (doseq [address (keys expressions)] (visit address #{})))))
@@ -797,6 +821,12 @@
       @rules)))
 
 
+(defn record-override-supplied?
+  [supplied address fields]
+  (or (contains? supplied address)
+      (some #(contains? supplied (second %)) fields)))
+
+
 (defn- any-source-present?
   [presence supplied sources default-members]
   ;; A fallback is available when its parent is active. Only an explicit
@@ -814,8 +844,10 @@
                     (case kind
                       :always true
                       :supplied (or (true? default-present?) (contains? supplied address))
-                      :supplied-record (or (contains? supplied address) (any-source-present? presence supplied sources default-members))
-                      :any-present (any-source-present? presence supplied sources default-members))))
+                      :supplied-record (or (true? default-present?) (contains? supplied address)
+                                           (any-source-present? presence supplied sources default-members))
+                      :any-present (or (true? default-present?)
+                                       (any-source-present? presence supplied sources default-members)))))
            inherited
            program)))
 
@@ -1209,7 +1241,7 @@
                                                   (direct-list-operand? scopes address source))))
                                     (not= source (get-in callbacks [local :capture-sources address])))))
                 :invoke (not= local (owner scope))
-                :supplied (and default-source (not= local (address-owner default-source)))
+                (:supplied :record) (and default-source (not= local (address-owner default-source)))
                 false)
           (reject! :cross-frame-expression {:address address}))))
     (into {} (map (fn [[frame scopes]]
@@ -1319,7 +1351,8 @@
                    (select-keys (get expressions address) [:op :source]))
         (reject! :input-route-not-lowered {:address address})))
     (references! expressions)
-    (let [scopes (native-list-delivery analysis expressions scopes)
+    (let [default-members (record-defaults! expressions)
+          scopes (native-list-delivery analysis expressions scopes)
           expressions (lookup-abi/single-collection-inputs analysis expressions scopes)
           expressions (optional-native-inputs expressions scopes original-projections)
           closures (closure-plans analysis expressions scopes routes detached-closures?)
@@ -1328,6 +1361,13 @@
                               (mapcat :record-addresses) (vals closures))
           program (presence-program {:expressions expressions :root-scope root :record-inputs record-inputs})
           layouts (frame-layouts root scopes expressions closures program (:required-addresses analysis))
+          _ (when (and (seq default-members)
+                       (or (some (fn [[scope n]] (some #(default-members [scope %]) (vals (:argument-paths n)))) scopes)
+                           (some (fn [[_ c]]
+                                   (some default-members
+                                         (concat (:external-addresses c) (keys (:capture-sources c))
+                                                 (vals (:capture-sources c)) (map :address (:call-sites c))))) closures)))
+              (reject! :independent-default-member {}))
           checks (read-obligations analysis expressions scopes closures)
           closures (update-vals closures
                                 (fn [{:keys [record-addresses] :as closure}]

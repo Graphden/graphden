@@ -1,9 +1,10 @@
 (ns graphden.input.source-composed-readers
   "Compose a list operand's certified public input with its original physical readers."
-  (:require [clojure.set :as set]
-            [graphden.input.source-forward :as forward]
-            [graphden.input.source-legacy-readers :as readers]
-            [graphden.packages.records.ids :as ids]))
+  (:require
+    [clojure.set :as set]
+    [graphden.input.source-forward :as forward]
+    [graphden.input.source-legacy-readers :as readers]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn operands
@@ -55,8 +56,9 @@
         descendants (certified-child owner field anchor primary child)
         inherited (set (map (comp first second) (keys descendants)))
         exposed (old (:ref-fn-id other))
-        proofs (mapv (fn [proof] (or (operand-proof graph anchor primary true proof)
-                                     (operand-proof graph anchor other false proof))) candidates)]
+        proofs (mapv (fn [proof]
+                       (or (operand-proof graph anchor primary true proof)
+                           (operand-proof graph anchor other false proof))) candidates)]
     (when (and (seq descendants) (seq exposed) (= inherited (old (:ref-fn-id primary)))
                (empty? (set/intersection inherited exposed)) (= (old owner) (set/union inherited exposed))
                (= 1 (count (filter :composed-reader? proofs))) (every? some? proofs)

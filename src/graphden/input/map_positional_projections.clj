@@ -1,12 +1,13 @@
 (ns graphden.input.map-positional-projections
   "Materialize nested positional readers at their native map call site."
-  (:require [graphden.input.analysis :as analysis]
-            [graphden.input.descriptor :as descriptor]
-            [graphden.input.migration :as migration]
-            [graphden.input.rows :as rows]
-            [graphden.input.source-legacy-readers :as readers]
-            [graphden.packages.records.ids :as ids]
-            [graphden.types.core :as types]))
+  (:require
+    [graphden.input.analysis :as analysis]
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration :as migration]
+    [graphden.input.rows :as rows]
+    [graphden.input.source-legacy-readers :as readers]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (def ^:private map-id (ids/fn-id "core.hof" :map))

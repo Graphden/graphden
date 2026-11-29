@@ -1207,9 +1207,9 @@
         (assoc-in context [::source-context/transparent-forwarding owner-id] proof)
         context)
       (cond-> (assoc-in context [::source-context/forwarded-parent-links owner-id]
-                (if implicit-legacy
-                  (select-keys links (into #{} (keep #(when (= :slot (:kind %)) (:id %))) (:records legacy)))
-                  links))
+                        (if implicit-legacy
+                          (select-keys links (into #{} (keep #(when (= :slot (:kind %)) (:id %))) (:records legacy)))
+                          links))
         (some (fn [{:keys [composed-reader? inherited-reader-slot row]}]
                 (and composed-reader? (= [inherited-reader-slot] (:target-path row)) (contains? rows row)))
               (mapcat :forwarded-certificates (:arguments legacy)))

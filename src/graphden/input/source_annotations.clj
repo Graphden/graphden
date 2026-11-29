@@ -72,18 +72,18 @@
 
 
 (defn- named-refinement-pin
-  [{:keys [defs-by-name] :as context} declared type type-id]
-  (when (and (contains? primitive-ids declared) (keyword? type)
+  [{:keys [defs-by-name] resolve-named ::rename/named-type-id :as context} declared type type-id]
+  (when (and resolve-named (contains? primitive-ids declared) (keyword? type)
              (= declared (get-in defs-by-name [type :refine :base]))
-             (= type-id ((::rename/named-type-id context) type))
+             (= type-id (resolve-named type))
              (rename/compatible-pin? context declared type))
     {:base declared :type-id type-id}))
 
 
 (defn- inherited-type-pin
-  [{:keys [defs-by-name] :as context} declaring field declared type type-id]
+  [{:keys [defs-by-name] resolve-named ::rename/named-type-id} declaring field declared type type-id]
   (let [id (get-in defs-by-name [declaring :fn-id])
-        named (when (and (keyword? type) (= type-id ((::rename/named-type-id context) type)))
+        named (when (and resolve-named (keyword? type) (= type-id (resolve-named type)))
                 (get defs-by-name type))]
     (when (and (uuid? id) (uuid? type-id)
                (or (and (= :any declared)

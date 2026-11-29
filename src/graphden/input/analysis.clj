@@ -240,7 +240,8 @@
   ([ctx fn-id] (analyze-effective-input ctx fn-id {}))
   ([ctx fn-id options]
    (let [infer? (some? (:infer-signature options))
-         ctx (if infer? (inference/with-root-signatures ctx (:implementations options)) ctx)]
+         ctx (inheritance/with-binding-index
+               (if infer? (inference/with-root-signatures ctx (:implementations options)) ctx))]
      (context/call-with-types
        ctx
        (fn []

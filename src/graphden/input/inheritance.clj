@@ -66,6 +66,21 @@
     :else (context/reject! :ambiguous-record-input {})))
 
 
+(defn with-binding-index
+  "Index the immutable binding map once for all reference scopes in a graph."
+  [ctx]
+  (let [bindings (:bindings ctx)]
+    (assoc ctx ::binding-index {:source bindings :by-owner (delay (group-by :fn-id (vals bindings)))})))
+
+
+(defn- visible-bindings
+  [{:keys [bindings] {:keys [source by-owner]} ::binding-index} order]
+  (if (and by-owner (identical? source bindings))
+    (mapcat @by-owner order)
+    (let [visible (set order)]
+      (filter #(contains? visible (:fn-id %)) (vals bindings)))))
+
+
 (defn declared-view
   "Returns the derived declared contract and origin-preserving authored rows
    visible through parent identity. A diamond visits a declaration once.
@@ -82,10 +97,9 @@
                                     (remove (comp hidden :id) (mapcat :fields contracts))))
             structural (into {} (map (juxt :name :type)) fields)
             rich (reduce #(preserve-wrappers %2 %1) structural (distinct (map :type contracts)))
-            visible (set order)
             bindings (into []
                            (map #(assoc % :origin-fn-id (:fn-id %) :fn-id fn-id))
-                           (sort-by (comp str :id) (filter #(contains? visible (:fn-id %)) (vals (:bindings ctx)))))]
+                           (sort-by (comp str :id) (visible-bindings ctx order)))]
         {:contract (input/input-contract {:type rich :fields fields
                                           :declaration-type-ids (mapv :type-id contracts)})
          :declaration-order order :bindings bindings}))))

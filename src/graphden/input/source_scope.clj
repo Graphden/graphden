@@ -1519,3 +1519,118 @@
   "Single-field convenience form of the atomic forwarding replay."
   [snapshot proof analyze]
   (first (verify-forwarded-projections snapshot [proof] analyze)))
+
+
+(defn- map-capture-routes
+  [context graph original primary fallback]
+  (let [owner (:fn-id original)
+        [[_ scope] [outer-slot]] (:address fallback)
+        from [[owner scope] [(ids/slot-id (ids/fn-id "core.hof" :map) :func)]]
+        closure (get-in graph [:closures from])
+        edge (first (filter #(= from (:from %)) (:dependencies graph)))
+        caller (get-in graph [:scopes scope :fn-id])
+        field (peek (:source-path primary))
+        witness (:source-captured-default-witness context)]
+    (when (and witness (uuid? caller) (= (:id original) (:fallback-origin fallback))
+               (rows/default-source? (:row fallback)) (= :graph-callable (:mode edge))
+               (= (ids/fn-id "core.hof" :map) (get-in graph [:scopes scope :signature-source :base-fn-id])))
+      (when-let [{:keys [physical positional parameters]} (witness original field outer-slot caller edge)]
+        (let [routes (into {} (filter (fn [[_ r]]
+                                        (and (= :input-field (:kind r)) (= physical (:origin-field-id r))
+                                             (= field (:name r))))) (get-in graph [:public-input :routes]))
+              addresses (into #{} (map (comp :address val)) routes)
+              captured (into #{} (comp (map :target) (filter #(= [physical] (second %)))) (:external-captures closure))
+              receivers (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) (:call-sites closure))]
+          (when (and (< 1 (count routes)) (= (count routes) (count addresses)) (= addresses captured)
+                     (= parameters (:parameters closure)) (= positional receivers)
+                     (every? #(= [:list [:map :keyword :any]] (:completion-type %)) (vals routes)))
+            {:routes (sort-by (comp pr-str key) routes) :edge-id (:binding-id edge)}))))))
+
+
+(defn- same-map-read?
+  [before after copies]
+  (let [native (ids/slot-id (ids/fn-id "core.hof" :map) :coll)
+        original (set (:obligations before)) current (set (:obligations after))
+        added (remove original current)]
+    (and (every? current original)
+         (= (count copies) (count added))
+         (= (set (map :address copies)) (set (map :address added)))
+         (every?
+           (fn [{:keys [address expected-type kind trigger additional-types] :as check}]
+             (let [[scope alias] address
+                   dest [scope [native]]
+                   left (get-in before [:public-input :bindings dest]) right (get-in after [:public-input :bindings dest])
+                   twin (assoc check :address dest :scope scope :path [native] :id [dest kind trigger])]
+               (and (= [address kind trigger] (:id check)) (= scope (:scope check)) (= alias (:path check))
+                    (empty? additional-types) (= :value-type kind) (= :field-read trigger) (= [:list [:map :keyword :any]] expected-type)
+                    (= (ids/fn-id "core.hof" :map) (get-in after [:scopes (second scope) :signature-source :base-fn-id]))
+                    (= {:kind :projection :scope scope :path alias} (:expression left) (:expression right))
+                    (= (:binding-id left) (:binding-id right)) (uuid? (:binding-id left))
+                    (contains? original twin) (contains? current twin))))
+           added))))
+
+
+(defn- projections-to-default
+  [primary anchor readers]
+  (let [[[_ source-scope] source-path] (:address anchor)
+        source (assoc (select-keys anchor [:public-path :address]) :default-of (get-in primary [:row :id]))]
+    (mapv (fn [reader]
+            (-> (repeated-binding-certificate primary false reader)
+                (assoc :shared-source source)
+                (assoc-in [:row :projection-scope-path] source-scope)
+                (assoc-in [:row :projection-path] source-path))) readers)))
+
+
+(defn- shared-default-read?
+  [after original anchor {:keys [address shared-source copy-of row]}]
+  (let [bound (get-in after [:public-input :bindings address])
+        [scope path] (:address anchor)]
+    (and (= (:id original) copy-of (:default-of shared-source) (:fallback-origin anchor))
+         (= (:address anchor) (:address shared-source))
+         (= (:public-path anchor) (:public-path shared-source))
+         (= path (second address))
+         (= (:id row) (:binding-id bound)) (= (:fn-id original) (:origin-fn-id bound))
+         (= {:kind :projection :scope scope :path path} (:expression bound)))))
+
+
+(defn complete-captured-defaults
+  "Keep both overridable UUIDs when a positional map callback reads a second
+   physical field from the same original environment binding. The effective
+   default stays a public input and each of its other readers projects from it."
+  [entry paths context analyze certificates replay]
+  (let [[primary fallback & more] certificates]
+    (when (and (= 1 (count paths)) (empty? more) (:fallback-origin fallback))
+      (let [[[arg original]] (legacy-omissions entry paths context [])
+            owner (:fn-id original)]
+        (when-let [{:keys [routes edge-id]} (map-capture-routes context replay original primary fallback)]
+          (let [before (analyze context owner)
+                primary (assoc primary :repeated-occurrences #{(:address primary)})
+                readers (mapv (fn [[p {:keys [address origin-field-id completion-type]}]]
+                                (when-not (= address (get-in before [:public-input :routes p :address]))
+                                  (reject! :scope-replay-mismatch))
+                                (let [reader (binding-certificate context before
+                                                                  [(assoc-in arg [:target :type] completion-type) (assoc original :slot-id origin-field-id)] address)]
+                                  (when-not (some #(and (= edge-id (:binding-id %)) (= address (:captured-input %))) (:edges reader))
+                                    (reject! :unsupported-reference-use))
+                                  reader)) routes)
+                anchor (default-binding-certificate primary (first readers))
+                copies (projections-to-default primary anchor (rest readers))
+                changes (into [anchor] copies)
+                all (into [primary fallback] changes)
+                installed (with-certificate-rows context all)
+                now (analyze installed owner)
+                allowed #{(:public-path fallback) (:public-path anchor)}
+                remaining (into #{} (keep (fn [[p r]]
+                                            (when (and (= :input-field (:kind r))
+                                                       (= (peek (:source-path primary)) (:name r))) p)))
+                                (get-in now [:public-input :routes]))]
+            (when-not (and (= allowed remaining) (= (:row fallback) (get-in installed [:bindings (get-in fallback [:row :id])]))
+                           (preserves-occupancy? (get-in replay [:public-input :bindings]) (get-in now [:public-input :bindings]) changes)
+                           (external/preserves-capture-inputs? replay now changes (constantly false))
+                           (verified-addition? before now original anchor) (every? (partial shared-default-read? now original anchor) copies)
+                           (or (preserves-scoped-checks? context analyze replay now changes)
+                               (and (same-map-read? replay now copies)
+                                    ;; Recheck all other obligations. The actual graph keeps the checks on both ends of the projection.
+                                    (preserves-scoped-checks? context analyze replay (assoc now :obligations (:obligations replay)) changes))))
+              (reject! :scope-replay-mismatch))
+            {:certificates all :installed installed :replay now :allowed allowed}))))))

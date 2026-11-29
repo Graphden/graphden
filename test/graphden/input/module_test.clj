@@ -379,3 +379,56 @@
                     #(assoc-in % [:fns 0 :configure to :default] [:project to])
                     #(assoc-in % [:fns 0 :bind to] [:value 0])]]
       (is (some? (error-code #(module/parse-module-v2 (change authored) options)))))))
+
+
+(deftest shared-readers-project-the-effective-value-of-one-overridable-physical-field
+  (let [owner (ids/fn-id "fixture" :main)
+        parent (ids/fn-id "fixture" :base)
+        target (ids/fn-id "fixture" :leaf)
+        certificate (fn [[role field :as path] expression]
+                      (let [argument (field-id role)
+                            edge (ids/binding-id owner argument)
+                            id (ids/slot-id target field)]
+                        {:public-path path :address [[owner [edge]] [id]] :field-owner target :owner-parents [parent]
+                         :snapshot-id owner :edges [{:from [[owner []] [argument]] :name role :origin-fn-id owner
+                                                     :target-fn-id target :binding-id edge}]
+                         :row (merge {:kind :input-binding :fn-id owner :scope-path [edge] :target-path [id]} expression)}))
+        source [:value :source] anchor [:value :reader] copy [:hof :reader] foreign [:value :other]
+        original-id (ids/binding-id owner (ids/slot-id target :source))
+        producer (certificate source {:id original-id :expression-kind "ref" :value-present false :ref-fn-id target})
+        fallback (fn [path]
+                   (let [row (:row (certificate path {}))]
+                     (assoc (certificate path {:id (migration/derived-id :default-projection owner (:scope-path row) (first (:target-path row)))
+                                               :expression-kind nil :value-present false
+                                               :projection-scope-path (get-in producer [:row :scope-path])
+                                               :projection-path (get-in producer [:row :target-path])})
+                            :configuration {:default [:project source]} :fallback-origin original-id)))
+        project (fn [default]
+                  (let [row (:row (certificate copy {}))]
+                    (assoc (certificate copy {:id (migration/derived-id :scoped-ref-read owner (:scope-path row) (first (:target-path row)))
+                                              :expression-kind "projection" :value-present false
+                                              :projection-scope-path (get-in default [:row :scope-path])
+                                              :projection-path (get-in default [:row :target-path])})
+                           :shared-source (assoc (select-keys default [:address :public-path]) :default-of original-id)
+                           :copy-of original-id)))
+        certificates {source producer anchor (fallback anchor) copy (project (fallback anchor))}
+        options (fn [proofs]
+                  {:context-for (fn [definition]
+                                  (-> (context-for definition)
+                                      (assoc-in [:declaration-records 0 :parent-ids] [parent])
+                                      (assoc :binding-id (fn [[id] [field]] (ids/binding-id id field))
+                                             :scoped-inputs proofs)))})
+        authored (source-module {:bind {:value [:ref :leaf] :hof [:ref :leaf] source [:ref :leaf] copy [:project anchor]}
+                                 :configure {anchor {:default [:project source]}}})
+        opts (options certificates)
+        parsed (module/parse-module-v2 authored opts)]
+    (is (= authored (module/emit-module-v2 parsed opts)))
+    (is (= (:records parsed) (:records (module/parse-module-v2 (module/emit-module-v2 parsed opts) opts))))
+    (doseq [[proofs changed]
+            [[certificates (assoc-in authored [:fns 0 :bind source] [:ref :other/leaf])]
+             [certificates (assoc-in authored [:fns 0 :configure anchor :default] [:project copy])]
+             [(assoc-in certificates [anchor :fallback-origin] (random-uuid)) authored]
+             [(assoc certificates foreign (fallback foreign) copy (project (fallback foreign)))
+              (-> authored (assoc-in [:fns 0 :configure foreign] {:default [:project source]})
+                  (assoc-in [:fns 0 :bind copy] [:project foreign]))]]]
+      (is (= :scoped-origin-mismatch (error-code #(module/parse-module-v2 changed (options proofs))))))))

@@ -542,3 +542,35 @@
                                           (bindings/collect-bindings callee graph))))
                            (keys (:fn-map graph))))
             (throw (ex-info "Ambiguous original public input" {:type :input/source-surface :code :unproved-shared-input}))))))))
+
+
+(defn captured-default-witness
+  "Identify a captured map input whose physical UUID overrides the same
+   original environment writer that supplies a separately overridable collection."
+  [prepared owner roots]
+  (let [original (delay (owner-index prepared owner))]
+    (fn [binding field outer-slot caller edge]
+      (let [graph @original
+            slot (:slot-id binding)
+            writer (filterv #(= field (:env-name %)) (bindings/collect-env-bindings owner graph))
+            stored (get-in graph [:binding-by-fn-slot [owner slot]])
+            parents (get-in graph [:fn-map owner :parent-ids])
+            required (into #{} (comp (mapcat #(renames/deep-free-ext-entries % graph))
+                                     (filter #(= field (:ext-name %))) (map :slot-id)) parents)
+            callable-slot (ids/slot-id (ids/fn-id "core.hof" :map) :func)
+            abi (callback-reader graph caller roots callable-slot (:target-fn-id edge) (:binding-id edge) :direct)
+            captured (:captured abi)
+            [reader] (keys captured)]
+        (when (and (= binding stored) (= (:id binding) (ids/binding-id owner slot))
+                   (= 1 (count writer)) (= :ref (:kind (first writer)))
+                   (= slot (:slot-id (first writer))) (uuid? (:ref-fn-id binding))
+                   (= (:ref-fn-id binding) (:ref-id (first writer)))
+                   (= required (set [slot outer-slot])) (= 1 (count parents)) (not= slot outer-slot)
+                   (= #{field outer-slot} (set (keys (surface/translate-arguments (surface/surface-entries owner graph) {field true}))))
+                   (= {reader field} captured) (uuid? reader) (= 1 (count (:parameters abi)))
+                   (= (set (:parameters abi)) (set (vals (:positional abi))))
+                   (= [callable-slot] (second (:from edge))))
+          (let [written (set (lookups/env-binding-route-ids owner (first writer) (bindings/collect-bindings owner graph)
+                                                            (lookups/fn-owned-slot-ids owner graph) graph))]
+            (when (and (written slot) (not (written reader)) (not (written outer-slot)) (not= reader outer-slot))
+              {:physical reader :positional (:positional abi) :parameters (:parameters abi)})))))))

@@ -112,6 +112,39 @@
       (assoc certificate :owner owner :use-path use-path :field-id field-id))))
 
 
+(declare parse-default)
+
+
+(defn- default-anchor?
+  [ctx copy-of origin]
+  (let [path (:public-path origin)
+        certificate (get-in ctx [:scoped-inputs path])
+        writer-path (get-in certificate [:configuration :default 1])
+        writer (get-in ctx [:scoped-inputs writer-path])]
+    (and (uuid? copy-of) (= copy-of (:default-of origin) (:fallback-origin certificate) (get-in writer [:row :id]))
+         (every? vector? [path writer-path]) (not= path writer-path)
+         (= (:address origin) (:address certificate))
+         (rows/default-source? (:row certificate))
+         (= "ref" (get-in writer [:row :expression-kind])) (uuid? (get-in writer [:row :ref-fn-id]))
+         (= (:configuration certificate) (get-in ctx [:authored-configurations path])))))
+
+
+(defn- checked-effective-copy?
+  [ctx state parsed path copy original certificate]
+  (let [{:keys [copy-of shared-source]} certificate
+        anchor-path (:public-path shared-source)
+        anchor (get-in ctx [:scoped-inputs anchor-path])
+        writer-path (get-in anchor [:configuration :default 1])]
+    (and (default-anchor? ctx copy-of shared-source) (= 3 (count (set [path anchor-path writer-path])))
+         (= (second (:address copy)) (second (:address anchor)))
+         (= original (get parsed writer-path)) (= (:address original) (get-in ctx [:scoped-inputs writer-path :address]))
+         (= :ref (get-in original [:expression :kind])) (= copy-of (:copy-of copy))
+         (= :projection (get-in copy [:expression :kind]))
+         (= (:address anchor) ((juxt :scope :path) (:expression copy)))
+         (let [[p configured] (parse-default (assoc ctx :parsed-scoped-bindings parsed) state anchor-path (:configuration anchor))]
+           (and (= p anchor-path) (= (:address anchor) (:address configured)) (= (:row anchor) (:row configured)))))))
+
+
 (defn- parse-route
   [ctx local-state public-path form]
   (let [{:keys [address row owner use-path field-id copy-of configuration shared-source] :as certificate} (checked-route ctx local-state public-path)
@@ -124,7 +157,9 @@
           id (cond
                shared-source (let [[[source-owner _] [source-field :as source-path]] (:address shared-source)]
                                (when-not (and (or projection? (= :value (:kind expression))) (= owner source-owner) (uuid? source-field)
-                                              (= [source-field] source-path) (= copy-of (ids/binding-id owner source-field)))
+                                              (= [source-field] source-path) (if (:default-of shared-source)
+                                                                               (default-anchor? ctx copy-of shared-source)
+                                                                               (= copy-of (ids/binding-id owner source-field))))
                                  (reject! :scoped-origin-mismatch public-path))
                                (migration/derived-id (if projection? :scoped-ref-read :scoped-literal-read)
                                                      owner use-path field-id))
@@ -167,15 +202,17 @@
     (doseq [[path {:keys [copy-of shared-source]}] (:scoped-inputs ctx) :when copy-of]
       (let [copy (get parsed path)
             original (get by-id copy-of)]
-        (when-not (and (= copy-of (:copy-of copy))
-                       (or (nil? shared-source)
-                           (and (= original (get parsed (:public-path shared-source)))
-                                (= (:address original) (:address shared-source))))
-                       (case (get-in original [:expression :kind])
-                         :ref (and shared-source (= :projection (get-in copy [:expression :kind]))
-                                   (= (:address shared-source) ((juxt :scope :path) (:expression copy))))
-                         :value (migration/same-edn? (:expression original) (:expression copy))
-                         false))
+        (when-not (if (:default-of shared-source)
+                    (checked-effective-copy? ctx state parsed path copy original {:copy-of copy-of :shared-source shared-source})
+                    (and (= copy-of (:copy-of copy))
+                         (or (nil? shared-source)
+                             (and (= original (get parsed (:public-path shared-source)))
+                                  (= (:address original) (:address shared-source))))
+                         (case (get-in original [:expression :kind])
+                           :ref (and shared-source (= :projection (get-in copy [:expression :kind]))
+                                     (= (:address shared-source) ((juxt :scope :path) (:expression copy))))
+                           :value (migration/same-edn? (:expression original) (:expression copy))
+                           false)))
           (reject! :scoped-origin-mismatch path))))
     parsed))
 

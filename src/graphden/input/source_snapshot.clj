@@ -5,8 +5,8 @@
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.format :as format]
     [graphden.input.form-callback :as form-callback]
+    [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.legacy-use :as legacy-use]
     [graphden.input.list-signature :as list-signature]
@@ -992,6 +992,7 @@
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
          :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
+         :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
 
 
@@ -1338,10 +1339,13 @@
         certificates (scope/verify-bindings scoped-view paths context analyze)
         installed (scope/with-certificate-rows context certificates)
         replay (analyze installed owner)
+        {certificates :certificates installed :installed replay :replay allowed :allowed}
+        (or (scope/complete-captured-defaults scoped-view paths context analyze certificates replay)
+            {:certificates certificates :installed installed :replay replay})
         proofs (joint/rebase-on-scoped-references proofs certificates replay)
         bound-names (into #{} (map (comp peek :source-path)) certificates)
         _ (when (some #(and (= :input-field (:kind %)) (bound-names (:name %)))
-                      (vals (get-in replay [:public-input :routes])))
+                      (vals (apply dissoc (get-in replay [:public-input :routes]) allowed)))
             (reject! :additional-lexical-readers owner))
         projections (scope/verify-forwarded-projections installed proofs analyze)
         draft (assoc-in baseline [:legacy :arguments] (get-in field-view [:legacy :arguments]))

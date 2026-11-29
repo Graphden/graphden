@@ -2,6 +2,7 @@
   "Exact ledger boundaries between one owner's forwarding and scoped proofs."
   (:require
     [graphden.input.migration :as migration]
+    [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.source-forward :as forward]
     [graphden.packages.records.ids :as ids]))
@@ -198,7 +199,12 @@
     (when-not (and (= (set paths) (set (keys scoped-by-path)))
                    (every? (fn [[_ [primary & copies]]]
                              (and (nil? (:copy-of primary)) (uuid? (get-in primary [:row :id]))
-                                  (every? #(= (get-in primary [:row :id]) (:copy-of %)) copies)))
+                                  (every? (fn [{:keys [copy-of fallback-origin row]}]
+                                            (if fallback-origin
+                                              (and (nil? copy-of) (rows/default-source? row)
+                                                   (= (get-in primary [:row :id]) fallback-origin))
+                                              (= (get-in primary [:row :id]) copy-of)))
+                                          copies)))
                            scoped-by-path))
       (reject!))
     (let [proposed (reduce (fn [proposal {:keys [source-path public-path configuration] :as certificate}]

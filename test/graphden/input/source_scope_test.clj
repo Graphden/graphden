@@ -640,3 +640,23 @@
     (is (not (matches? after binding (assoc row :projection-path [glyph]))))
     (is (not (matches? (assoc-in after [:scopes [] :bindings source :reference :mode] :value) binding row)))
     (is (not (matches? (assoc-in after [:public-input :routes path :whole-bindable?] false) binding row)))))
+
+
+(deftest shared-map-reads-preserve-the-entire-native-obligation
+  (let [owner (random-uuid) scope [owner []] physical (random-uuid)
+        base (ids/fn-id "core.hof" :map) coll (ids/slot-id base :coll)
+        captured [scope [physical]] native [scope [coll]]
+        read (fn [[sc path :as a]]
+               {:address a :scope sc :path path :id [a :value-type :field-read]
+                :kind :value-type :trigger :field-read :expected-type [:list [:map :keyword :any]]})
+        b {:binding-id (random-uuid) :expression {:kind :projection :scope scope :path [physical]}}
+        check (fn [old new]
+                (let [before {:scopes {[] {:signature-source {:base-fn-id base}}} :public-input {:bindings {native b}}
+                              :obligations [old]}
+                      after (update before :obligations conj new)]
+                  (#'scope/same-map-read? before after [{:address captured}])))]
+    (is (check (read native) (read captured)))
+    (is (not (check (assoc (read native) :additional-types [:keyword]) (read captured))))
+    (is (not (check (read native) (assoc (read captured) :additional-types [:keyword]))))
+    (is (not (check (assoc (read native) :additional-types [:keyword])
+                    (assoc (read captured) :additional-types [:keyword]))))))

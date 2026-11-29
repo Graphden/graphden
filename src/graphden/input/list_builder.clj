@@ -199,14 +199,14 @@
 (defn certified-terminal-row
   "Identify the original invocation at the generated builder's own address."
   [ctx id [root path] contract implementation]
-  (when-let [{:keys [origin targets polymorphic?]} (get-in ctx [:source-list-ends id])]
-    (let [{:keys [binding-id builder-id owner-id tail-id]} origin
+  (when-let [{witness :origin :keys [targets polymorphic?]} (get-in ctx [:source-list-ends id])]
+    (let [{:keys [binding-id builder-id owner-id tail-id]} witness
           fragment (get-in ctx [:source-list-fragments id])
           caller-id (when (<= 2 (count path)) (peek (pop path)))
           target (get-in ctx [:bindings caller-id :ref-fn-id])
           tail (some #(when (= tail-id (:id %)) %) (:fields contract))
           type (:type tail)]
-      (when (and (= :open (:tail fragment)) (= origin (select-keys fragment (keys origin)))
+      (when (and (= :open (:tail fragment)) (= witness (select-keys fragment (keys witness)))
                  (= id builder-id (:base-fn-id implementation))
                  (= owner-id (get-in implementation [:generated-list :owner-id]))
                  (= polymorphic? (get-in implementation [:generated-list :infer-return?]))

@@ -85,26 +85,26 @@
 
 (defn- source-type
   [graph by-address operand]
-  (when-let [alias (projection graph operand)]
-    (let [{:keys [copy-of shared-source row] :as reader} (get by-address alias)
-          anchor (or (:address shared-source) alias)
+  (when-let [alias-address (projection graph operand)]
+    (let [{:keys [copy-of shared-source row] :as reader} (get by-address alias-address)
+          anchor (or (:address shared-source) alias-address)
           primary (get by-address anchor)
           {id :id target :ref-fn-id} (:row primary)
           [scope] anchor
-          use [(first scope) (conj (second scope) id)]
+          producer-scope [(first scope) (conj (second scope) id)]
           bound (reads/binding-at graph anchor)
           type (get-in bound [:reference :actual-type])
-          edge {:from anchor :to use :mode :value :binding-id id :target-fn-id target}]
+          edge {:from anchor :to producer-scope :mode :value :binding-id id :target-fn-id target}]
       (when (and (::certified reader) (::certified primary) (uuid? id) (uuid? target)
                  (= id (:binding-id bound)) (= {:kind :ref :fn-id target} (:expression bound))
                  (= :value (get-in bound [:reference :mode])) (some #{edge} (:dependencies graph))
-                 (= target (get-in graph [:scopes (second use) :fn-id]))
-                 (= type (get-in graph [:scopes (second use) :signature :return])
-                    (get-in (reads/binding-at graph alias) [:reference :actual-type]))
+                 (= target (get-in graph [:scopes (second producer-scope) :fn-id]))
+                 (= type (get-in graph [:scopes (second producer-scope) :signature :return])
+                    (get-in (reads/binding-at graph alias-address) [:reference :actual-type]))
                  (nullable-record type) (not (types/type-any? types/type-var? type))
-                 (or (= anchor alias)
-                     (and (= copy-of id) (= (:id row) (:binding-id (reads/binding-at graph alias)))
-                          (= anchor (projection graph alias)))))
+                 (or (= anchor alias-address)
+                     (and (= copy-of id) (= (:id row) (:binding-id (reads/binding-at graph alias-address)))
+                          (= anchor (projection graph alias-address)))))
         type))))
 
 

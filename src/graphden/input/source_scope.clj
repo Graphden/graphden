@@ -1597,14 +1597,14 @@
          (= (set (map :address copies)) (set (map :address added)))
          (every?
            (fn [{:keys [address expected-type kind trigger additional-types] :as check}]
-             (let [[scope alias] address
+             (let [[scope alias-path] address
                    dest [scope [native]]
                    left (get-in before [:public-input :bindings dest]) right (get-in after [:public-input :bindings dest])
                    twin (assoc check :address dest :scope scope :path [native] :id [dest kind trigger])]
-               (and (= [address kind trigger] (:id check)) (= scope (:scope check)) (= alias (:path check))
+               (and (= [address kind trigger] (:id check)) (= scope (:scope check)) (= alias-path (:path check))
                     (empty? additional-types) (= :value-type kind) (= :field-read trigger) (= [:list [:map :keyword :any]] expected-type)
                     (= (ids/fn-id "core.hof" :map) (get-in after [:scopes (second scope) :signature-source :base-fn-id]))
-                    (= {:kind :projection :scope scope :path alias} (:expression left) (:expression right))
+                    (= {:kind :projection :scope scope :path alias-path} (:expression left) (:expression right))
                     (= (:binding-id left) (:binding-id right)) (uuid? (:binding-id left))
                     (contains? original twin) (contains? current twin))))
            added))))

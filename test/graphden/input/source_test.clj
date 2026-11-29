@@ -1010,9 +1010,9 @@
                :args {:x {:ref :producer :type type}}}
         forms [base producer child]
         ctx (prepared forms)
-        plan (source/plan-module forms ctx)
-        entry (result (source/verify-module plan ctx) :child)
-        changed (update plan :definitions
+        proposed (source/plan-module forms ctx)
+        entry (result (source/verify-module proposed ctx) :child)
+        changed (update proposed :definitions
                         (fn [entries]
                           (mapv #(cond-> % (= :child (get-in % [:source :name]))
                                          (assoc-in [:proposed :configure [:x] :type 1 :label] :int))

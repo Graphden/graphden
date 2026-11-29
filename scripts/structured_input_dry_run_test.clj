@@ -367,11 +367,11 @@
                                                      (assoc :status :blocked :verification nil)) entries)))
                       :package {:query-lookups {owner {:generated-ids [(random-uuid)]}
                                                 other {:generated-ids [(random-uuid)]}}}})
-            bytes (byte-array [49])
+            artifact-bytes (byte-array [49])
             options {:verify-scopes verify
                      :emit-generated (fn [_ owners]
                                        (swap! snapshots conj owners)
-                                       {:bytes bytes :sha256 (ids/digest-hex "SHA-256" "1")})}]
+                                       {:bytes artifact-bytes :sha256 (ids/digest-hex "SHA-256" "1")})}]
         (package! root "example" []
                   [["main" "example" [identity-fn]]
                    ["unsupported" "example" [{:name :unsupported :parent :id :args {:x {:value "inside"}}}]]])

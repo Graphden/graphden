@@ -839,16 +839,16 @@
 
 (defn- verified-zipmap-record?
   [analysis expressions scopes [scope :as source] expected]
-  (let [{use :scope :keys [op binding-id target-id]} (get expressions source)
+  (let [{producer-scope :scope :keys [op binding-id target-id]} (get expressions source)
         bound (get-in analysis [:scopes (second scope) :bindings source])
-        target (get-in analysis [:scopes (second use)])
+        target (get-in analysis [:scopes (second producer-scope)])
         actual (get-in bound [:reference :actual-type])]
     (and (= :invoke op) (= :value (get-in bound [:reference :mode]))
          (uuid? binding-id) (= binding-id (:binding-id bound))
-         (= use [(first scope) (conj (second scope) binding-id)])
+         (= producer-scope [(first scope) (conj (second scope) binding-id)])
          (= target-id (:fn-id target)) (= {:kind :ref :fn-id target-id} (:expression bound))
          (= expected actual (get-in target [:signature :return]))
-         (zipmap/closed-record-result? analysis expressions scopes use expected))))
+         (zipmap/closed-record-result? analysis expressions scopes producer-scope expected))))
 
 
 (defn- record-defaults!

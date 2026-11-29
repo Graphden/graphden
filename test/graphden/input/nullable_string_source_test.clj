@@ -9,9 +9,9 @@
 
 (defn- shipped
   [module names]
-  (let [{:keys [namespace fns]} (edn/read-string (slurp (io/resource (str "packages/" module "/fns.edn"))))]
+  (let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource (str "packages/" module "/fns.edn"))))]
     (for [definition fns :when (names (:name definition))]
-      (assoc definition :namespace namespace))))
+      (assoc definition :namespace module-ns))))
 
 
 (deftest nullable-string-rename-stores-the-omitted-value-on-the-original-input-membership

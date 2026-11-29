@@ -34,8 +34,8 @@
         leaves (into #{} (for [a [left right] k [:required :spare]] (field a k)))
         plan {:root-scope root :expressions defs :scopes scopes :whole-record-inputs {left :keyword right :keyword}
               :frame-layouts {root {:scopes [root producer] :presence-program program :parameters leaves :required-addresses #{(field left :required) (field right :required)} :record-inputs #{left right}}}}
-        run (fn [input supply read]
-              (reset! calls 0) (reset! supplies supply) (reset! read? read)
+        run (fn [input supply demand]
+              (reset! calls 0) (reset! supplies supply) (reset! read? demand)
               [(try (frame/invoke-root (frame/instantiate plan (zipmap leaves (repeat (validator/build :text))) input {}) {})
                     (catch clojure.lang.ExceptionInfo e (or (:code (ex-data e)) (:type (ex-data e)))))
                @calls])

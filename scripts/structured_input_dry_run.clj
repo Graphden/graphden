@@ -196,23 +196,23 @@
 
 
 (defn- generated-patch
-  [{:keys [repository name]} package module-patches entries emit]
-  (let [paths (into #{} (comp (filter #(= :verified (:status %))) (map :path)) module-patches)
+  [{:keys [repository name]} package patches entries emit]
+  (let [paths (into #{} (comp (filter #(= :verified (:status %))) (map :path)) patches)
         selected (into (sorted-map)
-                       (keep (fn [{:keys [identity source]}]
+                       (keep (fn [{owner-id :identity :keys [source]}]
                                (let [path (:source-file source)]
                                  (when (and (paths path)
-                                            (or (get-in package [:query-lookups identity :generated-ids])
-                                                (get-in package [:positional-products identity])
-                                                (get-in package [:terminal-products identity])))
-                                   [identity path]))))
+                                            (or (get-in package [:query-lookups owner-id :generated-ids])
+                                                (get-in package [:positional-products owner-id])
+                                                (get-in package [:terminal-products owner-id])))
+                                   [owner-id path]))))
                        entries)]
     (when (seq selected)
       (let [owners (vec (keys selected))
-            {:keys [bytes sha256]} (emit package owners)]
+            {artifact-bytes :bytes digest :sha256} (emit package owners)]
         {:repository repository :package name :owners owners
          :module-paths (vec (into (sorted-set) (vals selected)))
-         :sha256 sha256 :text (String. ^bytes bytes StandardCharsets/UTF_8)}))))
+         :sha256 digest :text (String. ^bytes artifact-bytes StandardCharsets/UTF_8)}))))
 
 
 (defn- capture-legacy

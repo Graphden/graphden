@@ -40,7 +40,7 @@
 
 (deftest positional-record-readers-keep-independent-captures
   (let [[owner target ref slot producer record-id leaf-id capture-id] (repeatedly 8 random-uuid)
-        use [owner [ref]]
+        callback-scope [owner [ref]]
         address [[owner []] [slot]]
         row {:id ref :ref-fn-id target}
         public-path [:handler]
@@ -53,15 +53,15 @@
                                           [:body :request :query] (route :query leaf-id :text [target [producer]] [record-id leaf-id])
                                           [:body :context] (route :context capture-id :jsonb [target []] [capture-id])}}}
         leaf [[owner [ref producer]] [record-id leaf-id]]
-        capture [use [capture-id]]
-        after {:public-input {:routes {[:handler :body :context] (route :context capture-id :jsonb use [capture-id])}}
+        capture [callback-scope [capture-id]]
+        after {:public-input {:routes {[:handler :body :context] (route :context capture-id :jsonb callback-scope [capture-id])}}
                :closures {address {:parameters [:request] :call-sites [{:parameter :request :target leaf :value-path [:query]}]
                                    :external-captures [{:target capture :value-path [:context]}]}}}
         witness {:parameters [:request] :positional {record-id :request} :captured {}}
         prove (fn [checked facts]
                 (external/record-parameter-with-captures
                   {:source-callback-readers (fn [& args] (when (= [slot target ref :environment] (vec args)) facts))}
-                  original checked use public-path address row identity))]
+                  original checked callback-scope public-path address row identity))]
     (is (= {:request record-type} (prove after witness)))
     (is (nil? (prove after (assoc witness :positional {(random-uuid) :request}))))
     (is (nil? (prove after (assoc witness :captured {capture-id :context}))))

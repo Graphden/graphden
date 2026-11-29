@@ -246,30 +246,30 @@
 
 
 (defn- leaves-forwarded-fields-free?
-  [fields [argument form]]
+  [field-names [argument form]]
   (or (= {:as argument} form)
-      (and (not (contains? fields argument))
-           (not (and (map? form) (contains? fields (:as form)))))))
+      (and (not (contains? field-names argument))
+           (not (and (map? form) (contains? field-names (:as form)))))))
 
 
 (defn transparent-parent-links
   "Reuse the verified parent readers through free inheritance, or through
    one immediate child whose original writer supplies all those readers."
   [{:keys [defs-by-name] :as context} definition parent]
-  (when-let [{:keys [links fields readers]} (get-in context [::transparent-forwarding parent])]
+  (when-let [{field-names :fields :keys [links readers]} (get-in context [::transparent-forwarding parent])]
     (loop [child definition seen #{}]
       (let [{id :fn-id :keys [args]} child
             inherited (when (empty? (:parents child)) (get defs-by-name (:parent child)))
             next-id (:fn-id inherited)]
         (when (and (uuid? next-id) (not (contains? seen id)))
-          (if (every? (partial leaves-forwarded-fields-free? fields) args)
+          (if (every? (partial leaves-forwarded-fields-free? field-names) args)
             (if (= parent next-id) links (recur inherited (conj seen id)))
             (when (and (= parent next-id) (= id (:fn-id definition)) (= 1 (count args)))
-              (let [field (ffirst args)
-                    targets (get readers (ids/slot-id parent field))
+              (let [field-name (ffirst args)
+                    targets (get readers (ids/slot-id parent field-name))
                     check (::parent-writer? context)]
-                (when (and (contains? fields field) (seq targets) check
-                           (check parent id field links targets (parse/parse-prepared-module (assoc context :fn-defs [child]))))
+                (when (and (contains? field-names field-name) (seq targets) check
+                           (check parent id field-name links targets (parse/parse-prepared-module (assoc context :fn-defs [child]))))
                   links)))))))))
 
 
@@ -309,9 +309,9 @@
                                                          (map #(cond-> % (default-ids (:id %)) (assoc :default nil))))
                                                 (fields records (:id owner) specs [:input] sources)))))
                            ordered)
-        defaults (into {} (keep (fn [field]
-                                  (when (contains? field :default)
-                                    [(:id field) {:value (:default field)}]))) input-fields)
+        defaults (into {} (keep (fn [input-field]
+                                  (when (contains? input-field :default)
+                                    [(:id input-field) {:value (:default input-field)}]))) input-fields)
         members (into [] (mapcat #(memberships (:records %) (get-in % [:owner :id]))) ordered)
         id (:id owner)
         descriptor (migration/input-type-record owner)
@@ -613,9 +613,9 @@
                  (let [declaration (:input definition)]
                    (when-not (and (map? declaration)
                                   (or (not (or (:parent source) (:parents source)))
-                                      (every? (fn [[field spec]]
+                                      (every? (fn [[field-name spec]]
                                                 (or (own-field-declaration? spec)
-                                                    (and (some #{field} (vals projections))
+                                                    (and (some #{field-name} (vals projections))
                                                          (= {:type :nullable-text :required false :default nil} spec))))
                                               declaration)))
                      (reject! :unsupported-input-declaration [:input]))

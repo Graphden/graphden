@@ -1,7 +1,6 @@
 (ns graphden.input.zipmap-abi
   "Runtime read checks for native zipmap and its source-backed list builders."
   (:require
-    [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]

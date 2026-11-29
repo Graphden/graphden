@@ -53,17 +53,17 @@
 (defn plan
   [prepared roots owner field graph {:keys [anchor primary other]} child candidates]
   (let [old #(readers/public-reader-ids prepared roots % field)
-        descendants (certified-child owner field anchor primary child)
-        inherited (set (map (comp first second) (keys descendants)))
+        child-readers (certified-child owner field anchor primary child)
+        inherited (set (map (comp first second) (keys child-readers)))
         exposed (old (:ref-fn-id other))
         proofs (mapv (fn [proof]
                        (or (operand-proof graph anchor primary true proof)
                            (operand-proof graph anchor other false proof))) candidates)]
-    (when (and (seq descendants) (seq exposed) (= inherited (old (:ref-fn-id primary)))
+    (when (and (seq child-readers) (seq exposed) (= inherited (old (:ref-fn-id primary)))
                (empty? (set/intersection inherited exposed)) (= (old owner) (set/union inherited exposed))
                (= 1 (count (filter :composed-reader? proofs))) (every? some? proofs)
                (= (frequencies exposed) (frequencies (map :target-field-id (remove :composed-reader? proofs)))))
-      {:proofs proofs :children descendants})))
+      {:proofs proofs :children child-readers})))
 
 
 (defn preserved?

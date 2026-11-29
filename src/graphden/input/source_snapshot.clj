@@ -810,12 +810,12 @@
    must enforce each obligation before executing a compiled package."
   [package function-ids roots]
   (let [{:keys [context entries]} (freeze-declarations package function-ids roots)
-        frozen {:context context :options (implementation-options context entries roots)}]
-    (let [frozen (if (form-callback/decoder-use? frozen)
-                   (form-callback/with-decoder frozen (plan-entry package form-callback/callback-id)) frozen)]
-      (if (or (:staged-proposals package) (:installed-positional-projections package))
-        (positional/replay frozen (:positional-products package) (:installed-positional-projections package))
-        (positional/install frozen (:prepared package) roots)))))
+        frozen {:context context :options (implementation-options context entries roots)}
+        frozen (if (form-callback/decoder-use? frozen)
+                 (form-callback/with-decoder frozen (plan-entry package form-callback/callback-id)) frozen)]
+    (if (or (:staged-proposals package) (:installed-positional-projections package))
+      (positional/replay frozen (:positional-products package) (:installed-positional-projections package))
+      (positional/install frozen (:prepared package) roots))))
 
 
 (defn positional-product
@@ -1299,13 +1299,13 @@
             routes (get-in before [:public-input :routes])
             candidates (public-projection-paths before owner routes (find routes [field]))]
         (when-let [{:keys [proofs children]} (composed/plan prepared roots owner field before operands child candidates)]
-          (let [snapshot (assoc context :source-independent-reader? (partial composed/preserved? children))
+          (let [proof-context (assoc context :source-independent-reader? (partial composed/preserved? children))
                 replay (fn [ctx id]
-                         (let [graph (if (identical? ctx snapshot) before (analyze ctx id))]
+                         (let [graph (if (identical? ctx proof-context) before (analyze ctx id))]
                            (when-not (every? #(composed/preserved? children graph %) (keys children))
                              (reject! :unproved-forwarded-readers owner))
                            graph))
-                certs (scope/verify-forwarded-projections snapshot proofs replay)
+                certs (scope/verify-forwarded-projections proof-context proofs replay)
                 draft (source/with-checked-projections entry proofs certs)
                 verify #(first (:definitions (source/verify-module {:definitions [%1]} %2)))
                 checked (verify draft prepared)

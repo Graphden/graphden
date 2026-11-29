@@ -564,8 +564,8 @@
 
 
 (deftest assoc-over-an-open-zipmap-retains-a-dictionary-check
-  (let [[root use nested] (repeatedly 3 random-uuid)
-        reader [root []] assoc-scope [root [use]] zip [root [use nested]]
+  (let [[root assoc-use nested] (repeatedly 3 random-uuid)
+        reader [root []] assoc-scope [root [assoc-use]] zip [root [assoc-use nested]]
         assoc-id (ids/fn-id "core.collections" :assoc)
         zip-id (ids/fn-id "core.collections" :zipmap)
         abi (fn [id name args return]
@@ -584,12 +584,12 @@
         reference (fn [id target expected]
                     {:binding-id id :expression {:kind :ref :fn-id target}
                      :expected-type expected :reference {:mode :value :actual-type dictionary}})
-        graph {:scopes {[] {:bindings {output (reference use assoc-id dictionary)}}
-                        [use] {:fn-id assoc-id :signature-source assoc-abi :signature {:return dictionary}
-                               :bindings {operand (reference nested zip-id optional)
-                                          key-address {:reference {:mode :literal :actual-type :keyword}}}}
-                        [use nested] {:fn-id zip-id :signature-source zip-abi :signature {:return dictionary}}}}
-        expressions {output {:op :invoke :binding-id use :scope assoc-scope :target-id assoc-id :type dictionary}
+        graph {:scopes {[] {:bindings {output (reference assoc-use assoc-id dictionary)}}
+                        [assoc-use] {:fn-id assoc-id :signature-source assoc-abi :signature {:return dictionary}
+                                     :bindings {operand (reference nested zip-id optional)
+                                                key-address {:reference {:mode :literal :actual-type :keyword}}}}
+                        [assoc-use nested] {:fn-id zip-id :signature-source zip-abi :signature {:return dictionary}}}}
+        expressions {output {:op :invoke :binding-id assoc-use :scope assoc-scope :target-id assoc-id :type dictionary}
                      operand {:op :invoke :binding-id nested :scope zip :target-id zip-id :type optional}
                      key-address {:op :literal :value :body :type :any}
                      zip-keys {::zipmap/open-element-variable variable}}

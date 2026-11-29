@@ -593,17 +593,17 @@
 
 
 (deftest a-normalized-query-keeps-only-the-proven-original-parameter-readers
-  (let [[owner handler query wrapper use request-type slot extra] (repeatedly 8 random-uuid)
+  (let [[owner handler query wrapper reader-use request-type slot extra] (repeatedly 8 random-uuid)
         readers (repeatedly 3 random-uuid)
         literals (repeatedly 3 random-uuid)
         type {:uri :text}
-        boundary {:address [[query [use]] [slot]] :completion-type type :whole-bindable? true}
+        boundary {:address [[query [reader-use]] [slot]] :completion-type type :whole-bindable? true}
         proof {:owner-id query :request-type-id request-type
                :reads (mapv (fn [reader literal] {:request reader :param-name literal}) readers literals)}
         known (query-parameters/boundaries {query {:request-path [:value :request] :request-boundary boundary :proof proof}})
         original {:scopes {[wrapper] {:fn-id query}}
                   :public-input {:routes {[:test :value :request] {:kind :input-field :name :request :origin-field-id slot
-                                                                   :address [[handler [wrapper use]] [slot]] :completion-type type}}}}
+                                                                   :address [[handler [wrapper reader-use]] [slot]] :completion-type type}}}}
         address [[owner []] [(random-uuid)]]
         after {:closures {address {:parameters [:request]}}}
         row {:id (random-uuid) :ref-fn-id handler}
@@ -622,15 +622,15 @@
 
 
 (deftest repeated-text-default-keeps-the-original-literal-and-optional-reader
-  (let [owner (demo-id :owner) use (demo-id :use) writer (demo-id :writer)
+  (let [owner (demo-id :owner) map-use (demo-id :use) writer (demo-id :writer)
         slot (demo-id :kind) glyph (demo-id :glyph)
-        source [[owner []] [slot]] target [[owner [use]] [glyph]]
+        source [[owner []] [slot]] target [[owner [map-use]] [glyph]]
         path [:glyph :kind]
         route {:address target :completion-type [:union :null :text] :required false :required-now? false :whole-bindable? true}
         before {:public-input {:routes {path route}}}
         after (assoc before :scopes {[] {:bindings {source {:binding-id writer :reference {:mode :literal}
                                                             :expression {:kind :value :value "added"}}}}
-                                     [use] {:configured-contract {:fields [{:id glyph :default-source source}]}}})
+                                     [map-use] {:configured-contract {:fields [{:id glyph :default-source source}]}}})
         binding {:id writer :value-present true :value "added"}
         row {:projection-scope-path [] :projection-path [slot]}
         matches? (fn [graph binding row] (#'scope/verified-default? before graph binding target path row))]
@@ -646,17 +646,17 @@
   (let [owner (random-uuid) scope [owner []] physical (random-uuid)
         base (ids/fn-id "core.hof" :map) coll (ids/slot-id base :coll)
         captured [scope [physical]] native [scope [coll]]
-        read (fn [[sc path :as a]]
-               {:address a :scope sc :path path :id [a :value-type :field-read]
-                :kind :value-type :trigger :field-read :expected-type [:list [:map :keyword :any]]})
+        obligation (fn [[sc path :as a]]
+                     {:address a :scope sc :path path :id [a :value-type :field-read]
+                      :kind :value-type :trigger :field-read :expected-type [:list [:map :keyword :any]]})
         b {:binding-id (random-uuid) :expression {:kind :projection :scope scope :path [physical]}}
         check (fn [old new]
                 (let [before {:scopes {[] {:signature-source {:base-fn-id base}}} :public-input {:bindings {native b}}
                               :obligations [old]}
                       after (update before :obligations conj new)]
                   (#'scope/same-map-read? before after [{:address captured}])))]
-    (is (check (read native) (read captured)))
-    (is (not (check (assoc (read native) :additional-types [:keyword]) (read captured))))
-    (is (not (check (read native) (assoc (read captured) :additional-types [:keyword]))))
-    (is (not (check (assoc (read native) :additional-types [:keyword])
-                    (assoc (read captured) :additional-types [:keyword]))))))
+    (is (check (obligation native) (obligation captured)))
+    (is (not (check (assoc (obligation native) :additional-types [:keyword]) (obligation captured))))
+    (is (not (check (obligation native) (assoc (obligation captured) :additional-types [:keyword]))))
+    (is (not (check (assoc (obligation native) :additional-types [:keyword])
+                    (assoc (obligation captured) :additional-types [:keyword]))))))

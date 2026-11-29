@@ -188,8 +188,8 @@
         zip (get-in after [:scopes (second use-scope)])
         zip-id (ids/fn-id "core.collections" :zipmap)
         key-type (when (types/map-type? actual) (types/map-key actual))
-        keys (set (types/union-members key-type))
-        variable (first (disj keys :keyword))]
+        key-members (set (types/union-members key-type))
+        variable (first (disj key-members :keyword))]
     (when (and (lookup/jsonb-get-collection-type? original)
                (= native (get-in before [:scopes (second scope) :signature-source]))
                (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
@@ -205,7 +205,7 @@
                (= {:keys [(ids/slot-id zip-id :keys)] :vals [(ids/slot-id zip-id :vals)]}
                   (get-in zip [:signature-source :argument-paths]))
                (empty? (:metadata-proofs zip))
-               (types/type-var? variable) (= #{:keyword variable} keys)
+               (types/type-var? variable) (= #{:keyword variable} key-members)
                (= actual (get-in zip [:signature :return]))
                (types/subtype? actual expected)
                (= [:list key-type] (get-in zip [:signature :resolved-bindings :keys :type]))

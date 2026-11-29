@@ -170,6 +170,28 @@
     (is (nil? (format/inline-origin (assoc-in migrated [:configure [:head] :required] true))))))
 
 
+(deftest scoped-copies-preserve-the-inline-argument-order-and-id
+  (let [fields [:kind :description :category :tags :payload]
+        body {:parent :listing-normalize :args (into (array-map) (map #(vector % {:value nil})) fields)}
+        primary [:listing :kind]
+        copies (into {} (for [reader [:category :tags :description :error :listing :label]]
+                          [[reader :value :kind] primary]))
+        paths (concat (rest fields) [primary] (keys copies))
+        proposal {:bind (into {} (map #(vector % [:value nil])) paths)
+                  :legacy-scope-names {primary :kind} :legacy-scope-copies copies}
+        migrated (format/migrate-inline body proposal)
+        inline-id (fn [form]
+                    (let [module-ns "app.registry.tests"
+                          host [:listing-normalize-defaults-a-blank-listing :actual]]
+                      (ids/fn-id module-ns (:name (parse/inline-declaration form host module-ns)))))
+        original-id #uuid "c6ef7ade-89a0-52d2-8987-cc649fc2c36e"]
+    (is (= 11 (count (:bind migrated))))
+    (is (= fields (:legacy-args-order migrated)))
+    (is (= original-id (inline-id body) (inline-id (format/inline-origin migrated))))
+    (is (not= original-id (inline-id (format/inline-origin (dissoc migrated :legacy-args-order)))))
+    (is (nil? (format/inline-origin (assoc-in migrated [:bind [:category :value :kind]] [:value "different"]))))))
+
+
 (defn- resource-definitions
   [path]
   (let [module (edn/read-string (slurp (io/resource path)))]

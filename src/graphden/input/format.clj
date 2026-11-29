@@ -524,6 +524,9 @@
                          (some #(= ::annotation (nth % 2)) leaves) (assoc :legacy-args-order (vec (keys (:args body)))))
               restored (inline-origin migrated)]
           (cond-> migrated
+            (and restored (not= (keys (:args body)) (keys (:args restored))))
+            (assoc :legacy-args-order (vec (keys (:args body))))
+
             (and restored (not= (seq (keys body)) (seq (keys restored))))
             (assoc :legacy-order (vec (keys body)))))))))
 

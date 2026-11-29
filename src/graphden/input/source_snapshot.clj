@@ -1201,7 +1201,9 @@
       (reject! :unverified-forwarded-baseline owner))
     (let [baseline (assoc-in package [:closure-baselines owner] entry)
           {:keys [context options]} (freeze-source-analysis baseline [owner] roots)
-          context (assoc context :source-independent-reader? (readers/independent-reader-witness prepared))
+          context (assoc context :source-forward-record? true
+                         :source-independent-reader? (readers/independent-reader-witness prepared)
+                         :source-callback-readers (readers/callback-readers prepared owner roots))
           certificates (scope/verify-forwarded-projections
                          context proofs
                          (fn [candidate id]

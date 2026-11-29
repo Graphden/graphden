@@ -192,3 +192,29 @@
     (is (not (verify graph (dissoc snapshot :source-callback-readers))))
     (is (not (verify (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)) snapshot)))
     (is (not (verify (assoc-in graph [:public-input :bindings from :expected-type 2] :bool) snapshot)))))
+
+
+(deftest nullary-record-forwarding-consumes-every-physical-field-at-its-original-name
+  (let [[owner use-id callback slot physical left right] (repeatedly 7 random-uuid)
+        scope [owner [use-id]]
+        from [[owner []] [slot]]
+        address [scope [physical]]
+        edge {:from from :to scope :mode :graph-callable :binding-id use-id :target-fn-id callback}
+        fields [{:id left :name :left} {:id right :name :right}]
+        cells (mapv (fn [{:keys [id name]}] {:target [scope [physical id]] :value-path [name]}) fields)
+        contract [:fn {} :keyword #{:db} #{:jvm-server}]
+        graph {:public-input {:bindings {from {:expected-type contract :reference {:mode :graph-callable
+                                                                                   :capture-resolved? true :callable-type contract}}}}
+               :closures {from {:parameters [] :call-sites [] :captures [] :external-captures cells :callable-type contract}}
+               :scopes {(second scope) {:fn-id callback :configured-contract {:fields [{:id physical :name :request :fields fields}]}}}}
+        original (fn [field]
+                   (fn [arg target id]
+                     (when (= [slot callback use-id] [arg target id])
+                       {:parameters [] :positional {} :captured {field :request}})))
+        prove #(external/direct-record-captures %1 {:source-callback-readers (original %2)} edge address)]
+    (is (= (mapv :target cells) (prove graph physical)))
+    (is (nil? (prove graph (random-uuid))))
+    (doseq [changed [[(first cells)] [(first cells) (first cells)]
+                     (assoc-in cells [0 :target 1 1] (random-uuid))
+                     (assoc-in cells [0 :value-path] [:right])]]
+      (is (nil? (prove (assoc-in graph [:closures from :external-captures] changed) physical))))))

@@ -749,12 +749,26 @@
         lexical-value-owner))))
 
 
+(defn- enclosing-projection
+  "The read crosses an active callback, while its exact source lives in an
+   ordinary invocation of this root frame."
+  [callbacks [[root use-path]] {:keys [expression reference]}]
+  (let [[[owner path :as scope] field] (:source reference)]
+    (when (and (seq callbacks) (= root owner) (vector? path) (seq path) (< (count path) (count use-path))
+               (= path (subvec use-path 0 (count path)))
+               (= {:kind :projection :scope scope :path field} expression)
+               (not-any? #(contains? callbacks [root (subvec path 0 %)]) (range 1 (inc (count path))))
+               (some #(contains? callbacks [root (subvec use-path 0 %)]) (range (inc (count path)) (inc (count use-path)))))
+      scope)))
+
+
 (defn- lower-binding
   [analysis address {:keys [expression reference binding-id] :as binding}]
   (case (:mode reference)
     :literal {:op :literal :value (:value expression)}
     :identity {:op :literal :value (:fn-id expression)}
     :projection (cond-> {:op :read :source (:source reference)}
+                  (enclosing-projection (::callback-scopes analysis) address binding) (assoc :enclosing-projection (first (:source reference)))
                   (:nil-when-absent? reference) (assoc :nil-when-absent? true))
     (:value :callable-producer :graph-callable)
     (let [dependency (get (::dependencies analysis) address)]
@@ -1181,9 +1195,10 @@
   [analysis expressions]
   (let [root (:root-scope analysis)]
     (into #{}
-          (mapcat (fn [[[[owner path] :as address] {:keys [op source]}]]
-                    (when (and (seq path) (= :read op) (= root (first source)) (contains? expressions source)
-                               (= {:kind :projection :scope root :path (second source)}
+          (mapcat (fn [[[[owner path] :as address] {:keys [op source enclosing-projection]}]]
+                    (when (and (seq path) (= :read op) (or (= root (first source)) (= enclosing-projection (first source)))
+                               (contains? expressions source)
+                               (= {:kind :projection :scope (first source) :path (second source)}
                                   (get-in analysis [:scopes path :bindings address :expression])))
                       ;; Escaping an enclosing callback would also lose the
                       ;; root cells needed by its nested callbacks.
@@ -1345,12 +1360,13 @@
             [destination source] capture-sources]
       (when-not (and (= scope (owner (first destination))) (= (owner (first creator)) (address-owner source)))
         (reject! :closure-capture-route-mismatch {:address creator})))
-    (doseq [[address {:keys [op source scope default-source]}] expressions]
+    (doseq [[address {:keys [op source scope default-source enclosing-projection]}] expressions]
       (let [local (address-owner address)]
         (when (case op
                 :read (and (not= local (if (external source) (owner (first source)) (address-owner source)))
                            (or (:detachable? (get callbacks local))
                                (and (not= root (first source))
+                                    (not (and (= enclosing-projection (first source)) (= root (address-owner source))))
                                     (not (and (contains? lexical-addresses source)
                                               (or (= (first address) (first source))
                                                   (direct-list-operand? scopes address source))))

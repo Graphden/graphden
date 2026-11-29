@@ -114,6 +114,16 @@
       ((requiring-resolve 'graphden.input.legacy-use/select-binding) graph owner))))
 
 
+(defn- nullary-capture?
+  [compiler roots owner row physical]
+  (let [graph @compiler
+        field (some-> (get-in graph [:slot-map physical :name]) keyword)
+        {:keys [parameters positional captured]}
+        (callback-reader graph owner roots (:slot-id row) (:ref-fn-id row) (:id row) :direct)]
+    (and (uuid? physical) (simple-keyword? field) (= [] parameters) (= {} positional)
+         (= field (get captured physical)))))
+
+
 (defn- value-edge?
   "Require the original compiler to evaluate the same effective slot and target
    that the source parser recorded. Callable and identity dispatch stay distinct."
@@ -506,6 +516,7 @@
            incoming (or incoming (delay (incoming-targets graph)))]
        (cond-> (assoc prepared ::frozen-roots roots ::shared-reader-uses (partial shared-reader-uses compiler roots)
                       ::forward/value-edge? (partial value-edge? compiler roots)
+                      ::forward/captured-reader? (partial nullary-capture? compiler roots)
                       ::independent-callback-reader? (partial independent-callback-reader? compiler roots))
          graph (assoc ::forward/named-leaf-readers (partial named-leaf-readers graph incoming compiler roots))))
      prepared)))

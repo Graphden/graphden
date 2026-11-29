@@ -346,6 +346,29 @@
                     (checked-positional-map? graph snapshot edge address closure (:expected-type bound))))))))
 
 
+(defn direct-record-captures
+  "Verify the complete set of direct record fields captured by a nullary use."
+  [graph snapshot {:keys [from to mode binding-id target-fn-id]} [scope [field :as fields]]]
+  (when (and (= :graph-callable mode) (= to scope) (= fields [field]))
+    (let [bound (get-in graph [:public-input :bindings from])
+          {:keys [parameters call-sites captures external-captures callable-type]} (get-in graph [:closures from])
+          node (descriptor/find-node (get-in graph [:scopes (second to) :configured-contract]) fields)
+          reader (:source-callback-readers snapshot)]
+      (when (and reader (= [] (second (first from))) (uuid? field)
+                 (= :graph-callable (get-in bound [:reference :mode])) (true? (get-in bound [:reference :capture-resolved?]))
+                 (= target-fn-id (get-in graph [:scopes (second to) :fn-id]))
+                 (= [] parameters call-sites captures) (= callable-type (get-in bound [:reference :callable-type]))
+                 (matched-callable? (:expected-type bound) callable-type true)
+                 (seq (:fields node)) (every? #(and (uuid? (:id %)) (simple-keyword? (:name %)) (empty? (:fields %))) (:fields node)))
+        (let [{:keys [parameters positional captured]} (reader (first (second from)) target-fn-id binding-id)
+              wanted (mapv (fn [{:keys [id name]}] {:target [to [field id]] :value-path [name]}) (:fields node))
+              included (filter (fn [{[s path] :target}] (and (= to s) (= field (first path)))) external-captures)]
+          (when (and (= [] parameters) (= {} positional) (= [field] (into [] (keep (fn [[id name]] (when (= (:name node) name) id))) captured))
+                     (= (count wanted) (count (set (map :target wanted))) (count (set (map :value-path wanted))))
+                     (= (frequencies wanted) (frequencies included)))
+            (mapv :target wanted)))))))
+
+
 (defn preserves-capture-inputs?
   "Installing scoped rows consumes just their external capture addresses.
    Any inputs exposed by an installed value reference need independent source
@@ -358,7 +381,10 @@
                     new (get-in after [:closures from])
                     readers (set (map :captured-input edges))
                     targets (into #{} (filter #(get-in by-address [% :row :expression-kind])) readers)
-                    remaining (remove #(contains? targets (:target %)) (:external-captures old))
+                    leaves (into targets (mapcat (fn [{:keys [captured-input captured-record-fields]}]
+                                                   (when (= "projection" (get-in by-address [captured-input :row :expression-kind]))
+                                                     captured-record-fields))) edges)
+                    remaining (remove #(contains? leaves (:target %)) (:external-captures old))
                     installed (:external-captures new)
                     extras (remove (set remaining) installed)
                     [target & more] targets

@@ -274,10 +274,14 @@
                    (select-keys fragment [:owner-id :target-id :binding-id :builder-id :tail-id :scope-path :target-path]))
         source-path (source-scope-path snapshot graph parent row)
         legacy-slot (get-in snapshot [:source-legacy-reference-slots id])
-        capture? (external/captured-input? graph snapshot edge scoped-target)
+        leaf? (external/captured-input? graph snapshot edge scoped-target)
+        record-fields (when (and (not leaf?) (:source-forward-record? snapshot))
+                        (external/direct-record-captures graph snapshot edge scoped-target))
+        capture? (or leaf? (seq record-fields))
         certificate (cond-> {:from address :binding-id id :target-fn-id target :origin-fn-id (:fn-id row) :name name}
                       legacy-slot (assoc :source-legacy-slot legacy-slot)
                       capture? (assoc :captured-input scoped-target)
+                      record-fields (assoc :captured-record-fields record-fields)
                       source-path (assoc :source-scope-path source-path)
                       operand (assoc :source-list-operand operand)
                       fragment (assoc :source-list-fragment fragment))]

@@ -506,6 +506,10 @@
   [entries fields roots]
   (let [any-id (ids/primitive-fn-id :any)
         json-id (ids/primitive-fn-id :jsonb)
+        stringifier (ids/fn-id "core.strings" :to-str)
+        string-value (ids/slot-id stringifier :value)
+        text-id (ids/fn-id "core.refinements" :nullable-text)
+        string-impl (get roots stringifier)
         get-coll (ids/slot-id (ids/fn-id "core.collections" :get) :coll)]
     (into {}
           (for [{:keys [owner bindings declaration-records] :as entry} (vals entries)
@@ -519,7 +523,13 @@
                       source (get fields source-id)
                       json-lookup? (and (= target-id get-coll) (= json-id type-override-fn-id (:type-fn-id source))
                                         (= any-id (get-in fields [target-id :type-fn-id])))
-                      nullable-text? (nullable-operands/empty-text-fallback? roots entry target-id type-override-fn-id source)]
+                      nullable-text? (or (nullable-operands/empty-text-fallback? roots entry target-id type-override-fn-id source)
+                                         (and (= string-value target-id) (= [stringifier] (:parent-ids owner))
+                                              (= text-id type-override-fn-id (:type-fn-id source))
+                                              (= ["core.strings" :to-str '{:value a} :text #{}]
+                                                 ((juxt :namespace :name :args :return :effects) string-impl))
+                                              (= {:type :nullable-text :required false :default nil}
+                                                 (get-in entry [:source :input (keyword (:name source))]))))]
                 :when (and (= "projection" expression-kind)
                            (= owner-id fn-id) (= [] scope-path projection-scope-path)
                            (= [source-id] projection-path) (= [target-id] target-path)
@@ -617,6 +627,17 @@
       (keyword module-ns (name type)))))
 
 
+(defn- nullable-string-field-default?
+  [{:keys [owner input-type-id declaration-records]} {:keys [id type-id declaration required] :as field}]
+  (and (= {:type :nullable-text :required false :default nil} declaration)
+       (= type-id (ids/fn-id "core.refinements" :nullable-text))
+       (false? required) (contains? field :default) (nil? (:default field))
+       (let [membership (migration/derived-id :membership (:id owner) (ids/fn-slot-id (:id owner) id))]
+         (some #(= [:fn-slot membership input-type-id id {:value nil}]
+                   ((juxt :kind :id :fn-id :slot-id :input-default) %))
+               declaration-records))))
+
+
 (defn- check-type-provenance!
   [named-ids type-rows {:keys [source contract owner configurations bindings] :as entry}]
   (let [primitives (ids/primitive-fn-ids)
@@ -646,10 +667,11 @@
                        (rich/erased-return? (:return-type-fn-id owner) return named-ids)
                        (rich/callable-field? type-rows (:return-type-fn-id owner) return named-ids)
                        (rich/inline-record-return? type-rows (:return-type-fn-id owner) return type-ids))
-                   (every? (fn [{:keys [type type-id declaration]}]
+                   (every? (fn [{:keys [type type-id declaration] :as field}]
                              (and (or (= type declaration)
                                       (and (map? declaration) (= type (:type declaration))
-                                           (every? #{:type :required :description :value} (keys declaration))))
+                                           (or (every? #{:type :required :description :value} (keys declaration))
+                                               (nullable-string-field-default? entry field))))
                                   (or (descriptor/stored-source-type? type type-id named-ids)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
                                       (rich/callable-field? type-rows type-id type named-ids)

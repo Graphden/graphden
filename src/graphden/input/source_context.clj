@@ -292,6 +292,8 @@
         hidden (set (vals links))
         input-fields (into [] (mapcat (fn [{:keys [records definition owner]}]
                                         (let [aliases (keep (fn [[k v]] (rename/origin (:context source-environment) definition owner records k v)) (:args definition))
+                                              default-ids (into #{} (keep (fn [{:keys [alias-id declaration]}]
+                                                                            (when (contains? declaration :default) alias-id))) aliases)
                                               anchors (positions/inputs (:id owner) records (get-in source-environment [:context :name->id]))
                                               specs (into (merge (field-specs definition) (update-vals anchors :declaration))
                                                           (map (juxt :alias :declaration)) aliases)
@@ -303,8 +305,13 @@
                                               sources (into (merge checked-links links) (map (juxt :alias-id :field-id)) aliases)
                                               extra (alias-record-rows (get-in source-environment [:context :name->id]) aliases)
                                               records (merge-with into records (group-by :kind extra))]
-                                          (remove (comp hidden :id) (fields records (:id owner) specs [:input] sources)))))
+                                          (into [] (comp (remove (comp hidden :id))
+                                                         (map #(cond-> % (default-ids (:id %)) (assoc :default nil))))
+                                                (fields records (:id owner) specs [:input] sources)))))
                            ordered)
+        defaults (into {} (keep (fn [field]
+                                  (when (contains? field :default)
+                                    [(:id field) {:value (:default field)}]))) input-fields)
         members (into [] (mapcat #(memberships (:records %) (get-in % [:owner :id]))) ordered)
         id (:id owner)
         descriptor (migration/input-type-record owner)
@@ -319,7 +326,9 @@
     {:scope [id []] :input-type-id input-id
      :contract (record-node input-id input-fields)
      :declaration-records (into [(assoc descriptor :kind :fn)]
-                                (map #(migration/input-membership-record owner %))
+                                (map #(let [row (migration/input-membership-record owner %)]
+                                        (cond-> row (contains? defaults (:slot-id row))
+                                                (assoc :input-default (defaults (:slot-id row))))))
                                 (remove (comp hidden :slot-id) members))
      :origin-ledger {:source-owner id :mapping mapping}
      :binding-id (partial migration/binding-origin {:mapping mapping})}))
@@ -604,7 +613,11 @@
                  (let [declaration (:input definition)]
                    (when-not (and (map? declaration)
                                   (or (not (or (:parent source) (:parents source)))
-                                      (every? own-field-declaration? (vals declaration))))
+                                      (every? (fn [[field spec]]
+                                                (or (own-field-declaration? spec)
+                                                    (and (some #{field} (vals projections))
+                                                         (= {:type :nullable-text :required false :default nil} spec))))
+                                              declaration)))
                      (reject! :unsupported-input-declaration [:input]))
                    (assoc source :args (into (apply dissoc declaration (vals projections))
                                              (map (fn [[arg exposed]] [arg (rename-form arg exposed)])) projections)))

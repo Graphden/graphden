@@ -2,6 +2,7 @@
   "Carry concrete mapped result types through native sequence readers."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.field-default :as defaults]
     [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -37,6 +38,16 @@
          (= name (:name declaration)) (false? (:required declaration)))))
 
 
+(defn- typed-default?
+  [analysis expressions [scope path :as address]]
+  (let [node (descriptor/find-node (get-in analysis [:scopes (second scope) :configured-contract]) path)
+        expr (get expressions address)]
+    (and (= :supplied (:op expr)) (= (:id node) (first path)) (= 1 (count path))
+         (= defaults/nullable-text-id (:type-id node)) (= nullable-text (:type node) (:type expr))
+         (false? (:required node)) (contains? node :default) (nil? (:default node))
+         (contains? expr :default) (nil? (:default expr)))))
+
+
 (defn- closed-argument?
   [analysis expressions scope]
   (let [[owner path] scope
@@ -48,7 +59,8 @@
     (and scope
          (not-any? (fn [[_ {:keys [address kind required name]}]]
                      (and (= :input-field kind) (inside? (first address))
-                          (not (and (false? required) (optional-native-input? analysis address name)))))
+                          (not (or (and (false? required) (optional-native-input? analysis address name))
+                                   (typed-default? analysis expressions address)))))
                    (get-in analysis [:public-input :routes]))
          (not-any? (fn [[[at _] {:keys [op source]}]]
                      (and (inside? at) (= :read op) (not (inside? (first source)))

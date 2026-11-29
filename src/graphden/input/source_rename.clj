@@ -168,6 +168,10 @@
                              (= (ids/fn-slot-id (:id owner) alias-id) (:id %))) (:fn-slot records)))
         (cond-> {:alias exposed :alias-id alias-id :field-id field-id
                  :declaration {:type (if pin? (:type spec) alias-type) :required false}}
+          (and (= #{:as :type} (set (keys spec))) (= [target-id] (:parent-ids owner)) (= (ids/fn-id "core.strings" :to-str) target-id)
+               (= :value key) (= (ids/fn-id "core.refinements" :nullable-text) (:type-fn-id slot))
+               (= :nullable-text (:type spec)))
+          (assoc-in [:declaration :default] nil)
           pin? (assoc :pin-id (:type-fn-id slot))
           (contains? spec :description) (assoc :description (:description spec)))))))
 

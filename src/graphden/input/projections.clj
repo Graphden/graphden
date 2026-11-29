@@ -78,21 +78,19 @@
    cycles include paths that cross evaluated reference uses. No source value
    is read and no shared declaration is modified."
   [graph optional-renames]
-  (let [routes (into []
-                     (keep (fn [[address {:keys [expression] :as entry}]]
-                             (when (= :projection (:kind expression))
-                               (let [source [(:scope expression) (:path expression)]
-                                     source-contract (contract-at graph (first source))
-                                     target (descriptor/node-at (contract-at graph (first address))
-                                                                (second address))
-                                     alias? (optional-rename? optional-renames entry source
-                                                              (descriptor/node-at source-contract (second source)) target)]
-                                 (cond-> {:from address :source source
-                                          :actual-type (descriptor/read-type-at source-contract (second source))
-                                          :required? (and (not alias?)
-                                                          (or (empty? (second address)) (:required target)))}
-                                   alias? (assoc :nil-when-absent? true))))))
-                     (sort-by (comp context/address-sort-key key) (entries graph)))
+  (let [projections (filter #(= :projection (get-in (val %) [:expression :kind])) (entries graph))
+        routes (mapv (fn [[address {:keys [expression] :as entry}]]
+                       (let [source [(:scope expression) (:path expression)]
+                             source-contract (contract-at graph (first source))
+                             target (descriptor/node-at (contract-at graph (first address)) (second address))
+                             alias? (optional-rename? optional-renames entry source
+                                                      (descriptor/node-at source-contract (second source)) target)]
+                         (cond-> {:from address :source source
+                                  :actual-type (descriptor/read-type-at source-contract (second source))
+                                  :required? (and (not alias?)
+                                                  (or (empty? (second address)) (:required target)))}
+                           alias? (assoc :nil-when-absent? true))))
+                     (sort-by (comp context/address-sort-key key) projections))
         input-routes (mapv (fn [{:keys [source] :as route}]
                              (assoc route :actual-type
                                     (descriptor/read-type-at (contract-at graph (first source)) (second source))))

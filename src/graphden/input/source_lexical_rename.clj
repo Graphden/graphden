@@ -64,7 +64,7 @@
 
 
 (defn- pinned-reader
-  [{:keys [name->id defs-by-name] :as context} parent receiver field alias type]
+  [{:keys [name->id defs-by-name] :as context} parent receiver field alias-name type]
   (let [native (get defs-by-name (:parent receiver))
         outer (get defs-by-name (:parent parent))
         [port input] (only (filter (fn [[_ v]] (and (map? v) (= field (:as v)))) (:args receiver)))
@@ -77,17 +77,17 @@
                (value-reference? outer use-name native)
                (= {:as field :type type} input) (= nullable-text (get name->id type) (get name->id (get-in native [:args port :type])))
                (complete-with-literals? parent outer use-name) (complete-with-literals? receiver native port)
-               (not-any? (set (keys (:args outer))) [field alias])
+               (not-any? (set (keys (:args outer))) [field alias-name])
                (reader-slot? context receiver native port target))
       (let [rows (rows-of context parent)
-            use (only (filter :ref-fn-id (:binding rows)))
+            use-row (only (filter :ref-fn-id (:binding rows)))
             callee (:fn-id receiver)
             id (:fn-id parent)
             slot (ids/slot-id (:fn-id outer) use-name)]
         (when (and (empty? (:slot rows)) (= [(:fn-id outer)] (:parent-ids (some #(when (= id (:id %)) %) (:fn rows))))
                    (= {:kind :binding :id (ids/binding-id id slot) :fn-id id :slot-id slot :ref-fn-id callee :value-present false}
-                      (into {} (remove (comp nil? val)) use)))
-          {:port use-name :use (:id use) :slot slot :reader callee :field target})))))
+                      (into {} (remove (comp nil? val)) use-row)))
+          {:port use-name :use (:id use-row) :slot slot :reader callee :field target})))))
 
 
 (defn certificate
@@ -99,20 +99,20 @@
         parent (get defs-by-name (:parent definition))
         receiver (get defs-by-name target)
         pin (get defs-by-name type)
-        alias (:as spec)
+        alias-name (:as spec)
         original (only (:binding records))]
     (when (and (= nullable-text (:fn-id pin)) (= [:null :text] (:union pin))
                (not-any? #(contains? pin %) [:parent :parents :map :type :refine :list])
                (= #{field} (set (keys (:args definition)))) (nil? (:parents definition)) (nil? (:lambda-params definition))
                (= #{:type :as} (set (keys spec))) (= alias-id (:id slot)) (false? (:required slot))
-               (nil? (:description slot)) (= [(:fn-id parent)] (:parent-ids owner)) (not= field alias)
+               (nil? (:description slot)) (= [(:fn-id parent)] (:parent-ids owner)) (not= field alias-name)
                (= nullable-text (:type-fn-id slot)) (original-metadata? id (:source-slot-id slot) nullable-text original))
-      (when-let [{:keys [port use reader] input :slot captured :field} (pinned-reader context parent receiver field alias type)]
+      (when-let [{use-id :use input :slot captured :field :keys [port reader]} (pinned-reader context parent receiver field alias-name type)]
         (when (= captured (:source-slot-id slot))
-          {:snapshot-id (ids/binding-id id use) :source-path [:args field] :public-path [port field] :lexical-rename true
-           :configuration {:type (:type spec)} :source-names [alias] :address [[id [use]] [captured]]
+          {:snapshot-id (ids/binding-id id use-id) :source-path [:args field] :public-path [port field] :lexical-rename true
+           :configuration {:type (:type spec)} :source-names [alias-name] :address [[id [use-id]] [captured]]
            :field-owner reader :owner-parents [(:fn-id parent)]
-           :row {:kind :input-binding :id (:id original) :fn-id id :scope-path [use] :target-path [captured]
+           :row {:kind :input-binding :id (:id original) :fn-id id :scope-path [use-id] :target-path [captured]
                  :expression-kind "projection" :projection-scope-path [] :projection-path [alias-id]
                  :type-override-fn-id nullable-text :value-present false}
-           :edges [{:from [[id []] [input]] :name port :binding-id use :origin-fn-id (:fn-id parent) :target-fn-id reader}]})))))
+           :edges [{:from [[id []] [input]] :name port :binding-id use-id :origin-fn-id (:fn-id parent) :target-fn-id reader}]})))))

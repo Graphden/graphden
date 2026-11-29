@@ -28,21 +28,21 @@
         input (ids/slot-id (:fn-id v2) :hub-url)
         path [:value :source]
         row (get-in v2 [:scoped-inputs path :row])
-        [[_ use] [target]] (get-in v2 [:scoped-inputs path :address])]
+        [[_ use-path] [target]] (get-in v2 [:scoped-inputs path :address])]
     (is (= :authored-source-equivalent verification))
     (is (= {:type :nullable-text :required false :default nil} (get-in proposed [:input :hub-url])))
     (is (= [:project [:hub-url]] (get-in proposed [:bind path])))
     (is (= {:type :nullable-text} (get-in proposed [:configure path])))
-    (is (= [(ids/binding-id (:fn-id v2) target) use [target] [input]]
+    (is (= [(ids/binding-id (:fn-id v2) target) use-path [target] [input]]
            ((juxt :id :scope-path :target-path :projection-path) row)))
     (is (= (ids/fn-id "core.refinements" :nullable-text) (:type-override-fn-id row)))
     (is (some #(and (= :fn-slot (:kind %)) (= input (:slot-id %))
                     (= {:value nil} (:input-default %))) (:declaration-records v2)))
-    (testing "The inherited use, type pin and missing input are authenticated during source replay"
-      (doseq [alter [(fn [d] (update-in d [:input :hub-url] dissoc :default))
-                     (fn [d] (assoc-in d [:configure path :type] :text))
-                     (fn [d] (assoc d :bind {[:default :source] [:project [:hub-url]]}))]]
-        (is (= :blocked (:status (checked (update-in baseline [:definitions 0 :proposed] alter)))))))
+    (testing "The inherited use-path, type pin and missing input are authenticated during source replay"
+      (doseq [change [(fn [d] (update-in d [:input :hub-url] dissoc :default))
+                      (fn [d] (assoc-in d [:configure path :type] :text))
+                      (fn [d] (assoc d :bind {[:default :source] [:project [:hub-url]]}))]]
+        (is (= :blocked (:status (checked (update-in baseline [:definitions 0 :proposed] change)))))))
     (testing "The nullable type still denotes the domain that accepts an explicit nil default"
       (let [altered (mapv #(if (= :nullable-text (:name %)) (assoc % :union [:text :int]) %) forms)
             ctx (parse/prepare-module (into altered [owner parent]) {} {})

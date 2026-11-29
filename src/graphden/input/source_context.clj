@@ -607,16 +607,16 @@
         lexical (when (and original (some vector? (keys (:bind definition))))
                   (let [grouped (group-by :kind ((:records-of source-environment) original))
                         own (some #(when (= id (:id %)) %) (:fn grouped))]
-                    (into {} (keep (fn [[field spec]]
-                                     (when-let [c (:lexical-certificate (rename/origin context original own grouped field spec))]
+                    (into {} (keep (fn [[field-name spec]]
+                                     (when-let [c (:lexical-certificate (rename/origin context original own grouped field-name spec))]
                                        (when (= [:project (:source-names c)] (get-in definition [:bind (:public-path c)]))
-                                         [(:public-path c) [field (first (:source-names c))]])))) (:args original))))
+                                         [(:public-path c) [field-name (first (:source-names c))]])))) (:args original))))
         projections (into (into (array-map) (vals lexical)) (keep (fn [[arg form]]
                                                                     (when (and (simple-keyword? arg) (format/local-projection? form))
                                                                       [arg (first (second form))])))
                           (when (map? (:bind definition)) (:bind definition)))
         rename-form (fn [arg exposed]
-                      (let [path (or (some (fn [[p [field]]] (when (= arg field) p)) lexical) [arg])]
+                      (let [path (or (some (fn [[p [field-name]]] (when (= arg field-name) p)) lexical) [arg])]
                         (merge {:as exposed} (get-in definition [:configure path]))))
         source (dissoc definition :input :bind :configure)
         source (if (contains? definition :input)

@@ -477,13 +477,13 @@
 (defn- exact-scoped-rename-pin?
   [type-ids {:keys [fn-id owner contract source scoped-inputs]} path {:keys [row type address type-override-fn-id]}]
   (let [parsed (get scoped-inputs path)
-        [alias] (:lexical-source-names parsed)
+        [alias-name] (:lexical-source-names parsed)
         [field] (:projection-path row)
         slot (some #(when (= field (:id %)) %) (:fields contract))]
     (and (:lexical-rename parsed) (= row (:row parsed)) (= address (:address parsed))
          (= (or (:id owner) fn-id) (:fn-id row)) (= "projection" (:expression-kind row))
          (= (:id row) (ids/binding-id (:fn-id row) (first (:target-path row))))
-         (= field (ids/slot-id (:fn-id row) alias)) (= [alias] (get-in source [:bind path 1]))
+         (= field (ids/slot-id (:fn-id row) alias-name)) (= [alias-name] (get-in source [:bind path 1]))
          (= {:type type} (get-in source [:configure path]))
          (= type-override-fn-id (:type-override-fn-id row) (:type-id slot))
          (descriptor/stored-source-type? type type-override-fn-id type-ids))))

@@ -258,8 +258,18 @@
        (configuration-type? (:type assertion))))
 
 
+(defn- inline-default-copy?
+  [bind path origin spec]
+  (let [producer (get bind origin)]
+    (and (vector? path) (vector? origin) (< 1 (count path)) (< 1 (count origin))
+         (not= path origin) (= (peek path) (peek origin))
+         (not (contains? bind path))
+         (vector? producer) (= 2 (count producer)) (= :ref (first producer))
+         (= {:default [:project origin]} spec))))
+
+
 (defn- valid-inline-configuration?
-  [{:keys [bind configure input legacy-forms legacy-scope-names] :as body}]
+  [{:keys [bind configure input legacy-forms legacy-scope-names legacy-scope-copies] :as body}]
   (or (not (contains? body :configure))
       (and (map? configure)
            (every? (fn [[path spec]]
@@ -267,14 +277,15 @@
                            field (if local? (first path) (get legacy-scope-names path))
                            spelling (get legacy-forms field)
                            annotation? (and (vector? spelling) (= :annotation (first spelling)))]
-                       (and (simple-keyword? field)
-                            (or annotation? (and local? (contains? bind field))
-                                (and (not local?) (scoped-reference-type? (get bind path) spec)))
-                            (map? spec) (every? #{:type :description} (keys spec))
-                            (or (contains? spec :type) annotation? (described-rename? spelling))
-                            (or (not (contains? spec :description)) (string? (:description spec)))
-                            (or (not (contains? spec :type)) (configuration-type? (:type spec))
-                                (and local? (projected-callable-type? (get bind field) input (:type spec)))))))
+                       (or (inline-default-copy? bind path (get legacy-scope-copies path) spec)
+                           (and (simple-keyword? field)
+                                (or annotation? (and local? (contains? bind field))
+                                    (and (not local?) (scoped-reference-type? (get bind path) spec)))
+                                (map? spec) (every? #{:type :description} (keys spec))
+                                (or (contains? spec :type) annotation? (described-rename? spelling))
+                                (or (not (contains? spec :description)) (string? (:description spec)))
+                                (or (not (contains? spec :type)) (configuration-type? (:type spec))
+                                    (and local? (projected-callable-type? (get bind field) input (:type spec))))))))
                    configure))))
 
 
@@ -349,12 +360,14 @@
                  (or (seq copies) (not (contains? body :legacy-scope-copies)))
                  (every? (fn [[copy origin]]
                            (let [form (get bind origin)]
-                             (and (contains? names origin) (not (contains? configure copy))
-                                  (vector? form) (= 2 (count form))
-                                  (case (first form)
-                                    :value (= form (get bind copy))
-                                    :ref (= [:project origin] (get bind copy))
-                                    false)))) copies)
+                             (and (contains? names origin)
+                                  (if (contains? configure copy)
+                                    (inline-default-copy? bind copy origin (get configure copy))
+                                    (and (vector? form) (= 2 (count form))
+                                         (case (first form)
+                                           :value (= form (get bind copy))
+                                           :ref (= [:project origin] (get bind copy))
+                                           false)))))) copies)
                  (every? #(and (vector? %) (> (count %) 1) (every? simple-keyword? %)) scoped)
                  (every? (fn [path]
                            (let [form (get bind path)]

@@ -532,12 +532,8 @@
         configured (descriptor/find-node (get-in after [:scopes (second scope) :configured-contract]) path)
         quantities [:address :completion-type :required :required-now? :whole-bindable?]]
     (and (rows/default-source? row) (= source (:default-source configured))
-         (= (:id binding) (:binding-id producer))
-         (if (:value-present binding)
-           (and (= :literal (get-in producer [:reference :mode]))
-                (migration/same-edn? {:kind :value :value (:value binding)} (:expression producer)))
-           (and (= :value (get-in producer [:reference :mode]))
-                (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression producer))))
+         (= (:id binding) (:binding-id producer)) (= :value (get-in producer [:reference :mode]))
+         (= {:kind :ref :fn-id (:ref-fn-id binding)} (:expression producer))
          (migration/same-edn? (select-keys (get-in before [:public-input :routes public-path]) quantities)
                               (select-keys (get-in after [:public-input :routes public-path]) quantities)))))
 
@@ -975,7 +971,7 @@
         routes (filter (fn [{:keys [kind name origin-field-id]}]
                          (and (= :input-field kind) (= field name) (not= (:slot-id binding) origin-field-id)))
                        (vals (get-in seed [:public-input :routes])))]
-    (when (and witness (empty? copies) (seq routes) (empty? (:policy arg)))
+    (when (and witness (uuid? (:ref-fn-id binding)) (empty? copies) (seq routes) (empty? (:policy arg)))
       (when-let [{:keys [overridable]} (witness field binding)]
         (let [matches (filterv #(contains? overridable (:origin-field-id %)) routes)]
           (when (and (= overridable (set (map :origin-field-id matches)))

@@ -205,6 +205,12 @@
                       (str (migration/stable-edn [field]) " " spec))}))
 
 
+(defn- inline-default-configurations
+  [{:keys [configure legacy-scope-copies]}]
+  (for [[path spec] (sort-by (comp pr-str key) (select-keys configure (keys legacy-scope-copies)))]
+    (str (migration/stable-edn path) " " (migration/stable-edn spec))))
+
+
 (defn- mixed-inline-edit
   [source starts loc {:keys [input bind legacy-scope-names legacy-scope-copies] :as body} path]
   (let [args (value-at loc [:args])
@@ -217,7 +223,8 @@
         binding-text (str (str/join (map (comp chunks :field) (filter :binding? fields)))
                           (binding-insertions (select-keys bind (keys legacy-scope-copies))))
         configs (concat (map (comp chunks :field) (remove :binding? fields))
-                        (keep :configuration fields))]
+                        (keep :configuration fields)
+                        (inline-default-configurations body))]
     {:start (:start key) :end (:end span)
      :before (subs source (:start key) (:end span))
      :after (str (inline-ledger-text body)
@@ -245,10 +252,12 @@
                                                      (constantly (migration/stable-edn target))))]
                            [field edit key-edit]))
                        (apply dissoc bind (keys legacy-scope-copies)))
-          configurations (keep (fn [[field edit]]
-                                 (when-let [spec (:configuration edit)]
-                                   (str (migration/stable-edn [field]) " " spec)))
-                               fields)
+          configurations (into (vec (keep (fn [[field edit]]
+                                            (when-let [spec (:configuration edit)]
+                                              (str (migration/stable-edn [field]) " " spec)))
+                                          fields))
+                               (inline-default-configurations body))
+          copies (select-keys bind (keys legacy-scope-copies))
           key (rename-edit source starts loc nil [:args] :bind)]
       (cons (assoc key :after (str (when (seq input) (str ":input " (migration/stable-edn input) " "))
                                    (when (seq configurations) (str ":configure {" (str/join " " configurations) "} "))
@@ -258,8 +267,8 @@
                                    (when (seq legacy-order) (str ":legacy-order " (migration/stable-edn legacy-order) " "))
                                    ":bind"))
             (cond-> (into [] (comp (mapcat rest) (remove nil?)) fields)
-              (seq legacy-scope-copies)
-              (conj (append-bindings-edit source starts args (select-keys bind (keys legacy-scope-copies)) copied-bindings?)))))))
+              (seq copies)
+              (conj (append-bindings-edit source starts args copies copied-bindings?)))))))
 
 
 (defn- inline-type-edit

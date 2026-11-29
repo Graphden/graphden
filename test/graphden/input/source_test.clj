@@ -32,6 +32,22 @@
     (is (nil? (format/inline-origin (update migrated :bind dissoc copy))))))
 
 
+(deftest inline-reference-default-preserves-the-authored-reference
+  (let [primary [:then :word]
+        reader [:else :word]
+        raw {:parent :chooser :args {:word :producer}}
+        proposed {:bind {primary [:ref :producer]}
+                  :configure {reader {:default [:project primary]}}
+                  :legacy-scope-names {primary :word}
+                  :legacy-scope-copies {reader primary}}
+        migrated (format/migrate-inline raw proposed)]
+    (is (= raw (format/inline-origin migrated)))
+    (is (= (:configure proposed) (:configure migrated)))
+    (is (nil? (format/inline-origin (assoc-in migrated [:configure reader :default] [:project reader]))))
+    (is (nil? (format/inline-origin (assoc-in migrated [:bind reader] [:project primary]))))
+    (is (nil? (format/inline-origin (dissoc migrated :configure))))))
+
+
 (def producer
   {:name :producer :namespace "demo" :args {} :return-type :any})
 
@@ -999,7 +1015,7 @@
         changed (update plan :definitions
                         (fn [entries]
                           (mapv #(cond-> % (= :child (get-in % [:source :name]))
-                                   (assoc-in [:proposed :configure [:x] :type 1 :label] :int))
+                                         (assoc-in [:proposed :configure [:x] :type 1 :label] :int))
                                 entries)))]
     (is (= :authored-source-equivalent (:verification entry)))
     (is (= type (get-in entry [:proposed :configure [:x] :type])))

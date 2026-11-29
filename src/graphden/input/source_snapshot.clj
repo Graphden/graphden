@@ -204,10 +204,13 @@
                          (and (= :authored-source-equivalent (:verification proof))
                               (migration/same-edn? (inline-use-evidence (:v2 proof))
                                                    (inline-use-evidence child)))))
-                   ;; Pins on binding rows are checked by check-type-provenance!.
+                   ;; Scoped configuration rows must also match the certified
+                   ;; child above. Pins are checked by check-type-provenance!.
                    (every? (fn [config]
                              (or (nil? (:row config))
-                                 (and (:address config) (= "ref" (get-in config [:row :expression-kind])))
+                                 (and (:address config)
+                                      (or (= "ref" (get-in config [:row :expression-kind]))
+                                          (rows/default-source? (:row config))))
                                  (exact-annotation? (:owner entry) (:contract child) config)))
                            (vals (:configurations child))))
       (reject! :unsupported-scope-declaration fn-id))

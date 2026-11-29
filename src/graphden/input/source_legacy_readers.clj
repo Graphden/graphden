@@ -309,14 +309,14 @@
 
 
 (defn overridable-value-reader-witness
-  "Identify readers that get an initializer only when the caller
+  "Identify readers that get a computed initializer only when the caller
    supplies no value at their physical UUID."
   [prepared owner roots legacy-graph]
   (when legacy-graph
     (let [rows (delay (owner-rows prepared owner))
           indexed (delay (index-rows @rows))]
-      (fn [field {:keys [id slot-id ref-fn-id value-present value] :as binding}]
-        (when (or (uuid? ref-fn-id) (and (true? value-present) (string? value)))
+      (fn [field {:keys [id slot-id ref-fn-id] :as binding}]
+        (when (uuid? ref-fn-id)
           (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
                     registry/*per-org-rich-override* (atom {})]
             (let [full @indexed
@@ -340,10 +340,8 @@
                              (unshadowed-env-readers? free field readers)
                              (or (empty? aliases)
                                  (and (locally-shadowed-reader-routes? free owner aliases)
-                                      (or value-present (locally-shadowed-reader-routes? full ref-fn-id aliases))))
-                             (or value-present
-                                 (not-any? (conj readers field)
-                                           (renames/cache-projection-frees ref-fn-id full))))
+                                      (locally-shadowed-reader-routes? full ref-fn-id aliases)))
+                             (not-any? (conj readers field) (renames/cache-projection-frees ref-fn-id full)))
                     {:readers readers :overridable overridable}))))))))))
 
 

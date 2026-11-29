@@ -3,6 +3,7 @@
    an internal execution IR, not authoring syntax or a production entry point."
   (:require
     [graphden.input.collection-results :as collection-results]
+    [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
@@ -426,6 +427,8 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or recursive
+                      (when (empty? additional-types)
+                        (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)

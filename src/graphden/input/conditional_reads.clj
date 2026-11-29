@@ -2,6 +2,8 @@
   "Typed reads of the same scalar under a lazy native conditional."
   (:require
     [graphden.input.absent-lookup :as absent-lookup]
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -104,3 +106,38 @@
                        graph (:bindings node)))
           graph))
       graph)))
+
+
+(defn- native-conditional?
+  [graph scopes scope]
+  (list-domain/native? graph scopes scope (:if native-ids) {:test :any :then 'a :else 'b} [:union 'a 'b] #{}))
+
+
+(defn- positive-literal?
+  [expressions node scope field]
+  (let [address [scope [(ids/slot-id (:if native-ids) field)]]
+        expression (get expressions address)
+        binding (get-in node [:bindings address])
+        value (:value expression)]
+    (and (= :literal (:op expression)) (= :int (:type expression)) (integer? value) (pos? value)
+         (uuid? (:binding-id binding)) (= {:kind :value :value value} (:expression binding))
+         (= {:mode :literal :actual-type :int} (:reference binding)))))
+
+
+(defn positive-branch-read-type
+  "Keep the exact positive-integer read validator when the selected value
+   comes from a native conditional with two physically bound positive literals."
+  [graph expressions scopes [scope path :as address] expected]
+  (when (= [:refine :int [:> 0]] expected (get-in expressions [address :type]))
+    (let [choice (:if native-ids)]
+      (when (and (or (= path [(ids/slot-id choice :then)]) (= path [(ids/slot-id choice :else)]))
+                 (native-conditional? graph scopes scope))
+        (when-let [child (list-domain/value-scope graph expressions address)]
+          (let [holder (get-in graph [:scopes (second scope)])
+                producer (get-in graph [:scopes (second child)])]
+            (when (and (native-conditional? graph scopes child)
+                       (= :positive-int (get-in holder [:bindings address :reference :actual-type])
+                          (get-in producer [:signature :return]))
+                       (= expected (:type (descriptor/find-node (:configured-contract holder) path)))
+                       (every? (partial positive-literal? expressions producer child) [:then :else]))
+              expected)))))))

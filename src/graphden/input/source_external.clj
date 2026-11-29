@@ -15,7 +15,7 @@
     (remove (fn [[path _]] (or (empty? path) (contains? groups path))) routes)))
 
 
-(defn- restrict-to-leaves
+(defn- retain-leaves
   [graph routes inputs]
   (let [paths (into #{}
                     (mapcat (fn [[path]]
@@ -143,7 +143,7 @@
                          (and (= witness (select-keys writer [:parameters :positional :captured]))
                               (mapped-captures/writers-complete? snapshot original after use-scope writer)))))
           (let [positional-paths (set (map key records))
-                residual (restrict-to-leaves original routes (remove #(positional-paths (pop (key %))) inputs))]
+                residual (retain-leaves original routes (remove #(positional-paths (pop (key %))) inputs))]
             (when (same-inputs? residual after use-scope public-path external-captures rename-type)
               {parameter (first types)})))))))
 
@@ -194,7 +194,7 @@
         (when (and (= parameters (:parameters witness)) (seq readers) (every? some? sites)
                    (= positional (into {} (map (fn [[_ route]] [(:origin-field-id route) parameter])) readers))
                    (= (frequencies call-sites) (frequencies sites))
-                   (same-inputs? (restrict-to-leaves original routes remaining) after use-scope public-path external-captures rename-type)
+                   (same-inputs? (retain-leaves original routes remaining) after use-scope public-path external-captures rename-type)
                    (captured-writers-match? snapshot original after use-scope slot row witness remaining))
           (let [domains (map (comp (partial types/resolve (:substitution after)) rename-type :completion-type val) readers)
                 expected (get (types/fn-args callable-type) parameter)

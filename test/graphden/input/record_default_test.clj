@@ -31,7 +31,7 @@
                                 (mapv #(get (rt/resolve-arg args %) @read?) [:left :right])))}
                 producer {:argument-paths {} :impl (fn [_ _] (swap! calls inc) @supplies)}}
         program (ir/presence-program {:expressions defs :root-scope root :record-inputs #{left right}})
-        leaves (into #{} (for [a [left right] k [:required :spare]] (field a k)))
+        leaves (set (for [a [left right] k [:required :spare]] (field a k)))
         plan {:root-scope root :expressions defs :scopes scopes :whole-record-inputs {left :keyword right :keyword}
               :frame-layouts {root {:scopes [root producer] :presence-program program :parameters leaves :required-addresses #{(field left :required) (field right :required)} :record-inputs #{left right}}}}
         run (fn [input supply demand]

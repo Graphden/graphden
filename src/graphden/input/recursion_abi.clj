@@ -18,7 +18,7 @@
 (def ^:private func-path [(ids/slot-id invoke-id :func)])
 (def ^:private arg-path [(ids/slot-id invoke-id :arg)])
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
-(def ^:private zipmap-paths (set (map #(vector (ids/slot-id zipmap-id %)) [:keys :vals])))
+(def ^:private zipmap-paths (set (for [field [:keys :vals]] [(ids/slot-id zipmap-id field)])))
 (def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
 
 

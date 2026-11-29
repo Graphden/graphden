@@ -60,7 +60,7 @@
         target (random-uuid)
         coalesce (ids/fn-id "core.logic" :coalesce)
         lookup (ids/fn-id "core.collections" :get)
-        paths (into {} (map #(vector % [(ids/slot-id coalesce %)]) [:value :default]))
+        paths (into {} (for [field [:value :default]] [field [(ids/slot-id coalesce field)]]))
         domain '[:union :null a]
         scope [owner []]
         caller {:signature {:return :any}

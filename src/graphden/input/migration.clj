@@ -106,8 +106,8 @@
                    (structural-edn-equal? value (get right value))))
             left)
 
-    (and (integer? left) (= (class left) (class right))) (= left right)
-    (or (string? left) (symbol? left) (uuid? left)) (= left right)
+    (or (and (integer? left) (= (class left) (class right)))
+        (string? left) (symbol? left) (uuid? left)) (= left right)
     :else false))
 
 

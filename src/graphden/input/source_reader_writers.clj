@@ -108,7 +108,7 @@
   (or (nil? companion)
       (and (uniform-routing? slots field targets)
            (uniform-routing? captures field targets)
-           (or (not (some #{field} parameters)) (every? slots targets)))))
+           (or (not-any? #{field} parameters) (every? slots targets)))))
 
 
 (defn- preserves-frame?

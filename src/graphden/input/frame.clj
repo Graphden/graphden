@@ -72,9 +72,9 @@
       (let [cells (IdentityHashMap.)]
         (into {}
               (map (fn [[address value]]
-                     (let [cell (or (.get cells value)
+                     (let [cell (or (IdentityHashMap/.get cells value)
                                     (let [cell (input/value-cell value)]
-                                      (.put cells value cell)
+                                      (IdentityHashMap/.put cells value cell)
                                       cell))]
                        [address cell])))
               entries)))))

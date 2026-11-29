@@ -119,21 +119,17 @@
                      (types/make-union (remove #{:null} (types/union-members reference)))
                      reference)]
       (cond
-        (and (= :any reference) (= [:list :never] literal)
-             (lookup-with-empty-default? graph pair variable solution))
-        [variable :any]
-
-        (and (not (contains? solution variable))
-             (every? #(= {:mode :value :actual-type :any} (select-keys (:reference %) [:mode :actual-type])) pair)
-             (= :any (types/resolve {variable :any} (:expected-type (first pair)))))
-        [variable :any]
-
-        (and (= #{} (get-in abi [:root-entry :effects])) (some #{:any} gradual)
-             (every? some? gradual)
-             (every? (fn [{:keys [address expected-type reference]}]
-                       (and (= :value (:mode reference))
-                            (evaluates-reference? abi (second address) expected-type))) pair)
-             (not-any? #(types/type-any? types/type-var? %) gradual))
+        (or (and (= :any reference) (= [:list :never] literal)
+                 (lookup-with-empty-default? graph pair variable solution))
+            (and (not (contains? solution variable))
+                 (every? #(= {:mode :value :actual-type :any} (select-keys (:reference %) [:mode :actual-type])) pair)
+                 (= :any (types/resolve {variable :any} (:expected-type (first pair)))))
+            (and (= #{} (get-in abi [:root-entry :effects])) (some #{:any} gradual)
+                 (every? some? gradual)
+                 (every? (fn [{:keys [address expected-type reference]}]
+                           (and (= :value (:mode reference))
+                                (evaluates-reference? abi (second address) expected-type))) pair)
+                 (not-any? #(types/type-any? types/type-var? %) gradual)))
         [variable :any]
 
         (and literal non-null (= literal (get solution variable))

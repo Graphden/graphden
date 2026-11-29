@@ -141,7 +141,7 @@
     (and (= (:fn-id original) (get-in after [:scopes prefix :fn-id]))
          (= (count sites) (count call-sites))
          (= sites (into {} (map (juxt rebase-route :name)) positional))
-         (= (frequencies external-captures) (frequencies (map #(hash-map :target (rebase-route %) :value-path (subvec (:names %) 1)) residual)))
+         (= (frequencies external-captures) (frequencies (for [route residual] {:target (rebase-route route) :value-path (subvec (:names route) 1)})))
          (every? #(and (= :tail (:name %)) (false? (:required %)) (false? (:required-now? %))
                        (original-tail? snapshot original (:address %))) residual)
          (writers-complete? snapshot original after use-scope witness))))
@@ -151,7 +151,7 @@
   "Match the original positional translation, every nested physical read and
    all remaining captures before using the narrower dictionary domain."
   [snapshot original after [[_ path] [slot] :as address] row]
-  (let [use-scope [(first (first address)) (conj path (:id row))]
+  (let [use-scope [(ffirst address) (conj path (:id row))]
         {:keys [parameters call-sites captures original-parameters] :as closure} (get-in after [:closures address])]
     (when (and original-parameters (= [] captures) (= 1 (count parameters))
                (every? #(= [] (:value-path %)) call-sites))
@@ -161,9 +161,9 @@
         (when (and (= original-parameters (select-keys witness [:parameters :positional])
                       {:parameters parameters :positional sites})
                    (original-routes? snapshot original after use-scope witness closure))
-          (let [domain (variables/nullable-lookup-domain
-                         (map (fn [{[[root scope] fields] :target}]
-                                (when (= root (first use-scope))
-                                  (:type (descriptor/find-node (get-in after [:scopes scope :configured-contract]) fields))))
-                              call-sites))]
-            (when domain {(first parameters) domain})))))))
+          (when-let [domain (variables/nullable-lookup-domain
+                              (map (fn [{[[root scope] fields] :target}]
+                                     (when (= root (first use-scope))
+                                       (:type (descriptor/find-node (get-in after [:scopes scope :configured-contract]) fields))))
+                                   call-sites))]
+            {(first parameters) domain}))))))

@@ -1610,7 +1610,7 @@
            added))))
 
 
-(defn- projections-to-default
+(defn- shared-default-projections
   [primary anchor readers]
   (let [[[_ source-scope] source-path] (:address anchor)
         source (assoc (select-keys anchor [:public-path :address]) :default-of (get-in primary [:row :id]))]
@@ -1654,7 +1654,7 @@
                                     (reject! :unsupported-reference-use))
                                   reader)) routes)
                 anchor (default-binding-certificate primary (first readers))
-                copies (projections-to-default primary anchor (rest readers))
+                copies (shared-default-projections primary anchor (rest readers))
                 changes (into [anchor] copies)
                 all (into [primary fallback] changes)
                 installed (with-certificate-rows context all)

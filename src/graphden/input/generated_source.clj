@@ -129,7 +129,7 @@
                                                          (snapshot/terminal-source-product package id roots (nil? (:legacy-graph package)))))]
                                   [id product])))
                         owners)
-        package (assoc package :terminal-products (merge (:terminal-products package) terminals))
+        package (update package :terminal-products merge terminals)
         package (update package :positional-products (fnil into {}) positional)
         functions (filter #(or (and (not (contains? positional %)) (not (contains? terminals %)))
                                (seq (get-in package [:query-lookups % :generated-ids])))

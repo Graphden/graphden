@@ -174,7 +174,7 @@
       (ir/reject! :staged-root-required {}))
     (if-let [expansion (get-in package [:query-lookups root])]
       (do
-        (when (and generated-source (not (some #{root} owners)))
+        (when (and generated-source (not-any? #{root} owners))
           (ir/reject! :generated-source-owner-required {}))
         (when-not (every? visible-fn-ids (into (get-in expansion [:proof :original-targets]) (:donors expansion)))
           (ir/reject! :staged-function-not-visible {}))

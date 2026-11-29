@@ -151,9 +151,9 @@
 
 (defn- binding-insertions
   [bindings]
-  (apply str (map (fn [[path form]]
-                    (str " " (migration/stable-edn path) " " (migration/stable-edn form)))
-                  (sort-by (comp pr-str key) bindings))))
+  (str/join (map (fn [[path form]]
+                   (str " " (migration/stable-edn path) " " (migration/stable-edn form)))
+                 (sort-by (comp pr-str key) bindings))))
 
 
 (defn- scoped-path?

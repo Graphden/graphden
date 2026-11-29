@@ -2263,7 +2263,7 @@
                 (is (identical? element (last (:actual failure))))))
             (let [first-read (last (:actual (supplied [one])))
                   next-read (last (:actual (supplied [two])))]
-              (.add one "changed")
+              (java.util.ArrayList/.add one "changed")
               (is (= ["same" "changed"] first-read))
               (is (= ["same"] next-read))))))
       (doseq [invalid [(java.util.ArrayList. [42]) {:item 42}]]

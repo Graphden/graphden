@@ -680,15 +680,15 @@
         dictionary (cond
                      (and (= 1 (count additional-types))
                           (obligations/materialized-dictionary? expected-type (first additional-types))) :keyword
-                     supplied-native? :any
-                     (and (empty? additional-types)
-                          (or supplied-lookup? flat-record?)
-                          (or (and native-input? (= :record (:op expression)))
-                              (and (or holder
-                                       (and (or lookup? lookup-alias? identity-input identity-source? native-input?)
-                                            (= :read (:op expression))
-                                            (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))))
-                                   (= expected-type (:expected-type binding) (get-in binding [:reference :actual-type]))))) :any)]
+                     (or supplied-native?
+                         (and (empty? additional-types)
+                              (or supplied-lookup? flat-record?)
+                              (or (and native-input? (= :record (:op expression)))
+                                  (and (or holder
+                                           (and (or lookup? lookup-alias? identity-input identity-source? native-input?)
+                                                (= :read (:op expression))
+                                                (= :projection (get-in binding [:reference :mode]) (get-in binding [:expression :kind]))))
+                                       (= expected-type (:expected-type binding) (get-in binding [:reference :actual-type])))))) :any)]
     ;; Only the precise constructed record is known to keep field validators
     ;; on its own lazy cells. Check its keys at the materializing read.
     (when-not (and (= :container-materialization trigger) (= :record (:op origin))
@@ -1133,7 +1133,7 @@
 (defn- supplied-record-containers!
   [by-address expressions targets]
   (let [records (into #{} (mapcat (fn [[scope path]]
-                                    (map #(vector scope (subvec path 0 %)) (range 1 (count path))))) targets)]
+                                    (for [depth (range 1 (count path))] [scope (subvec path 0 depth)]))) targets)]
     (reduce (fn [supplied address]
               (let [{:keys [op type fields]} (get expressions address)
                     [[_ route] & more] (get by-address address)]
@@ -1209,8 +1209,8 @@
   (into #{}
         (mapcat (fn [[[[root path]] {:keys [lexical-value-owner]}]]
                   (when lexical-value-owner
-                    (map #(vector root (subvec path 0 %))
-                         (range (inc (count (second lexical-value-owner))) (inc (count path)))))))
+                    (for [depth (range (inc (count (second lexical-value-owner))) (inc (count path)))]
+                      [root (subvec path 0 depth)]))))
         expressions))
 
 
@@ -1335,10 +1335,10 @@
                       {} (sort-by (comp count second) (keys scopes)))
         lexical-addresses (into {} (map (fn [[_ [address declared-at]]] [address (owner declared-at)])) initializers)
         address-owner (fn [address]
-                        (cond
-                          (contains? external address) root
-                          (contains? lexical-addresses address) (get lexical-addresses address)
-                          :else (owner (first address))))
+                        (condp contains? address
+                          external root
+                          lexical-addresses (get lexical-addresses address)
+                          (owner (first address))))
         by-frame (group-by (comp address-owner :address) program)
         required (group-by address-owner required)]
     (doseq [[creator {:keys [scope capture-sources]}] closures

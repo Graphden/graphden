@@ -48,9 +48,9 @@
                                   projections))))
                  fields)
          (= added
-            (into #{} (mapcat (fn [position [field _ _ type-module type required]]
-                                (let [id (ids/slot-id owner field)]
-                                  [{:kind :slot :id id :name (name field) :type-fn-id (ids/fn-id type-module type)
-                                    :required required :description nil}
-                                   {:kind :fn-slot :id (ids/fn-slot-id owner id) :fn-id owner :slot-id id :position position}]))
-                              (range n (+ n (count fields))) fields))))))
+            (set (mapcat (fn [position [field _ _ type-module type required]]
+                           (let [id (ids/slot-id owner field)]
+                             [{:kind :slot :id id :name (name field) :type-fn-id (ids/fn-id type-module type)
+                               :required required :description nil}
+                              {:kind :fn-slot :id (ids/fn-slot-id owner id) :fn-id owner :slot-id id :position position}]))
+                         (range n (+ n (count fields))) fields))))))

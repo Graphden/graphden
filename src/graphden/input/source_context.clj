@@ -351,6 +351,31 @@
           (rich/self-pin original field-name ((:records-of source-environment) original) binding (:type target)))))))
 
 
+(defn- callable-reference-pins
+  "Offline evidence from the original callable producer, binding and type row."
+  [names definitions original records binding-origins]
+  (into {}
+        (keep (fn [[field-name spec]]
+                (when (and (map? spec) (= #{:ref :type} (set (keys spec)))
+                           (rich/closed-callable-shape? (:type spec)))
+                  (let [target (get names (:ref spec))
+                        matches (filter #(= target (:ref-fn-id %)) binding-origins)
+                        [row & more] matches
+                        slot (:slot-id row)
+                        owner (:fn-id row)
+                        type-id (:type-override-fn-id row)
+                        expected {:kind :binding :id (when (every? uuid? [owner slot]) (ids/binding-id owner slot)) :fn-id owner
+                                  :slot-id slot :value-present false :ref-fn-id target :type-override-fn-id type-id}]
+                    (when (and (every? uuid? [target slot owner type-id]) (empty? more)
+                               (= (:type spec) (:return-type (get definitions target)))
+                               (= expected (into {} (remove (comp nil? val)) row))
+                               (rich/callable-field? (group-by :id records) type-id (:type spec)))
+                      [[field-name] {:type (:type spec) :type-override-fn-id type-id :target-path [slot]
+                                     :binding-id (:id row) :ref-fn-id target
+                                     :type-rows (types/inline-fn-type-rows-from-form (:type spec))}])))))
+        (:args original)))
+
+
 (defn declaration-context
   "Resolve replayed source declarations and their inherited field membership.
    Input binding identities come exclusively from the frozen legacy ledger."
@@ -359,6 +384,11 @@
         {:keys [owner] :as entry} (scope-entry definition records)
         id (:id owner)
         original (get-in source-environment [:definition-by-id id])
+        callable-pins (callable-reference-pins (get-in source-environment [:context :name->id]) (:definition-by-id source-environment) original
+                                               (when original ((:records-of source-environment) original)) binding-origins)
+        type-rows (vec (distinct (mapcat (comp :type-rows val) (sort-by (comp pr-str key) callable-pins))))
+        type-ids (set (map :id type-rows))
+        records (if (seq type-rows) (into (filterv #(not (type-ids (:id %))) records) type-rows) records)
         grouped (group-by :kind records)
         field-annotations (into {} (keep (fn [field-name]
                                            (when-let [annotation (annotations/annotation (:context source-environment) original records field-name)]
@@ -380,6 +410,7 @@
         extra (alias-record-rows (get-in source-environment [:context :name->id]) record-aliases)
         common {:fn-id id :declaration-records (into extra (filter #(contains? #{:fn :slot :fn-slot} (:kind %))) records)
                 :field-annotations field-annotations
+                :callable-reference-pins callable-pins
                 :named-projection-type-id (get-in source-environment [:context ::rename/named-type-id])
                 :binding-descriptions binding-descriptions
                 :type-name->id (get-in source-environment [:context :name->id])

@@ -72,6 +72,27 @@
   (set (map :code (:blockers definition))))
 
 
+(deftest callable-reference-assertions-preserve-the-authored-contract
+  (let [contract [:fn {:arg :any} :any]
+        definitions [{:name :invoke :namespace "demo" :args {:func {:type contract} :arg :any} :return-type :any}
+                     {:name :producer :namespace "demo" :args {} :return-type contract}
+                     {:name :host :namespace "demo" :parent :invoke
+                      :args {:func {:ref :producer :type contract} :arg {:value false}}}]
+        context (prepared definitions)
+        planned (source/plan-module definitions context)
+        report (source/verify-module planned context)
+        entry (result report :host)]
+    (is (= [] (:blockers entry)))
+    (is (= :authored-source-equivalent (:verification entry)))
+    (is (= {[:func] {:type contract}} (get-in entry [:proposed :configure])))
+    (is (= [:ref :demo/producer] (get-in entry [:proposed :bind :func])))
+    (is (= [:value false] (get-in entry [:proposed :bind :arg])))
+    (is (= (into #{} (comp (filter #(= :binding (:kind %))) (map :id)) (get-in entry [:legacy :records]))
+           (set (map :id (get-in entry [:v2 :bindings])))))
+    (let [altered (assoc-in planned [:definitions 2 :proposed :configure [:func] :type] [:fn {:arg :text} :text])]
+      (is (contains? (codes (result (source/verify-module altered context) :host)) :unverified-callable-reference-pin)))))
+
+
 (deftest base-declarations-preserve-rich-source-and-documentation
   (let [declaration {:name :format :namespace "demo"
                      :args {:pretty {:type :bool :required false :value false}
@@ -442,7 +463,7 @@
                           {:name :shape :namespace "demo" :parent :sink
                            :args {:x {:ref :producer :type [:fn {} :text]}}}])]
     (is (contains? (codes (result report :unknown)) :unresolved-binding-type))
-    (is (contains? (codes (result report :shape)) :binding-annotations-required))))
+    (is (contains? (codes (result report :shape)) :self-pin-requires-free-field))))
 
 
 (deftest verification-rejects-drift-in-rewrites

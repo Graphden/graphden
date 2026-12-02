@@ -155,7 +155,7 @@
 
 
 (defn- resolve-configuration
-  [{:keys [contract scope resolve-config-type self-pin declaration-records binding-id field-annotations binding-descriptions named-projection-type-id]} state [names {:keys [type] :as spec}]]
+  [{:keys [contract scope resolve-config-type self-pin declaration-records binding-id field-annotations binding-descriptions named-projection-type-id callable-reference-pins]} state [names {:keys [type] :as spec}]]
   (let [path (:path (input/resolve-address contract scope names))
         expression (get-in state [[scope path] :expression])
         callable-id (when (and (rich/closed-callable-shape? type) (= :projection (:kind expression)) (= scope (:scope expression)))
@@ -178,6 +178,16 @@
                        (= (first scope) (get-in annotation [:row :fn-id])))
           (reject! :unverified-field-annotation))
         [names (cond-> annotation type (assoc :type type))])
+
+      (and (= :ref (:kind expression)) (get callable-reference-pins names))
+      (let [pin (get callable-reference-pins names)]
+        (when-not (and (= #{:type} (set (keys spec))) (= type (:type pin))
+                       (= (:ref-fn-id pin) (:fn-id expression)) (= path (:target-path pin))
+                       (= (binding-id scope path) (:binding-id pin))
+                       (rich/closed-callable-shape? type)
+                       (rich/callable-field? (group-by :id declaration-records) (:type-override-fn-id pin) type))
+          (reject! :unverified-callable-reference-pin))
+        [names (select-keys pin [:type :type-override-fn-id :target-path])])
 
       (and (rich/callable-shape? type) (nil? callable-id))
       (let [owner (some #(when (= (first scope) (:id %)) %) declaration-records)

@@ -286,7 +286,10 @@
                                 (map? spec) (every? #{:type :description} (keys spec))
                                 (or (contains? spec :type) annotation? (described-rename? spelling))
                                 (or (not (contains? spec :description)) (string? (:description spec)))
-                                (or (not (contains? spec :type)) (configuration-type? (:type spec))
+                                (or (not (contains? spec :type))
+                                    (and (configuration-type? (:type spec))
+                                         (not (callable-input-type? configuration-type? (:type spec))))
+                                    (and (= :ref (first (get bind path (get bind field)))) (configuration-type? (:type spec)))
                                     (and local? (projected-callable-type? (get bind field) input (:type spec))))))))
                    configure))))
 
@@ -570,9 +573,11 @@
 
 
 (defn configuration-type?
-  "Type assertions can retain inline records nested in collection values."
+  "Type assertions retain collection/record schemas and explicit callable
+   contracts. Declaration replay independently checks their stored type rows."
   [type]
   (or (collection-with-record-leaves? keyword? type)
+      (callable-input-type? (partial collection-with-record-leaves? keyword?) type)
       (and (map? type) (seq type) (every? simple-keyword? (keys type))
            (every? (partial collection-with-record-leaves? keyword?) (vals type)))))
 

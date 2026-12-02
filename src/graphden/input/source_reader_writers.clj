@@ -14,13 +14,13 @@
 (defn incoming-uses
   [{:keys [children-by-fn binding-by-fn-slot items-by-binding]}]
   (let [rows (vals binding-by-fn-slot)
-        owners (into {} (map (juxt :id :fn-id)) rows)]
+        by-binding (into {} (map (juxt :id identity)) rows)]
     (group-by :target
               (concat (for [[p children] children-by-fn c children] {:target p :owner c :kind :parent})
                       (for [row rows k [:ref-fn-id :resolver-fn-id] :when (uuid? (k row))]
                         {:target (k row) :owner (:fn-id row) :kind k :row row})
                       (for [[b items] items-by-binding item items :when (:ref-fn-id item)]
-                        {:target (:ref-fn-id item) :owner (owners b) :kind :list})))))
+                        {:target (:ref-fn-id item) :owner (:fn-id (by-binding b)) :kind :list :binding-id b :row item})))))
 
 
 (defn- environment-writes

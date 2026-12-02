@@ -132,3 +132,20 @@
            (code #(implementations/resolve-closure
                     (context/build-context (assoc-in rows [:fields nested-field :id] (random-uuid)))
                     owner trusted))))))
+
+
+(deftest reconstructed-generic-abi-checks-exact-sibling-and-return-fks
+  (let [{:keys [base owner rows trusted]}
+        (fixture {:name :assoc :args {:map [:union :null [:map 'a :any]] :key :any :value :any} :return-type :any}
+                 {:name :closed :parent :assoc :args {:map {:value {:x 1}}}}
+                 (fn [args _]
+                   (assoc (runtime/resolve-arg args :map)
+                          (runtime/resolve-arg args :key) (runtime/resolve-arg args :value))))
+        alias-id (random-uuid)
+        aliased (assoc-in rows [:fns alias-id] {:id alias-id :base-fn-id (ids/primitive-fn-id :any)})
+        resolve-rows #(implementations/resolve-closure (context/build-context %) owner trusted)]
+    (is (map? (resolve-rows rows)))
+    (is (= :implementation-signature-mismatch
+           (code #(resolve-rows (assoc-in aliased [:fields (ids/slot-id base :key) :type-fn-id] alias-id)))))
+    (is (= :implementation-signature-mismatch
+           (code #(resolve-rows (assoc-in aliased [:fns base :return-type-fn-id] alias-id)))))))

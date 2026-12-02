@@ -18,24 +18,23 @@
 
 
 (defn compatible?
-  "Exact rich equality, or the parser's canonical physical FK erasure.
-   A nominal alias with an equal :any body is not the primitive :any FK."
+  "Require the parser's canonical physical FK for every reconstructed type.
+   Equal rich bodies do not authorize a different nominal physical alias."
   [ctx node rich]
-  (or (= (:type node) rich)
-      (try
-        (let [type-id (:type-id node)
-              physical (descriptor/resolve-descriptor ctx type-id)
-              structural (body rich)]
-          (and (= type-id (records/resolve-type-ref rich (:alias-ids ctx)))
-               (= (:type node) (:type physical))
-               (if (types/record-type? structural)
-                 (and (= (set (keys structural)) (set (map :name (:fields physical))))
-                      (every? (fn [field]
-                                (and (= (:id field) (ids/slot-id type-id (:name field)))
-                                     (compatible? ctx field (get structural (:name field)))))
-                              (:fields physical)))
-                 true)))
-        (catch clojure.lang.ExceptionInfo _ false))))
+  (try
+    (let [type-id (:type-id node)
+          physical (descriptor/resolve-descriptor ctx type-id)
+          structural (body rich)]
+      (and (= type-id (records/resolve-type-ref rich (:alias-ids ctx)))
+           (= (:type node) (:type physical))
+           (if (types/record-type? structural)
+             (and (= (set (keys structural)) (set (map :name (:fields physical))))
+                  (every? (fn [field]
+                            (and (= (:id field) (ids/slot-id type-id (:name field)))
+                                 (compatible? ctx field (get structural (:name field)))))
+                          (:fields physical)))
+             true)))
+    (catch clojure.lang.ExceptionInfo _ false)))
 
 
 (defn schema

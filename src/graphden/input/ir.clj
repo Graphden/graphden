@@ -12,6 +12,7 @@
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.metadata :as metadata]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
@@ -527,7 +528,8 @@
                                                          (native-argument? analysis source "core.collections" :zipmap :vals))))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
-                      (generic/read-type analysis scopes address expected-type))))]
+                      (generic/read-type analysis scopes address expected-type)
+                      (mapped-records/read-check analysis expressions scopes closures address expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))

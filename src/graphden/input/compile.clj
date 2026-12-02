@@ -10,6 +10,7 @@
     [graphden.input.frame :as frame]
     [graphden.input.generic-runtime :as generic]
     [graphden.input.ir :as ir]
+    [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.memo :as memo]
     [graphden.input.stored-implementations :as stored]
     [graphden.types.check :as check]
@@ -27,10 +28,10 @@
 
 (defn- field-validator
   [analysis scopes address types]
-  (let [checks (mapv #(validator/build (or (generic/read-type analysis scopes address %) %)) (distinct types))]
+  (let [checks (mapv #(or (mapped-records/build-check %)
+                          (validator/build (or (generic/read-type analysis scopes address %) %))) (distinct types))]
     (fn [value]
-      (doseq [check checks] (check value))
-      value)))
+      (reduce (fn [checked check] (check checked)) value checks))))
 
 
 (defn- compile-frame

@@ -1,0 +1,82 @@
+(ns graphden.input.mapped-sequence
+  "Deferred element validation for an authenticated native map result."
+  (:require
+    [graphden.input.list-read-domain :as domain]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator])
+  (:import
+    (clojure.lang
+      LazySeq)))
+
+
+(defrecord ElementCheck
+  [type])
+
+
+(def ^:private map-id (ids/fn-id "core.hof" :map))
+(def ^:private map-args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]})
+
+
+(defn- validatable?
+  [type]
+  (try (= type (validator/checked-type type))
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (= :types/unsupported-validator (:type (ex-data e))) (throw e))
+         false)))
+
+
+(defn read-check
+  "Only a checked unary graph callback's exact element return authorizes this
+   mode. The native map ABI guarantees a realized LazySeq of callback results."
+  [analysis expressions scopes closures address expected]
+  (when (and (types/list-type? expected) (validatable? (types/list-elem expected)))
+    (let [producer-scope (domain/value-scope analysis expressions address)
+          paths (get-in scopes [producer-scope :argument-paths])
+          callback-address [producer-scope (:func paths)]
+          expression (get expressions callback-address)
+          {callback-scope :scope :keys [type parameters] :as callback} (get closures callback-address)
+          element (types/list-elem expected)
+          binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+
+      (when (and callback (= :closure (:op expression))
+                 (= callback-scope (:scope expression))
+                 (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
+                 (= 1 (count parameters) (count (types/fn-args type)))
+                 (= (set parameters) (set (keys (types/fn-args type))))
+                 (= element (types/fn-ret type) (get-in analysis [:scopes (second callback-scope) :signature :return]))
+                 (= expected (get-in expressions [address :type]) (:expected-type binding)
+                    (get-in binding [:reference :actual-type])
+                    (get-in analysis [:scopes (second producer-scope) :signature :return]))
+                 (true? (get-in scopes [producer-scope :root-entry :taint-propagate?]))
+                 (domain/native? analysis scopes producer-scope map-id map-args '[:list b] #{}))
+        (->ElementCheck element)))))
+
+
+(defn build-check
+  "Return a transforming check only for compiler-owned ElementCheck receipts.
+   Keep traversal unchunked: requesting one row never validates the next row."
+  [receipt]
+  (when (instance? ElementCheck receipt)
+    (let [element-check (validator/build (:type receipt))]
+      (fn [value]
+        (when-not (instance? LazySeq value)
+          (throw (ex-info "Value does not match the required type"
+                          {:type :execution-error/type-mismatch :errors [{:path [] :code :type-mismatch}]})))
+        (letfn [(check-element
+                  [item index]
+                  (try (element-check item)
+                       (catch clojure.lang.ExceptionInfo e
+                         (if (= :execution-error/type-mismatch (:type (ex-data e)))
+                           (throw (ex-info (ex-message e)
+                                           (update (ex-data e) :errors
+                                                   #(mapv (fn [error] (update error :path (partial into [index]))) %))
+                                           e))
+                           (throw e)))))
+                (checked
+                  [items index]
+                  (lazy-seq
+                    (when-let [items (seq items)]
+                      (cons (check-element (first items) index)
+                            (lazy-seq (checked (rest items) (inc index)))))))]
+          (checked value 0))))))

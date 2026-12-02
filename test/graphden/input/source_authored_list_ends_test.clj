@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.input.format :as format]
     [graphden.input.list-builder :as builder]
     [graphden.input.source :as source]
     [graphden.input.source-list :as source-list]
@@ -33,7 +34,8 @@
         incoming (delay (writers/incoming-uses graph))
         context (assoc prepared ::source-list/authored-terminals (memoize (partial ends/authored-terminals graph incoming)))
         plan (source/verify-module (source/plan-module forms context) context)]
-    {:graph graph :incoming incoming :table (first (filter #(= table-definition (:source %)) (:definitions plan)))}))
+    {:graph graph :incoming incoming :plan plan
+     :table (first (filter #(= table-definition (:source %)) (:definitions plan)))}))
 
 
 (deftest fixed-uses-write-the-generated-continuation-into-the-declaration
@@ -58,3 +60,17 @@
         {:keys [table]} (prepare (conj definitions child))]
     (is (= :authored-source-equivalent (:verification table)))
     (is (= [:open :open] (mapv #(get-in table [:proposed :bind % 1 :tail]) [:keys :vals])))))
+
+
+(deftest proven-inline-subtraction-retains-its-original-source-body
+  (let [body {:parent :core.arithmetic/sub :args {:nums [7 1]}}
+        forms [{:namespace "core.arithmetic" :name :sub
+                :args {:nums {:type [:list :numeric]}} :return-type :numeric}
+               {:namespace "example" :name :identity :args {:value {:type :any}} :return-type :any}
+               {:namespace "example" :name :answer :parent :identity :args {:value body}}]
+        {:keys [plan]} (prepare forms)
+        entry (peek (:definitions plan))
+        inline (get-in entry [:proposed :bind :value 1])]
+    (is (= :authored-source-equivalent (:verification entry)) (:blockers entry))
+    (is (= :closed (get-in inline [:bind :nums 1 :tail])))
+    (is (= body (format/inline-origin inline)))))

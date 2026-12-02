@@ -155,13 +155,14 @@
 
 (defn- list-origin?
   [spelling]
-  (and (vector? spelling) (= 3 (count spelling)) (= :list-origin (first spelling))
+  (and (vector? spelling) (contains? #{3 4} (count spelling)) (= :list-origin (first spelling))
+       (or (= 3 (count spelling)) (= :open (nth spelling 3)))
        (contains? #{:vector [:append] [:append :closed] [:closed :append]} (second spelling))
-       (map? (peek spelling))
-       (every? nat-int? (keys (peek spelling)))
+       (map? (nth spelling 2))
+       (every? nat-int? (keys (nth spelling 2)))
        (every? #(or (#{:value-wrapper :ref-wrapper :literal-marker-first :literal-marker-last :type-first} %)
                     (positional-spelling? %))
-               (vals (peek spelling)))))
+               (vals (nth spelling 2)))))
 
 
 (defn- original-list-item
@@ -189,11 +190,12 @@
   [{:keys [items tail] :as spec} spelling input]
   (when (and (list-origin? spelling) (map? spec) (= #{:items :tail} (set (keys spec)))
              (vector? items) (#{:open :closed} tail))
-    (let [[_ wrapper overrides] spelling
+    (let [[_ wrapper overrides authored-tail] spelling
           originals (mapv #(original-list-item %2 (get overrides %1) input) (range) items)
-          closed? (= :closed tail)]
+          closed? (= :closed (or authored-tail tail))]
       (when (and (every? #(< % (count items)) (keys overrides))
                  (every? some? originals)
+                 (or (nil? authored-tail) (= :closed tail))
                  (or (not closed?) (and (vector? wrapper) (some #{:closed} wrapper))))
         (let [items (mapv first originals)]
           [(if (= :vector wrapper)
@@ -449,22 +451,27 @@
 
 
 (defn- list-spelling
-  [raw]
+  [raw tail]
   (let [bare? (vector? raw)
-        items (if bare? raw (:append raw))]
-    [:list-origin (if bare? :vector (vec (keys raw)))
-     (into (sorted-map)
-           (keep-indexed (fn [position item]
-                           (when (map? item)
-                             (case (set (keys item))
-                               #{:value} [position :value-wrapper]
-                               #{:ref} [position :ref-wrapper]
-                               #{:ref :type} (when (= :type (ffirst item)) [position :type-first])
-                               #{:value :literal?} (when (legacy-literal-marker? item)
-                                                     [position (marked-literal-spelling item)])
-                               (when (contains? item :as)
-                                 [position [:position (vec (keys item))]])))))
-           items)]))
+        items (if bare? raw (:append raw))
+        authored-tail (if (and (not bare?) (true? (:closed raw))) :closed :open)]
+    (when (or (= authored-tail tail) (and (= :open authored-tail) (= :closed tail)))
+      (cond-> [:list-origin (if bare? :vector (vec (keys raw)))
+               (into (sorted-map)
+                     (keep-indexed (fn [position item]
+                                     (when (map? item)
+                                       (case (set (keys item))
+                                         #{:value} [position :value-wrapper]
+                                         #{:ref} [position :ref-wrapper]
+                                         #{:ref :type} (when (= :type (ffirst item)) [position :type-first])
+                                         #{:value :literal?} (when (legacy-literal-marker? item)
+                                                               [position (marked-literal-spelling item)])
+                                         (when (contains? item :as)
+                                           [position [:position (vec (keys item))]])))))
+                     items)]
+        ;; Source spelling is evidence only. The caller independently proves
+        ;; that this native continuation can be closed before emitting it.
+        (not= authored-tail tail) (conj authored-tail)))))
 
 
 (defn- migrated-leaf
@@ -472,7 +479,8 @@
   (if assertion
     (migrated-asserted-leaf raw expression assertion)
     (case op
-      :list-builder [expression (list-spelling raw)]
+      :list-builder (when-let [spelling (list-spelling raw (:tail (second expression)))]
+                      [expression spelling])
       :value (cond
                (and (map? raw) (= #{:value} (set (keys raw)))) [expression nil]
                (legacy-literal-marker? raw) [expression (marked-literal-spelling raw)]

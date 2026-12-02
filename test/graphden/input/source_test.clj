@@ -1133,6 +1133,20 @@
     (is (= :blocked (:status (result (source/verify-module altered context) :host))))))
 
 
+(deftest inline-origin-retains-the-authored-policy-of-a-proven-closed-list
+  (doseq [raw [[7 1] {:append [7 1]} (array-map :closed false :append [7 1])]]
+    (let [body {:parent :sub :args {:nums raw}}
+          proposal {:bind {:nums [:list-builder {:tail :closed :items [[:value 7] [:value 1]]}]}}
+          migrated (format/migrate-inline body proposal)]
+      (is (= :closed (get-in migrated [:bind :nums 1 :tail])))
+      (is (= body (format/inline-origin migrated)))
+      (is (nil? (format/inline-origin (assoc-in migrated [:legacy-forms :nums 3] :closed))))
+      (is (nil? (format/inline-origin (assoc-in migrated [:bind :nums 1 :tail] :open))))))
+  (is (nil? (format/migrate-inline
+              {:parent :sub :args {:nums {:closed true :append [7 1]}}}
+              {:bind {:nums [:list-builder {:tail :open :items [[:value 7] [:value 1]]}]}}))))
+
+
 (deftest imported-inherited-field-proof-can-plan-an-inline-list-operand
   (let [ancestor {:name :ancestor :namespace "demo" :parent :sink
                   :args {:x {:as :public-x}

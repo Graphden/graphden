@@ -170,3 +170,23 @@
         (is (not= first-key (mapped "b")))
         (is (not= first-key ((make-callback true) "a")))
         (is (not= (ordinary "a") (ordinary "a")))))))
+
+
+(deftest a-root-writer-has-one-key-across-its-local-and-projected-reads
+  (let [a [:root [:local]] b [:root [:indirect]] c [:root [:nested]]
+        source [a [:value]] projection-address [b [:value]] indirect [c [:value]] scope [:root [:local :producer]]
+        exprs {source {:op :invoke :type :text :target-id :producer :binding-id :writer :scope scope :projected-root-writer? true}
+               projection-address {:op :read :type :text :source source}
+               indirect {:op :read :type :text :source projection-address}}
+        args {a {:x [:value]} b {:x [:value]} c {:x [:value]} scope {}}
+        model (frame exprs args)
+        key-for #(get-in (memo/scope-keys %1) [%2 :x])
+        source-key (key-for model a)]
+    (is (= source-key (key-for model b) (key-for model c)))
+    (is (not= source-key (key-for (frame exprs args) a)))
+    (let [callback-keys (memo/scope-keys (assoc model :invocation-key (Object.)))]
+      (is (not= (get callback-keys a) (get callback-keys b))))
+    (is (not= source-key (key-for (assoc-in model [:ir :expressions projection-address :type] :any) b)))
+    (is (not= source-key (key-for (assoc-in model [:ir :value-obligations projection-address] [:uuid]) b)))
+    (is (not= source-key (key-for (assoc-in model [:ir :container-obligations projection-address] {:key-type :keyword}) b)))
+    (is (not-any? realized? (vals (:cells model))))))

@@ -15,6 +15,7 @@
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
     [graphden.input.recursion-abi :as recursion]
+    [graphden.input.rows :as rows]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -797,6 +798,20 @@
       scope)))
 
 
+(defn- projected-root-writer?
+  "A root-owned scoped input-binding row supplies this exact projected address
+   in the root frame. Callback-local bindings retain their invocation keys."
+  [analysis [[root path] field :as address] {:keys [binding-id origin-fn-id expression reference]}]
+  (when (and (= :value (:mode reference)) (= root origin-fn-id) (seq path)
+             (contains? (::projection-sources analysis) address))
+    (when-let [row (get (::input-bindings analysis) binding-id)]
+      (and (= root (:fn-id row)) (= binding-id (:id row))
+           (= "ref" (:expression-kind row)) (= (:fn-id expression) (:ref-fn-id row))
+           (= field (rows/uuid-path (:target-path row))) (= path (rows/uuid-path (:scope-path row)))
+           (not-any? #(contains? (::callback-scopes analysis) [root (subvec path 0 %)])
+                     (range 1 (inc (count path))))))))
+
+
 (defn- lower-binding
   [analysis address {:keys [expression reference binding-id] :as binding}]
   (case (:mode reference)
@@ -817,6 +832,7 @@
           (reject! :dependency-target-mismatch {:address address}))
         (cond-> {:op (if (= :graph-callable (:mode reference)) :closure :invoke)
                  :scope to :target-id target-fn-id :binding-id binding-id}
+          (projected-root-writer? analysis address binding) (assoc :projected-root-writer? true)
           owner (assoc :lexical-value-owner owner))))
     (reject! :reference-mode-required {:address address :mode (:mode reference)})))
 
@@ -1504,11 +1520,13 @@
    Context checking does not discover a composed function's base output.
    Public and callback-local leaves have separate frames. Unsupported
    closures and obligations fail closed."
-  [analysis {:keys [snapshot-id implementations target-names declarations detached-closures? original-projections scoped-references]}]
+  [analysis {:keys [snapshot-id implementations target-names declarations detached-closures? original-projections scoped-references input-bindings]}]
   (checked-plan! analysis snapshot-id)
   (let [analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
         analysis (assoc analysis ::declarations declarations ::scoped-references scoped-references
                         ::recursion/state-constructors (recursion/state-constructors analysis)
+                        ::input-bindings input-bindings
+                        ::projection-sources (into #{} (map :source) (concat (:projections analysis) (:input-routes analysis)))
                         ::callback-scopes (into #{} (comp (filter #(= :graph-callable (:mode %))) (map :to))
                                                 (:dependencies analysis)))
         root (:root-scope analysis)

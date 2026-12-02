@@ -37,6 +37,7 @@
   (let [plan (ir/lower-checked analysis {:snapshot-id (:snapshot-id context)
                                          :target-names (update-vals (:fns context) :name)
                                          :declarations (:fns context)
+                                         :input-bindings (:bindings context)
                                          :original-projections (:source-original-projections context)
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations

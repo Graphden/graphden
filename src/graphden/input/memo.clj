@@ -63,16 +63,21 @@
               (let [memo-address [anchor address]]
                 (if-let [entry (find @result memo-address)]
                   (val entry)
-                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default default-source] ::list-domain/keys [tail-cell?]}
+                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default default-source projected-root-writer?] ::list-domain/keys [tail-cell?]}
                         (get-in ir [:expressions address])
                         type (or memo-type type)
                         known (if (= :supplied op) (get supplied address default) value)
                         value (cond
                                 (not (get present address)) [:absent]
                                 (= :read op) (let [source-key (token anchor source)]
-                                               (if (= :value (first source-key))
-                                                 [:value type (last source-key)]
-                                                 [:read type source-key]))
+                                               (cond
+                                                 (= :value (first source-key)) [:value type (last source-key)]
+                                                 ;; A projection of the same cell adds no new read contract.
+                                                 (and (= ::writer-cell (first source-key)) (= type (second source-key))
+                                                      (not (get-in ir [:container-obligations address]))
+                                                      (every? (set (get-in ir [:value-obligations source])) (get-in ir [:value-obligations address])))
+                                                 source-key
+                                                 :else [:read type source-key]))
                                 (and (= :record op) default-source
                                      (not (ir/record-override-supplied? supplied address fields)))
                                 [:cell type (get cells default-source)]
@@ -80,6 +85,7 @@
                                 (cond-> [:record (into {} (map (fn [[name child]] [name (token anchor child)])) fields)]
                                   (seq (get supplied address)) (conj [:whole-input (get cells address)]))
                                 (= :closure op) [:closure type (get cells address)]
+                                (and (= :invoke op) projected-root-writer? (nil? invocation-key)) [::writer-cell type (get cells address)]
                                 (= :invoke op)
                                 (if (inside? anchor (first address))
                                   (cond-> [:computation binding-id target-id type (arguments anchor scope)]

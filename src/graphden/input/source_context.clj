@@ -52,10 +52,13 @@
 (defn with-declaration-index
   "Reuse the package's canonical declaration and alias indexes during
    per-definition replay. Check the prepared map identity before reuse."
-  [{:keys [defs-by-name name->id] :as context} declarations]
-  (let [aliases (or (indexed-values name->id (::alias-index context)) (group-names-by-id name->id))]
+  [{:keys [defs-by-name name->id fn-defs] :as context} declarations]
+  (let [aliases (or (indexed-values name->id (::alias-index context)) (group-names-by-id name->id))
+        locals (or (indexed-values fn-defs (::local-declaration-index context))
+                   (into {} (map (fn [d] [(ids/fn-id (:namespace d) (:name d)) d])) fn-defs))]
     (-> context
-        (assoc ::declaration-index [defs-by-name declarations] ::alias-index [name->id aliases])
+        (assoc ::declaration-index [defs-by-name declarations] ::alias-index [name->id aliases]
+               ::local-declaration-index [fn-defs locals])
         rename/with-type-declaration-index)))
 
 
@@ -63,11 +66,14 @@
   "Capture the package's resolved dependency index and reuse legacy parses."
   [{:keys [defs-by-name name->id fn-defs] :as context}]
   (let [indexed (indexed-values defs-by-name (::declaration-index context))
+        locals (indexed-values fn-defs (::local-declaration-index context))
         definitions (if indexed fn-defs (concat (vals defs-by-name) fn-defs))]
     {:context (rename/prepare-context context)
      :names-by-id (or (indexed-values name->id (::alias-index context)) (group-names-by-id name->id))
-     :definition-by-id (into (or indexed {}) (map (fn [d] [(ids/fn-id (:namespace d) (:name d)) d]))
-                             definitions)
+     :definition-by-id (if (and indexed locals)
+                         (into indexed locals)
+                         (into (or indexed {}) (map (fn [d] [(ids/fn-id (:namespace d) (:name d)) d]))
+                               definitions))
      :legacy-reader (when-let [roots (not-empty (::legacy-readers/frozen-roots context))]
                       (let [owner-index (requiring-resolve 'graphden.input.source-legacy-readers/owner-index)
                             select-binding (requiring-resolve 'graphden.input.source-legacy-readers/selected-binding)]

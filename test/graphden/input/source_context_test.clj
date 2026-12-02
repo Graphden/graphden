@@ -1,7 +1,22 @@
 (ns graphden.input.source-context-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.source-context :as context]))
+    [graphden.input.source-context :as context]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest declaration-index-replays-current-local-and-imported-definitions
+  (let [id (ids/fn-id "example" :value)
+        imported {:namespace "example" :name :value :return-type :text}
+        local (assoc imported :return-type :int)
+        prepared {:defs-by-name {:value imported} :name->id {:value id} :fn-defs [local]}
+        indexed (context/with-declaration-index prepared {id imported})
+        declarations #(get (context/environment %) :definition-by-id)]
+    (is (= {id local} (declarations prepared) (declarations indexed)))
+    (let [changed (assoc indexed :fn-defs [(assoc local :return-type :bool)])]
+      (is (= {id (assoc local :return-type :bool)} (declarations changed))))
+    (let [changed (assoc indexed :defs-by-name {} :fn-defs [])]
+      (is (= {} (declarations changed))))))
 
 
 (deftest a-named-ancestor-replays-only-its-certified-original-binding

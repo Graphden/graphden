@@ -881,6 +881,13 @@
         (when-not (and (validatable-record? type)
                        (or (= :any (get-in expressions [default-source :type]))
                            (= type (get-in expressions [default-source :type]))
+                           (let [source-type (get-in expressions [default-source :type])]
+                             ;; A computed record can have nullable/wider fields.
+                             ;; Its exact keys remain known; demand still checks
+                             ;; every consumed leaf against the declared target.
+                             (and (validatable-record? source-type)
+                                  (= (set (keys type)) (set (keys source-type)))
+                                  (types/subtype? type source-type)))
                            (verified-zipmap-record? analysis expressions scopes default-source type))
                        (every? (fn [[name child]]
                                  (let [cell (get expressions child)]

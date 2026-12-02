@@ -81,7 +81,7 @@
       (let [definitions {:root {:input {:record {:required :text :spare :text} :value source-type}
                                 :optional #{[:record]} :return :any
                                 :bindings {[:value] {:ref :producer}}}
-                         :producer {:input {} :return :any}}
+                         :producer {:input {} :return source-type}}
             {context :context} (fixture/model definitions :root)
             row {:id (random-uuid) :fn-id native :scope-path [] :target-path (fixture/field-path :root [:record])
                  :value-present false :projection-scope-path [] :projection-path (fixture/field-path :root [:value])}
@@ -118,3 +118,16 @@
   (is (= :unproved-whole-record-default
          (try (computed-record-default :text) nil
               (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
+
+
+(deftest computed-record-defaults-check-narrowed-fields-only-when-demanded
+  (let [invoke (computed-record-default {:required [:union :null :text] :spare :text})]
+    (is (= ["ready" 1] (invoke {} {:required "ready" :spare "valid"} :required)))
+    (is (= [:execution-error/type-mismatch 1] (invoke {} {:required nil :spare "valid"} :required)))
+    (is (= ["valid" 1] (invoke {} {:required nil :spare "valid"} :spare)))
+    (is (= [:skipped 0] (invoke {} {:required nil :spare "valid"} :none)))
+    (is (= ["override" 0] (invoke {:record {:required "override" :spare "valid"}} nil :required))))
+  (doseq [source-type [{:required :int :spare :text} {:spare :text}]]
+    (is (= :unproved-whole-record-default
+           (try (computed-record-default source-type) nil
+                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))

@@ -450,7 +450,7 @@
                               (not (types/type-any? types/type-var? domain))
                               (or (not value-present) (= :text domain)))
             nullable? (and (not value-present) (nullable-readers/shared-record-uses? before routes))]
-        (when (and (next readers) (or same-domain? nullable?)
+        (when (and (next readers) (or same-domain? nullable? (not value-present))
                    (= readers (witness field binding)))
           (let [primary (cond-> (assoc (binding-certificate snapshot before origin (first (sort-by context/address-sort-key addresses)))
                                        :repeated-occurrences (set addresses))
@@ -463,8 +463,9 @@
                              (remove #(= (:address primary) (:address %)) routes))]
             (when (or (not (contains? readers slot-id)) (some :captured-input (mapcat :edges (conj copies primary))))
               (reject! :nonunique-reference-input))
-            (into [primary]
+            (into [(cond-> primary (not value-present) (assoc ::closed-shared-writer true))]
                   (map #(cond-> (repeated-binding-certificate primary value-present %)
+                          (not value-present) (assoc ::closed-shared-writer true)
                           nullable? (assoc ::nullable-readers/certified true)))
                   copies)))))))
 
@@ -833,6 +834,47 @@
     (= required (get-in (checked-graph analyze snapshot target true) [:scopes [] :signature :return]))))
 
 
+(defn- checked-shared-reference-read?
+  "A complete UUID writer proof can replace a supplied-field validator with
+   the ordinary checker's concrete producer proof. Never discharge an :any
+   producer narrowed by a consumer or a reference not in that shared group."
+  [snapshot analyze after by-address {:keys [address expected-type additional-types] :as check}]
+  (let [{:keys [row shared-source] :as certificate} (get by-address address)
+        source (or (:address shared-source) address)
+        source-binding (reads/binding-at after source)
+        binding (reads/binding-at after address)
+        target (get-in source-binding [:expression :fn-id])
+        actual (get-in source-binding [:reference :actual-type])]
+    (when (and (::closed-shared-writer certificate) (reads/field-read? check) (empty? additional-types)
+               (= expected-type (:expected-type binding))
+               (= :checked (get-in after [:proofs address :status]))
+               (= (:id row) (:binding-id binding))
+               (= :value (get-in source-binding [:reference :mode]))
+               (= :ref (get-in source-binding [:expression :kind])) (uuid? target)
+               (if shared-source
+                 (= source (get-in binding [:reference :source]))
+                 (= (:ref-fn-id row) target))
+               (some? actual) (context/call-with-types snapshot #(types/subtype? actual expected-type)))
+      (= actual (get-in (checked-graph analyze snapshot target true) [:scopes [] :signature :return])))))
+
+
+(defn- shared-projection-retains-declared-read?
+  "A new projection must keep the original consumer's exact declared field
+   check at that same address. This admits its validator, never removes it."
+  [before after by-address {:keys [address expected-type additional-types] :as check}]
+  (let [{:keys [row shared-source public-path] :as certificate} (get by-address address)
+        [scope path] address
+        old (descriptor/find-node (get-in before [:scopes (second scope) :declared-contract]) path)
+        current (descriptor/find-node (get-in after [:scopes (second scope) :declared-contract]) path)
+        binding (reads/binding-at after address)]
+    (and (::closed-shared-writer certificate) shared-source (reads/field-read? check) (empty? additional-types)
+         (= old current) (= expected-type (:type old) (:expected-type binding)
+                            (get-in before [:public-input :routes public-path :completion-type]))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in after [:proofs address])))
+         (= (:id row) (:binding-id binding)) (= :projection (get-in binding [:reference :mode]))
+         (= (:address shared-source) (get-in binding [:reference :source])))))
+
+
 (defn- shared-value-read?
   [after by-address checked {:keys [address expected-type kind trigger] :as check}]
   (let [{:keys [row shared-source]} (get by-address address)
@@ -908,6 +950,7 @@
                                   (or (current check) (seq (:additional-types check))
                                       (seq (:additional-types (get by-id (:id check))))) check
                                   (or (reads/discharged? snapshot before after certificates check)
+                                      (checked-shared-reference-read? snapshot analyze after by-address check)
                                       (and nullable? (nullable-readers/discharged? before after by-address check))
                                       (and (not (contains? by-id (:id check)))
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
@@ -928,6 +971,7 @@
                                    (or (ref-checks check) (annotations check)
                                        (and (empty? (:additional-types check))
                                             (or (shared-value-read? after by-address ref-checks check)
+                                                (shared-projection-retains-declared-read? before after by-address check)
                                                 (and nullable? (nullable-readers/shared-collection-check? before after by-address check))
                                                 (reads/unchanged-field-read? before after check)
                                                 (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))

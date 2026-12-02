@@ -1,0 +1,60 @@
+(ns graphden.input.source-authored-list-ends-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.lookups :as lookups]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.source :as source]
+    [graphden.input.source-list :as source-list]
+    [graphden.input.source-list-ends :as ends]
+    [graphden.input.source-reader-writers :as writers]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]))
+
+
+(def table-definition
+  {:namespace "example" :name :table :parent :core.collections/zipmap
+   :args {:keys ["first"] :vals ["one"]}})
+
+
+(def definitions
+  [{:namespace "core.collections" :name :zipmap
+    :args {:keys {:type '[:list k]} :vals {:type '[:list v]}} :return-type '[:map k v]}
+   table-definition
+   {:namespace "example" :name :identity :args {:value {:type :any}} :return-type :any}
+   {:namespace "example" :name :read-table :parent :identity :args {:value :table}}])
+
+
+(defn- prepare
+  [forms]
+  (let [prepared (parse/prepare-module forms {} {})
+        by-kind (group-by :kind (parse/parse-prepared-module prepared))
+        graph (lookups/build-lookups {:fns (:fn by-kind) :slots (:slot by-kind) :fn-slots (:fn-slot by-kind)
+                                      :bindings (:binding by-kind) :list-items (:binding-list-item by-kind)})
+        incoming (delay (writers/incoming-uses graph))
+        context (assoc prepared ::source-list/authored-terminals (memoize (partial ends/authored-terminals graph incoming)))
+        plan (source/verify-module (source/plan-module forms context) context)]
+    {:graph graph :incoming incoming :table (first (filter #(= table-definition (:source %)) (:definitions plan)))}))
+
+
+(deftest fixed-uses-write-the-generated-continuation-into-the-declaration
+  (let [owner (ids/fn-id "example" :table)
+        slot (ids/slot-id (ids/fn-id "core.collections" :zipmap) :keys)
+        {:keys [graph incoming table]} (prepare definitions)
+        origin (builder/origin owner slot)
+        uses (get @incoming owner)
+        changed (assoc-in graph [:bindings-by-fn owner 0 :id] (random-uuid))]
+    (is (= :authored-source-equivalent (:verification table)))
+    (is (= {:keys [:list-builder {:tail :closed :items [[:value "first"]]}]
+            :vals [:list-builder {:tail :closed :items [[:value "one"]]}]}
+           (get-in table [:proposed :bind])))
+    (is (= origin (select-keys (get (ends/authored-terminals graph incoming owner) slot) (keys origin))))
+    (is (nil? (ends/authored-terminals graph (delay {owner [(assoc (first uses) :kind :list-item)]}) owner)))
+    (is (nil? (ends/authored-terminals graph (delay {owner [(assoc-in (first uses) [:row :id] (random-uuid))]}) owner)))
+    (is (nil? (ends/authored-terminals changed incoming owner)))))
+
+
+(deftest an-extending-descendant-retains-the-open-contribution
+  (let [child {:namespace "example" :name :more :parent :table :args {:keys ["second"] :vals ["two"]}}
+        {:keys [table]} (prepare (conj definitions child))]
+    (is (= :authored-source-equivalent (:verification table)))
+    (is (= [:open :open] (mapv #(get-in table [:proposed :bind % 1 :tail]) [:keys :vals])))))

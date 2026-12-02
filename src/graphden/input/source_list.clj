@@ -172,7 +172,7 @@
   (when (:records trace)
     (let [names (field-names name->id module-ns source)
           inlines (:inline-items trace)
-          form (source-form source names inlines)
+          form (assoc-in (source-form source names inlines) [1 :tail] (:tail (peek (:fragments trace))))
           refs (keep (fn [[op payload]] (when (and (= :ref op) (keyword? payload)) payload)) (get-in form [1 :items]))]
       {:expression form :list-ref-names (select-keys names refs) :list-inline-items inlines})))
 
@@ -209,6 +209,12 @@
         (reject! :list-target-origin-required))
       (let [contributions (into [] (keep #(contribution context % (records-of %) original-for target field)) chain)
             fragments (mapv :fragment contributions)
+            current (peek fragments)
+            approved (when-let [approved-for (::authored-terminals context)]
+                       (get (approved-for (:owner-id current)) target))
+            fixed? (and approved (= :open (:tail current))
+                        (= (select-keys approved (keys current)) current))
+            fragments (cond-> fragments fixed? (assoc (dec (count fragments)) (assoc current :tail :closed)))
             slot (some #(when (and (= :slot (:kind %)) (= target (:id %))) %) (records-of slot-definition))]
         (when-not (and slot (= binding-id (:binding-id (peek fragments)))) (reject! :list-binding-origin-mismatch))
         (assoc (materialize (assoc (builder/link-fragments fragments) :fragments fragments)

@@ -8,6 +8,8 @@
     [graphden.input.source :as source]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-legacy-readers :as legacy-readers]
+    [graphden.input.source-list :as source-list]
+    [graphden.input.source-list-ends :as list-ends]
     [graphden.input.source-origins :as origins]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snapshot]))
@@ -142,7 +144,8 @@
   (let [visible (into originals definitions)
         legacy-graph (when legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph))))
         prepared (cond-> (shared-forwarding prepared baselines)
-                   legacy-graph (assoc ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)))
+                   legacy-graph (assoc ::source-list/authored-terminals (memoize (partial list-ends/authored-terminals legacy-graph (::writers/incoming legacy-graph)))
+                                       ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)))
         package (snapshot/package-index prepared visible)
         package (-> package
                     (assoc :closure-baselines baselines :query-lookups query-lookups :positional-products positional-products :terminal-products terminal-products)

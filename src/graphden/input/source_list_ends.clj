@@ -62,6 +62,43 @@
   (into {} (map (juxt :slot-id identity)) (get-in graph [:bindings-by-fn owner])))
 
 
+(defn- original-fragment
+  [graph owner target {:keys [id] :as row}]
+  (let [items (get-in graph [:items-by-binding id])]
+    (when (and (= [id owner target] ((juxt :id :fn-id :slot-id) row))
+               (= id (ids/binding-id owner target)) (= row (get-in graph [:binding-by-fn-slot [owner target]]))
+               (= :binding (:kind row)) (false? (:value-present row)) (true? (:list-append row))
+               (not-any? some? (map row [:value :list-closed :ref-fn-id :resolver-fn-id :type-override-fn-id
+                                         :override-kind :required :terminal :description]))
+               (seq items))
+      (assoc (builder/origin owner target) :scope-path [] :target-path [target] :tail :open
+             :items (mapv (fn [{:keys [id position value ref-fn-id]}]
+                            (if ref-fn-id
+                              {:id id :position position :kind :ref :fn-id ref-fn-id}
+                              {:id id :position position :kind :value :value value})) items)))))
+
+
+(defn- direct-reference?
+  [graph target {:keys [kind owner row]}]
+  (and (= :ref-fn-id kind) (= target (:ref-fn-id row)) (= owner (:fn-id row))
+       (= (:id row) (ids/binding-id owner (:slot-id row)))
+       (= row (get-in graph [:binding-by-fn-slot [owner (:slot-id row)]]))))
+
+
+(defn authored-terminals
+  "Return original local fragments whose native continuation was fixed at every
+   possible original entry. A new child or a non-reference use reopens the owner."
+  [graph incoming owner]
+  (let [[parent & additional] (get-in graph [:fn-map owner :parent-ids])]
+    (when (and (empty? additional) (contains? #{zipmap-id sub-id} parent)
+               (empty? (get-in graph [:children-by-fn owner]))
+               (every? (partial direct-reference? graph owner) (get @incoming owner)))
+      (let [rows (original-bindings graph owner)
+            fragments (keep (fn [[target row]] (original-fragment graph owner target row)) rows)]
+        (when (and (= (count rows) (count fragments)) (fixed-owner? graph owner parent fragments rows))
+          (into {} (map (juxt :target-id identity)) fragments))))))
+
+
 (defn- inherited-table
   [graph by-owner leaf value-prefix leaf-rows]
   (let [[parent :as parents] (get-in graph [:fn-map leaf :parent-ids])

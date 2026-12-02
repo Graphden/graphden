@@ -8,6 +8,7 @@
     [graphden.input.native-schema :as native]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.signatures :as signatures]
+    [graphden.packages.native-abi :as native-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -40,14 +41,20 @@
           expected (update-vals (:args signature) types/resolve-alias)
           return-node (descriptor/resolve-descriptor ctx return-type-fn-id)
           expected-return (types/resolve-alias (:return signature))
+          physical (:physical-abi signature)
+          physical? (and physical (native-abi/matches? physical fields return-type-fn-id))
+          compatible? (fn [node type]
+                        (or (native/compatible? ctx node type)
+                            (and physical? (= type (:type node)))))
           exact? (and (= args expected) (= (:type return-node) expected-return))
           reconstruct? (and (not exact?)
-                            (or ordered-fields
+                            (or ordered-fields physical?
                                 (every? #(= (:id %) (ids/slot-id base (:name %))) fields))
                             (= (set (keys args)) (set (keys expected)))
-                            (every? #(native/compatible? ctx % (get expected (:name %))) fields)
-                            (native/compatible? ctx return-node expected-return))]
-      (when-not (and (or (nil? ordered-fields) (= ordered-fields (mapv (juxt :id :name :required) fields)))
+                            (every? #(compatible? % (get expected (:name %))) fields)
+                            (compatible? return-node expected-return))]
+      (when-not (and (or (nil? physical) physical?)
+                     (or (nil? ordered-fields) (= ordered-fields (mapv (juxt :id :name :required) fields)))
                      (or exact? reconstruct?))
         (context/reject! :implementation-signature-mismatch {:fn-id base}))
       (cond-> {:base-fn-id base :root-entry signature :impl impl

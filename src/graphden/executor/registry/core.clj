@@ -23,6 +23,7 @@
     [graphden.executor.capabilities :as capabilities]
     [graphden.executor.composition.core :as composition]
     [graphden.executor.registry :as base-registry]
+    [graphden.packages.native-abi :as native-abi]
     [graphden.packages.records :as records]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]))
@@ -1136,10 +1137,11 @@
          native (when checked-declarations (checked-declarations signatures))
          fn-def-records (mapv def-pair->fn-def-record (apply dissoc defs (keys native)))
          records-list (into (records/parse-module fn-def-records extra-name->id) (mapcat val native))
+         trusted-signatures (native-abi/with-physical-abis signatures records-list)
          name->id (composition/write-records! storage records-list ns-id-map)]
      ;; A package boot can retain the exact signature from its registration
      ;; even if another branch publishes a rich type while storage sync runs.
-     (vary-meta name->id assoc ::registered-signatures signatures))))
+     (vary-meta name->id assoc ::registered-signatures trusted-signatures))))
 
 
 (defn sync-primitives!

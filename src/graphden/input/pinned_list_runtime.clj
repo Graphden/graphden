@@ -6,6 +6,7 @@
     [graphden.input.context :as context]
     [graphden.input.list-execution :as lists]
     [graphden.input.stored-implementations :as stored]
+    [graphden.packages.native-abi :as native-abi]
     [graphden.types.check :as check]))
 
 
@@ -16,7 +17,9 @@
                  {:input-id input-type-id :return-id list-type-id
                   :ordered-fields (mapv (juxt :id :name :required) (:fields contract))
                   :memberships (into #{} (comp (filter #(= :fn-slot (:kind %))) (map (juxt :id :slot-id :position))) declaration-records)
-                  :signature (:root-entry list-implementation)
+                  :signature (let [signature (:root-entry list-implementation)]
+                               (get (native-abi/with-physical-abis {(:fn-id signature) signature} declaration-records)
+                                    (:fn-id signature)))
                   :impl (lists/compile-arguments (get-in list-implementation [:generated-list :operands]))})))
 
 

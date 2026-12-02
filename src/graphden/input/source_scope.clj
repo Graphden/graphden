@@ -683,7 +683,7 @@
         {:keys [expected-type reference]} (get-in after [:scopes scope-path :bindings address])
         node (get-in after [:scopes (second use-scope)])
         actual (:actual-type reference)
-        zipmap-lookup (collections/open-zipmap-lookup before after address use-scope original expected-type actual)
+        zipmap-lookup (collections/zipmap-lookup before after address use-scope original expected-type actual)
         repeated-lookup (when (and (:repeated-occurrences certificate) (= [:map :keyword :any] actual))
                           (let [operand [(first address) (get-in after [:scopes scope-path :signature-source :argument-paths :coll])]
                                 id [operand :value-type :field-read]
@@ -875,6 +875,77 @@
          (= (:address shared-source) (get-in binding [:reference :source])))))
 
 
+(defn- repeated-record-lookup-read?
+  "The same declared lookup domain is freshened separately at each original reader.
+   Match each checked projection to the original writer, including its private binder."
+  [before after by-address checked {:keys [address expected-type kind trigger] :as check}]
+  (let [[scope path] address
+        {:keys [row shared-source copy-of public-path repeated-occurrences]} (get by-address address)
+        [source-scope source-path :as source] (:address shared-source)
+        primary (get by-address source)
+        lookup (:checked-lookup primary)
+        declared (descriptor/find-node (get-in before [:scopes (second scope) :declared-contract]) path)
+        primary-declared (descriptor/find-node (get-in before [:scopes (second source-scope) :declared-contract]) source-path)
+        field-type (:type declared)
+        binding (reads/binding-at after address)]
+    (and lookup shared-source (reads/field-read? check) (empty? (:additional-types check))
+         (= copy-of (get-in primary [:row :id]))
+         (contains? repeated-occurrences address) (contains? repeated-occurrences source)
+         (= repeated-occurrences (:repeated-occurrences primary))
+         (= path source-path) (= declared primary-declared)
+         (lookup-abi/jsonb-get-collection-type? field-type)
+         (types/record-type? (get-in lookup [:graph :scopes [] :signature :return]))
+         (= declared (descriptor/find-node (get-in after [:scopes (second scope) :declared-contract]) path))
+         (= expected-type (:expected-type binding) (variables/type-in-scope scope field-type)
+            (get-in before [:public-input :routes public-path :completion-type]))
+         (= (:type lookup) (variables/type-in-scope source-scope field-type) (get-in binding [:reference :actual-type]))
+         (= source (get-in binding [:reference :source])) (= :projection (get-in binding [:reference :mode]))
+         (= (:id row) (:binding-id binding))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in after [:proofs address])))
+         (checked (assoc check :id [source kind trigger] :address source :scope source-scope :path source-path
+                         :expected-type (:type lookup))))))
+
+
+(defn- specialized-shared-identity-read?
+  "A native identity can retain the writer’s concrete check at the same field
+   where a formerly supplied value had an :any validator."
+  [snapshot analyze before after by-address {:keys [address expected-type] :as old} current]
+  (let [[scope path] address
+        prior (reads/binding-at before address)
+        binding (reads/binding-at after address)
+        source (get-in binding [:reference :source])
+        {:keys [row copy-of shared-source] :as reader} (get by-address source)
+        anchor (:address shared-source)
+        primary (get by-address anchor)
+        target (get-in primary [:row :ref-fn-id])
+        root (reads/binding-at after anchor)
+        checked-type (:expected-type current)
+        [anchor-scope] anchor
+        child [(first anchor-scope) (conj (second anchor-scope) copy-of)]
+        edge {:from anchor :to child :binding-id copy-of :target-fn-id target :mode :value}
+        old-node (get-in before [:scopes (second scope)])
+        new-node (get-in after [:scopes (second scope)])]
+    (when (and (= :any expected-type) (some? checked-type) (not= :any checked-type)
+               (not (types/type-any? types/type-var? checked-type))
+               (reads/field-read? old) (empty? (:additional-types old)) (= old (assoc current :expected-type expected-type))
+               (::closed-shared-writer reader) (::closed-shared-writer primary) (uuid? copy-of) (uuid? target)
+               (= (:signature-source old-node) (:signature-source new-node))
+               (= source (lookup-abi/identity-projection-source old-node scope expected-type)
+                  (lookup-abi/identity-projection-source new-node scope checked-type))
+               (= path (get-in new-node [:signature-source :argument-paths :value]))
+               (= (select-keys prior [:binding-id :expression :origin-fn-id]) (select-keys binding [:binding-id :expression :origin-fn-id]))
+               (= expected-type (:expected-type prior)) (= checked-type (:expected-type binding))
+               (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address]))
+                  ((juxt :status :reason) (get-in after [:proofs address])))
+               (= (:id row) (:binding-id (reads/binding-at after source)))
+               (= anchor (get-in (reads/binding-at after source) [:reference :source]))
+               (= copy-of (get-in primary [:row :id]) (:binding-id root))
+               (= :value (get-in root [:reference :mode])) (= {:kind :ref :fn-id target} (:expression root))
+               (some #{edge} (:dependencies after))
+               (= checked-type (get-in root [:reference :actual-type]) (get-in after [:scopes (second child) :signature :return])))
+      (= checked-type (get-in (checked-graph analyze snapshot target true) [:scopes [] :signature :return])))))
+
+
 (defn- shared-value-read?
   [after by-address checked {:keys [address expected-type kind trigger] :as check}]
   (let [{:keys [row shared-source]} (get by-address address)
@@ -954,7 +1025,8 @@
                                       (and nullable? (nullable-readers/discharged? before after by-address check))
                                       (and (not (contains? by-id (:id check)))
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
-                                  (or (reads/specialized-null-test? before after check (get by-id (:id check)))
+                                  (or (specialized-shared-identity-read? snapshot analyze before after by-address check (get by-id (:id check)))
+                                      (reads/specialized-null-test? before after check (get by-id (:id check)))
                                       (collections/repeated-lookup-read? before after by-address check (get by-id (:id check)))
                                       (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check))))
                                   (get by-id (:id check))
@@ -971,6 +1043,7 @@
                                    (or (ref-checks check) (annotations check)
                                        (and (empty? (:additional-types check))
                                             (or (shared-value-read? after by-address ref-checks check)
+                                                (repeated-record-lookup-read? before after by-address ref-checks check)
                                                 (shared-projection-retains-declared-read? before after by-address check)
                                                 (and nullable? (nullable-readers/shared-collection-check? before after by-address check))
                                                 (reads/unchanged-field-read? before after check)

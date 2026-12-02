@@ -176,9 +176,9 @@
            (and (= "ref" (:expression-kind row)) (= :value (get-in producer [:reference :mode])))))))
 
 
-(defn open-zipmap-lookup
-  "Specialize only the private binder of the original get reader from the
-   exact native zipmap and its checked key-list element type."
+(defn zipmap-lookup
+  "Recover the original native get reader from its zipmap producer. A closed
+   record retains its validator with the same private binder at that read."
   [before after [scope :as address] use-scope original expected actual]
   (let [node (get-in after [:scopes (second scope)])
         {:keys [base-fn-id root-entry argument-paths] :as native} (:signature-source node)
@@ -205,12 +205,20 @@
                (= {:keys [(ids/slot-id zip-id :keys)] :vals [(ids/slot-id zip-id :vals)]}
                   (get-in zip [:signature-source :argument-paths]))
                (empty? (:metadata-proofs zip))
-               (types/type-var? variable) (= #{:keyword variable} key-members)
                (= actual (get-in zip [:signature :return]))
-               (types/subtype? actual expected)
-               (= [:list key-type] (get-in zip [:signature :resolved-bindings :keys :type]))
-               (let [old-key (some #(when (types/map-type? %) (types/map-key %)) (types/union-members original))]
-                 (= expected (types/resolve {old-key key-type} original) (types/resolve (:substitution after) original))))
+               (let [old-key (some #(when (types/map-type? %) (types/map-key %)) (types/union-members original))
+                     keys-type (get-in zip [:signature :resolved-bindings :keys :type])]
+                 (if (types/record-type? actual)
+                   (and (seq actual) (every? keyword? (keys actual))
+                        (= [:list :keyword] keys-type)
+                        (= expected original)
+                        (= [:deferred :runtime-type-obligation]
+                           ((juxt :status :reason) (get-in after [:proofs address])))
+                        (types/subtype? actual (types/resolve {old-key :keyword} expected)))
+                   (and (types/type-var? variable) (= #{:keyword variable} key-members)
+                        (types/subtype? actual expected)
+                        (= [:list key-type] keys-type)
+                        (= expected (types/resolve {old-key key-type} original) (types/resolve (:substitution after) original))))))
       operand)))
 
 

@@ -189,6 +189,32 @@
         expected))))
 
 
+(defn- nullable-identity-read-type
+  "Validate a nullable record forwarded from one invocation through the identity’s shared input."
+  [analysis expressions [scope :as address] expected]
+  (when (types/union-type? expected)
+    (let [arms (set (types/union-members expected))
+          node (get-in analysis [:scopes (second scope)])
+          native [scope (get-in node [:signature-source :argument-paths :value])]
+          projection (lookup-abi/identity-projection-source node scope expected)
+          anchor (get-in expressions [projection :source])
+          producer (get expressions anchor)
+          installed (get-in analysis [:scopes (second (first anchor)) :bindings anchor])
+          source (get-in analysis [:scopes (second scope) :bindings projection])]
+      (when (and (= 2 (count arms)) (arms :null) (some types/record-type? arms)
+                 projection (contains? #{native projection} address)
+                 (= projection (get-in expressions [native :source])) (= :read (get-in expressions [native :op]) (get-in expressions [projection :op]))
+                 (= anchor (get-in source [:reference :source])) (= :projection (get-in source [:reference :mode]))
+                 (= :invoke (:op producer)) (= :value (get-in installed [:reference :mode]))
+                 (= (:binding-id producer) (:binding-id installed)) (uuid? (:binding-id producer))
+                 (= (:target-id producer) (get-in installed [:expression :fn-id])
+                    (get-in analysis [:scopes (second (:scope producer)) :fn-id]))
+                 (= expected (get-in expressions [address :type]) (get-in source [:reference :actual-type])
+                    (get-in installed [:reference :actual-type]) (get-in analysis [:scopes (second (:scope producer)) :signature :return]))
+                 (validatable-type? expected))
+        expected))))
+
+
 (defn- supplied-read-type
   [{:keys [op type optional-native-read?]} expected]
   (when (and (= :supplied op) (not optional-native-read?) (= expected type)
@@ -335,7 +361,7 @@
                             (set (types/union-members expected))))
             (jsonb-scalar-union? expected)
             (and (types/union-type? expected) (seq (types/union-members expected))
-                 (every? #{:null :bool :text :int :float :numeric :keyword [:list :any]}
+                 (every? #{:null :bool :text :int :float :numeric :keyword :uuid [:list :any]}
                          (types/union-members expected)))
             (hiccup-children? analysis address expected)) expected
         (hiccup-tail? analysis address expected op) [:list hiccup-elements]
@@ -486,6 +512,7 @@
                       (when (empty? additional-types)
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (projected-null-test-type analysis expressions address expected-type)
+                      (when (empty? additional-types) (nullable-identity-read-type analysis expressions address expected-type))
                       (when (= :invoke op)
                         (let [node (get-in analysis [:scopes (second (first address))])
                               binding (get-in node [:bindings address])]

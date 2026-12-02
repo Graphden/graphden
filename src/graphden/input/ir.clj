@@ -877,8 +877,10 @@
   (when-let [defaults (seq (filter (comp record-default? val) expressions))]
     (let [referred (into #{} (mapcat (juxt :source :default-source)) (vals expressions))]
       (doseq [[address {:keys [default-source fields type]}] defaults]
+        ;; The record view checks keys and retains typed, lazy field cells.
         (when-not (and (validatable-record? type)
-                       (or (= type (get-in expressions [default-source :type]))
+                       (or (= :any (get-in expressions [default-source :type]))
+                           (= type (get-in expressions [default-source :type]))
                            (verified-zipmap-record? analysis expressions scopes default-source type))
                        (every? (fn [[name child]]
                                  (let [cell (get expressions child)]

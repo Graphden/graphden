@@ -2,8 +2,13 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.runtime :as rt]
+    [graphden.input.analysis :as analysis]
+    [graphden.input.compile :as compiler]
+    [graphden.input.compiler-fixture :as fixture]
     [graphden.input.frame :as frame]
     [graphden.input.ir :as ir]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.check :as check]
     [graphden.types.validator :as validator]))
 
 
@@ -62,3 +67,54 @@
           :empty-override [:missing-required-input 0]
           :explicit-nil [:unknown-supplied-address 0]}
          (evaluate-cases))))
+
+
+(defn- computed-record-default
+  [source-type]
+  (let [native (ids/fn-id "test.record-default" :consumer)
+        original-id fixture/id]
+    (with-redefs [fixture/id (fn [value]
+                               (cond
+                                 (= :root value) native
+                                 (= [:root [:record]] value) (ids/slot-id native :record)
+                                 :else (original-id value)))]
+      (let [definitions {:root {:input {:record {:required :text :spare :text} :value source-type}
+                                :optional #{[:record]} :return :any
+                                :bindings {[:value] {:ref :producer}}}
+                         :producer {:input {} :return :any}}
+            {context :context} (fixture/model definitions :root)
+            row {:id (random-uuid) :fn-id native :scope-path [] :target-path (fixture/field-path :root [:record])
+                 :value-present false :projection-scope-path [] :projection-path (fixture/field-path :root [:value])}
+            context (assoc-in context [:bindings (:id row)] row)
+            checked (analysis/analyze-effective-input context native {:check-expression check/check-input-binding})
+            calls (atom 0) stored (atom nil) demand (atom nil)
+            functions {:producer (fn [_ _] (swap! calls inc) @stored)
+                       :root (fn [args _]
+                               (if (= :none @demand) :skipped
+                                   (get (rt/resolve-arg args :record) @demand)))}
+            implementations (-> (fixture/implementations definitions functions)
+                                (assoc-in [native :root-entry :fn-id] native)
+                                (assoc-in [native :root-entry :namespace] "test.record-default")
+                                (assoc-in [native :root-entry :name] :consumer)
+                                (assoc-in [native :root-entry :effects] #{}))
+            invoke (compiler/compile-named checked {:context context :snapshot-id (:snapshot-id context)
+                                                    :allow-fn? (constantly true) :implementations implementations})]
+        (fn [input value read-field]
+          (reset! calls 0) (reset! stored value) (reset! demand read-field)
+          [(try (invoke input nil)
+                (catch clojure.lang.ExceptionInfo error
+                  (or (:code (ex-data error)) (:type (ex-data error)))))
+           @calls])))))
+
+
+(deftest computed-untyped-record-defaults-retain-lazy-typed-leaves
+  (let [invoke (computed-record-default :any)]
+    (is (= ["ready" 1] (invoke {} {:required "ready" :spare 7} :required)))
+    (is (= [:execution-error/type-mismatch 1] (invoke {} {:required "ready" :spare 7} :spare)))
+    (is (= [:missing-required-input 1] (invoke {} {:spare "unused"} :required)))
+    (is (= [:missing-required-input 1] (invoke {} "invalid record" :required)))
+    (is (= [:skipped 0] (invoke {} nil :none)))
+    (is (= ["override" 0] (invoke {:record {:required "override" :spare "ok"}} nil :required))))
+  (is (= :unproved-whole-record-default
+         (try (computed-record-default :text) nil
+              (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))

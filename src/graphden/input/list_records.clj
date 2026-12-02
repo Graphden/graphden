@@ -10,12 +10,24 @@
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.types :as types]))
+    [graphden.packages.records.types :as types]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (defn- reject!
   [code]
   (throw (ex-info "Cannot materialize list builder declaration" {:type :input/list-builder :code code})))
+
+
+(defn constructor-field
+  "A vector always constructs a list. A List|Set consumer still retains
+   its entire declared schema and exact physical type FK."
+  [{:keys [type type-id] :as field} names]
+  (if-let [branch (and (shapes/union-type? type) (shapes/vector-binding-type type))]
+    (do
+      (when-not (= type-id (types/resolve-type-ref type names)) (reject! :list-element-declarations-required))
+      (assoc field :type branch :type-id (types/resolve-type-ref branch names)))
+    field))
 
 
 (defn- item-type-id
@@ -61,7 +73,8 @@
   ([{:keys [builder-id tail-id items] :as fragment} field name->id use-path]
    (builder/link-fragments [fragment])
    (builder/compiler-items fragment)
-   (let [element-id (item-type-id field name->id)
+   (let [field (constructor-field field name->id)
+         element-id (item-type-id field name->id)
          input (assoc (migration/input-type-record {:id builder-id}) :kind :fn)
          input-id (:id input)
          owner {:kind :fn :id builder-id :parent-ids [] :input-type-fn-id input-id :return-type-fn-id (:type-id field)

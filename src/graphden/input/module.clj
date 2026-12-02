@@ -187,7 +187,7 @@
                        (rich/closed-callable-shape? type)
                        (rich/callable-field? (group-by :id declaration-records) (:type-override-fn-id pin) type))
           (reject! :unverified-callable-reference-pin))
-        [names (select-keys pin [:type :type-override-fn-id :target-path])])
+        [names (select-keys pin [:type :type-override-fn-id :target-path :binding-id :ref-fn-id])])
 
       (and (rich/callable-shape? type) (nil? callable-id))
       (let [owner (some #(when (= (first scope) (:id %)) %) declaration-records)

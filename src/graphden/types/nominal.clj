@@ -40,7 +40,7 @@
   [row]
   (and (nil? (:base-fn-id row))
        (vector? (:constraint row))
-       (or (contains? #{:list :map :tuple :union :variant :refine :fn tag} (first (:constraint row)))
+       (or (contains? #{:list :set :map :tuple :union :variant :refine :fn tag} (first (:constraint row)))
            (shapes/marker-type? (:constraint row)))))
 
 

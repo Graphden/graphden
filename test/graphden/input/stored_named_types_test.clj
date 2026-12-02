@@ -164,3 +164,16 @@
         expected (records/resolve-type-ref callable {})]
     (is (some #(= expected (:id %)) records))
     (is (= {:value 42} (observe source {}) (observe stored {})))))
+
+
+(deftest set-elements-resolve-through-authorized-nominal-rows
+  (let [{:keys [source stored cold]}
+        (fixture [{:name :element :union [:keyword :int]}
+                  {:name :envelope :type {:members [:set :element]}}] :envelope)
+        element (ids/fn-id "empty-record-fixture" :element)]
+    (is (= {} (:aliases cold)))
+    (is (contains? (:fns cold) element))
+    (doseq [program [source stored]]
+      (is (= {:value {:members #{:key 7}}} (observe program {:members #{:key 7}})))
+      (is (= :execution-error/type-mismatch (:type (observe program {:members #{false}}))))
+      (is (= :execution-error/type-mismatch (:type (observe program {:members [:key]})))))))

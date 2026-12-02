@@ -136,7 +136,7 @@
 
   {:name :contains?
    :description "True iff the collection contains the given key (Clojure's `contains?`). For vectors this checks the index, NOT the value."
-   :args {:coll {:type [:union :null [:map a :any] [:list :any]] :description "Collection to test. Nil treated as empty."}
+   :args {:coll {:type [:union :null [:map a :any] [:list :any] [:set :any]] :description "Collection to test for a map key, vector index, or set member. Nil is empty."}
           :key {:type :any :description "Key (or index) to look up."}}
    :return-type :bool}
 

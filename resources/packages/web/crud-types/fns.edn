@@ -718,7 +718,7 @@
   {:name :to-set
    :description "Coerce a sequence into a Clojure set. Useful when the result is consumed as a containment predicate (`every? the-set xs`) — vector/list would silently mis-behave there."
    :args {:coll {:type [:list a] :description "Source sequence."}}
-   :return-type [:list a]}
+   :return-type [:set a]}
 
   {:name :_types-candidates-effects-raw
    :description "Stage 1b — the raw `:effects` list off the JSON body (vector of strings), or nil when omitted."

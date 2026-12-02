@@ -157,6 +157,21 @@
           (slot-type-of src-owner src-arg defs-by-name))))))
 
 
+(defn- declared-slot-type
+  [fd owner-arg]
+  (cond
+    (nil? fd) nil
+    (:type fd) (arg-spec-type (get (:type fd) owner-arg))
+    (:list fd) :sequence
+    (:refine fd) (:base (:refine fd))
+    ;; Base-fn or composed with own :args declarations.
+    (and (:args fd) (contains? (:args fd) owner-arg))
+    (arg-spec-type (get (:args fd) owner-arg))
+    ;; Rename slot — the slot name doesn't appear as an :args key,
+    ;; but a binding's `:as` does, with the type pinned alongside.
+    :else (rename-spec-type fd owner-arg)))
+
+
 (defn slot-type-of
   "Find the declared type of `[owner-name owner-arg]`. Inspects the
    owner's type-row / base-fn / record / refinement / list shape.
@@ -171,18 +186,7 @@
    pinned stays nil here — `rename-source-type` answers that for the
    parser's list-vs-literal decision alone."
   [owner-name owner-arg defs-by-name]
-  (let [fd (get defs-by-name owner-name)]
-    (cond
-      (nil? fd) nil
-      (:type fd) (arg-spec-type (get (:type fd) owner-arg))
-      (:list fd) :sequence
-      (:refine fd) (:base (:refine fd))
-      ;; Base-fn or composed with own :args declarations.
-      (and (:args fd) (contains? (:args fd) owner-arg))
-      (arg-spec-type (get (:args fd) owner-arg))
-      ;; Rename slot — the slot name doesn't appear as an :args key,
-      ;; but a binding's `:as` does, with the type pinned alongside.
-      :else (rename-spec-type fd owner-arg))))
+  (declared-slot-type (get defs-by-name owner-name) owner-arg))
 
 
 (defn rename-target
@@ -491,6 +495,29 @@
   ((reference-search defs-by-name) composed-fn-name arg-name seen))
 
 
+(def ^:private original-binding-domain (Object.))
+
+
+(defn with-original-binding-domain
+  "During offline migration, retain the previous native declaration for the
+   historical slot-choice heuristic. The corrected declaration still owns
+   the emitted physical schema and all execution checks."
+  [declaration original]
+  (let [shape #(-> (dissoc % :source-file :source-line :fn-id :return-type :description)
+                   (update :args update-vals (fn [arg] (if (map? arg) (dissoc arg :description :type) {}))))]
+    (when-not (and (map? (:args original)) (map? (:args declaration))
+                   (every? #(not-any? (partial contains? %) [:parent :parents]) [declaration original])
+                   (= (shape original) (shape declaration)))
+      (throw (ex-info "Incompatible original slot-disambiguation declaration"
+                      {:type :records/invalid-binding-origin :name (:name declaration)}))))
+  (vary-meta declaration assoc original-binding-domain original))
+
+
+(defn- binding-domain
+  [definition]
+  (get (meta definition) original-binding-domain definition))
+
+
 (defn- value-return-type
   "Extract the declared `:return-type` of a binding value, or nil
    when the value is a literal / unresolvable.
@@ -512,7 +539,7 @@
       ;; don't re-state it.
       (some (fn [name-in-chain]
               (when-let [fd (get defs-by-name name-in-chain)]
-                (:return-type fd)))
+                (:return-type (binding-domain fd))))
             (chain-of ref-name defs-by-name)))))
 
 
@@ -535,8 +562,9 @@
    slots are merely subtype-related, not distinct.)"
   [inh-hit ref-hit binding-value defs-by-name]
   (if-let [vt (value-return-type binding-value defs-by-name)]
-    (let [inh-slot-type (apply slot-type-of (conj inh-hit defs-by-name))
-          ref-slot-type (apply slot-type-of (conj ref-hit defs-by-name))
+    (let [old-type (fn [[owner arg]] (declared-slot-type (binding-domain (get defs-by-name owner)) arg))
+          inh-slot-type (old-type inh-hit)
+          ref-slot-type (old-type ref-hit)
           inh-match? (and inh-slot-type (= vt inh-slot-type))
           ref-match? (and ref-slot-type (= vt ref-slot-type))]
       (cond

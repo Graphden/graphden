@@ -85,12 +85,14 @@
   (shapes/normalise-fn-type (checked-fn-shape (into [:fn] declaration))))
 
 
-(defn- execution-collection?
-  "New collection contracts retain canonical callable execution facts in DB.
-   Legacy collections keep their historical primitive FK and identity."
+(defn- inline-collection-type?
+  "Preserve an exact structural FK for set domains and for collections
+   containing canonical callable execution contracts."
   [form]
-  (and (vector? form) (#{:list :map} (first form))
-       (shapes/type-any? #(and (vector? %) (= :fn (first %)) (= 5 (count %))) form)))
+  (and (vector? form) (#{:list :map :set :union :tuple} (first form))
+       (or (shapes/type-any? shapes/set-type? form)
+           (and (#{:list :map} (first form))
+                (shapes/type-any? #(and (vector? %) (= :fn (first %)) (= 5 (count %))) form)))))
 
 
 (defn- canonical-type-data
@@ -108,7 +110,7 @@
   [shape]
   ;; JSONB reorders object keys. Only the new canonical5 identity grammar
   ;; is order-independent; legacy fn3/fn4 hashes remain byte-for-byte stable.
-  (let [shape (if (or (execution-collection? shape)
+  (let [shape (if (or (inline-collection-type? shape)
                       (and (vector? shape) (= :fn (first shape)) (= 5 (count shape))))
                 (canonical-type-data shape) shape)]
     (ids/digest-hex "SHA-1" (pr-str shape))))
@@ -186,6 +188,8 @@
     (map? t)
     (ids/anonymous-fn-id (ids/shape-hash t))
 
+    (inline-collection-type? t) (inline-type-id t)
+
     (vector? t)
     (case (first t)
       ;; Inline `[:fn args ret]` — one anonymous fn-row per shape.
@@ -196,11 +200,11 @@
       ;; of the primitive `:fn` UUID, so the editor recovers the
       ;; structural form via the row's `:constraint`.
       :fn     (inline-type-id (checked-fn-shape t))
-      :list   (if (execution-collection? t) (inline-type-id t) (ids/primitive-fn-id :sequence))
+      :list   (ids/primitive-fn-id :sequence)
       ;; A homogeneous `[:map K V]` is jsonb-shaped on the wire — same
       ;; storage kind as a record. A `[:tuple …]` is a fixed-length
       ;; sequence. The rich shape is kept in the rich-types registry.
-      :map    (if (execution-collection? t) (inline-type-id t) (ids/primitive-fn-id :jsonb))
+      :map    (ids/primitive-fn-id :jsonb)
       :tuple  (ids/primitive-fn-id :sequence)
       :refine (recur (second t) name->id)
       ;; `[:secret <inner>]` is an information-flow marker — at storage
@@ -266,7 +270,7 @@
                         (inline-fn-type-rows-from-form (nth shape 2 nil)))]
       (into [self-row] inner))
 
-    (execution-collection? form)
+    (inline-collection-type? form)
     (into [(inline-type-row form)]
           (mapcat inline-fn-type-rows-from-form (rest form)))
 
@@ -378,6 +382,7 @@
   "Project a rich type to a storage/UI kind without replacing its contract."
   [shape]
   (cond
+    (shapes/set-type? shape) :set
     (or (shapes/list-type? shape) (shapes/tuple-type? shape)) :sequence
     (or (shapes/map-type? shape) (shapes/record-type? shape)) :jsonb
     (shapes/fn-type? shape) :fn

@@ -101,7 +101,7 @@
   ([type-id type] (erased-return? type-id type {}))
   ([type-id type named-ids]
    (and (or (types/type-var? type) (= :never type)
-            (and (vector? type) (contains? #{:list :map :union} (first type))))
+            (and (vector? type) (contains? #{:list :set :map :union} (first type))))
         (descriptor/stored-source-return-type? type type-id named-ids))))
 
 

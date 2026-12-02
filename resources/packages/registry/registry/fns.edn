@@ -894,12 +894,17 @@
                         :coll {:parent :_registry-dependency-rows
                                :args {:names :_registry-dependency-names}}}}}}
 
+  ;; Keep the existing private use-site's identity when correcting its collection type.
+  {:name :_anon-77360ac96318012a
+   :description "Test an incoming dependency name against the names returned by the registry."
+   :parent :contains?
+   :args {:coll {:as :present-names :type [:set :nullable-text]}
+          :key {:as :item :type :text}}}
+
   {:name :_registry-dependency-missing?
    :parent :not
    :lambda-params [:item]
-   :args {:value {:parent :contains?
-                  :args {:coll {:as :present-names :type [:list :nullable-text]}
-                         :key {:as :item :type :text}}}}}
+   :args {:value :_anon-77360ac96318012a}}
 
   {:name :missing-package-dependencies
    :description "Graph dependency-name normalization, deduplication and ordered set difference over one scoped IN-query; empty input performs no query."

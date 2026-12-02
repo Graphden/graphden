@@ -38,7 +38,9 @@
       (when (and (= fn-id (ids/fn-id "core.collections" :contains?))
                  (= [module-ns name] ["core.collections" :contains?]) (= #{} effects) (= :bool return)
                  (= {:key :any} (dissoc args :coll))
-                 (= #{:null [:list :any] [:map variable :any]} (set (types/union-members (:coll args)))))
+                 (contains? #{#{:null [:list :any] [:map variable :any]}
+                              #{:null [:list :any] [:set :any] [:map variable :any]}}
+                            (set (types/union-members (:coll args)))))
         {:argument :coll :path [(ids/slot-id fn-id :coll)]})))
 
 

@@ -907,7 +907,7 @@
            :with-timeout "Declared signature — the body's return: a (a deadline miss throws, it never widens the type)."
            :try "Declared signature — body's type unioned with the handler's: [:union a b]."
            :vec "Declared signature — container changes, element type preserved: [:list a] → [:list a]."
-           :to-set "Declared signature — duplicates dropped, element type preserved: [:list a] → [:list a]."
+           :to-set "Declared signature — duplicates dropped, element type preserved: [:list a] → [:set a]."
            :flatten "Nested lists collapsed one level per pass — element type LUB'd across the nesting."
            :zipmap "Literal keys zipped with per-item value types — a record shape when every key is a literal keyword."
            :pairs->map "Statically-known [key value] entries folded into a record shape when every key half is a literal; any dynamic entry or computed key falls back to the wide map."

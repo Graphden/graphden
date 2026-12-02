@@ -54,7 +54,10 @@
                    (when-not (= schema (migration/stable-edn parsed))
                      (context/reject! :invalid-list-constructor {}))
                    parsed)
-                 (catch StackOverflowError _ (context/reject! :invalid-list-constructor {}))
+                 (catch Error error
+                   (if (= "java.lang.StackOverflowError" (.getName (class error)))
+                     (context/reject! :invalid-list-constructor {})
+                     (throw error)))
                  (catch Exception _ (context/reject! :invalid-list-constructor {})))]
       (expansion/assert-finite! type)
       (let [element (types/list-elem type)

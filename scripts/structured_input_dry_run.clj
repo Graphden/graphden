@@ -54,8 +54,20 @@
   {:code code :repository (:repository package) :package (:name package) :file (:path package)})
 
 
+(defn- native-binding-origin
+  [origins repository path module-ns declaration]
+  (let [source (assoc declaration :namespace module-ns :source-file path)]
+    (if-let [{:keys [original corrected]} (get origins [repository path module-ns (:name declaration)])]
+      (do
+        (when-not (= corrected declaration)
+          (throw (ex-info "Corrected native declaration differs from the submitted receipt"
+                          {:code :declaration-correction-mismatch :file path})))
+        (slots/with-original-binding-domain source (assoc original :namespace module-ns)))
+      source)))
+
+
 (defn- read-package
-  [repository root package]
+  [repository root package origins]
   (let [checksums (get-in repository [:source-identity :file-checksums])
         metadata (checked-source root (:path package) (get checksums (:path package)))
         directory (fs/parent (:path package))
@@ -64,7 +76,7 @@
         modules (mapv (fn [path]
                         (let [module (checked-source root path (get checksums path))]
                           {:path path
-                           :definitions (mapv #(assoc % :namespace (:namespace module) :source-file path)
+                           :definitions (mapv (partial native-binding-origin origins (:label repository) path (:namespace module))
                                               (:fns module))})) paths)
         package (assoc package :repository (:label repository)
                        :read-source #(checked-text root % (get checksums %))
@@ -78,11 +90,12 @@
 
 
 (defn- read-packages
-  [repositories manifest]
-  (let [roots (into {} (map (juxt :label :root)) repositories)]
-    (vec (mapcat (fn [repository]
-                   (map #(read-package repository (get roots (:label repository)) %) (:packages repository)))
-                 (:repositories manifest)))))
+  ([repositories manifest] (read-packages repositories manifest nil))
+  ([repositories manifest origins]
+   (let [roots (into {} (map (juxt :label :root)) repositories)]
+     (vec (mapcat (fn [repository]
+                    (map #(read-package repository (get roots (:label repository)) % origins) (:packages repository)))
+                  (:repositories manifest))))))
 
 
 (defn- qualify-definitions
@@ -391,7 +404,7 @@
   (let [manifest (inventory/inventory repositories)]
     (when (and expected-manifest (not= expected-manifest manifest))
       (throw (ex-info "Inventory differs from pinned manifest" {:code :manifest-mismatch})))
-    (let [packages (read-packages repositories manifest)
+    (let [packages (read-packages repositories manifest (:native-binding-origins options))
           options (cond-> options (:legacy-leaves? options) (assoc :legacy-graph (corpus-legacy-graph packages)))
           states (plan-packages packages options)
           after (inventory/inventory repositories)]

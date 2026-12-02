@@ -196,6 +196,17 @@
   (and (vector? t) (= :list (first t)) (= 2 (count t))))
 
 
+(defn set-type?
+  "A persistent set of values of one element type."
+  [t]
+  (and (vector? t) (= :set (first t)) (= 2 (count t))))
+
+
+(defn element-collection?
+  [t]
+  (or (list-type? t) (set-type? t)))
+
+
 (defn refine-type?
   "`[:refine base-type constraint]` — a NAMED subtype of `base-type`
    carrying an opaque `constraint` payload (e.g. `[:gt 0]` for
@@ -235,7 +246,7 @@
 (def ^:private structural-heads
   "Vector heads owned by the structural grammar — a marker tag must
    never shadow one."
-  #{:fn :list :map :tuple :union :refine :variant :marker-def :secret :execution-var})
+  #{:fn :list :set :map :tuple :union :refine :variant :marker-def :secret :execution-var})
 
 
 (defonce ^:private marker-registry
@@ -386,6 +397,20 @@
   (when (union-type? t) (vec (rest t))))
 
 
+(defn vector-binding-type
+  "The list branch selected by a bare vector contribution. A set value can
+   never be a vector, so a List|Set contract preserves list append syntax."
+  [t]
+  (cond
+    (or (= :sequence t) (list-type? t)) t
+    (union-type? t)
+    (let [[one two :as arms] (union-members t)]
+      (when (= 2 (count arms))
+        (cond
+          (and (list-type? one) (set-type? two)) one
+          (and (set-type? one) (list-type? two)) two)))))
+
+
 (defn fn-args
   "{arg-name arg-type} of a function type."
   [t]
@@ -441,6 +466,20 @@
       :else nil)))
 
 
+(defn set-predicate-signature
+  "The graph-callback arm of a unary predicate that also accepts a set
+   as a predicate. Membership accepts a candidate of any type."
+  [t]
+  (when (union-type? t)
+    (let [arms (union-members t)
+          f (some #(when (fn-type? %) %) arms)
+          args (fn-args f)]
+      (when (and (= 2 (count arms)) (= #{:item} (set (keys args)))
+                 (= :any (fn-ret f)) (= #{} (fn-effects f))
+                 (some #{[:set :any]} arms))
+        f))))
+
+
 (defn list-elem
   [t]
   (when (list-type? t) (nth t 1)))
@@ -492,7 +531,7 @@
   [t]
   (cond
     (fn-type? t)     (conj (vec (vals (fn-args t))) (fn-ret t))
-    (list-type? t)   [(list-elem t)]
+    (element-collection? t) [(second t)]
     (map-type? t)    [(map-key t) (map-val t)]
     (tuple-type? t)  (vec (tuple-elems t))
     (refine-type? t) [(refine-base t)]

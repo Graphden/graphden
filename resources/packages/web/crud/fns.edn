@@ -39,7 +39,7 @@
   {:name :_types-candidates-parsed-shape
    :description "Output of `:_types-candidates-parsed` — the target type plus optional effect-set / name-prefix filters. `:allowed-effects` and `:name-prefix` are nullable (caller may omit either) — `:_types-candidates-apply` treats nil as 'no filter'."
    :type {:expected :type-expression
-          :allowed-effects [:union :null [:list [:union :keyword :null]]]
+          :allowed-effects [:union :null [:set [:union :keyword :null]]]
           :name-prefix :nullable-text}}
 
   {:name :_types-usages-parsed-shape

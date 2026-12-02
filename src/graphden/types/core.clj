@@ -79,6 +79,10 @@
 (def callable-signature            shapes/callable-signature)
 (def make-fn-type                  shapes/make-fn-type)
 (def list-type?                    shapes/list-type?)
+(def set-type?                     shapes/set-type?)
+(def set-predicate-signature       shapes/set-predicate-signature)
+(def vector-binding-type           shapes/vector-binding-type)
+(def element-collection?           shapes/element-collection?)
 (def refine-type?                  shapes/refine-type?)
 (def secret-type?                  shapes/secret-type?)
 (def secret-inner                  shapes/secret-inner)
@@ -199,7 +203,7 @@
                                 (= eff :any)
                                 (and (set? eff)
                                      (every? keyword? eff)))))
-    (list-type? t)   (well-formed? (list-elem t))
+    (element-collection? t) (well-formed? (second t))
     (map-type? t)    (and (well-formed? (map-key t)) (well-formed? (map-val t)))
     (tuple-type? t)  (every? well-formed? (tuple-elems t))
     (refine-type? t) (well-formed? (refine-base t))
@@ -224,7 +228,7 @@
     (record-type? t) (mapcat unresolved-refs (vals t))
     (fn-type? t)     (concat (mapcat unresolved-refs (vals (fn-args t)))
                              (unresolved-refs (fn-ret t)))
-    (list-type? t)   (unresolved-refs (list-elem t))
+    (element-collection? t) (unresolved-refs (second t))
     (map-type? t)    (concat (unresolved-refs (map-key t))
                              (unresolved-refs (map-val t)))
     (tuple-type? t)  (mapcat unresolved-refs (tuple-elems t))
@@ -615,7 +619,7 @@
                         (into {} (map (fn [[k v]] [k (resolve-alias v seen)])) (fn-args t))
                         (resolve-alias (fn-ret t) seen)
                         (fn-effects t) (fn-execution t))
-     (list-type? t)   [:list (resolve-alias (list-elem t) seen)]
+     (element-collection? t) [(first t) (resolve-alias (second t) seen)]
      (map-type? t)    [:map (resolve-alias (map-key t) seen)
                        (resolve-alias (map-val t) seen)]
      (tuple-type? t)  (into [:tuple]
@@ -831,7 +835,7 @@
                    (if *preserve-execution-vars*
                      (fn-execution t)
                      (execution/resolve-constraint subst (fn-execution t))))
-    (list-type? t)   [:list (resolve subst (list-elem t))]
+    (element-collection? t) [(first t) (resolve subst (second t))]
     (map-type? t)    [:map (resolve subst (map-key t)) (resolve subst (map-val t))]
     (tuple-type? t)  (into [:tuple] (map #(resolve subst %)) (tuple-elems t))
     (record-type? t) (into {} (map (fn [[k v]] [k (resolve subst v)])) t)
@@ -859,7 +863,7 @@
       (type-var? t')   false
       (fn-type? t')    (or (some #(occurs? v % subst) (vals (fn-args t')))
                            (occurs? v (fn-ret t') subst))
-      (list-type? t')  (occurs? v (list-elem t') subst)
+      (element-collection? t') (occurs? v (second t') subst)
       (map-type? t')   (or (occurs? v (map-key t') subst)
                            (occurs? v (map-val t') subst))
       (tuple-type? t') (some #(occurs? v % subst) (tuple-elems t'))
@@ -886,12 +890,12 @@
           sup))
 
 
-(defn- list-subtype?
-  "List subtyping — covariant in element type. Typevar on sup side
+(defn- elements-subtype?
+  "List and set subtyping are covariant in element type. Typevar on sup side
    accepts any concrete sub elem; same rationale as `map-subtype?`."
   [sub sup]
-  (or (type-var? (list-elem sup))
-      (subtype? (list-elem sub) (list-elem sup))))
+  (or (type-var? (second sup))
+      (subtype? (second sub) (second sup))))
 
 
 (defn- map-subtype?
@@ -1102,7 +1106,7 @@
 
 (defn- jsonb-shape?
   [t]
-  (and (not= :input-stream t)
+  (and (not= :input-stream t) (not (type-any? set-type? t))
        (or (primitive? t) (record-type? t) (list-type? t) (map-type? t)
            (tuple-type? t) (refine-type? t))))
 
@@ -1437,7 +1441,8 @@
 
         (and (record-type? sub) (record-type? sup))
         (record-subtype? sub sup)
-        (and (list-type? sub) (list-type? sup))  (list-subtype? sub sup)
+        (and (element-collection? sub) (element-collection? sup) (= (first sub) (first sup)))
+        (elements-subtype? sub sup)
         (and (map-type? sub) (map-type? sup))    (map-subtype? sub sup)
         (and (tuple-type? sub) (tuple-type? sup)) (tuple-subtype? sub sup)
         ;; A fixed-length tuple IS a list at runtime (both are
@@ -1871,7 +1876,8 @@
              (and (= b :empty-map) (or (= a :jsonb) (map-type? a))))
          subst
          (and (fn-type? a) (fn-type? b))         (unify-fn a b subst)
-         (and (list-type? a) (list-type? b))     (unify (list-elem a) (list-elem b) subst)
+         (and (element-collection? a) (element-collection? b) (= (first a) (first b)))
+         (unify (second a) (second b) subst)
          ;; List-expected × tuple-actual ONLY — mirrors the subtype
          ;; rule `[:tuple …] ⊆ [:list E]`: every tuple position
          ;; unifies against the list elem, so a `[:list a]` slot
@@ -1980,7 +1986,7 @@
                        (into {} (map (fn [[k v]] [k (freshen* v subst)])) (fn-args t))
                        (freshen* (fn-ret t) subst) (fn-effects t)
                        (freshen-execution (fn-execution t)))
-    (list-type? t)   [:list (freshen* (list-elem t) subst)]
+    (element-collection? t) [(first t) (freshen* (second t) subst)]
     (map-type? t)    [:map (freshen* (map-key t) subst) (freshen* (map-val t) subst)]
     (tuple-type? t)  (into [:tuple] (map #(freshen* % subst)) (tuple-elems t))
     (record-type? t) (into {} (map (fn [[k v]] [k (freshen* v subst)])) t)

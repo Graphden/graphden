@@ -59,7 +59,7 @@
   ([owner-id names trace] (entry owner-id names {} trace))
   ([owner-id names resolve-named {:keys [fragments field records] :as trace}]
    (let [{:keys [builder-id items target-id] :as fragment} (when (vector? fragments) (peek fragments))
-         type (:type field)
+         type (:type (records/constructor-field field names))
          _ (expansion/assert-finite! type)
          element (when (vector? type) (second type))
          polymorphic? (types/type-var? element)]

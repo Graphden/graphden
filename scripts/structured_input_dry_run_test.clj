@@ -438,5 +438,25 @@
                           (is (not (fs/exists? rejected))))))))
 
 
+(deftest native-binding-origins-require-the-entire-corrected-declaration
+  (with-repository
+    (fn [root repos]
+      (let [old {:name :lookup :args {:coll {:type '[:list a]}} :return-type :bool}
+            corrected (assoc-in old [:args :coll :type] '[:set a])
+            location ["fixture" "resources/packages/example/native/fns.edn" "fixture" :lookup]
+            options {:native-binding-origins {location {:original old :corrected corrected}}}
+            install #(package! root "example" [] [["native" "fixture" [%]]])]
+        (install corrected)
+        (is (= [["fixture" :lookup]]
+               (mapv :definition (get-in (dry/dry-run repos nil options) [:packages 0 :definitions]))))
+        (doseq [changed [(assoc corrected :effects #{:network})
+                         (assoc corrected :return-type :any)
+                         (assoc corrected :parent :other)]]
+          (install changed)
+          (is (= :declaration-correction-mismatch
+                 (try (dry/dry-run repos nil options) nil
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-dry-run-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

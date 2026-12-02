@@ -10,7 +10,8 @@
    SAME graph map is passed — stable across calls in one ctx between
    mutations. Different per-branch ctxs each get their own entry."
   (:require
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (defn compute-fn-typed-fn-ids
@@ -45,7 +46,8 @@
           (keep (fn [[id f]]
                   (when (or (= id fn-primitive-id)
                             (and (vector? (:constraint f))
-                                 (= :fn (first (:constraint f)))))
+                                 (or (= :fn (first (:constraint f)))
+                                     (shapes/set-predicate-signature (:constraint f)))))
                     id)))
           fn-map)))
 

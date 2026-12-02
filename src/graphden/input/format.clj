@@ -553,7 +553,7 @@
                   (#{:= :> :>= :< :<=} (first constraint)) (integer? (second constraint)))))
       (and (vector? type)
            (case (first type)
-             :list (= 2 (count type))
+             (:list :set) (= 2 (count type))
              :map (= 3 (count type))
              (:tuple :union) (< 1 (count type))
              false)

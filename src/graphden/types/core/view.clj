@@ -17,7 +17,7 @@
     ;; Encoding a value does not rewrite a callable's future inputs or
     ;; results. Those still carry the callback's original view contract.
     (shapes/fn-type? t) t
-    (shapes/list-type? t) [:list (encoded-type (shapes/list-elem t))]
+    (shapes/element-collection? t) [(first t) (encoded-type (second t))]
     (shapes/map-type? t) [:map (encoded-type (shapes/map-key t)) (encoded-type (shapes/map-val t))]
     (shapes/record-type? t) (update-vals t encoded-type)
     (shapes/tuple-type? t) (into [:tuple] (map encoded-type) (shapes/tuple-elems t))

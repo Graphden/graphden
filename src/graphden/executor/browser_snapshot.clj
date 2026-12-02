@@ -49,7 +49,7 @@
          (fn [part]
            (not (or (shapes/primitive? part) (shapes/type-var? part)
                     (shapes/record-type? part) (shapes/fn-type? part)
-                    (shapes/list-type? part) (shapes/map-type? part)
+                    (shapes/element-collection? part) (shapes/map-type? part)
                     (shapes/tuple-type? part) (shapes/refine-type? part)
                     (shapes/union-type? part) (shapes/marker-type? part))))
          t)))

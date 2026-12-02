@@ -3,6 +3,7 @@
    computation provenance relative to one memoized target, never result values."
   (:require
     [graphden.input.capture :as capture]
+    [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.runtime :as input]
@@ -103,6 +104,10 @@
                                 ;; cell share a key within this invocation.
                                 (and (= :supplied op) (or (instance? InputStream known) (instance? AsyncChannel known))
                                      (get cells address))
+                                [:cell type (get cells address)]
+                                ;; Host functions have no value-equality key. Keep their original
+                                ;; occurrence cell, before the validator installs a guarded wrapper.
+                                (and (= :supplied op) (fn? known) (host/host-contract? type) (get cells address))
                                 [:cell type (get cells address)]
                                 (capture/safe-value? known)
                                 [:value (if (and (= :literal op) (= {} known))

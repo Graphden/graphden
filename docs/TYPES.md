@@ -84,6 +84,7 @@ bindings, plus inferred contracts in the rich-types registry.
 │                                bound fn's id, never its value or a
 │                                callable (ref-only; storage-kind = :uuid)
 ├── [:list :a]                 ← parameterized list (homogeneous, any length)
+├── [:set T]                   ← JVM set with distinct elements of type T
 ├── [:map :k :v]               ← homogeneous map (every key :k, every value :v)
 ├── [:tuple :a :b]             ← fixed-length heterogeneous tuple
 ├── {:name :text, :age :int}   ← structural record type (fixed named fields)
@@ -101,6 +102,11 @@ slot's stored `:type-fn-id` is a primitive row as itself; `[:list …]` /
 lives in the in-memory rich-types registry. The type-system-only
 primitives (`:float`, `:keyword`, `:input-stream`, `:decimal`) never
 reach the `value_kind` column.
+
+A set and a list, map, tuple or union containing a set retain their exact
+structural type in an anonymous type row. The stored field or return type
+references that row by UUID. Named element types retain their own UUIDs.
+Browser/server value contracts reject set-valued data, including nested sets.
 
 **`:fn` vs `:fn-ref`.** A `:fn` slot means *give me something I can
 call*: the executor hof-wraps the bound fn into a callable (or, when
@@ -170,7 +176,8 @@ Subtyping rules:
 
 - Every type is a subtype of `:any`; `:never` is a subtype of every type
 - Primitive types (`:int`, `:text`, etc.) are subtypes of `:jsonb`
-- Record, list, map and tuple types are subtypes of `:jsonb`
+- JSON-compatible records, lists, maps and tuples are subtypes of `:jsonb`
+- `[:set T]` is covariant in `T`. It belongs to the JVM value domain under `:any`.
 - A record with MORE fields is a subtype of a record with FEWER fields (`{:a :int, :b :text}` ⊂ `{:a :int}`)
 - `[:map K V]` is covariant in both key and value; a keyword-keyed record is a valid `[:map :keyword V]` value (`unify` bridges record ↔ `[:map …]`, mirroring `subtype?`)
 - `[:tuple …]` is covariant per position and requires equal length
@@ -1141,7 +1148,7 @@ Encoding grants neither execute permission nor a browser execution proof.
 ## Runtime Validation from Types
 
 `:ensure-type` accepts a named alias or structural data definition as its literal
-`:type`: data primitives, records, lists, homogeneous maps, unions/variants and
+`:type`: data primitives, records, lists, sets, homogeneous maps, unions/variants and
 safe declarative refinements. It returns the original value or throws
 `:execution-error/type-mismatch` with `:errors [{:path [...] :code ...}]`.
 Paths identify fields and element positions; dynamic map keys and rejected
@@ -1153,6 +1160,14 @@ contents are omitted. Validation preserves secrecy and grants no ACL rights.
  :args {:value {:as :external-data}
         :type {:value {:colors [:list :core.refinements/color]}}}}
 ```
+
+`[:set T]` validates a Clojure set and checks each member against `T`.
+`to-set` converts `[:list T]` to `[:set T]` and removes duplicates.
+`contains?` tests membership, including `nil` and `false`.
+`every?` accepts a pure Graphden predicate or a set as its predicate and
+can scan a list or a set. Invoking a set returns the matching member, so
+`(contains? #{false} false)` yields `true` while `(every? #{false} [false])`
+yields `false`.
 
 The pure `graphden.types.validator/build` API constructs the same validator.
 Unsupported definitions fail construction with `:types/unsupported-validator`:

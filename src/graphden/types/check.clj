@@ -1330,11 +1330,6 @@
               items))))
 
 
-(defn- sequence-slot?
-  [t]
-  (or (= :sequence t) (types/list-type? t)))
-
-
 (defn- deferred-binding?
   "Shapes that fall through to defer rather than being type-checked
    here. See check-one-binding for the full breakdown.
@@ -1447,7 +1442,11 @@
 
 (defn- check-one-binding
   [primary-parent fn-name parent-args subst arg-name b-form]
-  (let [expected (get parent-args arg-name)]
+  (let [declared (get parent-args arg-name)
+        predicate (types/set-predicate-signature declared)
+        expected (if (and predicate (any-ref-binding? b-form)
+                          (not (types/set-type? (:return (registry/rich-type-of (any-ref-name b-form))))))
+                   predicate declared)]
     (cond
       ;; No expected (slot not in parent) OR primitive `:fn` slot
       ;; (runtime accepts a fn-id literal OR a fn-ref; no structural
@@ -1535,8 +1534,8 @@
       subst
 
       ;; Sequence slot, vector binding — walk every item.
-      (and (sequence-slot? expected) (vector? b-form))
-      (check-sequence-items primary-parent fn-name arg-name expected b-form subst)
+      (and (types/vector-binding-type expected) (vector? b-form))
+      (check-sequence-items primary-parent fn-name arg-name (types/vector-binding-type expected) b-form subst)
 
       ;; Deferred cases (see `deferred-binding?` for the breakdown).
       (deferred-binding? b-form)
@@ -1674,8 +1673,10 @@
    declared call-site args per-invocation. The OTHER free args of the
    wrapped fn-graph (captured args, per docs/CLOSURE_CAPTURE.md) DO
    propagate as free args of the outer fn-def — see `ref-free-args`."
-  [parent-args arg-name]
-  (types/callable-type? (get parent-args arg-name)))
+  [parent-args arg-name target-info]
+  (let [type (get parent-args arg-name)]
+    (or (types/callable-type? type)
+        (and (types/set-predicate-signature type) (not (types/set-type? (:return target-info)))))))
 
 
 (defn- hof-call-site-arg-names
@@ -1686,7 +1687,7 @@
    free arg of the wrapped fn-graph becomes captured."
   [parent-args arg-name]
   (let [t (get parent-args arg-name)]
-    (set (keys (or (types/fn-args t) {})))))
+    (set (keys (types/fn-args (or (types/set-predicate-signature t) t))))))
 
 
 (defn- identity-slot-form?
@@ -1723,7 +1724,7 @@
         lift-for-slot (fn [arg-name ref-name]
                         (let [ref-args (or (fresh ref-name) {})
                               declared (:lambda-params (registry/rich-type-of ref-name))]
-                          (if (hof-slot? parent-args arg-name)
+                          (if (hof-slot? parent-args arg-name (registry/rich-type-of ref-name))
                             (apply dissoc ref-args
                                    (if (some? declared)
                                      declared

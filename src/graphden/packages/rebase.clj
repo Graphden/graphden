@@ -38,7 +38,7 @@
       :variant (into [:variant] (map-variant-refs ref-fn (rest type)))
       ;; Structural type constructors are grammar, not fn references. Custom
       ;; information-flow marker identities may still belong to the bundle.
-      (into [(if (contains? #{:list :tuple :map :union :secret} (first type))
+      (into [(if (contains? #{:list :set :tuple :map :union :secret} (first type))
                (first type) (ref-fn (first type)))]
             (map #(map-type-refs ref-fn %)) (rest type)))
     :else type))

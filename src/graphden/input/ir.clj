@@ -7,6 +7,7 @@
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.generic-runtime :as generic]
+    [graphden.input.host-callable :as host]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as list-domain]
@@ -345,8 +346,13 @@
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
       (cond
+        (and (types/set-predicate-signature expected)
+             (or (#{:supplied :read} op)
+                 (and (= :invoke op) (types/set-type? (get-in analysis [:scopes scope :bindings address :reference :actual-type])))))
+        [:set :any]
         (or (and (types/primitive? expected) (not (#{:fn :fn-ref} expected)) (validatable-type? expected))
             (= [:list :any] expected)
+            (and (types/set-type? expected) (validatable-type? expected))
             (and (= :literal op) (literal-text-enum? expected))
             (and (= [:map :keyword :any] expected) (#{:invoke :literal :read} op))
             (and (= :read op) (= [:map [:union :keyword :text] :any] expected)
@@ -358,7 +364,7 @@
                  (= {:mode :projection :actual-type expected}
                     (select-keys (get-in analysis [:scopes scope :bindings address :reference]) [:mode :actual-type])))
             (and (types/union-type? expected)
-                 (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map :any :any]}
+                 (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map [:union :keyword :text] :any]} #{:null [:map :any :any]}
                               #{:null [:map :any :any] [:list :any]}
                               #{:null [:map :keyword :any] [:list :any]}}
                             (set (types/union-members expected))))
@@ -394,7 +400,8 @@
             (let [arm (cond
                         (= :null actual-type) :null
                         (= [:map :keyword :any] actual-type) actual-type
-                        (types/list-type? actual-type) [:list :any])]
+                        (types/list-type? actual-type) [:list :any]
+                        (types/set-type? actual-type) [:set :any])]
               (or (when (some #{arm} (types/union-members expected)) arm)
                   (when (and (= :literal op) (= :empty-map actual-type)
                              (= {:kind :value :value {}} expression) (types/subtype? :empty-map expected))
@@ -485,6 +492,7 @@
         check (when (and op (= :value-type kind) (= :field-read trigger))
                 (if closure
                   (when (or (= expected-type (:type closure))
+                            (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or recursive
@@ -529,8 +537,9 @@
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
                       (generic/read-type analysis scopes address expected-type)
-                      (mapped-records/read-check analysis expressions scopes closures address expected-type))))]
-    (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
+                      (mapped-records/read-check analysis expressions scopes closures address expected-type)
+                      (host/read-type expected-type))))]
+    (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op) (not (host/host-contract? expected-type)))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))
     (when-not closure check)))
@@ -1375,7 +1384,7 @@
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
                      (reject! :unsupported-closure-scope {:address address}))
                    (when-not (and (= callable-type (:callable-type reference))
-                                  (checked-closure-subtype? callable-type type positional-unary?))
+                                  (checked-closure-subtype? callable-type (or (types/set-predicate-signature type) type) positional-unary?))
                      (reject! :unproved-closure-contract {:address address}))
                    (doseq [{:keys [from source role via] :as capture} captures]
                      (when-not (and (= :capture role) (= binding-id via) (= owner (first source))

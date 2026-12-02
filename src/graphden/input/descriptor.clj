@@ -121,7 +121,9 @@
    primitive FK. Check the authored leaves and the actual field identity."
   ([type field-type-id] (stored-source-type? type field-type-id {}))
   ([type field-type-id named-ids]
-   (and (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) type)
+   (and (or (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) type)
+            (when-let [predicate (types/set-predicate-signature type)]
+              (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) (get (types/fn-args predicate) :item))))
         (or (not (keyword? type)) (contains? primitive-ids type) (= :never type) (uuid? (get named-ids type)))
         (= field-type-id (records/resolve-type-ref type named-ids)))))
 
@@ -146,7 +148,7 @@
    named type IDs. Legacy collections can erase nested record types."
   [type type-id named-ids]
   (or (stored-source-type? type type-id named-ids)
-      (and (vector? type) (contains? #{:list :map :tuple :union} (first type))
+      (and (vector? type) (contains? #{:list :set :map :tuple :union} (first type))
            (source-return-shape? type named-ids)
            (= type-id (records/resolve-type-ref type named-ids)))))
 

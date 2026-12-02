@@ -88,9 +88,9 @@
 
   {:name :every?
    :description "True iff `(pred item)` is truthy for every item (Clojure's `every?`). True for empty input."
-   :args {:pred {:type [:fn {:item a} :any #{}]
-                 :description "Pure predicate callable."}
-          :coll {:type [:list a]
+   :args {:pred {:type [:union [:fn {:item a} :any #{}] [:set :any]]
+                 :description "Pure predicate or set invoked as a membership predicate."}
+          :coll {:type [:union [:list a] [:set a]]
                  :description "Collection to scan."}}
    :return-type :bool}
 

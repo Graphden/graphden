@@ -60,7 +60,8 @@
   "Invocation shape of a callable input, preserving the existing marker
    projection. A refined callable needs its own policy proof, not unwrapping."
   [expected]
-  (or (types/callable-signature expected)
+  (or (types/set-predicate-signature expected)
+      (types/callable-signature expected)
       (when (= :fn expected) :fn)
       (when (types/marker-type? expected)
         (expected-callable (types/marker-inner expected)))))
@@ -75,7 +76,9 @@
         base (dispatch-base expected)]
     (cond
       (= :fn-ref base) {:mode :identity :actual-type :fn-ref}
-      (and (types/union-type? base) (not (value-arm? base)))
+      (and (types/set-predicate-signature base) (types/set-type? ret))
+      {:mode :value :actual-type ret}
+      (and (types/union-type? base) (not (types/set-predicate-signature base)) (not (value-arm? base)))
       {:mode :unresolved :reason :ambiguous-reference-mode}
       (and (types/callable-type? base) (nil? (expected-callable expected)))
       {:mode :unresolved :reason :refined-callable-policy}

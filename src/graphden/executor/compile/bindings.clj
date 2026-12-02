@@ -16,6 +16,7 @@
     [graphden.executor.compile.lookups :as l]
     [graphden.executor.registry.core :as reg]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.core.shapes :as shapes]
     [graphden.types.reference :as reference]))
 
 
@@ -111,12 +112,22 @@
       (:type-fn-id slot)))
 
 
+(declare effective-return-type)
+
+
+(defn- callable-binding?
+  [type-id ref-id callable-ids graph]
+  (and (contains? callable-ids type-id)
+       (not (and ref-id (shapes/set-predicate-signature (get-in graph [:fn-map type-id :constraint]))
+                 (shapes/set-type? (effective-return-type ref-id graph))))))
+
+
 (defn- fn-typed-slot?
   "True iff the slot's effective type resolves to the `:fn` primitive
    (see `effective-slot-type-id`)."
   [slot b-row fn-typed-fn-ids fn-id lookups]
   (let [t-id (effective-slot-type-id slot b-row fn-id lookups)]
-    (boolean (and t-id (contains? fn-typed-fn-ids t-id)))))
+    (callable-binding? t-id (:ref-fn-id b-row) fn-typed-fn-ids lookups)))
 
 
 (defn- fn-ref-slot?
@@ -380,7 +391,7 @@
                                        (:type-override-fn-id b)))
                                    owner-chain))
                 t-id (or override (:type-fn-id slot))]
-            (boolean (and t-id (contains? fn-typed-fn-ids t-id)))))
+            (callable-binding? t-id (:ref-fn-id b-row) fn-typed-fn-ids lookups)))
         ;; Iterate the chain × this-fn's bindings, accumulate first
         ;; binding per env-name (ancestor-closer wins, mirroring how
         ;; `inheritance-chain` orders results). Pure reduce — no atoms.

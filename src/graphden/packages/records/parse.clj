@@ -8,7 +8,8 @@
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.slot-resolution :as slot-res]
-    [graphden.packages.records.types :as types]))
+    [graphden.packages.records.types :as types]
+    [graphden.types.core.shapes :as shapes]))
 
 
 ;; =============================================================================
@@ -678,9 +679,7 @@
         ;; bindings sequence content. Mirrors `types.check/sequence-slot?`
         ;; so the loader and the type-checker agree on which slots are
         ;; list-shaped.
-        sequence-slot? (or (= :sequence slot-type)
-                           (and (vector? slot-type)
-                                (= :list (first slot-type))))
+        sequence-slot? (shapes/vector-binding-type slot-type)
         {:keys [fields items]} (arg-value->binding-fields arg-value name->id sequence-slot?)
         binding-row (merge blank-binding-row
                            {:id bid :fn-id own-id :slot-id slot}

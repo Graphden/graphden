@@ -27,7 +27,9 @@
                                    :expression expression :substitution substitution})]
       (assoc proof :status :deferred :reason :runtime-type-obligation))
     :else
-    (check-expression {:address address :expected expected-type
+    (check-expression {:address address :expected (if (#{:graph-callable :callable-producer} (:mode reference))
+                                                    (or (types/set-predicate-signature expected-type) expected-type)
+                                                    expected-type)
                        :actual (if (and (= :never guarded-read-type) (= :value (:mode reference)) (= :null (:actual-type reference)))
                                  :never
                                  (or (:callable-type reference) (:actual-type reference)))

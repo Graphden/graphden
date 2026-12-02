@@ -47,7 +47,8 @@
                    (and (not (types/type-any? types/type-var? arm))
                         (or (= narrow arm) (map-check-implies? narrow arm)
                             (and (types/record-type? narrow) (= [:map :any :any] arm))
-                            (and (types/list-type? narrow) (types/list-type? arm) (= :any (types/list-elem arm))))))
+                            (and (types/element-collection? narrow) (types/element-collection? arm)
+                                 (= (first narrow) (first arm)) (= :any (second arm))))))
                  (or (types/union-members broad) [broad])))))
 
 

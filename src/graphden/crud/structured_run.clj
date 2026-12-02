@@ -40,15 +40,16 @@
   "Only a closure already lowered at this exact address stays inside the JVM.
    Public arguments, captured values and the result keep their wire contracts."
   [callable-allowed? scope path {:keys [fields type]}]
-  (cond
-    (and (types/record-type? type) fields)
-    (doseq [field fields] (check-configured-fields! callable-allowed? scope (conj path (:id field)) field))
+  (let [callable (or (types/set-predicate-signature type) type)]
+    (cond
+      (and (types/record-type? type) fields)
+      (doseq [field fields] (check-configured-fields! callable-allowed? scope (conj path (:id field)) field))
 
-    (and (types/fn-type? type) (callable-allowed? scope path) (= #{} (types/fn-effects type)))
-    (do (run! values/contract (vals (types/fn-args type)))
-        (values/contract (types/fn-ret type)))
+      (and (types/fn-type? callable) (callable-allowed? scope path) (= #{} (types/fn-effects callable)))
+      (do (run! values/contract (vals (types/fn-args callable)))
+          (values/contract (types/fn-ret callable)))
 
-    :else (values/contract type)))
+      :else (values/contract type))))
 
 
 (defn- check-jvm-signature!

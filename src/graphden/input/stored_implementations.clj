@@ -59,8 +59,9 @@
         (context/reject! :implementation-signature-mismatch {:fn-id base}))
       (cond-> {:base-fn-id base :root-entry signature :impl impl
                :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)}
-        reconstruct? (assoc :argument-declarations (into {} (map (fn [field] [(:name field) (assoc field :type (get expected (:name field)))])) fields)
-                            :native-schema (native/schema base fields expected return-type-fn-id expected-return))))))
+        (or reconstruct? (and exact? physical? (some #(types/type-any? types/type-var? %) (vals expected))))
+        (assoc :argument-declarations (into {} (map (fn [field] [(:name field) (assoc field :type (get expected (:name field)))])) fields)
+               :native-schema (native/schema base fields expected return-type-fn-id expected-return))))))
 
 
 (defn resolve-closure

@@ -15,7 +15,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
-    [graphden.packages.records.types :as types]))
+    [graphden.packages.records.types :as types]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (defn- reject!
@@ -376,6 +377,22 @@
         (:args original)))
 
 
+(defn- authored-config-rows?
+  [records names module-name structural]
+  (every? (set records) (persisted/encode-rows structural names module-name)))
+
+
+(defn- checked-config-type
+  [names module-name records type]
+  (let [resolved (rebase/rewrite-type-references type #(parse/normalize-ref % names module-name))
+        structural (types/inline-fn-type-rows-from-form resolved)]
+    (when (and (seq structural)
+               (not (and (shapes/type-any? shapes/set-type? resolved)
+                         (authored-config-rows? records names module-name structural))))
+      (reject! :configuration-requires-inline-type-rows [:configure]))
+    {:type resolved :type-override-fn-id (types/resolve-type-ref resolved names)}))
+
+
 (defn declaration-context
   "Resolve replayed source declarations and their inherited field membership.
    Input binding identities come exclusively from the frozen legacy ledger."
@@ -388,6 +405,9 @@
                                                (when original ((:records-of source-environment) original)) binding-origins)
         type-rows (vec (distinct (mapcat (comp :type-rows val) (sort-by (comp pr-str key) callable-pins))))
         type-ids (set (map :id type-rows))
+        _ (doseq [row records :when (type-ids (:id row))]
+            (when-not (some #(migration/same-edn? row %) type-rows)
+              (reject! :conflicting-callable-reference-type [])))
         records (if (seq type-rows) (into (filterv #(not (type-ids (:id %))) records) type-rows) records)
         grouped (group-by :kind records)
         field-annotations (into {} (keep (fn [field-name]
@@ -421,14 +441,9 @@
         (-> (merge common declared)
             (assoc :self-pin (original-self-pin source-environment declared id binding-origins))
             (assoc :name->id (resolved-names source-environment (:namespace definition) binding-origins))
-            (assoc :resolve-config-type
-                   (fn [type]
-                     (let [names (get-in source-environment [:context :name->id])
-                           resolved (rebase/rewrite-type-references
-                                      type #(parse/normalize-ref % names (:namespace definition)))]
-                       (when (seq (types/inline-fn-type-rows-from-form resolved))
-                         (reject! :configuration-requires-inline-type-rows [:configure]))
-                       {:type resolved :type-override-fn-id (types/resolve-type-ref resolved names)})))
+            (assoc :resolve-config-type (partial checked-config-type
+                                                 (get-in source-environment [:context :name->id])
+                                                 (:namespace definition) records))
             (update :declaration-records into
                     (map #(if (and (= :fn (:kind %)) (= id (:id %)))
                             (assoc % :input-type-fn-id input-id)

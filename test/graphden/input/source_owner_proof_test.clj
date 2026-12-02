@@ -3,7 +3,9 @@
     [clojure.edn :as edn]
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.executor.compile-runtime :as executor]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
     [graphden.input.source-certification :as certification]
     [graphden.input.source-joint :as joint]
@@ -259,3 +261,39 @@
               [:test :number] [:value 4]}
              (select-keys (get-in migrated [:proposed :bind])
                           [[:then :string] [:else :string] [:test :number]]))))))
+
+
+(deftest forwarded-readers-can-certify-their-previously-hidden-dependency
+  (let [base (into (declarations "collections" #{:zipmap})
+                   (concat (declarations "strings" #{:str-trim :str-upper})
+                           (declarations "system" #{:to-json-string})))
+        dependency {:namespace "forwarding-dependency" :name :dependency :parent :zipmap
+                    :args {:keys [{:value :trim} {:value :json}]
+                           :vals [:str-trim :to-json-string] :data {:value nil}}}
+        caller {:namespace "forwarding-dependency" :name :owner :parent :zipmap
+                :args {:keys [{:value :nested} {:value :upper}]
+                       :vals [:dependency :str-upper] :string {:type :text}}}
+        originals (into base [dependency caller])
+        prepared (parse/prepare-module originals {} {})
+        _ (doseq [{ns-id :namespace :keys [name]} base]
+            (registry/record-rich-types! (ids/fn-id ns-id name) name (get @implementations name)))
+        roots (:by-id @registry/*rich-types-override*)
+        owner (ids/fn-id "forwarding-dependency" :owner)
+        checked (snapshot/with-certified-owner (snapshot/package-index prepared originals) owner roots)
+        calls (atom 0)
+        impls (into {} (for [{ns-id :namespace :keys [name]} base
+                             :let [impl (:impl (get @implementations name))]]
+                         [(ids/fn-id ns-id name)
+                          (if (= :to-json-string name)
+                            (fn [& args] (swap! calls inc) (apply impl args))
+                            impl)]))
+        compiled (execution/compile-package checked owner roots impls)
+        invoke #(executor/execute {:compiled-registry (atom {owner (:invoke compiled)})} owner %)]
+    (is (= :authored-source-equivalent (get-in checked [:closure-baselines owner :verification])))
+    (is (= 0 @calls))
+    (is (= {:nested {:trim "Mixed" :json "null"} :upper "  MIXED  "}
+           (invoke {:string "  Mixed  "})))
+    (is (= 1 @calls))
+    (is (= {:nested {:trim "override" :json "null"} :upper " OVERRIDE "}
+           (invoke {:string " override "})))
+    (is (= 2 @calls))))

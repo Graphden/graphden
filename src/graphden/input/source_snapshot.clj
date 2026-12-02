@@ -1413,8 +1413,11 @@
                  candidate (source/with-checked-projections entry proofs certificates)
                  verified (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
              (if (= :authored-source-equivalent (:verification verified)) verified (throw original)))
-           (catch clojure.lang.ExceptionInfo _
-             (or (composed-list-forwarding package owner fields roots) (throw original)))))))
+           (catch clojure.lang.ExceptionInfo failure
+             (or (composed-list-forwarding package owner fields roots)
+                 (throw (if (= :unverified-source-declaration (:code (ex-data failure)))
+                          failure
+                          original))))))))
 
 
 (defn migrate-forwarded-field

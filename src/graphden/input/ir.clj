@@ -836,7 +836,7 @@
     (when-not (and (vector? path) (contains? expressions [scope path]))
       (reject! :implementation-path-missing {:scope scope :path path})))
   (select-keys implementation [:base-fn-id :impl :argument-paths :root-entry :optional-native-readers
-                               :generated-list :compile-delayed-list]))
+                               :generated-list :compile-delayed-list :record-constructor?]))
 
 
 (defn- native-list-delivery

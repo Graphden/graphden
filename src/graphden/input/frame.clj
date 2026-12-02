@@ -30,8 +30,16 @@
    Root orchestration remains graphden.executor.compile-runtime/execute."
   [frame scope ctx]
   (executor/check-cancel!)
-  (let [{:keys [impl argument-paths]} (get-in frame [:ir :scopes scope])]
-    (impl (legacy-arguments frame scope argument-paths) ctx)))
+  (let [{:keys [impl argument-paths record-constructor?]} (get-in frame [:ir :scopes scope])
+        args (if record-constructor?
+               ;; The registry constructor expects IDeref values, unlike defbase's
+               ;; tagged thunks. Missing native fields still contribute a nil key.
+               (into {} (map (fn [[name path]]
+                               (let [address [scope path]]
+                                 [name (delay (when (get-in frame [:present address])
+                                                @(get-in frame [:cells address])))]))) argument-paths)
+               (legacy-arguments frame scope argument-paths))]
+    (impl args ctx)))
 
 
 (declare ^:private instantiate-frame ^:private invoke-frame)

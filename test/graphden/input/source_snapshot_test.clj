@@ -124,7 +124,11 @@
     (is (= (ids/slot-id record-id :code) (get-in graph [:public-input :routes [:code] :origin-field-id])))
     (is (= native-id (get-in options [:implementations owner :base-fn-id])))
     (is (nil? (get-in options [:implementations record-id])))
-    (is (= :unsupported-scope-declaration (:code (failure #(snapshot/freeze-closure package [record-id] @roots)))))
+    (let [{:keys [context options]} (snapshot/freeze-closure package [record-id] @roots)]
+      (is (true? (get-in options [:implementations record-id :record-constructor?])))
+      (is (= record-id (get-in options [:implementations record-id :base-fn-id])))
+      (is (nil? (get-in context [:fns record-id :input-type-fn-id])))
+      (is (nil? (get-in context [:fns record-id :return-type-fn-id]))))
     (let [reversed (mapv #(cond-> % (= (:name %) :upper-with-code) (update :parents (comp vec reverse))) definitions)
           reversed-package (snapshot/package-index (parse/prepare-module reversed {} {}) reversed)]
       (is (= :named-record-evidence-required (:code (failure #(snapshot/freeze-closure reversed-package [owner] @roots))))))

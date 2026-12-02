@@ -12,6 +12,7 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.query-lookup-inline :as query-inline]
     [graphden.input.query-lookup-package :as query]
+    [graphden.input.record-constructor :as constructor]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.response-signature :as response-signature]
     [graphden.input.source-snapshot :as snapshot]
@@ -24,10 +25,11 @@
   [{:keys [context options]} checked implementations]
   (let [implementations (update-vals
                           (:implementations options)
-                          (fn [{:keys [base-fn-id generated-list] :as entry}]
-                            (let [impl (if generated-list
-                                         (list-execution/compile-arguments (:operands generated-list))
-                                         (get implementations base-fn-id))]
+                          (fn [{:keys [base-fn-id generated-list record-constructor?] :as entry}]
+                            (let [impl (cond
+                                         generated-list (list-execution/compile-arguments (:operands generated-list))
+                                         record-constructor? (:impl (constructor/implementation context base-fn-id))
+                                         :else (get implementations base-fn-id))]
                               (when-not (fn? impl)
                                 (ir/reject! :resolved-implementation-required {:base-fn-id base-fn-id}))
                               (cond-> (assoc entry :impl impl)

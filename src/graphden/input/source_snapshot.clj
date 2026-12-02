@@ -12,7 +12,9 @@
     [graphden.input.list-signature :as list-signature]
     [graphden.input.map-positional-projections :as positional]
     [graphden.input.migration :as migration]
+    [graphden.input.module :as module]
     [graphden.input.nullable-operands :as nullable-operands]
+    [graphden.input.record-constructor :as constructor]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.signatures :as signatures]
@@ -236,11 +238,16 @@
   [package owner resolve-named]
   (into {} (keep (fn [id]
                    (let [declaration (get-in package [:declarations id])]
-                     (when (map? (:type declaration))
+                     ;; A primary record is executable when it is the constructor
+                     ;; root, not an alternative implementation of a native sibling.
+                     (when (and (map? (:type declaration)) (= id (first (:parent-ids owner)))
+                                (some #(not (map? (get-in package [:declarations % :type])))
+                                      (rest (:parent-ids owner))))
+                       (reject! :named-record-evidence-required id))
+                     (when (and (map? (:type declaration)) (not= id (first (:parent-ids owner))))
                        (let [name (keyword (:namespace declaration) (name (:name declaration)))
                              evidence (resolve-named name)]
-                         (when-not (and (not= id (first (:parent-ids owner)))
-                                        (= id (:id evidence)) (= :type (:kind evidence))
+                         (when-not (and (= id (:id evidence)) (= :type (:kind evidence))
                                         (= (:type declaration) (:body evidence)))
                            (reject! :named-record-evidence-required id))
                          [id name])))))
@@ -313,6 +320,48 @@
              [(:id row) (select-keys scope-certificate [:original-mapped-callback? :original-parameters])])))
 
 
+(defn- record-source-context
+  "Retain verified rich fields erased by the physical V1 type FK. Descriptor
+   resolution still checks every source shape against its original field row."
+  [ctx id body]
+  (loop [ctx ctx pending [[id body]]]
+    (if-let [[owner body] (peek pending)]
+      (let [fields (mapv #(get-in ctx [:fields (:slot-id %)]) (get-in ctx [:members owner]))
+            children (for [{:keys [name type-fn-id]} fields
+                           :let [type (get body (keyword name))]
+                           :when (map? type)] [type-fn-id type])
+            witnesses (into {} (map (fn [{:keys [id name type-fn-id]}]
+                                      [[id type-fn-id] (get body (keyword name))])) fields)]
+        (recur (cond-> (-> ctx (assoc-in [:type-bodies owner] body)
+                           (update :source-field-types merge witnesses))
+                 (empty? body) (assoc-in [:members owner] []))
+               (into (pop pending) children)))
+      ctx)))
+
+
+(defn- record-execution-entry
+  [v2 resolve-named]
+  (let [source (:source v2)
+        id (:fn-id v2)
+        evidence (named-types/evidence {} resolve-named {} [(:type source)])
+        records (module/unique-records (vec (concat (:declaration-records v2)
+                                                    (mapcat val (:type-rows evidence)))))
+        grouped (group-by :kind records)
+        ctx (context/build-context
+              (assoc evidence
+                     :fns (into {} (map (juxt :id identity)) (:fn grouped))
+                     :fields (into {} (map (juxt :id identity)) (:slot grouped))
+                     :members (group-by :fn-id (:fn-slot grouped))))
+        ctx (record-source-context ctx id (:type source))]
+    (when-not (and (map? (:type source)) (constructor/record-row? ctx id)
+                   (= (:type (descriptor/resolve-descriptor ctx id))
+                      (context/call-with-types ctx #(types/resolve-alias (:type source)))))
+      (reject! :named-record-evidence-required id))
+    (assoc (owned-declaration v2) :record-constructor? true
+           :input-type-id id :contract (descriptor/resolve-descriptor ctx id)
+           :declaration-records (vec records) :bindings [])))
+
+
 (defn- closure-entries
   [package id resolve-named]
   (let [{:keys [verification blockers v2 legacy implicit-legacy]} (plan-entry package id)]
@@ -320,14 +369,17 @@
       (throw (ex-info "Unverified dependency in source closure"
                       {:type :input/source-snapshot :code :unverified-source-declaration
                        :fn-id id :blockers (mapv :code blockers)})))
-    (when-not (:input-type-id v2) (reject! :unsupported-scope-declaration id))
+    (when-not (or (:input-type-id v2) (map? (get-in v2 [:source :type])))
+      (reject! :unsupported-scope-declaration id))
     (mapv (fn [entry]
             (if (seq (:scoped-inputs entry))
               (assoc entry :original-projection-links (original-projection-links (or implicit-legacy legacy) entry)
                      :original-callback-bindings (original-callback-bindings (or implicit-legacy legacy) entry)
                      :original-inherited-readers (original-inherited-readers (or implicit-legacy legacy) entry))
               entry))
-          (verified-entry-tree package v2 resolve-named))))
+          (if (map? (get-in v2 [:source :type]))
+            [(record-execution-entry v2 resolve-named)]
+            (verified-entry-tree package v2 resolve-named)))))
 
 
 (defn- declaration-evidence
@@ -629,8 +681,9 @@
 (defn- root-id
   [context id]
   (let [order (inheritance/declaration-order context id)
-        roots (filterv #(and (empty? (get-in context [:fns % :parent-ids]))
-                             (not (map? (get-in context [:type-origins % :type])))) order)]
+        roots (filterv #(empty? (get-in context [:fns % :parent-ids])) order)
+        native (filterv #(not (constructor/record-row? context %)) roots)
+        roots (if (seq native) native roots)]
     (when-not (= 1 (count roots)) (reject! :multiple-implementation-roots id))
     (first roots)))
 
@@ -727,13 +780,17 @@
 (defn- verified-context
   [package entries resolve-named roots]
   (let [type-forms (concat (mapcat (comp vals :record-parents) (vals entries))
-                           (keep local-return-name (vals entries)) (rule-type-forms entries roots))
+                           (keep local-return-name (vals entries))
+                           (keep (fn [{:keys [record-constructor? source]}]
+                                   (when record-constructor?
+                                     (:type source))) (vals entries))
+                           (rule-type-forms entries roots))
         named (named-types/evidence entries resolve-named (rule-type-aliases entries roots) type-forms)
         rows-by-id (group-by :id (mapcat :declaration-records (vals entries)))]
     (context/call-with-types
       (assoc named :markers (:markers package))
       (fn []
-        (doseq [entry (vals entries) :when (nil? (:list-implementation entry))]
+        (doseq [entry (vals entries) :when (not (or (:list-implementation entry) (:record-constructor? entry)))]
           (check-type-provenance! (:alias-ids named) rows-by-id entry))))
     (let [frozen (snapshot entries (:markers package) named roots)
           graph (:legacy-graph package)
@@ -750,10 +807,9 @@
       frozen)))
 
 
-(defn- implementation
-  [context entries roots id]
-  (let [base (root-id context id)
-        entry (get roots base)
+(defn- native-implementation
+  [context entries roots id base]
+  (let [entry (get roots base)
         declaration (get entries base)
         readers (into {} (map (fn [[local native]] [native local])) (get-in context [:source-native-field-links id]))
         fields (get-in declaration [:contract :fields])
@@ -777,6 +833,13 @@
                                                              (true? (get-in context [:fields local :required]))
                                                              (= id (get-in context [:fields local :source-slot-id])))
                                                     local)))) fields)}))
+
+
+(defn- implementation
+  [context entries roots id]
+  (let [base (root-id context id)]
+    (or (constructor/implementation context base)
+        (native-implementation context entries roots id base))))
 
 
 (defn- implementation-options

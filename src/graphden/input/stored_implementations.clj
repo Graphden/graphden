@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.record-constructor :as constructor]
     [graphden.input.signatures :as signatures]
     [graphden.types.core :as types]))
 
@@ -47,11 +48,11 @@
    supplies implementations and signatures by trusted base UUID. Definitions
    and row identities come from the same authorized snapshot as its bindings."
   [ctx owner trusted]
-  (when-not (get-in ctx [:fns owner :input-type-fn-id])
+  (when-not (or (get-in ctx [:fns owner :input-type-fn-id]) (constructor/record-row? ctx owner))
     (context/reject! :missing-input-contract {:fn-id owner}))
   (context/call-with-types
     ctx
     (fn []
-      (let [owners (into [] (keep (fn [[id row]] (when (:input-type-fn-id row) id))) (:fns ctx))
-            resolve-base (memoize (partial implementation ctx trusted))]
+      (let [owners (into [] (keep (fn [[id row]] (when (or (:input-type-fn-id row) (constructor/record-row? ctx id)) id))) (:fns ctx))
+            resolve-base (memoize #(or (constructor/implementation ctx %) (implementation ctx trusted %)))]
         (into {} (map (fn [id] [id (resolve-base (root-id ctx id))])) owners)))))

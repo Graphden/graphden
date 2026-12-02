@@ -127,6 +127,12 @@
      (fn []
        (let [{:keys [contract bindings declaration-order]} (inheritance/declared-view ctx fn-id)
              scope (or scope [fn-id []])
+             ;; Constructor parameters are optional at invocation, while the schema
+             ;; keeps its original required fields and UUIDs. Missing keys retain
+             ;; the constructor ABI's nil value; supplied values are checked normally.
+             contract (if (get-in implementations [fn-id :record-constructor?])
+                        (update contract :fields #(mapv (fn [field] (assoc field :required false)) %))
+                        contract)
              declared contract
              owned (mapv #(rows/normalize (assoc % :fn-id fn-id
                                                  :origin-fn-id (or (:origin-fn-id %) (:fn-id %))))

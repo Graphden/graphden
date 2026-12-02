@@ -32,7 +32,7 @@
 ;; Synthesised impls for type-rows (record / refinement / list)
 ;; =============================================================================
 
-(defn- record-type-impl
+(defn record-type-impl
   "Synthesised impl for a record-type fn-row. The args map IS the
    record — every field already present as a key. Resolve any delays
    the executor passed and return the assembled map."

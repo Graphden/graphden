@@ -3,6 +3,7 @@
    an internal execution IR, not authoring syntax or a production entry point."
   (:require
     [graphden.input.asserted-dictionary :as asserted-dictionary]
+    [graphden.input.callback-input :as callback-input]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
@@ -538,7 +539,8 @@
                       (supplied-read-type (get expressions address) expected-type)
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
-                      (host/read-type expected-type))))]
+                      (host/read-type expected-type)
+                      (callback-input/read-type (::callback-input/domains analysis) address expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op) (not (host/host-contract? expected-type)))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))
@@ -1587,6 +1589,7 @@
                                          (concat (:external-addresses c) (keys (:capture-sources c))
                                                  (vals (:capture-sources c)) (map :address (:call-sites c))))) closures)))
               (reject! :independent-default-member {}))
+          analysis (assoc analysis ::callback-input/domains (callback-input/domains analysis expressions scopes closures))
           checks (read-obligations analysis expressions scopes closures)
           closures (update-vals closures
                                 (fn [{:keys [record-addresses] :as closure}]

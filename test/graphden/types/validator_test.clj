@@ -35,6 +35,16 @@
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! [:union :jsonb :uuid] :unrelated)))))
 
 
+(deftest jsonb-validation-accepts-the-runtime-values-of-its-list-subtypes
+  (is (types/subtype? [:list :int] :jsonb))
+  (doseq [value [[1 2] '(1 2) (map identity [1 2]) '()]]
+    (is (= value (validator/validate! [:list :int] value)))
+    (is (= value (validator/validate! :jsonb value)))
+    (is (= [value] (validator/validate! [:list :jsonb] [value]))))
+  (doseq [value [#{1 2} :unrelated (random-uuid) (Object.)]]
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! :jsonb value)))))
+
+
 (deftest unconstrained-list-validation-does-not-read-its-elements
   (let [never-read (lazy-seq (throw (ex-info "List was realized" {})))
         check (validator/build [:list :any])]

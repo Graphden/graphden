@@ -86,7 +86,7 @@
 ;;   structural fn-types the type-system is richer).
 ;; - `:fn-ref` is a fn IDENTITY — at runtime the value is the bound
 ;;   fn's id (a UUID), never a callable.
-;; - `:jsonb` is "JSON-encodable shape" — map / vector / scalar.
+;; - `:jsonb` is "JSON-encodable shape" — map / sequential collection / scalar.
 ;; - `:input-stream` is the transient `java.io.InputStream` carrier.
 (def runtime-predicates
   (let [m {:null         nil?
@@ -98,7 +98,7 @@
            :keyword      keyword?
            :uuid         uuid?
            :decimal      decimal?
-           :jsonb        (some-fn map? vector? string? number? boolean? nil?)
+           :jsonb        (some-fn map? sequential? string? number? boolean? nil?)
            :sequence     sequential?
            :bytes        bytes?
            :timestamptz  inst?

@@ -1,4 +1,5 @@
-(ns graphden.input.record-default-test
+(ns ^:serial graphden.input.record-default-test
+  "Computed-default fixtures temporarily replace the shared fixture UUID resolver."
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.runtime :as rt]

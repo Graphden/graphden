@@ -9,6 +9,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-certification :as cert]
+    [graphden.input.source-read-checks :as reads]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snap]
     [graphden.packages.loader :as loader]
@@ -90,3 +91,51 @@
       (is (= :execution-error/type-mismatch
              (try (run) nil (catch clojure.lang.ExceptionInfo failure (:type (ex-data failure))))))
       (is (= [nil id] @calls)))))
+
+
+(deftest preserve-a-declared-domain-at-the-original-computed-reference
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
+    (let [ns-id "reader-ledger"
+          uuid (partial ids/fn-id ns-id)
+          calls (atom [])
+          natives {:produce (fn [_ _] (swap! calls conj :producer) {:label (delay (throw (ex-info "Unrequested field" {})))})
+                   :read-key (fn [args _] (contains? (runtime/resolve-arg args :data) :label))
+                   :choose (fn [args _] (if (runtime/resolve-arg args :enabled) (runtime/resolve-arg args :result) :skipped))}
+          forms (mapv #(assoc % :namespace ns-id)
+                      [{:name :produce :args {} :return-type {:label :any}}
+                       {:name :read-key :args {:data {:type [:map :keyword :any]}} :return-type :bool}
+                       {:name :choose :args {:enabled :bool :result :bool} :return-type :any}
+                       {:name :consume :parent :read-key :args {:data {:as :item}}}
+                       {:name :root :parent :choose :args {:item :produce :result :consume}}])
+          prepared (parse/prepare-module forms {} {})
+          rows (group-by :kind (parse/parse-prepared-module prepared))
+          graph {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows) :bindings (:binding rows)
+                 :list-items (:binding-list-item rows)}
+          raw (lookups/build-lookups graph)
+          raw (assoc raw ::writers/incoming (delay (writers/incoming-uses raw)))
+          base (into {} (keep (fn [{:keys [name] :as f}] (when-let [impl (get natives name)] [name (assoc f :impl impl)]))) forms)
+          _ (doseq [[name f] base] (registry/record-rich-types! (uuid name) name f))
+          signatures (:by-id @registry/*rich-types-override*)
+          implementations (into {} (map (fn [[name body]] [(uuid name) body])) natives)
+          result (cert/verify-plan prepared forms {:definitions [] :legacy-graph raw} signatures)
+          root (uuid :root)
+          entry (first (filter #(= root (:identity %)) (get-in result [:plan :definitions])))
+          api (execution/compile-package (:package result) root signatures implementations)
+          legacy (eager/compile-all (assoc raw :base-fns (registry/compute-base-fns-map base)))
+          edge (some #(when (= (uuid :produce) (:target-fn-id %)) %) (get-in api [:analysis :dependencies]))
+          check (some #(when (= (:from edge) (:address %)) %) (get-in api [:analysis :obligations]))]
+      (is (= :authored-source-equivalent (:verification entry)))
+      (is (= (ids/binding-id root (ids/slot-id (uuid :consume) :item)) (:binding-id edge)))
+      (is (= [:value-type :field-read [:map :keyword :any]] ((juxt :kind :trigger :expected-type) check)))
+      (doseq [compiled [legacy {root (:invoke api)}]
+              [enabled value trace] [[false :skipped []] [true true [:producer]]]]
+        (reset! calls [])
+        (is (= value (executor/execute {:compiled-registry (atom compiled) :graph-cache (atom graph)} root {:enabled enabled})))
+        (is (= trace @calls))))))
+
+
+(deftest subtype-proof-requires-a-frozen-validatable-consumer
+  (is (reads/validated-subtype? {:label :any} [:map :keyword :any]))
+  (doseq [[actual expected] [[:any :uuid] [[:list :any] [:list :uuid]]
+                             ['a :text] [:text 'a] [[:fn {:value :text} :text] [:fn {:value :text} :text]]]]
+    (is (not (reads/validated-subtype? actual expected)))))

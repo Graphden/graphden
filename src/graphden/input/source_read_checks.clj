@@ -168,6 +168,21 @@
                (context/call-with-types snapshot #(types/subtype? actual expected-type)))))))
 
 
+(defn validated-subtype?
+  "Both types are frozen and the ordinary value validator can enforce the
+   original read domain without changing a value supplied by this producer."
+  [actual expected]
+  (when (and (some? actual) (some? expected)
+             (not (types/type-any? types/type-var? actual))
+             (not (types/type-any? types/type-var? expected))
+             (types/subtype? actual expected))
+    (try
+      (= expected (validator/checked-type expected))
+      (catch clojure.lang.ExceptionInfo failure
+        (when-not (= :types/unsupported-validator (:type (ex-data failure))) (throw failure))
+        false))))
+
+
 (defn unchanged-field-read?
   "Recognize a redundant check on an unchanged typed reference or projection."
   [before after {:keys [address expected-type additional-types] :as check}]

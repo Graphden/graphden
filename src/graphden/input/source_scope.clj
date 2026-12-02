@@ -698,6 +698,11 @@
         proof (cond
                 lookup :checked-lookup
                 (collections/same-declared-map? snapshot address target original expected-type actual) :checked-map
+                (and (= original expected-type)
+                     (nil? (reads/binding-at before address))
+                     (= (:id row) (:binding-id (reads/binding-at after address)))
+                     (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in after [:proofs address])))
+                     (context/call-with-types snapshot #(reads/validated-subtype? actual expected-type))) :checked-declared
                 (and (= original expected-type) (= :any actual)
                      (= [:deferred :runtime-type-obligation]
                         ((juxt :status :reason) (get-in after [:proofs address])))
@@ -711,13 +716,13 @@
                (= :value (:mode reference)) (some #{edge} (:dependencies after))
                (= (types/resolve (:substitution after) original) expected-type)
                (= actual (get-in node [:signature :return]))
-               (or lookup (= :checked-value proof) (= expected-type actual)))
+               (or lookup (#{:checked-value :checked-declared} proof) (= expected-type actual)))
       (let [graph (checked-graph analyze snapshot target true)
             returned (get-in graph [:scopes [] :signature :return])]
         (when (cond
                 zipmap-lookup (= actual (types/resolve (:substitution after)
                                                        (type-at-use (nested-binders graph after use-scope) returned)))
-                lookup (= actual (type-at-use (nested-binders graph after use-scope) returned))
+                (or lookup (= :checked-declared proof)) (= actual (type-at-use (nested-binders graph after use-scope) returned))
                 (= :checked-value proof) (= :any returned)
                 :else (= expected-type returned))
           [proof (cond-> {:type expected-type :original original :graph graph}
@@ -739,7 +744,7 @@
           asserted (when (and (:type-override-fn-id row) (= id (:binding-id binding)) (= (:ref-fn-id row) (get-in binding [:expression :fn-id])))
                      (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
           callable-type (:checked-callable certificate)
-          checked-value (some certificate [:checked-list :checked-open :checked-lookup :checked-map :checked-value])]
+          checked-value (some certificate [:checked-list :checked-open :checked-lookup :checked-map :checked-value :checked-declared])]
       (when (or callable-type (some #{edge} (:dependencies after)))
         (let [checks (nested-field-checks (or (:external-graph certificate) (:graph checked-value)
                                               (checked-graph analyze snapshot target true))

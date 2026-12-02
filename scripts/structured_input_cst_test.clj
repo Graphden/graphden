@@ -663,7 +663,34 @@
       (is (= (:form op) (get-in (edn/read-string after) [:fns 2 :bind :xs])))
       (is (str/includes? after "[[:ref :read] ; first\r\n [:value ; literal\r\n \"a\r\nb\"] [:value nil] [:value false] [:value 1N]]"))
       (is (= :list-fragment-drift
-             (reason #(cst/list-builder-operation (assoc (peek definitions) :name :other) :xs fragment (:name->id ctx))))))))
+             (reason #(cst/list-builder-operation (assoc (peek definitions) :name :other) :xs fragment (:name->id ctx)))))
+      (when (= :closed (:tail fragment))
+        (is (= :list-fragment-drift
+               (reason #(cst/list-builder-operation (peek definitions) :xs (assoc fragment :tail :open) (:name->id ctx)))))))))
+
+
+(deftest verified-list-continuations-survive-cst-replay
+  (doseq [wrap [identity #(str "{:append ; append\n " % "}") #(str "{:closed ; policy\n false :append " % "}")]]
+    (let [text (str "{:namespace \"demo.main\" :fns ["
+                    "{:name :sink :args {:xs {:type [:list :text]}} :return-type :any} "
+                    "{:name :child :parent :sink :args {:xs " (wrap "[\"first\" ; item\n \"second\"]") "}}]}")
+          definitions (mapv #(assoc % :namespace "demo.main") (:fns (edn/read-string text)))
+          ctx (parse/prepare-module definitions {} {})
+          entry (peek (:definitions (source/plan-module definitions ctx)))
+          ;; The source certifier supplies the independently checked terminal
+          ;; fragment. The writer must preserve its policy and every item ID.
+          fragment (assoc (-> entry :legacy :arguments first :list-builder :fragments peek) :tail :closed)
+          op (cst/list-builder-operation (peek definitions) :xs fragment (:name->id ctx))
+          patch (cst/plan text (request {:op :rename-bind :definition :child :path [:args]} op))
+          after (:text (cst/apply-text patch text))]
+      (is (= [:list-builder {:tail :closed :items [[:value "first"] [:value "second"]]}]
+             (get-in (edn/read-string after) [:fns 1 :bind :xs])))
+      (is (str/includes? after "; item\n"))
+      (when (str/includes? text "; policy\n") (is (str/includes? after "; policy\n")))
+      (is (= :already-applied (:status (cst/apply-text patch after))))
+      (is (= :list-fragment-drift
+             (reason #(cst/list-builder-operation (peek definitions) :xs
+                                                  (assoc-in fragment [:items 0 :id] (random-uuid)) (:name->id ctx))))))))
 
 
 (deftest list-literal-marker-is-removed-without-changing-data-or-comments

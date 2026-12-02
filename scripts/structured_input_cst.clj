@@ -506,10 +506,13 @@
   ([source field fragment name->id inline-items]
    (let [original (get-in source [:args field])
          names (source-list/field-names name->id (:namespace source) original)
-         form (source-list/source-form original names inline-items)
+         authored (source-list/source-form original names inline-items)
+         form (assoc-in authored [1 :tail] (:tail fragment))
          checked (list-builder/parse-fragment (:binding-id fragment) form names (:owner-id fragment) inline-items)]
      (when-not (and (= (:owner-id fragment) (ids/fn-id (:namespace source) (:name source)))
                     (= (:binding-id fragment) (ids/binding-id (:owner-id fragment) (:target-id fragment)))
+                    (or (= (get-in authored [1 :tail]) (:tail fragment))
+                        (and (= :open (get-in authored [1 :tail])) (= :closed (:tail fragment))))
                     (migration/same-edn? checked (dissoc fragment :owner-id :target-id)))
        (refuse :list-fragment-drift {}))
      {:op :list-builder :definition (:name source) :path [:args field] :original original :form form})))
@@ -578,9 +581,10 @@
                                    (node-edit source starts (z/right closed-key) (constantly (str (get-in form [1 :tail]))))))
           local (mapv #(-> % (update :start - (:start span)) (update :end - (:start span))) (sort-by :start edits))
           inner (patched-text (:before span) local)
-          spec (cond bare? (str "{:tail :open :items " inner "}")
+          tail (get-in form [1 :tail])
+          spec (cond bare? (str "{:tail " tail " :items " inner "}")
                      closed-key inner
-                     :else (str (subs inner 0 (dec (count inner))) " :tail :open}"))
+                     :else (str (subs inner 0 (dec (count inner))) " :tail " tail "}"))
           after (str "[:list-builder " spec "]")]
       (when-not (migration/same-edn? form (inventory/read-edn "<generated-list>" after))
         (refuse :list-fragment-drift {:path path}))

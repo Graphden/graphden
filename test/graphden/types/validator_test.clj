@@ -45,6 +45,17 @@
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! :jsonb value)))))
 
 
+(deftest inferred-empty-map-types-retain-their-exact-domain
+  (is (= :empty-map (validator/checked-type :empty-map)))
+  (doseq [value [{} (array-map) (sorted-map)]]
+    (is (= value (validator/validate! :empty-map value))))
+  (doseq [value [{:extra 1} [] nil '() 0 ""]]
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! :empty-map value))))
+  (is (= [{} ["value"]] (validator/validate! [:list [:union :empty-map [:list :text]]] [{} ["value"]])))
+  (is (thrown? clojure.lang.ExceptionInfo
+        (validator/validate! [:list [:union :empty-map [:list :text]]] [{} [7]]))))
+
+
 (deftest unconstrained-list-validation-does-not-read-its-elements
   (let [never-read (lazy-seq (throw (ex-info "List was realized" {})))
         check (validator/build [:list :any])]

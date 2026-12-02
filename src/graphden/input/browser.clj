@@ -34,7 +34,7 @@
   {:id id :primitive (str primitive) :frame owner :aliases [] :env [] :args args})
 
 
-(def ^:private browser-input-types #{:any :null :bool :text :int :numeric :keyword :jsonb})
+(def ^:private browser-input-types #{:any :null :bool :text :int :numeric :keyword :jsonb :empty-map})
 
 
 (defn- supplied-type!

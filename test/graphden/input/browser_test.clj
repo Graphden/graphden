@@ -740,3 +740,22 @@
         (is (= 17 (json/parse-string (:out host))))
         (doseq [bad (drop 2 cases)] (is (thrown? clojure.lang.ExceptionInfo (invoke bad nil))))
         (is (every? :error (drop 2 results)))))))
+
+
+(deftest browser-and-jvm-validate-empty-map-elements
+  (let [source (-> definitions
+                   (assoc-in [:root :input :coll] [:list :empty-map])
+                   (assoc-in [:root :input :key] :int)
+                   (update-in [:root :bindings] dissoc [:coll :name] [:coll :unsafe])
+                   (assoc-in [:root :bindings [:key] :value] 0))
+        {:keys [analysis options]} (checked-model source)
+        invoke (jvm/compile-named analysis options)
+        plan (browser/export-named analysis options)
+        [valid invalid nil-element empty-list]
+        (run-browser plan [{:coll [{} {}]} {:coll [{:extra 1}]} {:coll [nil]} {:coll []}])]
+    (is (= {} (invoke {:coll [{} {}]} nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke {:coll [{:extra 1}]} nil)))
+    (is (= (wire/encode-value {}) (:value valid)))
+    (is (= "Value does not match the required graph input type" (:error invalid)))
+    (is (= "Value does not match the required graph input type" (:error nil-element)))
+    (is (= (wire/encode-value nil) (:value empty-list)))))

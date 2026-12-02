@@ -113,6 +113,8 @@
         resolved (if (keyword? t) (types/resolve-alias t) t)]
     (cond
       (not= t resolved) (compile-type resolved path seen)
+      (= :empty-map t)
+      (fn [value p] (if (and (map? value) (empty? value)) [] (error p :type-mismatch)))
       (types/marker-type? t) (compile-type (types/marker-inner t) path seen)
       (types/refine-type? t) (compile-refinement t path seen)
       (types/record-type? t) (compile-record t path seen)

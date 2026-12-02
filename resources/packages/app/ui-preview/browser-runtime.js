@@ -494,6 +494,7 @@
   function matchesPrimitiveInput(value, type) {
     switch (type) {
       case 'any': return true;
+      case 'empty-map': return value instanceof Map && value.size === 0;
       case 'jsonb': return value === null || typeof value === 'boolean' || typeof value === 'number'
           || typeof value === 'string' || Array.isArray(value) || value instanceof Map;
       case 'null': return value === null;

@@ -132,3 +132,17 @@
     (is (= :unproved-whole-record-default
            (try (computed-record-default source-type) nil
                 (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))
+
+
+(deftest computed-dictionaries-retain-the-record-default-checks
+  (doseq [source-type [:jsonb [:map :keyword :any] [:union :null [:list :any] [:map :keyword :any]]]]
+    (let [invoke (computed-record-default source-type)]
+      (is (= ["ready" 1] (invoke {} {:required "ready" :spare 7} :required)))
+      (is (= [:execution-error/type-mismatch 1] (invoke {} {:required "ready" :spare 7} :spare)))
+      (is (= [:missing-required-input 1] (invoke {} {:spare "unused"} :required)))
+      (is (= [:skipped 0] (invoke {} nil :none)))
+      (is (= ["override" 0] (invoke {:record {:required "override" :spare "valid"}} nil :required)))))
+  (doseq [source-type [[:list :any] [:map :text :any] [:map :keyword :int]]]
+    (is (= :unproved-whole-record-default
+           (try (computed-record-default source-type) nil
+                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))

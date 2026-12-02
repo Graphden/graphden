@@ -330,7 +330,8 @@
                     (select-keys (get-in analysis [:scopes scope :bindings address :reference]) [:mode :actual-type])))
             (and (types/union-type? expected)
                  (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map :any :any]}
-                              #{:null [:map :any :any] [:list :any]}}
+                              #{:null [:map :any :any] [:list :any]}
+                              #{:null [:map :keyword :any] [:list :any]}}
                             (set (types/union-members expected))))
             (jsonb-scalar-union? expected)
             (and (types/union-type? expected) (seq (types/union-members expected))
@@ -872,6 +873,17 @@
          (zipmap/closed-record-result? analysis expressions scopes producer-scope expected))))
 
 
+(defn- dynamic-record-source?
+  "Recognize a computed domain that can carry an unknown record. The fallback
+   checks actual keys and preserves the target's lazy field validators."
+  [type]
+  (or (contains? #{:any :jsonb} type)
+      (and (types/map-type? type) (= :any (types/map-val type))
+           (or (types/type-var? (types/map-key type))
+               (types/subtype? :keyword (types/map-key type))))
+      (and (types/union-type? type) (some dynamic-record-source? (types/union-members type)))))
+
+
 (defn- record-defaults!
   [analysis expressions scopes]
   (when-let [defaults (seq (filter (comp record-default? val) expressions))]
@@ -879,7 +891,7 @@
       (doseq [[address {:keys [default-source fields type]}] defaults]
         ;; The record view checks keys and retains typed, lazy field cells.
         (when-not (and (validatable-record? type)
-                       (or (= :any (get-in expressions [default-source :type]))
+                       (or (dynamic-record-source? (get-in expressions [default-source :type]))
                            (= type (get-in expressions [default-source :type]))
                            (let [source-type (get-in expressions [default-source :type])]
                              ;; A computed record can have nullable/wider fields.

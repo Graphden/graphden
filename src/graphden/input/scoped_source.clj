@@ -224,8 +224,15 @@
   [ctx state path spec]
   (let [from (second (:default spec))
         {:keys [address row owner use-path field-id field-owner configuration fallback-origin]} (checked-route ctx state path)
-        source (checked-route ctx state from)
-        parsed (get-in ctx [:parsed-scoped-bindings from])
+        local? (= 1 (count from))
+        resolved (when local? (input/resolve-address (:contract ctx) (:scope ctx) from))
+        local-address (when local? ((juxt :scope :path) resolved))
+        local-binding (get state local-address)
+        local (when (and local? (= :ref (get-in local-binding [:expression :kind]))
+                         (= fallback-origin (:binding-id local-binding)))
+                {:address local-address :row {:id (:binding-id local-binding) :expression-kind "ref"}})
+        source (if local? local (checked-route ctx state from))
+        parsed (if local? local (get-in ctx [:parsed-scoped-bindings from]))
         [[source-owner source-use] source-path] (:address source)
         expected (rows/normalize
                    (merge (select-keys row [:org-id])

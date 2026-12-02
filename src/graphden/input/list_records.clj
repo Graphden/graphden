@@ -5,6 +5,7 @@
     [graphden.input.core :as input]
     [graphden.input.format :as format]
     [graphden.input.list-builder :as builder]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
@@ -63,7 +64,8 @@
    (let [element-id (item-type-id field name->id)
          input (assoc (migration/input-type-record {:id builder-id}) :kind :fn)
          input-id (:id input)
-         owner {:kind :fn :id builder-id :parent-ids [] :input-type-fn-id input-id :return-type-fn-id (:type-id field)}
+         owner {:kind :fn :id builder-id :parent-ids [] :input-type-fn-id input-id :return-type-fn-id (:type-id field)
+                :constraint (receipt/receipt fragment element-id (:type-id field) (:type field))}
          tail (field-rows input-id builder-id :tail (count items) (:type-id field) false)]
      (when-not (= tail-id (:id (first tail))) (reject! :invalid-list-chain))
      (into (into [owner input] (mapcat (partial operand-rows input-id fragment use-path element-id)) items) tail))))

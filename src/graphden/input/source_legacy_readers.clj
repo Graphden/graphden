@@ -318,10 +318,10 @@
       true)))
 
 
-(defn overridable-value-reader-witness
+(defn value-reader-policy-witness
   "Identify readers that take a text literal or computed initializer when
    the caller supplies no value at their physical UUID."
-  [prepared owner roots legacy-graph]
+  [prepared owner roots legacy-graph include-closed?]
   (when legacy-graph
     (let [rows (delay (owner-rows prepared owner))
           indexed (delay (index-rows @rows))]
@@ -343,7 +343,7 @@
                       aliases (into #{} (remove readers) written)
                       public (surface/surface-entries owner full)
                       translated (surface/translate-arguments public {field true})]
-                  (when (and (seq overridable) (readers slot-id) (written slot-id)
+                  (when (and (or include-closed? (seq overridable)) (readers slot-id) (written slot-id)
                              (= overridable (reader-ids public field) (disj (set (keys translated)) field))
                              (not-any? #(or (= field (:source-name %))
                                             (and (readers (:slot-id %)) (not= field (:ext-name %)))) entries)
@@ -353,6 +353,11 @@
                                       (or (nil? ref-fn-id) (locally-shadowed-reader-routes? full ref-fn-id aliases))))
                              (or (nil? ref-fn-id) (not-any? (conj readers field) (renames/cache-projection-frees ref-fn-id full))))
                     {:readers readers :overridable overridable}))))))))))
+
+
+(defn overridable-value-reader-witness
+  [prepared owner roots legacy-graph]
+  (value-reader-policy-witness prepared owner roots legacy-graph false))
 
 
 (defn captured-input-witness

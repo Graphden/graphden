@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.list-constructor :as lists]
     [graphden.input.native-schema :as native]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.signatures :as signatures]
@@ -66,5 +67,5 @@
     ctx
     (fn []
       (let [owners (into [] (keep (fn [[id row]] (when (or (:input-type-fn-id row) (constructor/record-row? ctx id)) id))) (:fns ctx))
-            resolve-base (memoize #(or (constructor/implementation ctx %) (implementation ctx trusted %)))]
+            resolve-base (memoize #(or (constructor/implementation ctx %) (lists/implementation ctx %) (implementation ctx trusted %)))]
         (into {} (map (fn [id] [id (resolve-base (root-id ctx id))])) owners)))))

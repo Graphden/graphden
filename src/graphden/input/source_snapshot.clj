@@ -552,9 +552,21 @@
 
 
 (defn- exact-scoped-default?
-  [{:keys [source owner scoped-inputs bindings]} path {:keys [row default address]}]
+  [{:keys [source owner scoped-inputs bindings binding-state contract]} path {:keys [row default address]}]
   (let [from (second default)
-        producer (get scoped-inputs from)
+        producer (if (= 1 (count from))
+                   (let [id (:id owner)
+                         field (first from)
+                         slot (ids/slot-id id field)
+                         address [[id []] [slot]]
+                         state (get binding-state address)
+                         [writer & more] (filter #(= (:id %) (:binding-id state)) bindings)]
+                     (when (and (some #(= [slot field] ((juxt :id :name) %)) (:fields contract))
+                                (= :ref (first (get-in source [:bind field]))) (empty? more)
+                                (= {:kind :ref :fn-id (:ref-fn-id writer)} (:expression state))
+                                (= [[] [slot]] ((juxt :scope-path :target-path) writer)))
+                       {:address address :row writer}))
+                   (get scoped-inputs from))
         producer-row (:row producer)
         [[id uses] [field]] address]
     (and (= {:default default} (get-in source [:configure path]))
@@ -1124,6 +1136,7 @@
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
          :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
+         :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
          :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
 
@@ -1170,12 +1183,11 @@
 
 
 (defn- migrate-captured-inputs
-  [package owner roots {:keys [entry baseline paths context analyze]}]
+  [package owner roots {:keys [entry baseline]} capture]
   (let [baseline-entry (plan-entry baseline owner)
         prepared (:prepared package)
         {:keys [anchors readers before] :as capture}
-        (scope/captured-inputs entry paths context analyze
-                               (readers/captured-input-witness prepared owner roots))
+        capture
         candidate (assoc entry :status :supported :blockers []
                          :captured-inputs (assoc (dissoc capture :before) :baseline baseline-entry)
                          :proposed (source/captured-input-proposal (:proposed baseline-entry) anchors readers))
@@ -1238,20 +1250,53 @@
       (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared package)))))))
 
 
+(defn- migrate-owner-value
+  [package owner roots {:keys [entry paths context analyze] :as scoped}]
+  (when-let [capture (scope/owner-value-input entry paths context analyze)]
+    (migrate-captured-inputs package owner roots scoped capture)))
+
+
+(defn- migrate-existing-readers
+  [package owner roots {:keys [entry paths context analyze] :as scoped}]
+  (try
+    (replay-scoped-forms package owner scoped (scoped-certificates package owner roots scoped))
+    (catch clojure.lang.ExceptionInfo failure
+      (if (and (= :nonunique-reference-input (:code (ex-data failure))) (captured-input-candidate? entry))
+        (try (migrate-captured-inputs package owner roots scoped
+                                      (scope/captured-inputs entry paths context analyze
+                                                             (readers/captured-input-witness (:prepared package) owner roots)))
+             (catch clojure.lang.ExceptionInfo capture-error
+               (if (= :unproved-captured-input (:code (ex-data capture-error)))
+                 (throw failure)
+                 (throw capture-error))))
+        (throw failure)))))
+
+
+(defn- owner-value-proof-rejection?
+  [{:keys [type code]}]
+  (case type
+    :input/source-scope (contains? #{:incomplete-reference-analysis :unavailable-reference-input :unsupported-reference-use
+                                     :reference-field-origin-mismatch :capture-replay-mismatch} code)
+    :input/source-snapshot (contains? #{:unsupported-input-declaration :unverified-captured-input
+                                        :unverified-scoped-input :unproved-default-source :field-projection-required
+                                        :rich-type-source-required} code)
+    nil (contains? #{:capture-reader-already-bound :capture-field-already-declared} code)
+    false))
+
+
 (defn- migrate-scoped-binding
   [package owner roots]
   (let [scoped (scoped-analysis package owner roots (plan-entry package owner))]
     (try
-      (replay-scoped-forms package owner scoped (scoped-certificates package owner roots scoped))
+      (migrate-existing-readers package owner roots scoped)
       (catch clojure.lang.ExceptionInfo failure
-        (if (and (= :nonunique-reference-input (:code (ex-data failure)))
-                 (captured-input-candidate? (:entry scoped)))
-          (try (migrate-captured-inputs package owner roots scoped)
-               (catch clojure.lang.ExceptionInfo capture-error
-                 (if (= :unproved-captured-input (:code (ex-data capture-error)))
-                   (throw failure)
-                   (throw capture-error))))
-          (throw failure))))))
+        (when-not (and (= :input/source-scope (:type (ex-data failure)))
+                       (#{:scope-replay-mismatch :nonunique-reference-input} (:code (ex-data failure))))
+          (throw failure))
+        (or (try (migrate-owner-value package owner roots scoped)
+                 (catch clojure.lang.ExceptionInfo alternative
+                   (when-not (owner-value-proof-rejection? (ex-data alternative)) (throw alternative))))
+            (throw failure))))))
 
 
 (defn migrate-binding

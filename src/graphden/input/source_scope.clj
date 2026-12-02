@@ -1317,11 +1317,63 @@
      :initializer initializer :readers (into [] (mapcat :readers) anchors)}))
 
 
+(defn- owner-reader
+  [owner field writer overridable {:keys [row] :as certificate}]
+  (let [uses (:scope-path row)
+        slot (first (:target-path row))
+        open? (contains? overridable slot)
+        projected (rows/normalize
+                    (merge (select-keys row [:org-id :fn-id :kind :scope-path :target-path])
+                           {:id (migration/derived-id (if open? :default-projection :forwarded-field) owner uses slot)
+                            :expression-kind (when-not open? "projection") :value-present false
+                            :projection-scope-path [] :projection-path (:target-path writer)}))]
+    (cond-> (assoc certificate :source-names [field] :nested-reader? true :row projected ::reads/owner-writer writer)
+      open? (assoc :fallback-origin (:id writer) :configuration {:default [:project [field]]}))))
+
+
+(defn owner-value-input
+  "Move a closed initializer to its original owner. Each physical reader
+   retains its own checked domain and its original override policy."
+  [{owner :identity :keys [source] :as entry} paths snapshot analyze]
+  (when (= 1 (count paths))
+    (let [before (checked-graph analyze snapshot owner true)
+          [[{:keys [expression source-path policy] :as arg} binding]] (legacy-omissions entry paths snapshot [])
+          {:keys [slot-id ref-fn-id]} binding
+          field (peek source-path)
+          routes (filter #(and (= field (:name %)) (= :input-field (:kind %)))
+                         (vals (get-in before [:public-input :routes])))
+          fields (set (map :origin-field-id routes))]
+      (when (and (= :ref (first expression)) (uuid? ref-fn-id) (empty? policy)
+                 (next routes) (contains? fields slot-id))
+        (let [producer (checked-graph analyze snapshot ref-fn-id true)
+              type (get-in producer [:scopes [] :signature :return])
+              {:keys [readers overridable]} (when-let [w (:source-owner-value-readers snapshot)] (w field binding))
+              closed (:source-value-readers snapshot)]
+          (when (and type (not (types/type-any? types/type-var? type))
+                     (not-any? #(= :input-field (:kind %)) (vals (get-in producer [:public-input :routes])))
+                     (= fields readers) (or (seq overridable) (and closed (= fields (closed field binding))))
+                     (= (count overridable) (count (filter #(contains? overridable (:origin-field-id %)) routes)))
+                     (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
+            (let [certificates (mapv (fn [{:keys [address origin-field-id completion-type]}]
+                                       (binding-certificate snapshot before
+                                                            [(assoc-in arg [:target :type] completion-type)
+                                                             (assoc binding :slot-id origin-field-id)] address))
+                                     routes)
+                  writer (first (filter #(= [slot-id] (get-in % [:row :target-path])) certificates))
+                  row (assoc (:row writer) :scope-path [] :target-path [(ids/slot-id owner field)])]
+              (when-not (some :captured-input (mapcat :edges certificates))
+                {:before before :owner-value? true
+                 :initializer {:owner-value? true :field field :type type :slot-id slot-id :row row}
+                 :anchors [{:field field :type type :authored (get-in source source-path) :expression expression}]
+                 :readers (mapv (partial owner-reader owner field row overridable) certificates)}))))))))
+
+
 (defn- captured-input-checks?
   [before after address root-row readers]
   (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
         old (set (:obligations before))
-        projected (into #{} (map :address) readers)
+        certified (into {} (map (juxt :address identity)) readers)
+        projected (set (keys certified))
         owner (:fn-id before)
         producer (:id root-row)
         changes (reduce
@@ -1337,6 +1389,8 @@
                           from (get-in prior [:reference :source])]
                       (cond
                         (= check replacement) result
+                        (and (nil? replacement) (some ::reads/owner-writer readers)
+                             (reads/projected-record-result? before after certified check)) result
                         (and (= [:value-type :field-read] ((juxt :kind :trigger) check))
                              (empty? additional-types)
                              (projected from) (= from (get-in current [:reference :source]))
@@ -1356,9 +1410,29 @@
                  (vals current-checks)))))
 
 
+(defn- owner-value-surface?
+  [before after readers]
+  (let [routes #(get-in % [:public-input :routes])
+        fields #(into {} (filter (comp #{:input-field} :kind val)) %)
+        fixed (map :public-path (remove :fallback-origin readers))
+        expected (apply dissoc (fields (routes before)) fixed)
+        actual (routes after)
+        prefixes (into #{[]} (mapcat #(take (count %) (iterate pop %))) (keys expected))]
+    (and (= expected (fields actual))
+         (= prefixes (set (keys actual)))
+         (every? (fn [[path route]]
+                   (let [prior (get (routes before) path)]
+                     (or (= route prior)
+                         (and (#{:input-record :reference-inputs} (:kind route))
+                              (not (:whole-bindable? route))
+                              (= (dissoc prior :type :completion-type :required-now?)
+                                 (dissoc route :type :completion-type :required-now?))))))
+                 actual))))
+
+
 (defn verify-captured-inputs
   "Recheck the complete projected graph after reading the staged declaration."
-  [before after {:keys [anchors initializer readers]}]
+  [before after {:keys [anchors initializer readers owner-value?]}]
   (let [owner (:fn-id before)
         root-row (:row initializer)
         address [[owner []] (:target-path root-row)]
@@ -1367,6 +1441,7 @@
         current (get-in after [:public-input :bindings])
         supplied (get-in after [:public-input :routes])]
     (when-not (and (= :checked (:status after)) (= owner (:fn-id after))
+                   (or (not owner-value?) (owner-value-surface? before after readers))
                    (preserves-occupancy? prior current (conj readers root-cert))
                    (preserves-projection-readers? after readers)
                    (external/preserves-capture-inputs? before after readers (constantly false))

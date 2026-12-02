@@ -505,9 +505,10 @@
           arguments (:arguments legacy)
           names (into {} (keep (fn [{:keys [source-path scope-certificate]}]
                                  (when scope-certificate [(:public-path scope-certificate) (second source-path)]))) arguments)
-          copies (into {} (mapcat (fn [{:keys [scope-certificate scoped-copies]}]
-                                    (for [copy scoped-copies]
-                                      [(:public-path copy) (:public-path scope-certificate)]))) arguments)]
+          shared (into {} (mapcat (fn [{:keys [scope-certificate scoped-copies]}]
+                                    (for [copy scoped-copies] [(:public-path copy) (:public-path scope-certificate)]))) arguments)
+          owner-readers (when (get-in certificate [:captured-inputs :owner-value?]) (get-in certificate [:captured-inputs :readers]))
+          copies (into shared (map (juxt :public-path :source-names)) owner-readers)]
       (when (and (or (seq names) legacy-leaf)
                  (migration/same-edn? (normalize-source original context)
                                       (normalize-source (:source certificate) context)))
@@ -797,11 +798,38 @@
 (declare ^:private v2-inline-meanings)
 
 
+(defn- original-owner-context
+  "Remove exactly the independently proven private writer membership when
+   comparing an inline's original authored interface and row identities."
+  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows]}]
+  (let [slot (ids/slot-id fn-id field)
+        local (ids/fn-slot-id fn-id slot)
+        member (migration/derived-id :membership fn-id local)
+        records (:declaration-records parsed)
+        [declaration] (filter #(= slot (:id %)) records)
+        [raw-field] (filter #(= slot (:id %)) (get-in parsed [:contract :fields]))
+        required {:type type :required true}
+        new-ids (into #{slot local member} (map :id) field-type-rows)]
+    (when-not (and (every? (set records) field-type-rows) (= [slot] (:target-path row)) (= [] (:scope-path row)) (= fn-id (:fn-id row))
+                   (= [slot (name field) true nil] ((juxt :id :name :required :source-slot-id) declaration))
+                   (= [field type required] ((juxt :name :type :declaration) raw-field))
+                   (= #{[:fn-slot member input-type-id slot] [:fn-slot local fn-id slot]}
+                      (set (map (juxt :kind :id :fn-id :slot-id) (filter #(contains? #{local member} (:id %)) records))))
+                   (= {:fn-id fn-id :id local} (get-in parsed [:origin-ledger :mapping :memberships member])))
+      (throw (ex-info "Initializer field membership changed" {:code :owner-value-origin-mismatch})))
+    (-> parsed
+        (update :declaration-records #(filterv (comp (complement new-ids) :id) %))
+        (update-in [:contract :fields] #(filterv (comp (partial not= slot) :id) %))
+        (update-in [:contract :type] dissoc field)
+        (update-in [:origin-ledger :mapping :memberships] dissoc member))))
+
+
 (defn- v2-inline-meaning
   [proofs [path child]]
-  (let [proof (get-in proofs [(:fn-id child) :legacy-leaf])]
+  (let [proof (get-in proofs [(:fn-id child) :legacy-leaf])
+        original (cond-> child (:owner-value? proof) (original-owner-context proof))]
     [path {:origin (format/inline-origin (:inline-body child))
-           :meaning (v2-authored-meaning (dissoc (:source child) :bind :input :configure) child proof)
+           :meaning (v2-authored-meaning (dissoc (:source child) :bind :input :configure) original proof)
            :children (v2-inline-meanings proofs (:fn-id child) (:inline-definitions child))}]))
 
 
@@ -868,11 +896,29 @@
       (let [[lowered rows] (source-context/lower-declarations environment v2)
             id (ids/fn-id (:namespace lowered) (:name lowered))
             {args :arguments legacy-leaf :legacy-leaf} (get proofs id)
-            origins (if (= owner-id id) bindings (inline-binding-origins environment lowered))]
+            origins (if (= owner-id id) bindings (inline-binding-origins environment lowered))
+            anchor (get-in legacy-leaf [:row :target-path])
+            rows (if (:owner-value? legacy-leaf)
+                   (mapv (fn [{:keys [kind source-slot-id] :as record}]
+                           (if (and (= :slot kind) (= anchor [(:id record)]) source-slot-id)
+                             (do (when-not (= (:slot-id legacy-leaf) source-slot-id)
+                                   (throw (ex-info "Initializer field origin changed" {:code :owner-value-origin-mismatch})))
+                                 (assoc record :source-slot-id nil))
+                             record)) rows)
+                   rows)]
         (-> (source-list/replay-context (source-context/declaration-context environment lowered rows origins)
                                         (source-list/verified-traces args) args type-names)
             (merge (source-context/scoped-reference-context (assoc environment :inline-proofs proofs) lowered rows args))
             (legacy-leaf-context legacy-leaf origins))))))
+
+
+(defn- module-options
+  [environment owner proofs origins]
+  {:context-for (verification-context environment owner proofs origins)
+   :normalize-inline-parent (fn [ns-id parent]
+                              (let [names (get-in environment [:context :name->id])
+                                    ref (parse/normalize-ref parent names ns-id)]
+                                (when (uuid? (get names ref)) ref)))})
 
 
 (defn- verify-compact-definition
@@ -885,12 +931,7 @@
         arguments (cond-> (:arguments legacy)
                     (seq existing-input-projections) (conj {:forwarded-certificates existing-input-projections}))
         proofs (inline-proof-index definition-id arguments legacy-leaf)
-        options {:context-for (verification-context environment definition-id proofs bindings)
-                 :normalize-inline-parent
-                 (fn [ns-id parent]
-                   (let [names (get-in environment [:context :name->id])
-                         ref (parse/normalize-ref parent names ns-id)]
-                     (when (uuid? (get names ref)) ref)))}
+        options (module-options environment definition-id proofs bindings)
         proposed-module {:input-format 2 :namespace (:namespace source) :fns [proposed]}
         parsed (module/parse-module-v2 proposed-module options)
         emitted (module/emit-module-v2 parsed options)
@@ -954,22 +995,25 @@
   "Write one local input per original environment name and route all of its
    checked readers to the same cell."
   [proposed anchors readers]
-  (when (some #(contains? (:bind proposed) (:public-path %)) readers)
+  (when (some #(or (contains? (:bind proposed) (:public-path %)) (contains? (:configure proposed) (:public-path %))) readers)
     (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
   (reduce
     (fn [draft {:keys [field type expression]}]
-      (when (or (contains? (:input draft) field) (contains? (:bind draft) field))
+      (when (or (contains? (:input draft) field) (contains? (:bind draft) field) (contains? (:configure draft) [field]))
         (throw (ex-info "Existing capture field" {:code :capture-field-already-declared})))
       (cond-> (assoc-in draft [:input field] {:type type :required true})
         expression (assoc-in [:bind field] expression)))
-    (update proposed :bind into (map (fn [{:keys [public-path source-names]}]
-                                       [public-path [:project source-names]]) readers))
+    (reduce (fn [form {:keys [public-path source-names configuration]}]
+              (if configuration
+                (assoc-in form [:configure public-path] configuration)
+                (assoc-in form [:bind public-path] [:project source-names])))
+            proposed readers)
     anchors))
 
 
 (defn- verify-captured-inputs
   [environment {owner :identity :keys [source proposed legacy captured-inputs] :as definition}]
-  (let [{:keys [baseline anchors readers initializer]} captured-inputs
+  (let [{:keys [baseline anchors readers initializer owner-value?]} captured-inputs
         original (get-in environment [:definition-by-id owner])
         records ((:records-of environment) original)
         origins (filterv #(= :binding (:kind %)) records)
@@ -982,27 +1026,46 @@
                    (every? #(= (get-in source [:args (:field %)]) (:authored %)) anchors)
                    (migration/same-edn? draft proposed))
       (throw (ex-info "Captured input source changed" {:code :captured-input-source-mismatch})))
-    (let [scoped (into {} (map (juxt :public-path identity)) readers)
-          lexical (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) readers)
-          context-for (fn [form]
-                        (let [[lowered rows] (source-context/lower-declarations environment form)]
-                          (-> (source-context/declaration-context environment lowered rows origins)
-                              (assoc :scoped-inputs scoped :verified-lexical-edges lexical)
-                              (legacy-leaf-context initializer origins))))
-          options {:context-for context-for}
+    (let [args (mapv (fn [argument]
+                       (if (and owner-value? (= [:args (:field initializer)] (:source-path argument)))
+                         (assoc argument :forwarded-certificates readers)
+                         argument))
+                     (:arguments legacy))
+          proofs (inline-proof-index owner args initializer)
+          options (if-not owner-value?
+                    (let [scoped (into {} (map (juxt :public-path identity)) readers)
+                          lexical (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) readers)
+                          context-for (fn [form]
+                                        (let [[lowered rows] (source-context/lower-declarations environment form)]
+                                          (-> (source-context/declaration-context environment lowered rows origins)
+                                              (assoc :scoped-inputs scoped :verified-lexical-edges lexical)
+                                              (legacy-leaf-context initializer origins))))]
+                      {:context-for context-for})
+                    (module-options environment owner proofs origins))
           parsed (module/parse-module-v2 {:input-format 2 :namespace (:namespace source) :fns [proposed]} options)
           reread (module/parse-module-v2 (read-emitted (module/emit-module-v2 parsed options)) options)
-          v2 (first (:definitions reread))]
-      (when-not (and (migration/same-edn? parsed reread)
+          v2 (first (:definitions reread))
+          proof (when owner-value?
+                  (assoc initializer :field-type-rows
+                         (into [] (remove (set (get-in baseline [:v2 :declaration-records])))
+                               (parse/inline-record-rows-for-return-type (:type initializer)
+                                                                         (get-in environment [:context :name->id])))))
+          context-fields [:contract :declaration-records :origin-ledger]]
+      (when-not (and (or (not owner-value?)
+                         (migration/same-edn? (select-keys (original-owner-context v2 proof) context-fields)
+                                              (select-keys (source-context/declaration-context environment original records origins) context-fields)))
+                     (migration/same-edn? parsed reread)
                      (= expected (set (:bindings v2)))
                      (= (count expected) (count (:bindings v2)))
-                     (= (set (keys scoped)) (set (keys (:scoped-inputs v2))))
+                     (= (into #{} (comp (remove :configuration) (map :public-path)) readers) (set (keys (:scoped-inputs v2))))
                      (= (set (map :field anchors))
                         (into #{} (keep (fn [{:keys [id name]}]
                                           (when (= id (ids/slot-id owner name)) name)))
                               (remove (set (get-in baseline [:v2 :contract :fields])) (:fields (:contract v2))))))
         (throw (ex-info "Captured input records changed" {:code :captured-input-record-mismatch})))
-      (assoc definition :verification :authored-source-equivalent :v2 v2))))
+      (cond-> (assoc definition :verification :authored-source-equivalent :v2 v2)
+        owner-value?
+        (assoc :legacy-leaf proof :legacy (assoc legacy :arguments args))))))
 
 
 (defn- verify-definition

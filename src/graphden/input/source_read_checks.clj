@@ -200,6 +200,23 @@
                (and (= expected-type (:expected-type old)) (types/subtype? actual-type expected-type)))))))
 
 
+(defn- record-projection-source?
+  [after {:keys [source-names] :as certificate} {:keys [source type]}]
+  (if-let [{:keys [fn-id id ref-fn-id target-path scope-path]} (::owner-writer certificate)]
+    (let [writer (binding-at after source)
+          child [fn-id [id]]]
+      (and (= [] scope-path) (= [[fn-id []] target-path] source)
+           (= :value (get-in writer [:reference :mode])) (= id (:binding-id writer))
+           (= {:kind :ref :fn-id ref-fn-id} (:expression writer))
+           (= "projection" (get-in certificate [:row :expression-kind]))
+           (= scope-path (get-in certificate [:row :projection-scope-path]))
+           (= target-path (get-in certificate [:row :projection-path]))
+           (= type (:expected-type writer) (get-in writer [:reference :actual-type])
+              (get-in after [:scopes [id] :signature :return]))
+           (some #{{:from source :to child :binding-id id :target-fn-id ref-fn-id :mode :value}} (:dependencies after))))
+    (= source (get-in after [:public-input :routes source-names :address]))))
+
+
 (defn projected-record-result
   "Return the field type of an unchanged native lookup after its original
    free collection receives a certified record projection."
@@ -223,7 +240,7 @@
         (when (and certificate record result
                    (= :any (get-in old [:reference :actual-type]))
                    (= (get-in certificate [:row :id]) (:binding-id (binding-at after alias-address)))
-                   (= (:source record) (get-in after [:public-input :routes (:source-names certificate) :address]))
+                   (record-projection-source? after certificate record)
                    (= key-expression (:expression (binding-at before key-address)))
                    (= default (:expression (binding-at before default-address)) {:kind :value :value nil})
                    (= :value (:kind key-expression)) (keyword? (:value key-expression))

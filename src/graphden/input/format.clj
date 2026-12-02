@@ -262,8 +262,8 @@
 
 (defn- inline-default-copy?
   [bind path origin spec]
-  (let [producer (get bind origin)]
-    (and (vector? path) (vector? origin) (< 1 (count path)) (< 1 (count origin))
+  (let [producer (get bind (if (= 1 (count origin)) (first origin) origin))]
+    (and (vector? path) (vector? origin) (< 1 (count path)) (seq origin)
          (not= path origin) (= (peek path) (peek origin))
          (not (contains? bind path))
          (vector? producer) (= 2 (count producer)) (= :ref (first producer))
@@ -361,8 +361,9 @@
                  (or (seq scoped) (not (contains? body :legacy-scope-names)))
                  (or (seq copies) (not (contains? body :legacy-scope-copies)))
                  (every? (fn [[copy origin]]
-                           (let [form (get bind origin)]
-                             (and (contains? names origin)
+                           (let [local? (and (vector? origin) (= 1 (count origin)) (contains? (:input body) (first origin)))
+                                 form (get bind (if local? (first origin) origin))]
+                             (and (or (contains? names origin) (and local? (= (peek copy) (first origin)) (= :ref (first form))))
                                   (if (contains? configure copy)
                                     (inline-default-copy? bind copy origin (get configure copy))
                                     (and (vector? form) (= 2 (count form))

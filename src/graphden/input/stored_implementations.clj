@@ -4,8 +4,10 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.native-schema :as native]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.signatures :as signatures]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
@@ -34,13 +36,23 @@
       (context/reject! :rule-signature-view-required {:fn-id base}))
     (let [fields (:fields (descriptor/resolve-contract ctx base))
           args (into {} (map (juxt :name :type)) fields)
-          return (:type (descriptor/resolve-descriptor ctx return-type-fn-id))]
+          expected (update-vals (:args signature) types/resolve-alias)
+          return-node (descriptor/resolve-descriptor ctx return-type-fn-id)
+          expected-return (types/resolve-alias (:return signature))
+          exact? (and (= args expected) (= (:type return-node) expected-return))
+          reconstruct? (and (not exact?)
+                            (or ordered-fields
+                                (every? #(= (:id %) (ids/slot-id base (:name %))) fields))
+                            (= (set (keys args)) (set (keys expected)))
+                            (every? #(native/compatible? ctx % (get expected (:name %))) fields)
+                            (native/compatible? ctx return-node expected-return))]
       (when-not (and (or (nil? ordered-fields) (= ordered-fields (mapv (juxt :id :name :required) fields)))
-                     (= args (update-vals (:args signature) types/resolve-alias))
-                     (= return (types/resolve-alias (:return signature))))
+                     (or exact? reconstruct?))
         (context/reject! :implementation-signature-mismatch {:fn-id base}))
-      {:base-fn-id base :root-entry signature :impl impl
-       :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)})))
+      (cond-> {:base-fn-id base :root-entry signature :impl impl
+               :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)}
+        reconstruct? (assoc :argument-declarations (into {} (map (fn [field] [(:name field) (assoc field :type (get expected (:name field)))])) fields)
+                            :native-schema (native/schema base fields expected return-type-fn-id expected-return))))))
 
 
 (defn resolve-closure

@@ -7,6 +7,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
+    [graphden.input.native-schema :as native]
     [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -323,11 +324,13 @@
 
 (defn- declared-return
   [ctx {:keys [id return-type-fn-id]}]
-  (if-let [witness (get-in ctx [:source-return-types [id return-type-fn-id]])]
-    (if (descriptor/stored-source-return-type? witness return-type-fn-id (:alias-ids ctx))
-      (types/resolve-alias witness)
-      (context/reject! :return-type-witness-mismatch {:fn-id id :type-id return-type-fn-id}))
-    (:type (descriptor/resolve-descriptor ctx return-type-fn-id))))
+  (if-let [trusted (native/return-type ctx {:id id :return-type-fn-id return-type-fn-id})]
+    trusted
+    (if-let [witness (get-in ctx [:source-return-types [id return-type-fn-id]])]
+      (if (descriptor/stored-source-return-type? witness return-type-fn-id (:alias-ids ctx))
+        (types/resolve-alias witness)
+        (context/reject! :return-type-witness-mismatch {:fn-id id :type-id return-type-fn-id}))
+      (:type (descriptor/resolve-descriptor ctx return-type-fn-id)))))
 
 
 (defn- declared-binder-renaming

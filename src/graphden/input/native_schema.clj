@@ -1,0 +1,82 @@
+(ns graphden.input.native-schema
+  "Recover a trusted native ABI's rich types from exact physical erasures.
+   These execution views never change persisted rows or nominal field IDs."
+  (:require
+    [graphden.input.context :as context]
+    [graphden.input.descriptor :as descriptor]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as records]
+    [graphden.types.core :as types]))
+
+
+(defn- body
+  [type]
+  (cond
+    (types/marker-type? type) (recur (types/marker-inner type))
+    (types/refine-type? type) (recur (types/refine-base type))
+    :else type))
+
+
+(defn compatible?
+  "Exact rich equality, or the parser's canonical physical FK erasure.
+   A nominal alias with an equal :any body is not the primitive :any FK."
+  [ctx node rich]
+  (or (= (:type node) rich)
+      (try
+        (let [type-id (:type-id node)
+              physical (descriptor/resolve-descriptor ctx type-id)
+              structural (body rich)]
+          (and (= type-id (records/resolve-type-ref rich (:alias-ids ctx)))
+               (= (:type node) (:type physical))
+               (if (types/record-type? structural)
+                 (and (= (set (keys structural)) (set (map :name (:fields physical))))
+                      (every? (fn [field]
+                                (and (= (:id field) (ids/slot-id type-id (:name field)))
+                                     (compatible? ctx field (get structural (:name field)))))
+                              (:fields physical)))
+                 true)))
+        (catch clojure.lang.ExceptionInfo _ false))))
+
+
+(defn schema
+  [base fields args return-id return-type]
+  {:fields (into {} (map (fn [field]
+                           [(:id field) {:type-id (:type-id field) :physical (:type field)
+                                         :rich (get args (:name field))}])) fields)
+   :returns {[base return-id] return-type}})
+
+
+(defn execution-context
+  "Install only schema receipts produced by native implementation validation."
+  [ctx implementations]
+  (reduce (fn [ctx {:keys [native-schema]}]
+            (if native-schema
+              (-> ctx (update ::fields merge (:fields native-schema))
+                  (update ::returns merge (:returns native-schema)))
+              ctx)) ctx (vals implementations)))
+
+
+(defn- rich-node
+  [node rich]
+  (let [structural (body rich)
+        node (assoc (dissoc node :alternatives) :type rich)]
+    (cond-> node
+      (:fields node) (update :fields #(mapv (fn [field] (rich-node field (get structural (:name field)))) %))
+      (types/union-type? structural) (assoc :alternatives (vec (types/union-members structural))))))
+
+
+(defn input-contract
+  "Apply the validated ABI field view to base and unchanged inherited fields."
+  [ctx contract]
+  (reduce (fn [contract field]
+            (if-let [{:keys [type-id physical rich]} (get-in ctx [::fields (:id field)])]
+              (do
+                (when-not (and (= type-id (:type-id field)) (= physical (:type field)))
+                  (context/reject! :native-field-schema-mismatch {:field-id (:id field)}))
+                (descriptor/update-node contract [(:id field)] #(rich-node % rich)))
+              contract)) contract (:fields contract)))
+
+
+(defn return-type
+  [ctx {:keys [id return-type-fn-id]}]
+  (get-in ctx [::returns [id return-type-fn-id]]))

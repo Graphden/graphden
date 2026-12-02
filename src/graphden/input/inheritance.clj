@@ -5,6 +5,7 @@
     [graphden.input.context :as context]
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.native-schema :as native]
     [graphden.types.core :as types]))
 
 
@@ -31,7 +32,7 @@
   [ctx fn-id]
   (let [row (get-in ctx [:fns fn-id])]
     (if (:input-type-fn-id row)
-      (descriptor/resolve-contract ctx fn-id)
+      (native/input-contract ctx (descriptor/resolve-contract ctx fn-id))
       ;; Record type parents supply their declared fields. This preserves
       ;; the existing record auto-builder/type-parent boundary without
       ;; inventing a second input type row for the same record.

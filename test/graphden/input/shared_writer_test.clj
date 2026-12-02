@@ -8,8 +8,10 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.package-execution :as execution]
+    [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snapshot]
+    [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -106,3 +108,30 @@
           (is (= candidate (invoke {:mode :right})))
           (is (thrown? clojure.lang.ExceptionInfo (invoke {:mode :right}))))
         (is (= 1 @calls))))))
+
+
+(deftest an-existing-reader-plan-keeps-the-map-guard-before-the-map-read
+  (let [base-names #{:and :is-a? :some? :const :assert-eq :get}
+        native (select-keys (:base-fn-defs (loader/load-packages ["core"])) base-names)
+        forms (vec (concat
+                     (fixtures/declarations "packages/core/logic/fns.edn" base-names)
+                     (fixtures/declarations "packages/core/collections/fns.edn" #{:get})
+                     (fixtures/declarations "packages/app-base/common/fns.edn" #{:named-fn-def?})
+                     (fixtures/declarations "packages/app-base/tests/fns.edn" #{:named-fn-def-rejects-non-map})))
+        prepared (parse/prepare-module forms {} {})
+        rows (group-by :kind (parse/parse-prepared-module prepared))
+        graph {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+               :bindings (:binding rows) :list-items (:binding-list-item rows)}
+        raw (lookups/build-lookups graph)
+        raw (assoc raw ::writers/incoming (delay (writers/incoming-uses raw)))
+        owner (ids/fn-id "app.common.tests" :named-fn-def-rejects-non-map)
+        _ (doseq [[name {ns-id :namespace :as base}] native]
+            (registry/record-rich-types! (ids/fn-id ns-id name) name base))
+        roots (:by-id @registry/*rich-types-override*)
+        impls (into {} (map (fn [[name {ns-id :namespace :keys [impl]}]] [(ids/fn-id ns-id name) impl])) native)
+        package (snapshot/with-certified-owner (assoc (snapshot/package-index prepared forms) :legacy-graph raw) owner roots)
+        compiled (execution/compile-package package owner roots impls)
+        original (eager/compile-all (assoc raw :base-fns (registry/compute-base-fns-map native)))
+        run #(executor/execute {:compiled-registry (atom %) :graph-cache (atom graph)} owner {})]
+    (is (= :authored-source-equivalent (get-in package [:closure-baselines owner :verification])))
+    (is (= (run original) (run {owner (:invoke compiled)})))))

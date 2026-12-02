@@ -450,7 +450,8 @@
                               (not (types/type-any? types/type-var? domain))
                               (or (not value-present) (= :text domain)))
             nullable? (and (not value-present) (nullable-readers/shared-record-uses? before routes))]
-        (when (and (next readers) (or same-domain? nullable? (not value-present))
+        (when (and (next readers) (or same-domain? nullable?
+                                      (and (::heterogeneous-readers? snapshot) (not value-present)))
                    (= readers (witness field binding)))
           (let [primary (cond-> (assoc (binding-certificate snapshot before origin (first (sort-by context/address-sort-key addresses)))
                                        :repeated-occurrences (set addresses))
@@ -1194,7 +1195,7 @@
     defaults))
 
 
-(defn- verify-bindings*
+(defn- verify-bindings-with-readers
   "Check a group of legacy bindings whose complete omitted set is known.
    Resolve all addresses in one frozen baseline. Replay all rows together so
    interdependent type constraints and occupancy use the completed graph.
@@ -1233,6 +1234,18 @@
               (cond-> (assoc (dissoc certificate ::mapped-checks ::overridable-readers) :obligations (:obligations after))
                 (nil? (get-in after [:closures address :original-parameters])) (dissoc :original-parameters)))
             (into certificates defaults)))))
+
+
+(defn- verify-bindings*
+  "Keep a successful original reader plan. Broader sharing is an alternative
+   complete source proof, never a replacement for a plan already verified."
+  [entry paths snapshot analyze projections reader-witness]
+  (try
+    (verify-bindings-with-readers entry paths snapshot analyze projections reader-witness)
+    (catch clojure.lang.ExceptionInfo failure
+      (when-not (= :input/source-scope (:type (ex-data failure))) (throw failure))
+      (verify-bindings-with-readers entry paths (assoc snapshot ::heterogeneous-readers? true)
+                                    analyze projections reader-witness))))
 
 
 (defn verify-bindings

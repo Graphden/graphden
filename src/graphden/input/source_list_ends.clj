@@ -78,24 +78,55 @@
                               {:id id :position position :kind :value :value value})) items)))))
 
 
-(defn- direct-reference?
-  [graph target {:keys [kind owner row]}]
-  (and (= :ref-fn-id kind) (= target (:ref-fn-id row)) (= owner (:fn-id row))
-       (= (:id row) (ids/binding-id owner (:slot-id row)))
-       (= row (get-in graph [:binding-by-fn-slot [owner (:slot-id row)]]))))
+(defn- checked-use?
+  [graph target {:keys [kind owner row binding-id]}]
+  (case kind
+    :ref-fn-id
+    (and (= target (:ref-fn-id row)) (= owner (:fn-id row))
+         (= (:id row) (ids/binding-id owner (:slot-id row)))
+         (= row (get-in graph [:binding-by-fn-slot [owner (:slot-id row)]])))
+    :parent
+    (and (some #{target} (get-in graph [:fn-map owner :parent-ids]))
+         (some #{owner} (get-in graph [:children-by-fn target])))
+    :list
+    (let [binding (some #(when (= binding-id (:id %)) %) (get-in graph [:bindings-by-fn owner]))]
+      (and binding (= binding (get-in graph [:binding-by-fn-slot [owner (:slot-id binding)]]))
+           (= binding-id (ids/binding-id owner (:slot-id binding)))
+           (= :binding-list-item (:kind row)) (= binding-id (:binding-id row))
+           (nat-int? (:position row)) (= target (:ref-fn-id row))
+           (= (:id row) (ids/binding-list-item-id binding-id (:position row)))
+           (= row (some #(when (= (:id row) (:id %)) %) (get-in graph [:items-by-binding binding-id])))))
+    false))
+
+
+(defn- unchanged-descendants?
+  [graph owner targets]
+  (loop [pending (vec (get-in graph [:children-by-fn owner])) seen #{owner}]
+    (if-let [child (peek pending)]
+      (cond
+        (seen child) (recur (pop pending) seen)
+        (or (not= 1 (count (get-in graph [:fn-map child :parent-ids])))
+            (some (comp targets :slot-id) (get-in graph [:bindings-by-fn child]))) false
+        :else (recur (into (pop pending) (get-in graph [:children-by-fn child])) (conj seen child)))
+      true)))
 
 
 (defn authored-terminals
   "Return original local fragments whose native continuation was fixed at every
-   possible original entry. A new child or a non-reference use reopens the owner."
+   possible original entry. Descendants must preserve each contribution; all
+   direct references, list occurrences and parent edges require original identities."
   [graph incoming owner]
   (let [[parent & additional] (get-in graph [:fn-map owner :parent-ids])]
     (when (and (empty? additional) (contains? #{zipmap-id sub-id} parent)
-               (empty? (get-in graph [:children-by-fn owner]))
-               (every? (partial direct-reference? graph owner) (get @incoming owner)))
+               (every? (partial checked-use? graph owner) (get @incoming owner)))
       (let [rows (original-bindings graph owner)
             fragments (keep (fn [[target row]] (original-fragment graph owner target row)) rows)]
-        (when (and (= (count rows) (count fragments)) (fixed-owner? graph owner parent fragments rows))
+        (when (and (= (count rows) (count fragments))
+                   (unchanged-descendants? graph owner (set (keys rows)))
+                   (not-any? (comp (set (keys rows)) :slot-id) (surface/surface-entries owner graph))
+                   (or (fixed-operands? parent fragments)
+                       (and (= parent zipmap-id) (= 2 (count fragments))
+                            (= zipmap-slots (set (map :target-id fragments))))))
           (into {} (map (juxt :target-id identity)) fragments))))))
 
 

@@ -74,3 +74,41 @@
     (is (= :authored-source-equivalent (:verification entry)) (:blockers entry))
     (is (= :closed (get-in inline [:bind :nums 1 :tail])))
     (is (= body (format/inline-origin inline)))))
+
+
+(deftest list-occurrences-retain-their-exact-item-and-binding-evidence
+  (let [forms (conj definitions
+                    {:namespace "example" :name :collect :args {:items {:type [:list :any]}} :return-type :any}
+                    {:namespace "example" :name :collected :parent :collect :args {:items [:table]}})
+        {:keys [graph incoming table]} (prepare forms)
+        owner (ids/fn-id "example" :table)
+        occurrence (first (filter #(= :list (:kind %)) (get @incoming owner)))
+        altered (fn [path value] (delay (assoc @incoming owner [(assoc-in occurrence path value)])))]
+    (is (= :authored-source-equivalent (:verification table)))
+    (is (= [:closed :closed] (mapv #(get-in table [:proposed :bind % 1 :tail]) [:keys :vals])))
+    (is (seq (ends/authored-terminals graph incoming owner)))
+    (doseq [[path value] [[[:owner] (random-uuid)] [[:binding-id] (random-uuid)]
+                          [[:row :id] (random-uuid)] [[:row :position] 9]
+                          [[:row :ref-fn-id] (random-uuid)] [[:row :value] "changed"]]]
+      (is (nil? (ends/authored-terminals graph (altered path value) owner))))))
+
+
+(deftest generic-tables-allow-read-only-descendants-and-keep-live-values
+  (let [table-source (assoc table-definition :args {:keys [{:value :flag}] :vals [:live]})
+        child {:namespace "example" :name :child :parent :table :args {}}
+        forms (-> definitions
+                  (assoc 1 table-source)
+                  (conj {:namespace "example" :name :live :args {} :return-type :bool} child))
+        {:keys [graph incoming plan]} (prepare forms)
+        owner (ids/fn-id "example" :table)
+        entry (first (filter #(= table-source (:source %)) (:definitions plan)))
+        fragment (get (ends/authored-terminals graph incoming owner)
+                      (ids/slot-id (ids/fn-id "core.collections" :zipmap) :vals))]
+    (is (= :authored-source-equivalent (:verification entry)))
+    (is (= [:closed :closed] (mapv #(get-in entry [:proposed :bind % 1 :tail]) [:keys :vals])))
+    (is (= [[:ref :live]] (get-in entry [:proposed :bind :vals 1 :items])))
+    (is (= (ids/fn-id "example" :live) (get-in fragment [:items 0 :fn-id])))
+    (let [extended (conj forms {:namespace "example" :name :grandchild :parent :child
+                                :args {:keys [{:value :second}] :vals [false]}})
+          {:keys [graph incoming]} (prepare extended)]
+      (is (nil? (ends/authored-terminals graph incoming owner))))))

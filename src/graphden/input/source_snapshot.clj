@@ -962,7 +962,7 @@
 
 
 (defn- freeze-legacy-use
-  [package owner roots {:keys [binding declarations pure-lookup?]}]
+  [package owner roots {:keys [binding declarations pure-lookup? independent-operands?]}]
   (let [baseline (reduce (fn [package [declaration field]]
                            (when-not (contains? (get-in package [:declarations declaration :args]) field)
                              (reject! :missing-legacy-use-declaration declaration))
@@ -978,6 +978,12 @@
         mode (if (:ref-fn-id binding) :value :literal)]
     (when-not (and (= ((juxt :id :fn-id) binding) ((juxt :binding-id :origin-fn-id) actual))
                    (= mode (get-in actual [:reference :mode]))
+                   (or (not independent-operands?)
+                       (let [target (:ref-fn-id binding)
+                             producer (analysis/analyze-effective-input context target options)
+                             field (:name (descriptor/find-node (get-in graph [:scopes [] :configured-contract]) (:target-path binding)))]
+                         (and (= :checked (:status producer)) (empty? (:diagnostics producer))
+                              (scope/independent-local-producer? producer graph field binding))))
                    (or (not pure-lookup?) (= #{} (get-in graph [:scopes [] :signature :effects]))))
       (reject! :legacy-use-binding-mismatch owner))
     {:baseline baseline :graph graph}))
@@ -1136,6 +1142,7 @@
          :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
          :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
+         :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
          :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
          :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
@@ -1189,7 +1196,7 @@
         {:keys [anchors readers before] :as capture}
         capture
         candidate (assoc entry :status :supported :blockers []
-                         :captured-inputs (assoc (dissoc capture :before) :baseline baseline-entry)
+                         :captured-inputs (assoc (dissoc capture :before :producer-graph) :baseline baseline-entry)
                          :proposed (source/captured-input-proposal (:proposed baseline-entry) anchors readers))
         checked-entry (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
     (when-not (= :authored-source-equivalent (:verification checked-entry))
@@ -1306,12 +1313,24 @@
   (try
     (migrate-scoped-binding package owner roots)
     (catch clojure.lang.ExceptionInfo failure
-      (if (and legacy-graph
-               (or (= :missing-reference-use (:code (ex-data failure)))
-                   (and (= :unavailable-reference-input (:code (ex-data failure)))
-                        (legacy-use/select-binding legacy-graph owner))))
-        (migrate-legacy-leaf package legacy-graph owner roots)
-        (throw failure)))))
+      (let [code (:code (ex-data failure))]
+        (cond
+          (and legacy-graph
+               (or (= :missing-reference-use code)
+                   (and (= :unavailable-reference-input code) (legacy-use/select-binding legacy-graph owner))))
+          (migrate-legacy-leaf package legacy-graph owner roots)
+
+          (and legacy-graph (#{:missing-reference-input :unsupported-reference-use} code)
+               (legacy-use/select-binding legacy-graph owner))
+          (let [entry (try (migrate-legacy-leaf package legacy-graph owner roots)
+                           (catch clojure.lang.ExceptionInfo alternative
+                             (when-not (and (= :input/source-snapshot (:type (ex-data alternative)))
+                                            (#{:unsupported-legacy-leaf :unverified-legacy-leaf :legacy-use-binding-mismatch}
+                                             (:code (ex-data alternative))))
+                               (throw alternative))))]
+            (if (= :authored-source-equivalent (:verification entry)) entry (throw failure)))
+
+          :else (throw failure))))))
 
 
 (defn- migrate-unique-forwarding

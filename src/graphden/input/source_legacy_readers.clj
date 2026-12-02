@@ -318,6 +318,35 @@
       true)))
 
 
+(defn independent-owner-inputs?
+  "Check the environment passed to an original scalar initializer. Its
+   public inputs must receive the same caller UUIDs, including explicit nil.
+   Sibling writes and aliases must not supply any of its cache/read keys."
+  [graph owner field {:keys [slot-id ref-fn-id] :as binding}]
+  (when graph
+    (let [source (surface/surface-entries ref-fn-id graph)
+          caller (surface/surface-entries owner graph)
+          source-names (:accepted (surface/surface-names ref-fn-id graph))
+          caller-names (:accepted (surface/surface-names owner graph))
+          reads (set (renames/cache-projection-frees ref-fn-id graph))
+          native (bindings/collect-bindings owner graph)
+          owned (lookups/fn-owned-slot-ids owner graph)
+          writers (bindings/collect-env-bindings owner graph)
+          writer (env-reader field binding)
+          sibling-writes (mapcat (fn [sibling]
+                                   (cons (:env-name sibling)
+                                         (lookups/env-binding-route-ids owner sibling native owned graph)))
+                                 (remove #{writer} writers))]
+      (and (uuid? ref-fn-id)
+           (= binding (get-in graph [:binding-by-fn-slot [owner slot-id]]))
+           (= [writer] (filter #(= field (:env-name %)) writers))
+           (empty? (renames/build-ref-renames ref-fn-id owner graph))
+           (empty? (renames/compute-rename-aliases owner graph))
+           (not-any? reads sibling-writes)
+           (seq source-names) (every? caller-names source-names)
+           (every? (set caller) source)))))
+
+
 (defn value-reader-policy-witness
   "Identify readers that take a text literal or computed initializer when
    the caller supplies no value at their physical UUID."
@@ -352,7 +381,10 @@
                                  (and (locally-shadowed-reader-routes? free owner aliases)
                                       (or (nil? ref-fn-id) (locally-shadowed-reader-routes? full ref-fn-id aliases))))
                              (or (nil? ref-fn-id) (not-any? (conj readers field) (renames/cache-projection-frees ref-fn-id full))))
-                    {:readers readers :overridable overridable}))))))))))
+                    (cond-> {:readers readers :overridable overridable}
+                      (and include-closed? (= #{slot-id} readers) (empty? overridable)
+                           (writers/closed-value-writer? legacy-graph owner field writer readers))
+                      (assoc :closed-owner? true))))))))))))
 
 
 (defn overridable-value-reader-witness

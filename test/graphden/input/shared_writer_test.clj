@@ -8,6 +8,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.legacy-use :as local]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-reader-writers :as writers]
@@ -39,17 +40,21 @@
 
 (defn- runtimes
   [producer-type owner-value?]
-  (let [ns-id (if owner-value? "owner-value-fixture" "shared-writer-fixture")
+  (let [shared-seed? (= :shared-seed owner-value?)
+        open? (or (= :open owner-value?) shared-seed?)
+        ns-id (if owner-value? "owner-value-fixture" "shared-writer-fixture")
         calls (atom 0)
         value (atom "computed")
         source (mapv #(assoc % :namespace ns-id)
-                     [{:name :producer :args {} :return-type producer-type}
+                     [{:name :producer :args (if open? {:seed :any} {}) :return-type producer-type}
                       {:name :any-reader :args {:value :any} :return-type :any}
                       {:name :text-reader :args {:value :text} :return-type :text}
-                      {:name :select :args {:left :any :right :any :mode :keyword} :return-type :any}
+                      {:name :select :args (cond-> {:left :any :right :any :mode :keyword} shared-seed? (assoc :other :any))
+                       :return-type :any}
                       {:name :example :parent :select
-                       :args {:value :producer :left :any-reader :right :text-reader}}])
-        native {:producer (fn [_ _] (swap! calls inc) @value)
+                       :args (cond-> {:value :producer :left :any-reader :right :text-reader}
+                               shared-seed? (assoc :other :producer))}])
+        native {:producer (fn [args _] (swap! calls inc) (if open? (runtime/resolve-arg args :seed) @value))
                 :any-reader (fn [args _] (runtime/resolve-arg args :value))
                 :text-reader (fn [args _] (runtime/resolve-arg args :value))
                 :select (fn [args _]
@@ -231,3 +236,81 @@
                   {:type :implementation/failed :code :capture-replay-mismatch}]]
       (let [unexpected (ex-info "Unexpected failure" data)]
         (is (identical? unexpected (run unexpected)))))))
+
+
+(deftest an-open-owner-initializer-preserves-the-producers-public-read
+  (let [{:keys [analysis legacy source stored calls proposed]} (runtimes :any :open)
+        routes (get-in analysis [:public-input :routes])
+        id (ids/fn-id "owner-value-fixture" :producer)]
+    (is (= {:type :any :required true} (get-in proposed [:input :value])))
+    (is (= #{[:mode] [:value :seed] [:right :value]} (into #{} (keep (fn [[path r]] (when (= :input-field (:kind r)) path))) routes)))
+    (is (= (ids/slot-id id :seed) (get-in routes [[:value :seed] :origin-field-id])))
+    (doseq [[mode seed expected call-count] [[:skip false :skipped 0] [:left nil nil 1] [:left false false 1]
+                                             [:both "value" ["value" "value"] 1]]]
+      (reset! calls 0)
+      (is (= expected (legacy {:mode mode :seed seed})))
+      (is (= call-count @calls))
+      (doseq [invoke [source stored]]
+        (reset! calls 0)
+        (is (= expected (invoke {:mode mode :value {:seed seed}})))
+        (is (= call-count @calls))))
+    (let [args {:mode :right :value "override" :seed false}]
+      (reset! calls 0)
+      (is (= "override" (legacy args)))
+      (is (zero? @calls))
+      (doseq [invoke [source stored]]
+        (reset! calls 0)
+        (is (= "override" (invoke {:mode :right :right {:value "override"} :value {:seed false}})))
+        (is (zero? @calls))))
+    (doseq [invoke [source stored]]
+      (reset! calls 0)
+      (is (thrown? clojure.lang.ExceptionInfo (invoke {:mode :right :value {:seed false}})))
+      (is (= 1 @calls)))))
+
+
+(deftest a-separate-local-reader-retains-the-writer-id-and-the-other-operand
+  (let [base-names #{:re-find? :str-lower}
+        base (select-keys (:base-fn-defs (loader/load-packages ["core"])) base-names)
+        forms (vec (concat (fixtures/declarations "packages/core/strings/fns.edn" base-names)
+                           [{:namespace "local-writer" :name :subject :parent :str-lower :args {:string "ALPHA"}}
+                            {:namespace "local-writer" :name :needle :parent :str-lower :args {:string "PHA"}}
+                            {:namespace "local-writer" :name :example :parent :re-find?
+                             :args {:string :subject :pattern :needle}}]))
+        prepared (parse/prepare-module forms {} {})
+        records (group-by :kind (parse/parse-prepared-module prepared))
+        graph {:fns (:fn records) :slots (:slot records) :fn-slots (:fn-slot records)
+               :bindings (:binding records) :list-items (:binding-list-item records)}
+        raw (lookups/build-lookups graph)
+        owner (ids/fn-id "local-writer" :example)
+        source (ids/fn-id "local-writer" :subject)
+        native (ids/fn-id "core.strings" :re-find?)
+        old-slot (ids/slot-id (ids/fn-id "core.strings" :str-lower) :string)
+        old-id (ids/binding-id owner old-slot)
+        actual-slot (ids/slot-id native :string)
+        _ (doseq [[name {ns-id :namespace :as declaration}] base]
+            (registry/record-rich-types! (ids/fn-id ns-id name) name declaration))
+        roots (:by-id @registry/*rich-types-override*)
+        impls (into {} (map (fn [[name declaration]] [(ids/fn-id (:namespace declaration) name) (:impl declaration)])) base)
+        selected (local/select-binding raw owner)
+        pkg (snapshot/with-certified-owner (assoc (snapshot/package-index prepared forms) :legacy-graph raw) owner roots)
+        proof (get-in pkg [:closure-baselines owner])
+        original ((eager/compile-all (assoc raw :base-fns (registry/compute-base-fns-map base))) owner)
+        canonical (:invoke (execution/compile-package pkg owner roots impls))
+        frozen (select-keys (:context (snapshot/freeze-invocation pkg owner roots)) [:fns :fields :members :bindings])
+        trusted (into {} (map (fn [[id impl]] [id {:signature (get roots id) :impl impl}])) impls)
+        stored (:invoke (input/compile-stored (context/build-context frozen) owner trusted))]
+    (is (:independent-operands? selected))
+    (is (= old-slot (:stored-slot selected)))
+    (is (= [old-id [actual-slot] source] ((juxt :id :target-path :ref-fn-id) (:binding selected))))
+    (is (= :authored-source-equivalent (:verification proof)))
+    (is (= old-id (get-in proof [:legacy-leaf :row :id])))
+    (is (= true (original {} {}) (canonical {} {}) (stored {} {})))
+    (let [open (update graph :bindings #(remove (fn [r]
+                                                  (= [(ids/fn-id "local-writer" :needle) old-slot]
+                                                     ((juxt :fn-id :slot-id) r))) %))]
+      (is (nil? (local/select-binding (lookups/build-lookups open) owner))))
+    (is (nil? (local/select-binding (assoc-in raw [:children-by-fn owner] #{(random-uuid)}) owner)))))
+
+
+(deftest the-owner-cannot-duplicate-an-existing-physical-public-input
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Missing owner writer proof" (runtimes :any :shared-seed))))

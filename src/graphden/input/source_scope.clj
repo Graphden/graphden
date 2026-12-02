@@ -1331,8 +1331,19 @@
       open? (assoc :fallback-origin (:id writer) :configuration {:default [:project [field]]}))))
 
 
+(defn- public-field-ids
+  [routes]
+  (into #{} (comp (map val) (filter #(= :input-field (:kind %))) (map :origin-field-id)) routes))
+
+
+(defn- independent-producer-fields?
+  [before producer]
+  (not-any? (public-field-ids (get-in before [:public-input :routes]))
+            (public-field-ids (get-in producer [:public-input :routes]))))
+
+
 (defn owner-value-input
-  "Move a closed initializer to its original owner. Each physical reader
+  "Move a checked initializer to its original owner. Each physical reader
    retains its own checked domain and its original override policy."
   [{owner :identity :keys [source] :as entry} paths snapshot analyze]
   (when (= 1 (count paths))
@@ -1344,32 +1355,40 @@
                          (vals (get-in before [:public-input :routes])))
           fields (set (map :origin-field-id routes))]
       (when (and (= :ref (first expression)) (uuid? ref-fn-id) (empty? policy)
-                 (next routes) (contains? fields slot-id))
+                 (seq routes) (contains? fields slot-id) (= (:id binding) (ids/binding-id owner slot-id)))
         (let [producer (checked-graph analyze snapshot ref-fn-id true)
               type (get-in producer [:scopes [] :signature :return])
-              {:keys [readers overridable]} (when-let [w (:source-owner-value-readers snapshot)] (w field binding))
+              open? (some #(= :input-field (:kind %)) (vals (get-in producer [:public-input :routes])))
+              source-inputs? (:source-owner-producer-inputs? snapshot)
+              {:keys [readers overridable closed-owner?]} (when-let [w (:source-owner-value-readers snapshot)] (w field binding))
               closed (:source-value-readers snapshot)]
           (when (and type (not (types/type-any? types/type-var? type))
-                     (not-any? #(= :input-field (:kind %)) (vals (get-in producer [:public-input :routes])))
-                     (= fields readers) (or (seq overridable) (and closed (= fields (closed field binding))))
-                     (= (count overridable) (count (filter #(contains? overridable (:origin-field-id %)) routes)))
+                     (or (not open?) (and source-inputs? (source-inputs? field binding) (independent-producer-fields? before producer)))
+                     (= fields readers) (or (seq overridable) closed-owner? (and closed (= fields (closed field binding))))
+                     (every? (fn [{:keys [address origin-field-id whole-bindable?]}]
+                               (let [[[_ path] fields] address
+                                     declaration (descriptor/find-node (get-in before [:scopes path :configured-contract]) fields)]
+                                 (or (not (contains? overridable origin-field-id))
+                                     (and whole-bindable? declaration (not (contains? declaration :default))
+                                          (nil? (:default-source declaration))))))
+                             routes)
                      (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
             (let [certificates (mapv (fn [{:keys [address origin-field-id completion-type]}]
                                        (binding-certificate snapshot before
                                                             [(assoc-in arg [:target :type] completion-type)
                                                              (assoc binding :slot-id origin-field-id)] address))
                                      routes)
-                  writer (first (filter #(= [slot-id] (get-in % [:row :target-path])) certificates))
-                  row (assoc (:row writer) :scope-path [] :target-path [(ids/slot-id owner field)])]
+                  row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner field)]] nil)
+                        (:reference-configuration arg) (assoc :type-override-fn-id (:type-override-fn-id binding)))]
               (when-not (some :captured-input (mapcat :edges certificates))
-                {:before before :owner-value? true
+                {:before before :owner-value? true :producer-graph (when open? producer)
                  :initializer {:owner-value? true :field field :type type :slot-id slot-id :row row}
                  :anchors [{:field field :type type :authored (get-in source source-path) :expression expression}]
                  :readers (mapv (partial owner-reader owner field row overridable) certificates)}))))))))
 
 
 (defn- captured-input-checks?
-  [before after address root-row readers]
+  [before after writer-address root-row readers]
   (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
         old (set (:obligations before))
         certified (into {} (map (juxt :address identity)) readers)
@@ -1398,50 +1417,139 @@
                              (= path (:path collection)) dictionary (empty? extra)
                              (= #{:null [:list :any]} (disj arms dictionary))
                              (types/type-var? (types/map-key dictionary)) (= :any (types/map-val dictionary))
-                             (= (assoc check :expected-type [:union :null [:list :any] [:map :any :any]]) replacement))
+                             (or (= (assoc check :expected-type [:union :null [:list :any] [:map :any :any]]) replacement)
+                                 (let [source (reads/binding-at after from)
+                                       writer (reads/binding-at after writer-address)
+                                       result (get-in writer [:reference :actual-type])]
+                                   (and (= :projection (get-in source [:reference :mode]))
+                                        (= writer-address (get-in source [:reference :source]))
+                                        (= :value (get-in writer [:reference :mode]))
+                                        (= (:id root-row) (:binding-id writer))
+                                        (= {:kind :ref :fn-id (:ref-fn-id root-row)} (:expression writer))
+                                        (types/map-type? result) (not (types/type-any? types/type-var? result))
+                                        (= :any (types/map-val result))
+                                        (= (types/resolve (:substitution after) expected-type) [:union :null [:list :any] result])
+                                        (= (assoc check :expected-type [:union :null [:list :any] result]) replacement)))))
                         (conj result replacement)
                         :else (reduced nil))))
                   #{} old)]
     (and changes
          (every? (fn [{at :address :as check}]
                    (let [[[root path]] at]
-                     (or (old check) (changes check) (= address at) (projected at)
+                     (or (old check) (changes check) (= writer-address at) (projected at)
                          (and (= owner root) (= producer (first path))))))
                  (vals current-checks)))))
 
 
+(defn- producer-input-paths
+  "Rebase every route of the independently checked initializer under its
+   single owner binding. Preserve physical readers, whole-record writes,
+   requiredness and each reference's origin, including generic binders."
+  [producer after {:keys [field row type]}]
+  (let [root (:fn-id after)
+        scope-key [root [(:id row)]]
+        original (:fn-id producer)
+        actual (get-in after [:public-input :routes])
+        routes (get-in producer [:public-input :routes])
+        group (actual [field])
+        required? (boolean (some (fn [[path route]] (and (= 1 (count path)) (:required-now? route))) routes))
+        rebase (fn [[owner path]] (when (= original owner) [root (into [(:id row)] path)]))
+        rewrite-address (fn [[scope path]] [(rebase scope) path])
+        rename (partial type-at-use (nested-binders producer after scope-key))
+        installed (into {}
+                        (map (fn [[path route]]
+                               [(into [field] path)
+                                (cond-> route
+                                  (:address route) (update :address rewrite-address)
+                                  (:input-scope route) (update :input-scope rebase)
+                                  (:result-address route) (update :result-address rewrite-address)
+                                  (:type route) (update :type rename)
+                                  (:completion-type route) (update :completion-type rename)
+                                  (:result-type route) (update :result-type rename))]))
+                        (dissoc routes []))
+        checks (set (nested-field-checks producer after scope-key))
+        installed-checks (filter #(= (:id row) (first (second (:scope %)))) (:obligations after))]
+    (when (and (= original (:ref-fn-id row) (:target-fn-id group))
+               (= field (:name group)) (= required? (:required group) (:required-now? group))
+               (or (nil? type) (= type (:result-type group)))
+               (= [:reference-inputs :value (:id row) scope-key [[root []] (:target-path row)]]
+                  ((juxt :kind :reference-mode :reference-binding-id :input-scope :result-address) group))
+               (= (rename (:type (routes []))) (:type group))
+               (= checks (set installed-checks))
+               (= installed (select-keys actual (keys installed))))
+      (conj (set (keys installed)) [field]))))
+
+
+(defn independent-local-producer?
+  "At an existing local operand, require exactly the independently checked
+   value's residual surface. No new read can compete with another operand
+   at an already exposed physical UUID."
+  [original after field {:keys [fn-id ref-fn-id id target-path] :as row}]
+  (let [routes (get-in after [:public-input :routes])
+        scope-key [fn-id [id]]
+        edge {:from [[fn-id []] target-path] :to scope-key :binding-id id :target-fn-id ref-fn-id :mode :value}
+        producer-fields (public-field-ids (get-in original [:public-input :routes]))
+        others (public-field-ids (remove #(= field (first (key %))) routes))
+        installed (into #{} (filter #(= field (first %))) (keys routes))]
+    (and (= ref-fn-id (:fn-id original) (get-in after [:scopes [id] :fn-id]))
+         (some #{edge} (:dependencies after))
+         (if (seq producer-fields)
+           (and (not-any? others producer-fields)
+                (= installed (producer-input-paths original after {:field field :row row})))
+           (and (empty? installed)
+                (= (set (nested-field-checks original after scope-key))
+                   (set (filter #(= id (first (second (:scope %)))) (:obligations after)))))))))
+
+
+(defn- required-groups
+  [routes]
+  (into #{} (keep (fn [[path route]] (when (and (seq path) (:required-now? route)) (pop path)))) routes))
+
+
+(defn- unchanged-input-group?
+  [path prior current old-required new-required]
+  (let [reference? (= :reference-inputs (:kind current))
+        derived (cond-> [:type :completion-type :required-now?] reference? (conj :required))]
+    (and (#{:input-record :reference-inputs} (:kind current)) (not (:whole-bindable? current))
+         (= (apply dissoc prior derived) (apply dissoc current derived))
+         (or (not reference?)
+             (and (= (contains? old-required path) (:required prior) (:required-now? prior))
+                  (= (contains? new-required path) (:required current) (:required-now? current)))))))
+
+
 (defn- owner-value-surface?
-  [before after readers]
+  [before after readers producer-paths]
   (let [routes #(get-in % [:public-input :routes])
         fields #(into {} (filter (comp #{:input-field} :kind val)) %)
         fixed (map :public-path (remove :fallback-origin readers))
         expected (apply dissoc (fields (routes before)) fixed)
-        actual (routes after)
+        actual (apply dissoc (routes after) producer-paths)
+        old-required (delay (required-groups (routes before)))
+        new-required (delay (required-groups (routes after)))
         prefixes (into #{[]} (mapcat #(take (count %) (iterate pop %))) (keys expected))]
     (and (= expected (fields actual))
          (= prefixes (set (keys actual)))
          (every? (fn [[path route]]
                    (let [prior (get (routes before) path)]
                      (or (= route prior)
-                         (and (#{:input-record :reference-inputs} (:kind route))
-                              (not (:whole-bindable? route))
-                              (= (dissoc prior :type :completion-type :required-now?)
-                                 (dissoc route :type :completion-type :required-now?))))))
+                         (unchanged-input-group? path prior route @old-required @new-required))))
                  actual))))
 
 
 (defn verify-captured-inputs
   "Recheck the complete projected graph after reading the staged declaration."
-  [before after {:keys [anchors initializer readers owner-value?]}]
+  [before after {:keys [anchors initializer readers owner-value? producer-graph]}]
   (let [owner (:fn-id before)
         root-row (:row initializer)
         address [[owner []] (:target-path root-row)]
         root-cert {:address address :row root-row}
+        producer-paths (when producer-graph (producer-input-paths producer-graph after initializer))
         prior (get-in before [:public-input :bindings])
         current (get-in after [:public-input :bindings])
         supplied (get-in after [:public-input :routes])]
     (when-not (and (= :checked (:status after)) (= owner (:fn-id after))
-                   (or (not owner-value?) (owner-value-surface? before after readers))
+                   (or (not producer-graph) (seq producer-paths))
+                   (or (not owner-value?) (owner-value-surface? before after readers producer-paths))
                    (preserves-occupancy? prior current (conj readers root-cert))
                    (preserves-projection-readers? after readers)
                    (external/preserves-capture-inputs? before after readers (constantly false))

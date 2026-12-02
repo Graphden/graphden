@@ -117,6 +117,38 @@
                  [source (:ref-id sibling)]))))
 
 
+(defn- independent-native-reader?
+  "One stored lexical initializer feeds a free native operand with a
+   different UUID. Its writer name and both physical routes must be invisible
+   to the initializer and every other operand, including their transitive
+   cache reads. The V2 replay checks the original graph and source rows."
+  [graph owner writer reader arguments routes]
+  (when (and (= :ref (:kind writer)) (uuid? (:ref-id writer)))
+    (let [field (:env-name writer)
+          writes (conj (set routes) field)
+          source (surface/surface-entries (:ref-id writer) graph)
+          source-names (:accepted (surface/surface-names (:ref-id writer) graph))
+          caller (surface/surface-entries owner graph)
+          accepted (:accepted (surface/surface-names owner graph))
+          independent-ref? (fn [{:keys [kind ref-id is-fn produces-callable?]}]
+                             (and (= :ref kind) (uuid? ref-id) (false? is-fn) (not produces-callable?)
+                                  (empty? (renames/build-ref-renames ref-id owner graph))
+                                  (not-any? writes (renames/cache-projection-frees ref-id graph))))]
+      (and (empty? (get-in graph [:children-by-fn owner]))
+           (= field (:base-name reader) (:ext-name reader))
+           (empty? (renames/compute-rename-aliases owner graph))
+           (not (contains? accepted field))
+           (every? accepted source-names) (every? (set caller) source)
+           (independent-ref? writer)
+           (every? (fn [{:keys [kind ext-name slot-id] :as sibling}]
+                     (case kind
+                       :value true
+                       :free (not-any? writes [ext-name (lookups/effective-reader-slot-id owner slot-id graph)])
+                       :ref (independent-ref? sibling)
+                       false))
+                   (remove #{reader} arguments))))))
+
+
 (defn select-binding
   "Select a legacy lexical initializer separately for each final function.
    Return the exact stored row identity and a use-local binding for the
@@ -135,18 +167,20 @@
             routes (lookups/env-binding-route-ids final-id winner arguments
                                                   (lookups/fn-owned-slot-ids final-id graph) graph)
             pure-use? (delay (or (independent-get-key? graph final-id winner reader arguments routes)
-                                 (independent-string-predicate? graph final-id winner reader arguments routes)))]
+                                 (independent-string-predicate? graph final-id winner reader arguments routes)))
+            previous? (delay (or (every? #(or (= :value (:kind %)) (= reader %)) arguments)
+                                 (coalesce-default? graph final-id winner reader arguments)
+                                 (independent-rename? graph final-id winner reader arguments)
+                                 @pure-use?))]
         (when (and reader (empty? other-readers) (uuid? reader-slot) (not= reader-slot slot-id)
                    (= (hash-set slot-id reader-slot) (set routes))
-                   (or (every? #(or (= :value (:kind %)) (= reader %)) arguments)
-                       (coalesce-default? graph final-id winner reader arguments)
-                       (independent-rename? graph final-id winner reader arguments)
-                       @pure-use?)
+                   (or @previous? (independent-native-reader? graph final-id winner reader arguments routes))
                    (plain-origin? winner origin)
                    (= (:id origin) (ids/binding-id (:fn-id origin) slot-id)))
           {:stored-slot slot-id
            :stored-owner (:fn-id origin)
-           :pure-lookup? @pure-use?
+           :pure-lookup? (or (not @previous?) @pure-use?)
+           :independent-operands? (not @previous?)
            :declarations (mapv #(vector (:fn-id %) env-name) sources)
            :binding (rows/normalize
                       (merge (select-keys origin [:id :fn-id :org-id])

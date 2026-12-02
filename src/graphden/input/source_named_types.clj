@@ -5,6 +5,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
+    [graphden.input.persisted-type :as persisted]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -155,7 +156,9 @@
                              (case kind
                                :type (= (vec (keys form)) (vec (keys (:type source))) (vec (keys (:type definition))))
                                (:refine :list) true
-                               (and (empty? children) (migration/same-edn? body (:constraint row)))))
+                               (and (empty? children)
+                                    (migration/same-edn? (:constraint (first (persisted/encode-rows [{:constraint body}] name->id ns-name)))
+                                                         (:constraint row)))))
                 (reject! (case kind :type :named-record-evidence-required :union :named-union-evidence-required
                                :map :named-dictionary-evidence-required :refine :named-refinement-evidence-required
                                :list :named-list-evidence-required) id))
@@ -181,11 +184,16 @@
              frozen aliases))
 
 
+(defn- alias-body
+  [frozen id]
+  (some (fn [[name body]] (when (= id (get-in frozen [:alias-ids name])) body)) (:aliases frozen)))
+
+
 (defn- union-constraints
   [frozen]
   (keep (fn [[id origin]]
           (when (:union origin)
-            (get-in frozen [:fns id :constraint])))
+            (alias-body frozen id)))
         (:type-origins frozen)))
 
 
@@ -219,7 +227,7 @@
            (context/call-with-types frozen
                                     #(doseq [[id origin] (:type-origins frozen)
                                              :when (or (:union origin) (:map origin))]
-                                       (expansion/assert-finite! (get-in frozen [:fns id :constraint]))))
+                                       (expansion/assert-finite! (alias-body frozen id))))
            frozen))))))
 
 

@@ -4,6 +4,7 @@
   (:require
     [clojure.edn :as edn]
     [clojure.java.io :as io]
+    [graphden.input.persisted-type :as persisted]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as record-types]
@@ -28,7 +29,10 @@
   (let [{:keys [fns] fn-namespace :namespace} (shipped-module module)
         names-to-ids (into {} (map (fn [definition]
                                      [(:name definition) (ids/fn-id fn-namespace (:name definition))])) fns)]
-    (mapcat #(parse/parse-fn-def (assoc % :namespace fn-namespace) names-to-ids)
+    (mapcat (fn [definition]
+              (let [rows (parse/parse-fn-def (assoc definition :namespace fn-namespace) names-to-ids)
+                    encoded (into {} (map (juxt :id identity)) (persisted/encode-rows rows names-to-ids fn-namespace))]
+                (mapv #(with-meta % {:canonical-row (get encoded (:id %))}) rows)))
             (filter #(contains? names (:name %)) fns))))
 
 
@@ -60,7 +64,8 @@
                       (into {}
                             (map (fn [row]
                                    (let [junctions (vec (get by-owner (:id row)))]
-                                     [(:id row) {:fn row :fn-slots junctions
+                                     [(:id row) {:fn row :canonical-fn (or (:canonical-row (meta row)) row)
+                                                 :fn-slots junctions
                                                  :slots (mapv #(get slots (:slot-id %)) junctions)}])))
                             (:fn grouped)))))
 
@@ -100,13 +105,20 @@
     :else (= expected actual)))
 
 
-(defn matches-owner?
-  "Validate the normative owner fields before following its declared type edges.
-   Slot declarations and absence of own bindings require matches? separately."
-  [{expected :fn} row]
+(defn owner-form
+  "Select only an exact trusted legacy or prepared V2 storage declaration.
+   Nominal identities are compared, never inferred from equal rich bodies."
+  [{expected :fn canonical :canonical-fn} row]
   (let [fields [:id :name :parent-ids :base-fn-id :element-fn-id
                 :return-type-fn-id :anonymous-hash :constraint]]
-    (same-shape? (select-keys expected fields) (select-keys row fields))))
+    (some #(when (and % (same-shape? (select-keys % fields) (select-keys row fields))) %)
+          [expected canonical])))
+
+
+(defn matches-owner?
+  "Validate the normative owner fields before following its declared type edges."
+  [owner-contract row]
+  (boolean (owner-form owner-contract row)))
 
 
 (defn matches?

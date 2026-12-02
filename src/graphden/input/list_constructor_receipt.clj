@@ -23,8 +23,8 @@
      (mapv #(not= :projection (:kind %)) items) (migration/stable-edn schema)]))
 
 
-(defn parsed-origin
-  [ctx descriptor-receipt]
+(defn- identities
+  [descriptor-receipt]
   (when (and (vector? descriptor-receipt) (= tag (first descriptor-receipt)))
     (let [[_ owner target element returned required schema] descriptor-receipt
           ids (when (and (= 7 (count descriptor-receipt)) (every? string? [owner target element returned]))
@@ -33,21 +33,36 @@
                      (vector? required) (every? boolean? required)
                      (string? schema) (< (count schema) 65536))
         (context/reject! :invalid-list-constructor {}))
-      (let [type (try
-                   (let [parsed (edn/read-string {:readers {}} schema)]
-                     (when-not (= schema (migration/stable-edn parsed))
-                       (context/reject! :invalid-list-constructor {}))
-                     parsed)
-                   (catch StackOverflowError _ (context/reject! :invalid-list-constructor {}))
-                   (catch Exception _ (context/reject! :invalid-list-constructor {})))]
+      (merge (builder/origin (first ids) (second ids))
+             {:element-id (nth ids 2) :return-id (nth ids 3) :required required :schema schema}))))
+
+
+(defn dependency-ids
+  "Follow explicit descriptor FKs even for an empty prefix. Does not read EDN,
+   resolve names or require the dependent types to have been loaded already."
+  [descriptor-receipt]
+  (if-let [{:keys [element-id return-id]} (identities descriptor-receipt)]
+    #{element-id return-id}
+    #{}))
+
+
+(defn parsed-origin
+  [ctx descriptor-receipt]
+  (when-let [{:keys [element-id schema] :as origin} (identities descriptor-receipt)]
+    (let [type (try
+                 (let [parsed (edn/read-string {:readers {}} schema)]
+                   (when-not (= schema (migration/stable-edn parsed))
+                     (context/reject! :invalid-list-constructor {}))
+                   parsed)
+                 (catch StackOverflowError _ (context/reject! :invalid-list-constructor {}))
+                 (catch Exception _ (context/reject! :invalid-list-constructor {})))]
+      (expansion/assert-finite! type)
+      (let [element (types/list-elem type)
+            nominal? (and (vector? element) (= :graphden.input/nominal (first element)))
+            _ (when (and nominal? (not= element [:graphden.input/nominal (str element-id)]))
+                (context/reject! :invalid-list-constructor {}))
+            type (if nominal? [:list (:type (descriptor/resolve-descriptor ctx element-id))] type)]
         (expansion/assert-finite! type)
-        (let [element (types/list-elem type)
-              nominal? (and (vector? element) (= :graphden.input/nominal (first element)))
-              _ (when (and nominal? (not= element [:graphden.input/nominal (str (nth ids 2))]))
-                  (context/reject! :invalid-list-constructor {}))
-              type (if nominal? [:list (:type (descriptor/resolve-descriptor ctx (nth ids 2)))] type)]
-          (expansion/assert-finite! type)
-          (when-not (and (types/list-type? type) (types/well-formed? type))
-            (context/reject! :invalid-list-constructor {}))
-          (merge (builder/origin (first ids) (second ids))
-                 {:element-id (nth ids 2) :return-id (nth ids 3) :required required :list-type type :nominal-element? nominal?}))))))
+        (when-not (and (types/list-type? type) (types/well-formed? type))
+          (context/reject! :invalid-list-constructor {}))
+        (assoc (dissoc origin :schema) :list-type type :nominal-element? nominal?)))))

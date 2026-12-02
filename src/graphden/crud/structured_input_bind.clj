@@ -147,7 +147,7 @@
       frozen)
     (catch clojure.lang.ExceptionInfo error
       (case (:type (ex-data error))
-        (:input/unresolved-contract :storage-error/candidate-limit :storage-error/bounded-query-unsupported)
+        (:types/nominal-reference :input/unresolved-contract :storage-error/candidate-limit :storage-error/bounded-query-unsupported)
         (reject! :authz/forbidden "The selected reference is unavailable")
         (throw error)))))
 

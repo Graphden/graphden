@@ -279,21 +279,21 @@
                               (:id f) (assoc type-index :unfold-root? true))
 
                             (:union :fn-type)
-                            (:constraint f)
+                            (record-types/stored-type-ref (:id f) (assoc type-index :unfold-root? true))
 
                             :variant
-                            (types/desugar-variant (:constraint f))
+                            (types/desugar-variant (record-types/stored-type-ref (:id f) (assoc type-index :unfold-root? true)))
 
                             :marker
                             (do (types/register-marker! nm (second (:constraint f))) nil)
 
                             ;; Map/tuple and anonymous-list constraint rows
-                            ;; have no scalar FK discriminator. Their payload
-                            ;; is already a complete stored type expression.
+                            ;; have no scalar FK discriminator. Decode their
+                            ;; explicit nominal leaves against this graph too.
                             (when (and (empty? (:parent-ids f)) (nil? (:return-type-fn-id f))
                                        (vector? (:constraint f))
                                        (#{:map :tuple :list} (first (:constraint f))))
-                              (:constraint f)))
+                              (record-types/stored-type-ref (:id f) (assoc type-index :unfold-root? true))))
                      ;; Package declarations preserve structural fields that
                      ;; storage cannot reconstruct. An untenanted user row is
                      ;; not a package row, even when its short name matches.

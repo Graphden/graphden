@@ -17,6 +17,7 @@
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.source-contract :as source-contract]
+    [graphden.input.persisted-type :as persisted]
     [graphden.packages.owned :as owned]
     [graphden.packages.records :as records]
     [graphden.packages.records.types :as record-types]
@@ -827,3 +828,29 @@
             (is (= plan (run)))
             (is (> @calls checked) "Retired runtime falls back to fresh checking"))))
       (finally (checker-memo/retire! cache)))))
+
+
+(deftest user-nominal-constraints-enter-browser-aliases-through-the-stored-graph
+  (let [parse-original records/parse-fn-def
+        result (with-redefs [records/parse-fn-def
+                             (fn [definition names definitions]
+                               (persisted/encode-rows (parse-original definition names definitions) names (:namespace definition)))]
+                 (fixture [{:name :user-dictionary :map {:key :keyword :value :int}}
+                           {:name :user-maybe :union [:null :user-dictionary]}] {}))
+        dictionary (get-in result [:ids :user-dictionary])
+        row (some #(when (= "user-maybe" (:name %)) %) (get-in result [:snapshot :graph :fns]))]
+    (is (= [:union :null [:graphden.input/nominal (str dictionary)]] (:constraint row)))
+    (binding [types/*type-aliases-override* (atom (:aliases result))]
+      (is (= [:union :null [:map :keyword :int]] (types/resolve-alias :snapshot/user-maybe))))))
+
+
+(deftest trusted-nominal-constraints-match-the-prepared-uuid-map-only
+  (let [dependency (random-uuid)
+        id (random-uuid)
+        row {:kind :fn :id id :parent-ids [] :constraint [:fn {:item :request} :int #{}]}
+        encoded (first (persisted/encode-rows [row] {:request dependency} "fixture"))
+        contract {:fn row :canonical-fn encoded :slots [] :fn-slots []}]
+    (is (contracts/matches? contract row [] [] []))
+    (is (contracts/matches? contract encoded [] [] []))
+    (is (not (contracts/matches? contract
+                                 (assoc-in encoded [:constraint 1 :item 1] (str (random-uuid))) [] [] [])))))

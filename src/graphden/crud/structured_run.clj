@@ -113,7 +113,7 @@
       {:ok false :status :rejected :http-status 400 :error "Invalid structured arguments"
        :error-data {:reason :invalid-structured-arguments :code code}}
       (contains? #{:input/unresolved-contract :input/compile-rejected :input/invalid-binding :input/invalid-row
-                   :types/unsupported-validator :types/check-failed :browser-plan/unsupported
+                   :types/nominal-reference :types/unsupported-validator :types/check-failed :browser-plan/unsupported
                    :storage-error/candidate-limit :storage-error/bounded-query-unsupported} type)
       {:ok false :status :rejected :http-status 400 :error "Structured input is unavailable"
        :error-data {:reason :structured-input-unavailable}}

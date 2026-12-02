@@ -9,7 +9,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
-    [graphden.types.expansion :as expansion]))
+    [graphden.types.expansion :as expansion]
+    [graphden.types.nominal :as nominal]))
 
 
 (def ^:private primitive-ids (ids/primitive-fn-ids))
@@ -58,7 +59,7 @@
       (:base-fn-id row) (let [base (resolve-type (:base-fn-id row))]
                           (if-some [constraint (:constraint row)] [:refine base constraint] base))
       (:element-fn-id row) [:list (resolve-type (:element-fn-id row))]
-      (vector? (:constraint row)) (:constraint row)
+      (vector? (:constraint row)) (nominal/decode (:constraint row) resolve-type consume-node!)
       (empty-record-row? row)
       (if (seq (get members type-id))
         (context/reject! :empty-record-membership-mismatch {:type-id type-id})

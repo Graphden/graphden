@@ -114,7 +114,8 @@
         ctx (context/build-context frozen)
         resolved (context/call-with-types ctx #(mapv types/resolve-alias [:left/result :right/result]))
         check (named-types/checked-expression ctx (constantly {:status :checked}))]
-    (is (= [:union :null :left/row] (get-in frozen [:fns id :constraint])))
+    (is (= [:union :null [:graphden.input/nominal (str (ids/fn-id "left" :row))]]
+           (get-in frozen [:fns id :constraint])))
     (is (= [:null :row] (get-in frozen [:type-origins id :union])))
     (is (= [(ids/fn-id "left" :row) (ids/fn-id "right" :row)]
            (mapv (:alias-ids frozen) [:left/row :right/row])))

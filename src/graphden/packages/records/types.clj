@@ -4,7 +4,8 @@
    nested structural `[:fn args ret]` shapes."
   (:require
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core.shapes :as shapes]))
+    [graphden.types.core.shapes :as shapes]
+    [graphden.types.nominal :as nominal]))
 
 
 ;; =============================================================================
@@ -321,34 +322,56 @@
 
 
 (defn stored-type-ref
-  "Resolve a stored type identity. Named references retain their name, even
-   through recursive links; `unfold-root?` expands only the requested root.
-   Missing/anonymous cyclic rows remain unknown, never callable proof."
+  "Resolve legacy names or exact persisted nominal leaves from this graph.
+   New explicit FKs never consult an alias registry or degrade to :jsonb."
   [type-id {:keys [fn-by-id slot-by-id slots-by-fn named-ref unfold-root?]}]
-  (letfn [(walk
-            [id seen root?]
-            (if-let [row (get fn-by-id id)]
-              (or (when (and named-ref (:name row) (not (and root? unfold-root?)))
-                    (named-ref row))
-                  (if (contains? seen id)
-                    :jsonb
-                    (let [seen (conj seen id)
-                          c (:constraint row)
-                          own (get slots-by-fn id)]
-                      (cond
-                        (:base-fn-id row) [:refine (walk (:base-fn-id row) seen false) c]
-                        (:element-fn-id row) [:list (walk (:element-fn-id row) seen false)]
-                        (and (vector? c) (#{:fn :list :map :tuple :union :variant} (first c))) c
-                        (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (seq own))
-                        (into {} (keep (fn [fs]
-                                         (when-let [slot (get slot-by-id (:slot-id fs))]
-                                           [(keyword (:name slot)) (walk (:type-fn-id slot) seen false)])))
-                              (sort-by :position own))
-                        (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (:name row))
-                        (keyword (:name row))
-                        :else :jsonb))))
-              :jsonb))]
-    (walk type-id #{} true)))
+  (let [remaining (volatile! 10000)
+        primitives (into {} (map (fn [[name id]] [id name])) (ids/primitive-fn-ids))
+        reject! (fn [code id] (throw (ex-info "Cannot resolve stored nominal type" {:type :types/nominal-reference :code code :type-id id})))
+        consume! #(when (neg? (vswap! remaining dec)) (reject! :type-expansion-budget type-id))]
+    (letfn [(walk
+              [id seen root? exact?]
+              (consume!)
+              (when (> (count seen) 64) (reject! :type-expansion-budget id))
+              (let [row (get fn-by-id id)
+                    c (:constraint row)
+                    own (get slots-by-fn id)]
+                (cond
+                  (and exact? (get primitives id)) (get primitives id)
+                  (nil? row) (if exact? (reject! :missing-nominal-type-reference id) :jsonb)
+                  (and exact? (or (:return-type-fn-id row) (:input-type-fn-id row) (seq (:parent-ids row))))
+                  (reject! :executable-is-not-record-type id)
+                  (and exact? (contains? seen id)) (reject! :recursive-type id)
+                  (and exact? (not (or (:base-fn-id row) (:element-fn-id row) (seq own)
+                                       (= {} c) (nominal/structural-body? row))))
+                  (reject! :missing-type-body id)
+                  (and (not exact?) named-ref (:name row) (not (and root? unfold-root?))) (named-ref row)
+                  (contains? seen id) :jsonb
+                  :else
+                  (let [seen (conj seen id)]
+                    (cond
+                      (:base-fn-id row) [:refine (walk (:base-fn-id row) seen false exact?) c]
+                      (:element-fn-id row) [:list (walk (:element-fn-id row) seen false exact?)]
+                      (nominal/structural-body? row)
+                      (nominal/walk-type c
+                                         (fn [leaf]
+                                           (if-let [target (nominal/nominal-id leaf)]
+                                             (walk target seen false true)
+                                             (if (and exact? (keyword? leaf) (not (shapes/primitive? leaf)) (not= :never leaf))
+                                               (reject! :missing-nominal-type-reference id)
+                                               leaf))) consume! 0)
+                      (and (= {} c) (empty? (:parent-ids row))
+                           (nil? (:return-type-fn-id row)) (nil? (:input-type-fn-id row)))
+                      (if (seq own) (reject! :empty-record-membership-mismatch id) {})
+                      (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (seq own))
+                      (into {} (keep (fn [fs]
+                                       (if-let [slot (get slot-by-id (:slot-id fs))]
+                                         [(keyword (:name slot)) (walk (:type-fn-id slot) seen false exact?)]
+                                         (when exact? (reject! :missing-field (:slot-id fs))))))
+                            (sort-by :position own))
+                      (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (:name row)) (keyword (:name row))
+                      :else :jsonb)))))]
+      (walk type-id #{} true false))))
 
 
 (defn storage-kind
@@ -388,5 +411,6 @@
       (and (vector? c) (= :variant (first c))) :variant
       (and (vector? c) (= :fn (first c)))      :fn-type
       (and (vector? c) (= :marker-def (first c))) :marker
+      (and (= {} c) (nil? (:input-type-fn-id fn-row))) :record
       has-slots?                          :record
       :else                               :primitive)))

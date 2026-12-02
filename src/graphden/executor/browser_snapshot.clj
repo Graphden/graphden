@@ -206,13 +206,14 @@
                                              (= :fn (first (get-in contract [:fn :constraint]))))
                                     contract)))]
               (let [own-junctions (vec (get junctions (:id row)))
-                    own-slots (mapv #(get slots-by-id (:slot-id %)) own-junctions)]
-                (when-not (and (type-row-semantics-match? (:fn contract) row)
+                    own-slots (mapv #(get slots-by-id (:slot-id %)) own-junctions)
+                    expected (contracts/owner-form contract row)]
+                (when-not (and expected (type-row-semantics-match? expected row)
                                (contracts/matches? contract row own-slots own-junctions
                                                    (get bindings (:id row)))
-                               (stored-constraint-matches? (get-in contract [:fn :constraint]) (:constraint row)))
+                               (stored-constraint-matches? (:constraint expected) (:constraint row)))
                   (reject! :type-contract-source-mismatch {:fn-id (:id row)}))
-                (assoc row :constraint (get-in contract [:fn :constraint])))
+                (assoc row :constraint (:constraint expected)))
               row)) fns)))
 
 

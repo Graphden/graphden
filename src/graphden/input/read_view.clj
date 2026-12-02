@@ -5,7 +5,9 @@
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.authority :as authority]
     [graphden.input.context :as context]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.storage.protocol.core :as sp]
+    [graphden.types.nominal :as nominal]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -56,7 +58,9 @@
   [fns slots bindings]
   (into #{}
         (remove nil?)
-        (concat (mapcat :parent-ids fns)
+        (concat (mapcat #(receipt/dependency-ids (:constraint %)) fns)
+                (mapcat nominal/references fns)
+                (mapcat :parent-ids fns)
                 (mapcat (juxt :input-type-fn-id :return-type-fn-id :base-fn-id :element-fn-id) fns)
                 (map :type-fn-id slots)
                 (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id) bindings))))

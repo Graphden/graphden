@@ -6,6 +6,7 @@
     [graphden.input.core :as input]
     [graphden.input.format :as format]
     [graphden.input.list-records :as list-records]
+    [graphden.input.persisted-type :as persisted]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
     [graphden.input.source-annotations :as annotations]
@@ -118,7 +119,9 @@
                    (or (not (contains? ctx :scope)) (= [owner []] (:scope ctx)))
                    (vector? declarations) (map? (:origin-ledger ctx)))
       (reject! :invalid-definition-context))
-    (let [declarations (unique-records (mapv declaration-record declarations))
+    (let [declarations (unique-records (persisted/encode-rows (mapv declaration-record declarations)
+                                                              (or (:type-name->id ctx) (:name->id ctx) {})
+                                                              (:namespace definition)))
           own (first (filter #(and (= :fn (:kind %)) (= owner (:id %))) declarations))]
       (when-not own (reject! :missing-owner-declaration))
       (if (type-only? definition)

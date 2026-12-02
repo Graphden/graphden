@@ -7,37 +7,16 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.module :as module]
     [graphden.input.package-execution :as execution]
-    [graphden.input.read-view :as view]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.source :as source]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.test-infra.input-rows :as stored-rows]))
 
 
 (use-fixtures :each (fn [run] (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})] (run))))
-
-
-(defn- collect-rows
-  [records owner]
-  (let [tables (group-by :kind records)
-        ;; The fixture exposes only the read operations used by read_view.
-        store #_{:clj-kondo/ignore [:missing-protocol-method]}
-        (reify
-          sp/StorageBatchCRUD
-          (read-entities
-            [_ entity wanted]
-            (into {} (keep (fn [row] (when ((set wanted) (:id row)) [(:id row) row]))) (get tables entity)))
-
-
-          sp/StorageBoundedQuery
-
-          (query-bounded-entities
-            [_ entity where remaining]
-            (vec (take remaining (filter #((set (:fn-id where)) (:fn-id %)) (get tables entity))))))]
-    (view/collect store owner (constantly nil))))
 
 
 (defn- fixture
@@ -53,7 +32,7 @@
                                                           (let [[normalized rows] (source-context/lower-declarations environment definition)]
                                                             (source-context/declaration-context environment normalized rows [])))})
         records (:records parsed)
-        cold (collect-rows records owner)
+        cold (stored-rows/collect records owner (constantly nil))
         package (snapshot/package-index prepared originals)]
     {:owner owner :records records :cold cold :module v2
      :source (execution/compile-package package owner {} {})

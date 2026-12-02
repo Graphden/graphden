@@ -4,6 +4,8 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
+    [graphden.input.persisted-type :as persisted]
+    [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
@@ -34,26 +36,38 @@
 
 
 (defn authored-callable-field?
-  "Prove the authored anonymous callable row and its exact FK. This is only
-   origin evidence: named leaves still require a frozen declaration closure."
-  [rows-by-id type-id type]
-  (when (callable-leaves? #(or (keyword? %) (types/type-var? %)) type)
-    (let [[top :as rows] (records/inline-fn-type-rows-from-form type)]
-      (and (= type-id (:id top))
-           (every? (fn [{:keys [id] :as row}]
-                     (let [stored (get rows-by-id id)]
-                       (and (seq stored) (every? #(migration/same-edn? row %) stored))))
-                   rows)))))
+  "Prove the authored anonymous callable row and its exact FK. A canonical
+   V2 row additionally requires the caller's independently verified names."
+  ([rows-by-id type-id type] (authored-callable-field? rows-by-id type-id type {}))
+  ([rows-by-id type-id type named-ids]
+   (when (callable-leaves? #(or (keyword? %) (types/type-var? %)) type)
+     (let [[top :as rows] (records/inline-fn-type-rows-from-form type)
+           names (volatile! {})
+           _ (rebase/rewrite-type-references
+               type (fn [name]
+                      (when (and (not (types/primitive? name)) (ifn? named-ids))
+                        (when-let [id (named-ids name)]
+                          (when (uuid? id) (vswap! names assoc name id))))
+                      name))
+           canonical (when (seq @names) (persisted/encode-rows rows @names nil))]
+       (and (= type-id (:id top))
+            (every? (fn [[index {:keys [id] :as row}]]
+                      (let [stored (get rows-by-id id)
+                            encoded (get canonical index)]
+                        (and (seq stored)
+                             (every? #(or (migration/same-edn? row %)
+                                          (and encoded (migration/same-edn? encoded %))) stored))))
+                    (map-indexed vector rows)))))))
 
 
 (defn callable-field?
-  "Keep the literal authored callable ID; named leaves are admitted only with
-   independently verified frozen type IDs. Never accept an erased :fn FK."
+  "Keep the literal authored callable ID; named leaves need independently
+   verified frozen type IDs. Never accept an erased :fn FK."
   ([rows-by-id type-id type] (callable-field? rows-by-id type-id type {}))
   ([rows-by-id type-id type named-ids]
-   (and (authored-callable-field? rows-by-id type-id type)
-        (callable-leaves? #(or (types/primitive? %) (types/type-var? %)
-                               (and named-ids (uuid? (named-ids %)))) type))))
+   (and (callable-leaves? #(or (types/primitive? %) (types/type-var? %)
+                               (and (ifn? named-ids) (uuid? (named-ids %)))) type)
+        (authored-callable-field? rows-by-id type-id type named-ids))))
 
 
 (defn closed-callable-shape?

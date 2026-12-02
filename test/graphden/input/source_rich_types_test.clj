@@ -1,6 +1,7 @@
 (ns graphden.input.source-rich-types-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.persisted-type :as persisted]
     [graphden.input.source :as source]
     [graphden.input.source-named-types :as named]
     [graphden.input.source-rich-types :as rich]
@@ -168,3 +169,17 @@
     (is (nil? (evidence (dissoc names :request))))
     (is (nil? (evidence {})))
     (is (nil? (:verification (first (:definitions (source/verify-module {:definitions [(dissoc altered :verification)]} prepared))))))))
+
+
+(deftest canonical-callable-rows-require-the-exact-original-named-leaf-map
+  (let [type [:fn {:arg :request} :response]
+        [original] (records/inline-fn-type-rows-from-form type)
+        id (:id original)
+        names {:request (ids/fn-id "fixture" :request) :response (ids/fn-id "fixture" :response)}
+        rows (group-by :id (persisted/encode-rows [original] names "fixture"))]
+    (is (rich/callable-field? rows id type names))
+    (is (not (rich/authored-callable-field? rows id type)))
+    (is (not (rich/callable-field? rows id type (assoc names :request (random-uuid)))))
+    (is (not (rich/callable-field? rows id type (dissoc names :response))))
+    (is (not (rich/callable-field? rows (random-uuid) type names)))
+    (is (= (:anonymous-hash original) (:anonymous-hash (first (get rows id)))))))

@@ -22,7 +22,7 @@
                [409 "The input changed. Review a fresh preview"]
                (:input/leaf-unavailable :input/no-change :input/binding-conflict :branch/merge-required)
                [409 "The selected input cannot be changed"]
-               (:types/check-failed :input/unproven-bind :input/unresolved-contract :input/invalid-binding)
+               (:types/nominal-reference :types/check-failed :input/unproven-bind :input/unresolved-contract :input/invalid-binding)
                [422 "The structured input change could not be verified"]
                (:input/invalid-command :input/version-required :validation-error/malformed-json)
                [400 "The structured input request is invalid"]

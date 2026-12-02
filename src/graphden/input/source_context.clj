@@ -5,6 +5,7 @@
     [graphden.input.list-positions :as positions]
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
+    [graphden.input.persisted-type :as persisted]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-legacy-readers :as-alias legacy-readers]
     [graphden.input.source-positional-type :as positional-type]
@@ -354,7 +355,8 @@
   "Resolve replayed source declarations and their inherited field membership.
    Input binding identities come exclusively from the frozen legacy ledger."
   [source-environment definition records binding-origins]
-  (let [{:keys [owner] :as entry} (scope-entry definition records)
+  (let [records (persisted/encode-rows records (get-in source-environment [:context :name->id]) (:namespace definition))
+        {:keys [owner] :as entry} (scope-entry definition records)
         id (:id owner)
         original (get-in source-environment [:definition-by-id id])
         grouped (group-by :kind records)
@@ -380,6 +382,7 @@
                 :field-annotations field-annotations
                 :named-projection-type-id (get-in source-environment [:context ::rename/named-type-id])
                 :binding-descriptions binding-descriptions
+                :type-name->id (get-in source-environment [:context :name->id])
                 :origin-ledger {:source-owner id}}]
     (if (or (:return-type-fn-id owner) (seq (:parent-ids owner)))
       (let [declared (declared-input source-environment entry binding-origins)

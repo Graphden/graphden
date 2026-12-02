@@ -256,3 +256,26 @@
     (let [shape (into [:fn args :int] suffix)]
       (is (= (ids/anonymous-fn-id (ids/digest-hex "SHA-1" (pr-str shape)))
              (types/resolve-type-ref shape {}))))))
+
+
+(deftest explicit-nominal-leaves-never-use-the-legacy-jsonb-fallback
+  (let [root (random-uuid)
+        target (random-uuid)
+        tag #(vector :graphden.input/nominal (str %))
+        root-row {:id root :constraint [:union (tag target)]}
+        index {:fn-by-id {root root-row} :slot-by-id {} :slots-by-fn {}}
+        resolve-row #(types/stored-type-ref root (assoc-in index [:fn-by-id target] %))
+        code (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
+    (is (= :missing-nominal-type-reference (code #(types/stored-type-ref root index))))
+    (is (= :missing-type-body (code #(resolve-row {:id target}))))
+    (is (= :executable-is-not-record-type
+           (code #(resolve-row {:id target :return-type-fn-id (ids/primitive-fn-id :int)}))))
+    (is (= :recursive-type (code #(resolve-row {:id target :constraint [:union (tag root)]}))))
+    (is (= [:union {}] (resolve-row {:id target :constraint {}})))
+    (is (= :empty-record-membership-mismatch
+           (code #(types/stored-type-ref root (-> index
+                                                  (assoc-in [:fn-by-id target] {:id target :constraint {}})
+                                                  (assoc-in [:slots-by-fn target] [{:slot-id (random-uuid)}]))))))
+    (is (= [:union [:map :keyword :int]]
+           (types/stored-type-ref root (assoc index :fn-by-id {root root-row target {:id target :name "same-bare-name" :constraint [:map :keyword :int]}}
+                                              :named-ref (constantly :wrong-global-alias) :unfold-root? true))))))

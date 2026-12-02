@@ -223,7 +223,7 @@
        (case (:type (ex-data error))
          :authz/forbidden nil
          (:input/unresolved-contract :input/invalid-binding :input/invalid-row
-                                     :types/check-failed :browser-plan/unsupported
+                                     :types/nominal-reference :types/check-failed :browser-plan/unsupported
                                      :storage-error/candidate-limit :storage-error/bounded-query-unsupported)
          {:status :unavailable}
          (throw error))))))

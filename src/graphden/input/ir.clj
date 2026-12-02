@@ -344,8 +344,8 @@
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
       (cond
-        (or (contains? #{:any :null :bool :text :int :float :decimal :numeric
-                         :keyword :uuid :timestamptz :bytes :jsonb [:list :any]} expected)
+        (or (and (types/primitive? expected) (not (#{:fn :fn-ref} expected)) (validatable-type? expected))
+            (= [:list :any] expected)
             (and (= :literal op) (literal-text-enum? expected))
             (and (= [:map :keyword :any] expected) (#{:invoke :literal :read} op))
             (and (= :read op) (= [:map [:union :keyword :text] :any] expected)

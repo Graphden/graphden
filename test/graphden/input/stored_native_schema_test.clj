@@ -5,11 +5,15 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.generic-runtime :as generic]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-implementations :as implementations]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as records]
+    [graphden.types.core :as types]))
 
 
 (use-fixtures :each (fn [run] (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})] (run))))
@@ -134,6 +138,105 @@
                     owner trusted))))))
 
 
+(deftest unresolved-native-values-remain-unrestricted-at-runtime
+  (doseq [[name return impl] [[:some? :bool (fn [args _] (some? (runtime/resolve-arg args :value)))]
+                              [:identity 'a (fn [args _] (runtime/resolve-arg args :value))]]]
+    (let [{:keys [source stored]} (fixture {:name name :args {:value 'a} :return-type return}
+                                           {:name :open :parent name} impl)]
+      (doseq [compiled [(source) (stored)]]
+        (is (= (= :identity name) (types/type-var? (get-in compiled [:analysis :scopes [] :signature :return]))))
+        (doseq [value [nil false 42 {:anything [1 false]}]]
+          (is (= (if (= :some? name) (some? value) value) ((:invoke compiled) {:value value} {}))))))))
+
+
+(deftest generic-map-keeps-its-constructors-and-concrete-value-domain
+  (let [{:keys [source stored]}
+        (fixture {:name :maps :args {:table [:map :text [:map 'a :int]]} :return-type :any}
+                 {:name :open :parent :maps}
+                 (fn [args _] (runtime/resolve-arg args :table)))]
+    (doseq [compiled [(source) (stored)]]
+      (is (= {"outer" {:x 1 4 2}} ((:invoke compiled) {:table {"outer" {:x 1 4 2}}} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:table 42} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:table {:outer {:x 1}}} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:table {"outer" 42}} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:table {"outer" {:x "bad"}}} {}))))))
+
+
+(deftest solved-map-binders-still-reject-incompatible-runtime-values
+  (let [{:keys [source stored]}
+        (fixture {:name :lookup :args {:table [:map 'a 'b] :key 'a :default 'b} :return-type 'b}
+                 {:name :closed :parent :lookup :args {:table {:value {:x 10}}}}
+                 (fn [args _] (get (runtime/resolve-arg args :table) (runtime/resolve-arg args :key) (runtime/resolve-arg args :default))))]
+    (doseq [compiled [(source) (stored)]]
+      (is (= :int (get-in compiled [:analysis :scopes [] :signature :return])))
+      (is (= 10 ((:invoke compiled) {:key :x :default 20} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:key "x" :default 20} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:key :x :default "bad"} {}))))))
+
+
+(deftest generic-payload-validation-stays-at-its-lazy-read
+  (let [{:keys [source stored]}
+        (fixture {:name :guarded :args {:enabled :bool :payload [:map 'a :int]} :return-type :any}
+                 {:name :open :parent :guarded}
+                 (fn [args _] (if (runtime/resolve-arg args :enabled) (runtime/resolve-arg args :payload) false)))]
+    (doseq [compiled [(source) (stored)]]
+      (is (false? ((:invoke compiled) {:enabled false :payload {:x "bad"}} {})))
+      (is (thrown? clojure.lang.ExceptionInfo ((:invoke compiled) {:enabled true :payload {:x "bad"}} {})))
+      (is (= {:x 42} ((:invoke compiled) {:enabled true :payload {:x 42}} {}))))))
+
+
+(deftest unbound-callable-contracts-are-not-validated-as-universal-data
+  (let [{:keys [source stored]}
+        (fixture {:name :apply :args {:f [:fn {:item 'a} 'b #{}] :item 'a} :return-type 'b}
+                 {:name :open :parent :apply}
+                 (fn [_ _] (throw (ex-info "Must never execute" {}))))]
+    (is (= :supplied-callable-validation-required (code source)))
+    (is (= :supplied-callable-validation-required (code stored)))))
+
+
+(deftest graph-callables-share-their-checked-value-binders
+  (let [module-name "generic-hof"
+        source (mapv #(assoc % :namespace module-name)
+                     [{:name :apply :args {:f [:fn {:item 'a} 'b #{}] :item 'a} :return-type 'b}
+                      {:name :identity :args {:value 'a} :return-type 'a}
+                      {:name :callback :parent :identity :args {:value {:as :item}} :lambda-params [:item]}
+                      {:name :owner :parent :apply :args {:f :callback}}])
+        apply-id (ids/fn-id module-name :apply)
+        identity-id (ids/fn-id module-name :identity)
+        owner (ids/fn-id module-name :owner)
+        apply-impl (fn [args _] ((runtime/resolve-arg args :f) (runtime/resolve-arg args :item)))
+        identity-impl (fn [args _] (runtime/resolve-arg args :value))
+        impls {apply-id apply-impl identity-id identity-impl}
+        _ (doseq [base (take 2 source)]
+            (registry/record-rich-types! (ids/fn-id module-name (:name base)) (:name base) (assoc base :impl (get impls (ids/fn-id module-name (:name base))))))
+        roots (:by-id @registry/*rich-types-override*)
+        prepared (parse/prepare-module source {} {})
+        package (snapshot/package-index prepared source)
+        frozen (:context (snapshot/freeze-invocation package owner roots))
+        cold (context/build-context (select-keys frozen [:fns :fields :members :bindings]))
+        trusted (into {} (for [[id impl] impls] [id {:signature (get roots id) :impl impl}]))]
+    (doseq [compiled [(execution/compile-package package owner roots impls) (input/compile-stored cold owner trusted)]
+            value [42 "value" false]]
+      (is (= value ((:invoke compiled) {:item value} {}))))))
+
+
+(deftest runtime-universal-binders-require-their-native-scope-origin
+  (let [{:keys [source]} (fixture {:name :identity :args {:value 'a} :return-type 'a}
+                                  {:name :open :parent :identity}
+                                  (fn [args _] (runtime/resolve-arg args :value)))
+        analysis (:analysis (source))
+        scope (:root-scope analysis)
+        node (get-in analysis [:scopes []])
+        scopes {scope (:signature-source node)}
+        expected (get-in node [:signature :return])
+        address [scope (get-in node [:signature-source :argument-paths :value])]
+        orphan (variables/type-in-scope scope 'z)]
+    (is (= :any (generic/read-type analysis scopes address expected)))
+    (is (nil? (generic/read-type analysis scopes address orphan)))
+    (is (nil? (generic/read-type analysis scopes address [:map :text orphan])))
+    (is (nil? (generic/read-type analysis (assoc-in scopes [scope :base-fn-id] (random-uuid)) address expected)))))
+
+
 (deftest reconstructed-generic-abi-checks-exact-sibling-and-return-fks
   (let [{:keys [base owner rows trusted]}
         (fixture {:name :assoc :args {:map [:union :null [:map 'a :any]] :key :any :value :any} :return-type :any}
@@ -149,3 +252,37 @@
            (code #(resolve-rows (assoc-in aliased [:fields (ids/slot-id base :key) :type-fn-id] alias-id)))))
     (is (= :implementation-signature-mismatch
            (code #(resolve-rows (assoc-in aliased [:fns base :return-type-fn-id] alias-id)))))))
+
+
+(deftest abbreviated-callable-fks-retain-their-exact-normalized-generic-abi
+  (let [{:keys [base owner rows trusted]}
+        (fixture {:name :hof :args {:f {:type [:fn {:item 'a} 'b #{}]} :arg 'a} :return-type 'b}
+                 {:name :closed :parent :hof :args {:arg {:value 7}}}
+                 (fn [_ _] (throw (ex-info "Resolution must not call native code" {}))))
+        field (ids/slot-id base :f)
+        type-id (get-in rows [:fields field :type-fn-id])
+        alias-id (random-uuid)
+        resolve-rows #(implementations/resolve-closure (context/build-context %) owner trusted)]
+    (is (map? (resolve-rows rows)))
+    (is (= :implementation-signature-mismatch
+           (code #(resolve-rows (-> rows
+                                    (assoc-in [:fns alias-id] (assoc (get-in rows [:fns type-id]) :id alias-id))
+                                    (assoc-in [:fields field :type-fn-id] alias-id))))))
+    (is (= :implementation-signature-mismatch
+           (code #(resolve-rows (assoc-in rows [:fns type-id :constraint] [:fn {:item 'a} 'b #{:db}])))))))
+
+
+(deftest abbreviated-callable-spellings-cannot-substitute-nested-any-aliases
+  (let [{:keys [base owner rows trusted]}
+        (fixture {:name :hof :args {:f {:type [:fn {:item :any} 'b #{}]} :arg 'a} :return-type 'b}
+                 {:name :closed :parent :hof :args {:arg {:value 7}}}
+                 (fn [_ _] (throw (ex-info "Resolution must not call native code" {}))))
+        field (ids/slot-id base :f)
+        raw [:fn {:item :aliased-any} 'b #{}]
+        type-id (records/resolve-type-ref raw {})
+        changed (-> rows
+                    (assoc-in [:fns type-id] {:id type-id :constraint raw})
+                    (assoc-in [:fields field :type-fn-id] type-id))
+        ctx (assoc (context/build-context changed) :aliases {:aliased-any :any})]
+    (is (= :implementation-signature-mismatch
+           (code #(implementations/resolve-closure ctx owner trusted))))))

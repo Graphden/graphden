@@ -8,6 +8,7 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.context :as context]
     [graphden.input.frame :as frame]
+    [graphden.input.generic-runtime :as generic]
     [graphden.input.ir :as ir]
     [graphden.input.memo :as memo]
     [graphden.input.stored-implementations :as stored]
@@ -25,8 +26,8 @@
 
 
 (defn- field-validator
-  [types]
-  (let [checks (mapv validator/build (distinct types))]
+  [analysis scopes address types]
+  (let [checks (mapv #(validator/build (or (generic/read-type analysis scopes address %) %)) (distinct types))]
     (fn [value]
       (doseq [check checks] (check value))
       value)))
@@ -51,7 +52,7 @@
         validators (context/call-with-types
                      context
                      #(into (update-vals (:container-obligations plan) check-record-keys)
-                            (update-vals checks field-validator)))]
+                            (into {} (map (fn [[address types]] [address (field-validator analysis (:scopes plan) address types)])) checks)))]
     {:whole-record-inputs (:whole-record-inputs plan)
      :invoke (fn [supplied sources ctx]
                (let [ctx (eager/invocation-context ctx)

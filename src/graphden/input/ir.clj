@@ -6,6 +6,7 @@
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.generic-runtime :as generic]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as list-domain]
@@ -525,7 +526,8 @@
                                                       #(when-let [source (generated-list-source analysis address :operand)]
                                                          (native-argument? analysis source "core.collections" :zipmap :vals))))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
-                      (supplied-read-type (get expressions address) expected-type))))]
+                      (supplied-read-type (get expressions address) expected-type)
+                      (generic/read-type analysis scopes address expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))

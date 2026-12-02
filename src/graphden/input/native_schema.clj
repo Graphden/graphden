@@ -17,6 +17,21 @@
     :else type))
 
 
+(defn- canonical-type-id?
+  [ctx type-id rich]
+  (or (= type-id (records/resolve-type-ref rich (:alias-ids ctx)))
+      (when (and (types/fn-type? rich) (= 5 (count rich)) (= :unknown (types/fn-execution rich)))
+        ;; Derive abbreviated spellings from the trusted full ABI, never by
+        ;; normalizing an untrusted row's arbitrary aliases or nested types.
+        (let [candidates (cond-> [(subvec rich 0 4)]
+                           (= :any (types/fn-effects rich)) (conj (subvec rich 0 3)))
+              stored (get-in ctx [:fns type-id :constraint])]
+          (some (fn [candidate]
+                  (and (= stored candidate)
+                       (= type-id (records/resolve-type-ref candidate (:alias-ids ctx)))))
+                candidates)))))
+
+
 (defn compatible?
   "Require the parser's canonical physical FK for every reconstructed type.
    Equal rich bodies do not authorize a different nominal physical alias."
@@ -25,7 +40,7 @@
     (let [type-id (:type-id node)
           physical (descriptor/resolve-descriptor ctx type-id)
           structural (body rich)]
-      (and (= type-id (records/resolve-type-ref rich (:alias-ids ctx)))
+      (and (canonical-type-id? ctx type-id rich)
            (= (:type node) (:type physical))
            (if (types/record-type? structural)
              (and (= (set (keys structural)) (set (map :name (:fields physical))))

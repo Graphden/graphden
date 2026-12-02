@@ -37,7 +37,7 @@
       ;; the existing record auto-builder/type-parent boundary without
       ;; inventing a second input type row for the same record.
       (if (and (not (:return-type-fn-id row)) (empty? (:parent-ids row))
-               (contains? (:members ctx) fn-id))
+               (or (contains? (:members ctx) fn-id) (descriptor/empty-record-row? row)))
         (input/input-contract (descriptor/resolve-descriptor ctx fn-id))
         (context/reject! :missing-input-contract {:fn-id fn-id})))))
 

@@ -22,8 +22,7 @@
    qualify (it's a type-spec map, not a composite)."
   [t]
   (and (map? t)
-       (not (types/type-spec-map? t))
-       (seq t)))
+       (not (types/type-spec-map? t))))
 
 
 (declare ^:private emit-composite-records)
@@ -46,7 +45,7 @@
                    :element-fn-id nil
                    :return-type-fn-id nil
                    :anonymous-hash (ids/shape-hash shape)
-                   :constraint nil
+                   :constraint (when (empty? shape) {})
                    :description nil}]
     [inline-id (into [inline-fn]
                      (emit-composite-records inline-id shape name->id))]))
@@ -156,7 +155,7 @@
                 :element-fn-id nil
                 :return-type-fn-id nil
                 :anonymous-hash nil
-                :constraint nil
+                :constraint (when (empty? shape) {})
                 :description description}
         slots-records (emit-composite-records own-id shape name->id)]
     (into [own-fn] slots-records)))

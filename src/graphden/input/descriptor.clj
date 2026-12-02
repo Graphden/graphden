@@ -40,6 +40,13 @@
 (declare ^:private type-body)
 
 
+(defn empty-record-row?
+  "The persisted body receipt distinguishes an empty record from a bare fn."
+  [row]
+  (and row (= {} (:constraint row)) (empty? (:parent-ids row))
+       (not-any? row [:base-fn-id :element-fn-id :input-type-fn-id :return-type-fn-id])))
+
+
 (defn- stored-body
   [{:keys [fns members] :as ctx} type-id seen]
   (let [row (get fns type-id)
@@ -52,6 +59,10 @@
                           (if-some [constraint (:constraint row)] [:refine base constraint] base))
       (:element-fn-id row) [:list (resolve-type (:element-fn-id row))]
       (vector? (:constraint row)) (:constraint row)
+      (empty-record-row? row)
+      (if (seq (get members type-id))
+        (context/reject! :empty-record-membership-mismatch {:type-id type-id})
+        {})
       (contains? members type-id)
       (into {} (map (fn [field] [(keyword (:name field)) (resolve-type (:type-fn-id field))]))
             (field-rows ctx type-id))
@@ -88,7 +99,7 @@
   [{:keys [fns members type-bodies alias-ids] :as ctx} type-id seen]
   (when (contains? seen type-id)
     (context/reject! :recursive-type {:type-id type-id}))
-  (if (contains? members type-id)
+  (if (or (contains? members type-id) (empty-record-row? (get fns type-id)))
     type-id
     (when-let [base-id (or (:base-fn-id (get fns type-id))
                            (get alias-ids (structural-base (get type-bodies type-id))))]

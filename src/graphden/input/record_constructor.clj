@@ -9,8 +9,9 @@
   [ctx id]
   (let [row (get-in ctx [:fns id])]
     (and row (empty? (:parent-ids row))
-         (not-any? row [:return-type-fn-id :input-type-fn-id :base-fn-id :element-fn-id :constraint])
-         (contains? (:members ctx) id))))
+         (not-any? row [:return-type-fn-id :input-type-fn-id :base-fn-id :element-fn-id])
+         (or (descriptor/empty-record-row? row)
+             (and (nil? (:constraint row)) (contains? (:members ctx) id))))))
 
 
 (defn implementation

@@ -386,15 +386,6 @@
       expected-type)))
 
 
-(defn- projected-nullable-type
-  [node scope facts argument]
-  (let [type (projected-coalesce-type node scope facts argument)
-        members (types/union-members type)]
-    (when (or (= :any type)
-              (and (some #{:null} members) (every? #{:null :bool :text :keyword :int :numeric} members)))
-      type)))
-
-
 (def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
 (def ^:private assoc-paths (into {} (map (fn [field] [field [(ids/slot-id assoc-id field)]])) [:map :key :value]))
 
@@ -446,15 +437,22 @@
 
 (defn- projected-coalesce-signature
   [root-entry node scope implementation-scope renaming facts]
-  (let [v (variables/type-in-scope implementation-scope 'a)
-        arms [:union :null v]
-        value (projected-nullable-type node scope facts :value)
-        fallback (projected-nullable-type node scope facts :default)]
-    ;; Both frozen rename sources constrain the same implementation variable.
-    ;; The native return rule still computes nullability from both operands.
-    (if (and value (= value fallback) (= "core.logic" (:namespace root-entry)) (= :coalesce (:name root-entry))
-             (not (contains? renaming v)) (= v (:return root-entry)) (= {:value arms :default arms} (:args root-entry)))
-      (assoc root-entry :args {:value value :default value})
+  (let [value-var (variables/type-in-scope implementation-scope 'a)
+        fallback-var (types/resolve renaming (variables/type-in-scope implementation-scope 'b))
+        domain (projected-coalesce-type node scope facts :value)
+        arms (types/union-members domain)
+        address [scope [(ids/slot-id coalesce-id :value)]]]
+    ;; A value from a dynamic producer still goes through the configured
+    ;; projection's field-read check. Instantiate only the matching native
+    ;; operand, so its independent check uses the same concrete contract.
+    (if (and (= coalesce-id (:fn-id root-entry))
+             (= ["core.logic" :coalesce #{}] ((juxt :namespace :name :effects) root-entry))
+             (= {:value [:union :null value-var] :default fallback-var} (:args root-entry))
+             (= (types/make-union [value-var fallback-var]) (:return root-entry))
+             (not (contains? renaming value-var)) (not= value-var fallback-var)
+             (some #{:null} arms) (not (types/type-any? types/type-var? domain))
+             (= domain (:type (descriptor/find-node (:configured-contract node) (second address)))))
+      (variables/resolve-signature {value-var (types/strip-null domain)} root-entry)
       root-entry)))
 
 

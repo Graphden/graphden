@@ -61,11 +61,15 @@
                         :root-entry {:fn-id native :namespace "core.logic" :name :coalesce :effects #{}
                                      :args '{:value [:union :null a] :default b} :return '[:union a b]}}]
     (is (operands/evaluates-reference? implementation (:value paths) '[:union :null a]))
+    (is (operands/evaluates-reference? implementation (:default paths) 'b))
+    (is (not (operands/evaluates-reference? implementation (:value paths) 'a)))
+    (is (not (operands/evaluates-reference? implementation (:default paths) '[:list b])))
     (doseq [altered [(assoc-in implementation [:root-entry :effects] #{:io})
                      (assoc-in implementation [:root-entry :return] 'a)
                      (assoc-in implementation [:root-entry :args :default] '[:union :null a])
                      (assoc implementation :base-fn-id (random-uuid))]]
-      (is (not (operands/evaluates-reference? altered (:value paths) '[:union :null a]))))))
+      (is (not (operands/evaluates-reference? altered (:value paths) '[:union :null a])))
+      (is (not (operands/evaluates-reference? altered (:default paths) 'b))))))
 
 
 (deftest empty-string-default-requires-the-native-nullable-text-rename

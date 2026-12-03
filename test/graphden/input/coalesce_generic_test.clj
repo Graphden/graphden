@@ -138,3 +138,32 @@
     (doseq [program (literal-programs value fallback)]
       (is (= type (get-in program [:analysis :scopes [] :signature :return])))
       (is (= expected ((:invoke program) {} {}))))))
+
+
+(deftest a-referenced-independent-default-is-a-lazy-value-with-public-inputs
+  (let [fd (:coalesce (:base-fn-defs (loader/load-packages ["core"])))
+        native (ids/fn-id "core.logic" :coalesce)
+        producer (ids/fn-id "coalesce-default-fixture" :producer)
+        root (ids/fn-id "coalesce-default-fixture" :example)
+        module (edn/read-string (slurp (io/resource "packages/core/logic/fns.edn")))
+        calls (atom 0)
+        producer-definition {:name :producer :namespace "coalesce-default-fixture"
+                             :args {:message {:type :text}} :return-type :text}
+        _ (registry/record-rich-types! native :coalesce fd)
+        _ (registry/record-rich-types! producer :producer producer-definition)
+        signatures (:by-id @registry/*rich-types-override*)
+        implementations {native (:impl fd)
+                         producer (fn [args _] (swap! calls inc) (runtime/resolve-arg args :message))}]
+    (doseq [[value expected expected-calls] [[42 42 0] [nil "fallback" 1] [false "fallback" 1]]]
+      (let [source [(assoc (some #(when (= :coalesce (:name %)) %) (:fns module)) :namespace (:namespace module))
+                    producer-definition
+                    {:name :example :namespace "coalesce-default-fixture" :parent :coalesce
+                     :args {:value {:value value} :default :producer}}]
+            package (snapshot/package-index (parse/prepare-module source {} {}) source)
+            rows (select-keys (:context (snapshot/freeze-invocation package root signatures)) [:fns :fields :members :bindings])
+            trusted (into {} (map (fn [[id impl]] [id {:signature (get signatures id) :impl impl}])) implementations)]
+        (doseq [program [(execution/compile-package package root signatures implementations)
+                         (input/compile-stored (context/build-context rows) root trusted)]]
+          (reset! calls 0)
+          (is (= expected ((:invoke program) {:default {:message "fallback"}} {})))
+          (is (= expected-calls @calls)))))))

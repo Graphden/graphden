@@ -34,7 +34,9 @@
   "With these exact native ABIs, a generic nullable operand always
    evaluates its reference as a value. Its type still uses the stock checker."
   [{:keys [base-fn-id root-entry argument-paths]} path expected]
-  (and (nullable-variable expected) (= base-fn-id (:fn-id root-entry))
+  (and (or (nullable-variable expected)
+           (and (= coalesce-id base-fn-id) (= (:default paths) path) (types/type-var? expected)))
+       (= base-fn-id (:fn-id root-entry))
        (= "core.logic" (:namespace root-entry))
        (case (:name root-entry)
          :coalesce (and (= coalesce-id base-fn-id) (fields path) (= paths argument-paths)

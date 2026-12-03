@@ -2556,7 +2556,7 @@
    complete for this use and has no process-global or tenant fallback. This
    function computes evidence only and never publishes a registry entry."
   [{:keys [fn-id root-entry bindings-info argument-effects free-arguments
-           signature-view declaration static-return]}]
+           signature-view declaration static-return coalesce-primary-read]}]
   (when-not (and (map? root-entry) (map? bindings-info)
                  (map? argument-effects) (map? (:by-id signature-view))
                  (map? (:by-name signature-view)))
@@ -2566,7 +2566,19 @@
             registry/*per-org-rich-override* (atom {})]
     (let [{:keys [substitution proofs]} (check-signature-arguments root-entry bindings-info)
           static-return (types/resolve substitution (or static-return (:return root-entry)))
-          computed (types/resolve substitution (rule-return-for-entry root-entry bindings-info static-return))
+          ;; Coalesce reads its primary before choosing a result. Its checked
+          ;; projection can inform the return rule only after the raw argument
+          ;; has independently produced the matching deferred read obligation.
+          primary (:value proofs)
+          return-facts (if (and coalesce-primary-read
+                                (= ["core.logic" :coalesce] ((juxt :namespace :name) root-entry))
+                                (= coalesce-primary-read (:address primary) (get-in bindings-info [:value :address]))
+                                (= [:deferred :runtime-type-obligation] ((juxt :status :reason) primary))
+                                (= :any (get-in bindings-info [:value :type]))
+                                (= (:expected-type primary) (get-in root-entry [:args :value])))
+                         (assoc-in bindings-info [:value :type] (:expected-type primary))
+                         bindings-info)
+          computed (types/resolve substitution (rule-return-for-entry root-entry return-facts static-return))
           declaration (cond-> declaration (:return-type declaration)
                               (update :return-type #(types/resolve substitution %)))
           effects (compute-effects argument-effects root-entry)

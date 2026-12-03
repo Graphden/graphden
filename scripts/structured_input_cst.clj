@@ -1109,7 +1109,9 @@
 
 (defn- captured-entry-operations
   [{owner :identity :keys [source proposed legacy captured-inputs verification] :as entry}]
-  (let [{:keys [anchors readers initializer baseline]} captured-inputs
+  (let [{:keys [anchors readers initializer initializers baseline joint-writers]} captured-inputs
+        initializers (or initializers (when initializer [initializer]))
+        initializer-fields (into {} (map (fn [{:keys [row field]}] [(:id row) field])) initializers)
         public-cells (checked-public-cells entry)
         arguments (:arguments legacy)
         renamed (filter :rename arguments)
@@ -1117,9 +1119,8 @@
         alias-copies (into {} (mapcat #(public-alias-copies owner %)) renamed)
         fields (into {} (map (fn [{:keys [source-path expression origin scope-certificate] :as argument}]
                                [(second source-path)
-                                {:target (if (= (:binding-id origin) (get-in initializer [:row :id]))
-                                           (:field initializer)
-                                           (or (:public-path scope-certificate) (second source-path)))
+                                {:target (or (get initializer-fields (:binding-id origin))
+                                             (:public-path scope-certificate) (second source-path))
                                  :expression expression :operation (binding-operation source argument)}])) arguments)
         bindings (into {} (map (fn [[_ {:keys [target expression]}]] [target expression])) fields)
         baseline-bindings (merge alias-copies (apply dissoc bindings (map :field anchors)))
@@ -1132,6 +1133,10 @@
         projections (into (merge alias-copies (select-keys (:bind expected) generated-keys))
                           (map (fn [{:keys [public-path]}] [public-path (get-in expected [:bind public-path])])) readers)]
     (when-not (and (= :authored-source-equivalent verification (:verification baseline))
+                   (= (count initializers) (count initializer-fields) (count (set (vals initializer-fields))))
+                   (every? (fn [[id field]] (and (uuid? id) (keyword? field))) initializer-fields)
+                   (or (nil? joint-writers)
+                       (= (:writer-binding-ids joint-writers) (set (keys initializer-fields))))
                    (every? #(and (= :binding (:kind %)) (not (:annotation %))) arguments)
                    (every? (fn [{:keys [source-path rename]}]
                              (= {:as (:alias rename)} (get-in source source-path))) renamed)
@@ -1261,7 +1266,8 @@
 
       :composed
       (cond
-        (or (get-in entry [:captured-inputs :initializer :caller]) (seq (get-in entry [:captured-inputs :public-cells])))
+        (or (get-in entry [:captured-inputs :initializer :caller]) (seq (get-in entry [:captured-inputs :public-cells]))
+            (get-in entry [:captured-inputs :joint-writers]))
         (captured-entry-operations entry)
 
         (some #(get-in % [:rename :lexical-certificate :public-input-receipt]) (:arguments legacy))

@@ -1135,6 +1135,42 @@
       (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
 
 
+(deftest joint-writers-stage-all-original-values-in-one-edit
+  (let [owner (ids/fn-id "demo" :root)
+        values (array-map :empty nil :flag false :label "text" :producer :read)
+        original {:name :root :parent :sink :args values}
+        initializers (mapv (fn [[field _]]
+                             (let [id (ids/binding-id owner (ids/slot-id owner field))]
+                               {:field (keyword (str "_initializer_" id)) :source-field field :row {:id id}})) values)
+        expressions [[:value nil] [:value false] [:value "text"] [:ref :demo/read]]
+        anchors (mapv (fn [initializer expression]
+                        {:field (:field initializer) :type :any :expression expression}) initializers expressions)
+        readers (mapv (fn [{:keys [field source-field]}]
+                        {:public-path [:consumer source-field] :source-names [field]}) initializers)
+        proposed (source/captured-input-proposal (dissoc original :args) anchors readers)
+        entry {:identity owner :source original :proposed proposed :status :supported :kind :composed
+               :verification :authored-source-equivalent
+               :legacy {:arguments (mapv (fn [{:keys [row source-field]} expression]
+                                           {:source-path [:args source-field] :kind :binding :expression expression
+                                            :origin {:binding-id (:id row)}}) initializers expressions)}
+               :captured-inputs {:anchors anchors :readers readers :initializer (first initializers) :initializers initializers
+                                 :joint-writers {:version 1 :owner owner :writer-binding-ids (set (map (comp :id :row) initializers))}
+                                 :baseline {:verification :authored-source-equivalent}}}
+        text "{:namespace \"demo\" :fns [{:name :root :parent :sink :args {:empty nil :flag ; false stays false\r\n false :label \"text\" :producer ; one producer\r\n :read}}]}"
+        patch (cst/plan text {:namespace "demo" :operations (cst/entry-operations entry)})
+        target (:target-text patch)]
+    (is (= proposed (first (:fns (edn/read-string target)))))
+    (is (str/includes? target "; false stays false\r\n"))
+    (is (str/includes? target "; one producer\r\n"))
+    (is (= :already-applied (:status (cst/apply-text patch target))))
+    (doseq [changed [(update-in entry [:captured-inputs :initializers] pop)
+                     (update-in entry [:captured-inputs :initializers] conj (first initializers))
+                     (assoc-in entry [:captured-inputs :initializers 1 :field] (:field (first initializers)))
+                     (assoc-in entry [:legacy :arguments 3 :expression] [:ref :demo/forged])
+                     (update-in entry [:captured-inputs :readers] pop)]]
+      (is (= :planner-ledger-mismatch (reason #(cst/entry-operations changed)))))))
+
+
 (defn- public-alias-fixture
   []
   (let [owner (ids/fn-id "demo" :owner)

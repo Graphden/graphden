@@ -115,12 +115,27 @@
         {:package package :certified certified :blocked blocked}))))
 
 
+(defn- declared-forwarding-entry
+  [entry]
+  (let [fields (into #{} (mapcat (fn [{:keys [kind source-path rename]}]
+                                   (cond
+                                     (= :declaration kind) [(peek source-path)]
+                                     rename [(:alias rename)]
+                                     :else [])))
+                     (get-in entry [:legacy :arguments]))
+        projections (into {} (filter (fn [[_ {:keys [source-names]}]]
+                                       (and (= 1 (count source-names)) (fields (first source-names)))))
+                          (get-in entry [:v2 :scoped-inputs]))]
+    (when (seq projections) (assoc-in entry [:v2 :scoped-inputs] projections))))
+
+
 (defn- shared-forwarding
   [prepared baselines]
   (reduce (fn [context entry]
-            (cond-> (source-context/with-scoped-references context entry)
-              (some :source-names (vals (get-in entry [:v2 :scoped-inputs])))
-              (source/with-forwarded-parent entry)))
+            (let [context (source-context/with-scoped-references context entry)]
+              (if-let [forwarding (declared-forwarding-entry entry)]
+                (source/with-forwarded-parent context forwarding)
+                context)))
           prepared
           (vals baselines)))
 

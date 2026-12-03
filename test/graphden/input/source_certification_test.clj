@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.source-certification :as certification]
+    [graphden.input.source-context :as source-context]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
@@ -65,3 +66,44 @@
     (is (= [outer independent normalized outer] @attempts))
     (is (= #{outer normalized} (:certified result)))
     (is (= {independent {:code :missing-reference-use}} (:blocked result)))))
+
+
+(deftest imported-computed-captures-do-not-declare-parent-field-links
+  (let [owner (ids/fn-id "imported-owner" :apply)
+        journal (ids/slot-id owner :journal)
+        data (ids/slot-id owner :data)
+        target (random-uuid)
+        use-id (random-uuid)
+        ref-id (random-uuid)
+        original {:kind :binding :id ref-id :fn-id owner :ref-fn-id (random-uuid)}
+        ref-row (assoc original :kind :input-binding :scope-path [use-id] :target-path [(random-uuid)] :expression-kind "ref")
+        reference {:public-path [:body :value] :row ref-row :address [[owner [use-id]] (:target-path ref-row)]}
+        projection (fn [field to]
+                     {:source-names [field]
+                      :row {:kind :input-binding :id (random-uuid) :fn-id owner
+                            :expression-kind "projection" :value-present false
+                            :scope-path [use-id] :target-path [to]
+                            :projection-scope-path [] :projection-path [(ids/slot-id owner field)]}})
+        reads {[:body :journal] (projection :journal (random-uuid))
+               [:rollback :journal] (projection :journal (random-uuid))
+               [:body :value] reference}
+        entry {:identity owner :verification :authored-source-equivalent
+               :legacy {:arguments [{:kind :binding :source-path [:args :body] :scope-certificate reference}
+                                    {:kind :binding :source-path [:args :journal]}]
+                        :records [original]}
+               :v2 {:scoped-inputs reads :bindings (mapv :row (vals reads))}}
+        import-entry #(#'certification/shared-forwarding {} {owner %})
+        imported (import-entry entry)
+        with-data (-> entry
+                      (update-in [:legacy :arguments] conj {:kind :declaration :source-path [:args :data] :source-slot-id target})
+                      (assoc-in [:v2 :scoped-inputs [:body :data]] (projection :data target)))
+        with-data (update-in with-data [:v2 :bindings] conj (get-in with-data [:v2 :scoped-inputs [:body :data] :row]))
+        declared (import-entry with-data)]
+    (is (nil? (::source-context/forwarded-parent-links imported)))
+    (is (= original (get-in imported [::source-context/verified-scoped-references owner ref-id :original])))
+    (is (= {data target} (get-in declared [::source-context/forwarded-parent-links owner])))
+    (is (not (contains? (get-in declared [::source-context/forwarded-parent-links owner]) journal)))
+    (is (= original (get-in declared [::source-context/verified-scoped-references owner ref-id :original])))
+    (is (thrown? clojure.lang.ExceptionInfo (import-entry (assoc with-data :verification nil))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (import-entry (assoc-in with-data [:v2 :scoped-inputs [:body :data] :row :fn-id] (random-uuid)))))))

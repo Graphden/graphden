@@ -1,6 +1,7 @@
 (ns graphden.input.stored-implementations-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.stored-implementations :as implementations]
@@ -64,9 +65,12 @@
                 (assoc-in [:fields field :type-fn-id] (ids/primitive-fn-id :any))
                 (assoc-in [:bindings edge] {:id edge :fn-id base :target-path [field] :scope-path []
                                             :expression-kind "value" :value-present true :value "stored" :resolver-fn-id ctor}))
-        trusted (assoc-in trusted [base :signature :args :body] :any)
+        trusted (-> trusted
+                    (assoc-in [base :signature :args :body] :any)
+                    (assoc-in [base :impl] (fn [args _] (:item (runtime/resolve-arg args :body)))))
         {:keys [analysis implementations]} (compile/analyze-stored ctx child trusted)]
     (is (true? (get-in implementations [ctor :record-constructor?])))
+    (is (= "stored" ((:invoke (compile/compile-stored ctx child trusted)) {} {})))
     (is (= :checked (:status analysis)))
     (is (= [:resolved-value] (mapv :mode (:dependencies analysis))))
     (is (= ["stored"] (mapv :value (vals (:resolver-arguments analysis)))))

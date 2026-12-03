@@ -20,6 +20,7 @@
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
     [graphden.input.recursion-abi :as recursion]
+    [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
@@ -869,18 +870,23 @@
     :projection (cond-> {:op :read :source (:source reference)}
                   (enclosing-projection-scope (::callback-scopes analysis) address binding) (assoc :enclosing-projection (first (:source reference)))
                   (:nil-when-absent? reference) (assoc :nil-when-absent? true))
-    (:value :callable-producer :graph-callable)
+    (:value :callable-producer :graph-callable :resolved-value)
     (let [dependency (get (::dependencies analysis) address)]
       (when-not (= 1 (count dependency))
         (reject! :dependency-mismatch {:address address :binding-id binding-id}))
-      (let [{:keys [to target-fn-id]} (first dependency)
+      (let [{:keys [to target-fn-id mode]} (first dependency)
+            resolver? (= :resolved-value (:mode reference))
             owner (when (= :value (:mode reference)) (captured-value-owner analysis address binding))]
         (when-not (and (= to [(ffirst address) (conj (second (first address)) binding-id)])
-                       (= target-fn-id (:fn-id expression)
-                          (get-in analysis [:scopes (second to) :fn-id])))
+                       (if resolver?
+                         (and (= :resolved-value mode) (contains? (get-in analysis [::resolver-plan :scopes]) to)
+                              (= target-fn-id (:resolver-fn-id expression)))
+                         (= target-fn-id (:fn-id expression)))
+                       (= target-fn-id (get-in analysis [:scopes (second to) :fn-id])))
           (reject! :dependency-target-mismatch {:address address}))
         (cond-> {:op (if (= :graph-callable (:mode reference)) :closure :invoke)
                  :scope to :target-id target-fn-id :binding-id binding-id}
+          resolver? (assoc :resolver-call? true)
           (projected-root-writer? analysis address binding) (assoc :projected-root-writer? true)
           owner (assoc :lexical-value-owner owner))))
     (reject! :reference-mode-required {:address address :mode (:mode reference)})))
@@ -900,9 +906,11 @@
   (let [address [scope path]
         entry (get-in analysis [:scopes (second scope) :bindings address])
         route (get routes address)
+        argument (find (get-in analysis [::resolver-plan :inputs]) address)
         expression (cond
                      entry (lower-binding analysis address entry)
                      route {:op :read :source (:source route)}
+                     argument {:op :literal :value (val argument) :resolver-argument? true}
                      (:fields node) (lower-record scope path node)
                      :else (assoc (select-keys node [:default :default-source]) :op :supplied))
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
@@ -1578,6 +1586,8 @@
                         ::projection-sources (into #{} (map :source) (concat (:projections analysis) (:input-routes analysis)))
                         ::callback-scopes (into #{} (comp (filter #(= :graph-callable (:mode %))) (map :to))
                                                 (:dependencies analysis)))
+        resolver-plan (resolvers/lowering analysis input-bindings)
+        analysis (assoc analysis ::resolver-plan resolver-plan)
         root (:root-scope analysis)
         routes (group-by :from (:input-routes analysis))
         _ (doseq [[address entries] routes]
@@ -1604,6 +1614,7 @@
       (when-not (= {:op :read :source source}
                    (select-keys (get expressions address) [:op :source]))
         (reject! :input-route-not-lowered {:address address})))
+    (resolvers/check-boundaries! resolver-plan expressions scopes)
     (references! expressions)
     (let [default-members (record-defaults! analysis expressions scopes)
           scopes (native-list-delivery analysis expressions scopes)

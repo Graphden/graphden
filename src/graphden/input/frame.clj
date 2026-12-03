@@ -135,7 +135,7 @@
 
 (defn- resolve-expression
   [frame address ctx]
-  (let [{:keys [op value source fields scope target-id default default-source nil-when-absent?]}
+  (let [{:keys [op value source fields scope target-id default default-source nil-when-absent? resolver-call?]}
         (get-in frame [:ir :expressions address])]
     (case op
       :literal value
@@ -162,11 +162,15 @@
                               fields))))
       :invoke (let [{:keys [base-fn-id argument-paths name delayed-list?]} (get-in frame [:ir :scopes scope])]
                 (executor/check-cancel!)
-                (eager/invoke-compiled
-                  {:target-id target-id :name name
-                   :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
-                   :input-key (get-in frame [:input-keys scope])}
-                  #(invoke-scope frame scope %) ctx)))))
+                (if resolver-call?
+                  ;; The stored-value callable runs once in its binding cell.
+                  ;; Independent resolver bindings must run their own effects.
+                  (invoke-scope frame scope ctx)
+                  (eager/invoke-compiled
+                    {:target-id target-id :name name
+                     :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
+                     :input-key (get-in frame [:input-keys scope])}
+                    #(invoke-scope frame scope %) ctx))))))
 
 
 (defn- required-on-entry

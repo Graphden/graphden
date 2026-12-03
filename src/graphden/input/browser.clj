@@ -106,7 +106,9 @@
             (if nil-when-absent?
               {:kind "optional-rename" :present source-id :expr source-call}
               source-call))
-    :invoke (call-expr (get scope-ids scope))
+    :invoke (if (:resolver-call? expression)
+              (ir/reject! :unsupported-browser-resolver {})
+              (call-expr (get scope-ids scope)))
     :closure (closure-expr (get closures address) wire)
     :supplied (cond-> {:kind "supplied" :slot (get address-ids address) :type (supplied-type! (supplied-read-type wire address type))}
                 (contains? expression :default)

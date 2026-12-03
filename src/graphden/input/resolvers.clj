@@ -2,8 +2,10 @@
   "Stored-value resolver arguments. Resolver evaluation is distinct from
    expected-type ref dispatch and receives no ambient caller arguments."
   (:require
+    [graphden.input.capture :as capture]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.rows :as rows]
     [graphden.input.surface :as surface]
     [graphden.types.check.literals :as literals]))
 
@@ -45,3 +47,83 @@
                        :expected-type expected :actual-type (literals/classify-literal (:value expression))})
             (update :hidden-input-addresses conj address)))
       graph)))
+
+
+(defn- owned-row?
+  [graph [_ use-path] row]
+  (let [path (rows/uuid-path (:scope-path row))
+        depth (- (count use-path) (count path))]
+    (and (not (neg? depth)) (= path (subvec use-path depth))
+         (some #{(:fn-id row)} (get-in graph [:scopes (subvec use-path 0 depth) :declaration-order])))))
+
+
+(defn- call-inputs
+  [graph rows by-caller {:keys [from to target-fn-id binding-id]}]
+  (let [[scope field] from
+        caller (get-in graph [:scopes (second scope) :bindings from])
+        expression (:expression caller)
+        row (get rows binding-id)
+        derived (get by-caller from)
+        address (ffirst derived)
+        visible (update graph :hidden-input-addresses disj address)
+        parameters (mapcat arguments (:fields (surface/input-at-scope visible (second to))))]
+    (when-not (and (= to [(first scope) (conj (second scope) binding-id)])
+                   (= :resolved-value (get-in caller [:reference :mode]))
+                   (= target-fn-id (:resolver-fn-id expression) (:resolver-fn-id row)
+                      (get-in graph [:scopes (second to) :fn-id]))
+                   (= binding-id (:id row) (:binding-id caller))
+                   (= (:fn-id row) (:origin-fn-id caller)) (owned-row? graph scope row)
+                   (= "value" (:expression-kind row)) (true? (:value-present row))
+                   (= field (rows/uuid-path (:target-path row)))
+                   (capture/safe-value? (:value row))
+                   (= expression {:kind :value :resolver-fn-id target-fn-id :value (:value row)})
+                   (<= (count derived) 1) (= (mapv :address parameters) (mapv key derived)))
+      (context/reject! :resolver-call-evidence-required {:address from}))
+    (when address
+      (let [field (first parameters)
+            input (second (first derived))]
+        (when-not (and (contains? (:hidden-input-addresses graph) address)
+                       (not (contains? field :fields)) (= (:type field) (:expected-type input))
+                       (= (:value row) (:value input)) (= (:actual-type input) (literals/classify-literal (:value row))))
+          (context/reject! :resolver-argument-evidence-required {:address address})))
+      [address (:value row)])))
+
+
+(defn lowering
+  "Authorize a stored resolver call and reconstruct its sole effective argument
+   from the physical value binding. Structured parameter routing is separate."
+  [graph rows]
+  (when (or (seq (:lexical-boundaries graph)) (seq (:resolver-arguments graph)))
+    (let [calls (filter #(= :resolved-value (:mode %)) (:dependencies graph))
+          graph (assoc graph ::surface/dependency-indices
+                       (into {} (map-indexed (fn [i edge] [(:from edge) i])) (:dependencies graph)))
+          by-caller (group-by (comp :source-address val) (:resolver-arguments graph))
+          scopes (set (map :to calls))
+          inputs (into {} (keep (partial call-inputs graph rows by-caller)) calls)]
+      (when-not (and (= (set (keys (:resolver-arguments graph))) (set (keys inputs)))
+                     (= (set (map second scopes)) (:lexical-boundaries graph)))
+        (context/reject! :resolver-argument-evidence-required {}))
+      {:inputs inputs :scopes scopes})))
+
+
+(defn check-boundaries!
+  "Inline a closed resolver in the caller's frame only if its address graph
+   cannot receive ambient arguments or export its cells to the caller."
+  [{:keys [scopes inputs] :as plan} expressions all-scopes]
+  (when plan
+    (let [boundary (reduce (fn [m [root path :as scope]]
+                             (assoc m scope (if (scopes scope) scope (when (seq path) (m [root (pop path)])))))
+                           {} (sort-by (comp count second) (keys all-scopes)))]
+      (doseq [[address {:keys [op source default-source scope lexical-value-owner resolver-call?]}] expressions
+              :let [local (boundary (first address))]]
+        (when (or (and local (#{:supplied :closure} op))
+                  (and source (not= local (boundary (first source))))
+                  (and default-source (not= local (boundary (first default-source))))
+                  (and lexical-value-owner (not= local (boundary lexical-value-owner)))
+                  (and (= :invoke op) (if resolver-call?
+                                        (not (scopes scope))
+                                        (not= local (boundary scope)))))
+          (context/reject! :resolver-boundary-required {:address address})))
+      (doseq [address (keys inputs)]
+        (when-not (and (boundary (first address)) (get-in expressions [address :resolver-argument?]))
+          (context/reject! :resolver-argument-evidence-required {:address address}))))))

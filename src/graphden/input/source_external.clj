@@ -171,7 +171,7 @@
     (or (empty? local)
         (when-let [reader (:source-env-callback-readers snapshot)]
           (let [writer (reader slot (:ref-fn-id row) (:id row))]
-            (and (= witness (select-keys writer [:parameters :positional :captured]))
+            (and (= witness (dissoc writer :writes-captured-slot?))
                  (mapped-captures/writers-complete? snapshot original after use-scope (assoc writer :captured local))))))))
 
 

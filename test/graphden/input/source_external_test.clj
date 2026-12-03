@@ -325,3 +325,47 @@
                      (-> graph (assoc-in [:closures from :callable-type 3] #{:db})
                          (assoc-in [:public-input :bindings from :reference :callable-type 3] #{:db}))]]
       (is (not (prove changed witness))))))
+
+
+(deftest scalar-capture-witnesses-agree-on-aliases-and-the-installed-writer
+  (let [[owner target use-id slot parameter supplied reader alias-id projection writer] (repeatedly 10 random-uuid)
+        call [[owner []] [slot]]
+        row {:id use-id :ref-fn-id target}
+        local [target []]
+        nested [owner [use-id]]
+        at (fn [scope field] [scope [field]])
+        route (fn [scope id name type]
+                {:address (at scope id) :origin-field-id id :name name :type type :completion-type type
+                 :kind :input-field :whole-bindable? true :required false})
+        witness {:parameters [:request] :positional {parameter :request}
+                 :captured {reader :header-name} :captured-aliases {alias-id reader}}
+        stored {projection {:id projection :fn-id target :expression-kind "projection"
+                            :scope-path [] :target-path [reader] :projection-path [alias-id] :projection-scope-path []}
+                writer {:id writer :fn-id target :expression-kind "value" :value "host" :value-present true
+                        :scope-path [] :target-path [alias-id]}}
+        bindings (fn [scope]
+                   {(at scope reader) {:binding-id projection :origin-fn-id target
+                                       :expression {:kind :projection :scope scope :path [alias-id]}
+                                       :reference {:mode :projection :source (at scope alias-id)}}
+                    (at scope alias-id) {:binding-id writer :origin-fn-id target
+                                         :expression {:kind :value :value "host"} :reference {:mode :literal}}})
+        public [:handler]
+        original {:fn-id target :scopes {[] {:bindings (bindings local) :declaration-order [target]}}
+                  :public-input {:routes {[:request] (route local parameter :request :any)
+                                          [:suffix] (route local supplied :suffix :text)}}}
+        after {:fn-id owner :scopes {[use-id] {:bindings (bindings nested)}}
+               :closures {call {:parameters [:request] :callable-type [:fn {:request :any} :bool #{} :unknown]
+                                :call-sites [{:parameter :request :target (at nested parameter) :value-path []}]
+                                :external-captures [{:target (at nested supplied) :value-path []}]}}
+               :public-input {:routes {(conj public :suffix) (route nested supplied :suffix :text)}
+                              :scope-contracts {nested {:fields [{:id reader :name :header-name}]}}}}
+        prove (fn [w graph]
+                (external/scalar-parameter-with-captures
+                  {:bindings stored :source-callback-readers (constantly witness)
+                   :source-env-callback-readers (constantly (assoc w :writes-captured-slot? (constantly false)))}
+                  original graph nested public call row identity))]
+    (is (= {:request :any} (prove witness after)))
+    (is (nil? (prove (dissoc witness :captured-aliases) after)))
+    (is (nil? (prove (assoc-in witness [:captured-aliases alias-id] supplied) after)))
+    (is (nil? (prove witness (assoc-in after [:scopes [use-id] :bindings (at nested alias-id) :expression :value] "other"))))
+    (is (nil? (prove witness (assoc-in after [:closures call :external-captures] []))))))

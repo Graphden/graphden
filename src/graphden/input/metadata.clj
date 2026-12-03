@@ -10,7 +10,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.markers :as markers]
     [graphden.types.core :as types]
-    [graphden.types.expansion :as expansion]))
+    [graphden.types.expansion :as expansion]
+    [graphden.types.validator :as validator]))
 
 
 (defn- open-text-dictionary?
@@ -23,17 +24,39 @@
                [(types/map-key type) (types/map-val type)])))
 
 
+(defn- data-domain?
+  [type]
+  (when-not (types/type-any? #(or (types/fn-type? %) (#{:fn :fn-ref} %)) type)
+    (try
+      (validator/build type)
+      true
+      (catch clojure.lang.ExceptionInfo e
+        (when-not (= :types/unsupported-validator (:type (ex-data e))) (throw e))
+        false))))
+
+
 (defn asserted-read-type
-  "Return the scalar refinement or string dictionary explicitly checked on this value reference."
+  "Return a physical pin's data domain for inference, retaining its read guard.
+   Metadata policy acceptance does not prove that the producer's value fits."
   [node {:keys [address binding-id expected-type expression reference]} actual]
-  (let [proof (get-in node [:metadata-proofs binding-id])]
+  (let [proof (get-in node [:metadata-proofs binding-id])
+        field (descriptor/find-node (:configured-contract node) (second address))]
     (when (and (= :ref (:kind expression)) (= :value (:mode reference))
                (uuid? binding-id) (= binding-id (:binding-id proof))
-               (= address (:address proof)) (= :checked (:status proof))
+               (= address (:address proof))
                (not (types/contains-marker? actual))
-               (or (and (= :any actual) (types/refine-type? expected-type) (= :int (types/refine-base expected-type)))
-                   (and (= [:map :text :text] expected-type)
-                        (types/union-type? actual) (every? open-text-dictionary? (types/union-members actual)))))
+               (or (and (= :accepted (:type-policy proof))
+                        (or (= :checked (:status proof))
+                            (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))))
+                        (uuid? (:type-override-fn-id proof))
+                        (= (:type-override-fn-id proof) (:type-id field))
+                        (= expected-type (:asserted-type proof) (:type field))
+                        (types/subtype? expected-type actual)
+                        (data-domain? expected-type))
+                   (and (= :checked (:status proof))
+                        (or (and (= :any actual) (types/refine-type? expected-type) (= :int (types/refine-base expected-type)))
+                            (and (= [:map :text :text] expected-type)
+                                 (types/union-type? actual) (every? open-text-dictionary? (types/union-members actual)))))))
       expected-type)))
 
 
@@ -148,5 +171,10 @@
           (-> result
               (assoc :contract (descriptor/update-node contract path (constantly updated))
                      :substitution (:substitution proof))
-              (cond-> (:type-override-fn-id row) (assoc-in [:proofs (:id row)] (assoc proof :address [scope path] :binding-id (:id row)))))))
+              (cond-> (:type-override-fn-id row) (assoc-in [:proofs (:id row)] (cond-> (assoc proof :address [scope path] :binding-id (:id row)
+                                                                                              :type-override-fn-id (:type-override-fn-id row)
+                                                                                              :asserted-type (:type node))
+                                                                                 (or (= :checked (:status proof))
+                                                                                     (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))))
+                                                                                 (assoc :type-policy :accepted)))))))
       {:contract contract :substitution {} :proofs {}} ordered)))

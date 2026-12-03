@@ -7,6 +7,7 @@
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.list-signature :as list-signature]
+    [graphden.input.metadata :as metadata]
     [graphden.input.projections :as projections]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.signatures :as signatures]
@@ -75,8 +76,11 @@
         mode (:mode dispatch)]
     (when-not (contains? #{:value :graph-callable :callable-producer :resolved-value} mode)
       (context/reject! :reference-mode-required {:address from :reason (:reason dispatch)}))
-    (let [graph (-> graph (assoc-in (conj entry-path :reference) dispatch)
-                    (assoc-in [:dependencies edge-index :mode] mode))]
+    (let [entry (assoc entry :reference dispatch)
+          asserted (metadata/asserted-read-type (get-in graph [:scopes (second (first from))]) entry (:actual-type dispatch))
+          graph (cond-> (-> graph (assoc-in (conj entry-path :reference) dispatch)
+                            (assoc-in [:dependencies edge-index :mode] mode))
+                  asserted (assoc-in (conj entry-path :asserted-read-type) asserted))]
       (if (= :resolved-value mode)
         graph
         (captures/prepare-edge ctx graph (assoc edge :mode mode))))))

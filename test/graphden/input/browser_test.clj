@@ -785,15 +785,15 @@
                   {:name :filtered :parent :filter :args {:coll :choose :pred :predicate}}
                   {:name :wide :parent :const :lambda-params [:value] :args {:value {:type :any}}}
                   {:name :example :parent :map :args {:coll :filtered :func :wide}}]
-        definitions (vec (concat natives (map #(shipped-declaration "refinements" %) [:keyword-map :positive-int :non-negative-int])
-                                 (map #(assoc % :namespace ns-id) authored)))]
+        declarations (vec (concat natives (map #(shipped-declaration "refinements" %) [:keyword-map :positive-int :non-negative-int])
+                                  (map #(assoc % :namespace ns-id) authored)))]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               types/*type-aliases-override* (atom {})]
-      (sync/register-type-aliases! definitions)
-      (let [impls (into {} (for [{:keys [namespace name]} natives
-                                 :let [id (ids/fn-id namespace name) base (get @loaded name)]]
+      (sync/register-type-aliases! declarations)
+      (let [impls (into {} (for [{module-ns :namespace name :name} natives
+                                 :let [id (ids/fn-id module-ns name) base (get @loaded name)]]
                              (do (registry/record-rich-types! id name base) [id (:impl base)])))
-            pkg (snapshot/package-index (parse/prepare-module definitions {} {}) definitions)
+            pkg (snapshot/package-index (parse/prepare-module declarations {} {}) declarations)
             {:keys [context options]} (snapshot/freeze-invocation pkg root (:by-id @registry/*rich-types-override*))
             checked (analysis/analyze-effective-input context root options)
             options (assoc options :context context :snapshot-id (:snapshot-id context) :allow-fn? (constantly true)

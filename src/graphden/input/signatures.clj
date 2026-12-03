@@ -361,8 +361,13 @@
                     (when (and (= [id] path) (= rich (get-in root-entry [:args argument]))
                                (= id (:id (descriptor/node-at (:declared-contract node) path))))
                       (when-let [instance (metadata/native-pin-instance node scope path rich)]
-                        (map (fn [[variable type]] [(variables/type-in-scope implementation-scope variable) type])
-                             (:substitution instance)))))) declarations)]
+                        ;; An explicit Any domain guards data but supplies no
+                        ;; inference evidence for a shared native binder. Keep
+                        ;; that binder available to checked callback inference.
+                        (keep (fn [[variable type]]
+                                (when-not (= :any type)
+                                  [(variables/type-in-scope implementation-scope variable) type]))
+                              (:substitution instance)))))) declarations)]
     ;; Distinct explicit domains for one binder need a separate joint proof.
     ;; Do not pick a declaration order or erase either constraint.
     (into {} (keep (fn [[variable pairs]]

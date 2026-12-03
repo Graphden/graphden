@@ -5,6 +5,7 @@
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.field-default :as field-default]
     [graphden.input.form-callback :as form-callback]
     [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
@@ -715,16 +716,20 @@
 
 
 (defn- optional-alias-field-default?
-  [{:keys [owner input-type-id declaration-records]} {:keys [id type-id declaration required] :as field}]
+  [type-rows {:keys [owner input-type-id declaration-records origin-ledger]} {:keys [id type-id declaration required] :as field}]
   (and (= {:type (:type field) :required false :default nil} declaration)
        (types/subtype? :null (types/resolve-alias (:type field)))
        (false? required) (contains? field :default) (nil? (:default field))
        (some #(and (= :slot (:kind %)) (= id (:id %)) (= type-id (:type-fn-id %))
-                   (false? (:required %)) (uuid? (:source-slot-id %))) declaration-records)
-       (let [membership (migration/derived-id :membership (:id owner) (ids/fn-slot-id (:id owner) id))]
-         (some #(= [:fn-slot membership input-type-id id {:value nil}]
-                   ((juxt :kind :id :fn-id :slot-id :input-default) %))
-               declaration-records))))
+                   (false? (:required %)) (uuid? (:source-slot-id %))) (get type-rows id))
+       (some (fn [{membership :id :as row}]
+               (let [{original :id declaring :fn-id} (get-in origin-ledger [:mapping :memberships membership])]
+                 (and (uuid? declaring) (= id (ids/slot-id declaring (:name field)))
+                      (= original (ids/fn-slot-id declaring id))
+                      (= membership (migration/derived-id :membership (:id owner) original))
+                      (= [:fn-slot membership input-type-id id {:value nil}]
+                         ((juxt :kind :id :fn-id :slot-id :input-default) row)))))
+             declaration-records)))
 
 
 (defn- check-type-provenance!
@@ -761,7 +766,7 @@
                              (and (or (= type declaration)
                                       (and (map? declaration) (= type (:type declaration))
                                            (or (every? #{:type :required :description :value} (keys declaration))
-                                               (optional-alias-field-default? entry field))))
+                                               (optional-alias-field-default? type-rows entry field))))
                                   (or (descriptor/stored-source-type? type type-id named-ids)
                                       (precise/corrected-source-field? type-rows named-ids entry field)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
@@ -1445,6 +1450,136 @@
       (assoc-in package [:closure-baselines owner] verified))))
 
 
+(declare with-migrated-bindings)
+
+
+(defn- public-alias-baseline
+  [package owner exposed type roots]
+  (let [entry (plan-entry package owner)]
+    (cond
+      (= :authored-source-equivalent (:verification entry)) package
+      (and (seq (:blockers entry)) (every? #(= :ref-scope-required (:code %)) (:blockers entry)))
+      (let [without-anchor (with-migrated-bindings (omit-arguments package owner [exposed]) [owner] roots)
+            scoped (plan-entry without-anchor owner)
+            prior (into {} (map (juxt :source-path identity)) (get-in scoped [:legacy :arguments]))
+            arguments (mapv #(merge % (select-keys (get prior (:source-path %))
+                                                   [:scope-certificate :scoped-copies :forwarded-certificates]))
+                            (get-in entry [:legacy :arguments]))
+            candidate (-> entry
+                          (assoc :status :supported :blockers []
+                                 :proposed (assoc-in (:proposed scoped) [:input exposed] {:type type :required false}))
+                          (assoc-in [:legacy :arguments] arguments))
+            verified (first (:definitions (source/verify-module {:definitions [candidate]}
+                                                                (assoc (:prepared package) :fn-defs [(get-in package [:declarations owner])]))))]
+        (when-not (= :authored-source-equivalent (:verification verified))
+          (reject! :unsupported-public-alias-baseline owner))
+        (-> package (assoc-in [:closure-baselines owner] verified)
+            (update :prepared source-context/with-scoped-references verified)))
+      :else (reject! :unsupported-public-alias-baseline owner))))
+
+
+(defn with-public-alias-projections
+  "Replace one original free-reference alias with a shared explicit root cell.
+   The original metadata binding becomes the primary read; additional reads
+   have derived IDs. The frozen original dispatcher proves the complete set."
+  [{:keys [prepared declarations] :as package} owner field roots]
+  (let [definition (get declarations owner)
+        spec (get-in definition [:args field])
+        exposed (:as spec)
+        entry (plan-entry package owner)
+        records (get-in entry [:legacy :records])
+        grouped (group-by :kind records)
+        slot-id (ids/slot-id owner exposed)
+        [slot & extra-slots] (filter #(= slot-id (:id %)) (:slot grouped))
+        source-slot (:source-slot-id slot)
+        [original & extra-bindings] (filter #(= source-slot (:slot-id %)) (:binding grouped))
+        receipt (readers/public-input-receipt prepared owner roots exposed)
+        original-graph (readers/owner-index prepared owner)
+        type (:type receipt)
+        expected-row {:kind :binding :id (ids/binding-id owner source-slot) :fn-id owner
+                      :slot-id source-slot :value-present false}]
+    (when-not (and (= #{:as} (set (keys spec))) (simple-keyword? exposed) (not= field exposed)
+                   (= 1 (count (:parent-ids (some #(when (= owner (:id %)) %) (:fn grouped)))))
+                   (nil? (:lambda-params definition))
+                   (empty? extra-slots) (empty? extra-bindings) (uuid? source-slot)
+                   (= (:type-fn-id slot) (get-in original-graph [:slot-map source-slot :type-fn-id]))
+                   (= (name exposed) (:name slot)) (false? (:required slot)) (nil? (:description slot))
+                   (= expected-row (into {} (remove (comp nil? val)) original))
+                   (some #(= [:fn-slot (ids/fn-slot-id owner slot-id) owner slot-id]
+                             ((juxt :kind :id :fn-id :slot-id) %)) (:fn-slot grouped))
+                   (seq (:readers receipt)) (every? #(and (= source-slot (:slot-id %)) (empty? (:callbacks %))) (:readers receipt))
+                   (:omitted-nil? receipt) (field-default/supported? false type nil)
+                   (format/projection-input-type? type))
+      (reject! :unproved-public-alias owner))
+    (let [replace-definition #(-> % (update :args dissoc field) (assoc-in [:args exposed] {:type type :required false}))
+          baseline-definition (replace-definition definition)
+          baseline (-> package
+                       (update-in [:originals owner] #(mapv replace-definition %))
+                       (assoc-in [:declarations owner] baseline-definition)
+                       (update :prepared
+                               (fn [ctx]
+                                 (-> (update ctx :defs-by-name
+                                             #(update-vals % (fn [d] (if (= owner (:fn-id d)) baseline-definition d))))
+                                     (source-context/with-declaration-index (assoc declarations owner baseline-definition))))))
+          baseline (public-alias-baseline baseline owner exposed type roots)
+          baseline-entry (plan-entry baseline owner)
+          {:keys [context options]} (freeze-source-analysis baseline [owner] roots)
+          context (assoc context :source-public-input-readers #(readers/public-input-receipt prepared owner roots %))
+          analyze #(analysis/analyze-effective-input %1 %2 options)
+          before (analyze context owner)
+          routes (get-in before [:public-input :routes])
+          [root-route] (keep (fn [[path route]] (when (= [exposed] path) route)) routes)
+          proofs (mapv (fn [{:keys [uses slot-id]}]
+                         (let [address [[owner uses] [slot-id]]
+                               [route & extra] (keep (fn [[path r]] (when (= address (:address r)) [path r])) routes)]
+                           (when (or (nil? route) (seq extra)) (reject! :unproved-public-alias owner))
+                           {:owner-id owner :source-address (:address root-route) :field-id (ids/slot-id owner exposed)
+                            :target-address address :target-field-id slot-id :source-type type
+                            :target-type (:completion-type (second route))
+                            :source-path [:args exposed] :root-use-id (first uses)
+                            :target-fn-id (get-in before [:scopes [(first uses)] :fn-id])
+                            :projection-id (migration/derived-id :forwarded-field owner uses slot-id)
+                            :multiple-readers? true :nested-reader? true :named-leaf? true
+                            :public-input-receipt receipt}))
+                       (sort-by (comp pr-str :uses) (:readers receipt)))
+          certificates (scope/verify-forwarded-projections context proofs analyze)
+          primary (-> (first certificates) (assoc :lexical-rename true) (dissoc :named-leaf?)
+                      (assoc-in [:row :id] (:id original)))
+          copies (vec (rest certificates))
+          origin {:alias exposed :alias-id slot-id :field-id source-slot
+                  :declaration {:type type :required false :default nil}
+                  :lexical-certificate primary :public-copies copies}
+          omittable (into {} (keep (fn [{:keys [source-path scope-certificate origin]}]
+                                     (let [name (second source-path) raw (get-in definition source-path)]
+                                       (when (and (keyword? raw) scope-certificate
+                                                  (= (:binding-id origin) (get-in scope-certificate [:row :id]))
+                                                  (= owner (:fn-id origin)))
+                                         [name (:binding-id origin)]))))
+                          (get-in baseline-entry [:legacy :arguments]))
+          witness {:definition definition :definitions (:defs-by-name prepared) :original-records grouped
+                   :origin origin :omittable omittable :receipt receipt :roots roots}
+          package (assoc-in package [:prepared ::rename/public-aliases owner field] witness)
+          full-entry (plan-entry package owner)
+          baseline-arguments (into {} (map (juxt :source-path identity)) (get-in baseline-entry [:legacy :arguments]))
+          arguments (mapv (fn [argument]
+                            (merge argument (select-keys (get baseline-arguments (:source-path argument))
+                                                         [:scope-certificate :scoped-copies :forwarded-certificates])))
+                          (get-in full-entry [:legacy :arguments]))
+          proposed (reduce (fn [form {:keys [public-path source-names]}]
+                             (when (contains? (:bind form) public-path) (reject! :public-alias-reader-already-bound owner))
+                             (assoc-in form [:bind public-path] [:project source-names]))
+                           (assoc-in (:proposed baseline-entry) [:input exposed] (:declaration origin))
+                           (into [primary] copies))
+          candidate (-> full-entry (assoc :status :supported :blockers [] :proposed proposed)
+                        (assoc-in [:legacy :arguments] arguments))
+          result (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared package))))]
+      (when-not (= :authored-source-equivalent (:verification result))
+        (reject! :unverified-public-alias owner))
+      (-> package (assoc-in [:closure-baselines owner] result)
+          (update :prepared source-context/with-scoped-references result)
+          (update :prepared source/with-forwarded-parent result)))))
+
+
 (defn- composed-list-forwarding
   [{:keys [prepared] :as package} owner [field & more] roots]
   (let [original (plan-entry package owner)]
@@ -1712,6 +1847,14 @@
 
       (and (seq blockers) (every? #(= :field-projection-required (:code %)) blockers))
       (with-migrated-forwarding package owner (mapv (comp second :source-path) blockers) roots)
+
+      (some (fn [[field spec]]
+              (and (= #{:as} (set (keys (when (map? spec) spec))))
+                   (some #(= [:args field] (:source-path %)) blockers))) (:args (:source entry)))
+      (let [[field] (keep (fn [[field spec]]
+                            (when (and (map? spec) (= #{:as} (set (keys spec)))
+                                       (some #(= [:args field] (:source-path %)) blockers)) field)) (:args (:source entry)))]
+        (with-public-alias-projections package owner field roots))
 
       :else (reject! :unsupported-owner-certificate owner))))
 

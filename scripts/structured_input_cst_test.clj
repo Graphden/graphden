@@ -1077,5 +1077,39 @@
         (is (= proposed (first (:fns (edn/read-string (:target-text result))))))))))
 
 
+(deftest restored-caller-arguments-keep-comments-and-canonical-reference-proof
+  (let [writer #uuid "7d362f87-e2ee-5baf-a1f3-9f20efe6814c"
+        computed :_initializer_7d362f87-e2ee-5baf-a1f3-9f20efe6814c
+        original {:name :root :parent :map :args {:func :callback :coll :items :state {:ref :read}}}
+        anchors [{:field computed :type :any :expression [:ref :demo/read]}
+                 {:field :state :type :any :required false}]
+        readers [{:public-path [:func :chosen :state] :source-names [computed]}
+                 {:public-path [computed :state] :source-names [:state]}]
+        bindings {:func [:ref :demo/callback] :coll [:ref :demo/items]}
+        proposed (source/captured-input-proposal (assoc (dissoc original :args) :bind bindings) anchors readers)
+        entry {:source original :proposed proposed :status :supported :kind :composed
+               :verification :authored-source-equivalent
+               :legacy {:arguments (mapv (fn [field target]
+                                           {:source-path [:args field] :kind :binding :expression [:ref target]
+                                            :origin {:binding-id (if (= :state field) writer (random-uuid))}})
+                                         [:func :coll :state] [:demo/callback :demo/items :demo/read])}
+               :captured-inputs {:anchors anchors :readers readers :initializer {:field computed :row {:id writer} :caller {:field :state :type :any :required false}}
+                                 :baseline {:verification :authored-source-equivalent}}}
+        text (str "{:namespace \"demo\" :fns [{:name :root :parent :map :args {"
+                  ":func ; callback comment\r\n :callback :coll :items "
+                  ":state {:ref ; reader comment\r\n :read}}}]}")
+        patch (cst/plan text {:namespace "demo" :operations (cst/entry-operations entry)})
+        target (:target-text patch)]
+    (is (= proposed (first (:fns (edn/read-string target)))))
+    (is (str/includes? target "; callback comment\r\n"))
+    (is (str/includes? target "; reader comment\r\n"))
+    (is (= [:ref :demo/read] (get-in (first (:fns (edn/read-string target))) [:bind computed])))
+    (doseq [changed [(assoc-in entry [:proposed :input :state :type] :text)
+                     (update-in entry [:legacy :arguments] conj (first (get-in entry [:legacy :arguments])))
+                     (update-in entry [:captured-inputs :readers] pop)
+                     (assoc-in entry [:legacy :arguments 0 :expression] [:ref :demo/forged])]]
+      (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

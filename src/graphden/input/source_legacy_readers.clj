@@ -6,12 +6,17 @@
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.persisted-type :as persisted]
     [graphden.input.source-env-routes :as env-routes]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-surface :as shared]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.slot-resolution :as slots]
+    [graphden.packages.records.types :as stored-types]
+    [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]))
 
 
 (defn- closure-rows
@@ -47,6 +52,75 @@
   "Resolve the legacy call graph for one original authored package owner."
   [prepared owner]
   (index-rows (owner-rows prepared owner)))
+
+
+(defn- original-reader-type
+  [graph prepared definitions roots {:keys [fn-id slot-id name]}]
+  (let [definition (get definitions fn-id)
+        pin (or (get-in definition [:args name])
+                (some (fn [[_ value]] (when (and (map? value) (= name (:as value))) value)) (:args definition)))
+        native (some #(when (and (= :free (:kind %))
+                                 (= slot-id (lookups/effective-reader-slot-id fn-id (:slot-id %) graph))) %)
+                     (bindings/collect-bindings fn-id graph))
+        root (lookups/root-fn fn-id (:fn-map graph) graph)
+        base-source (get definitions (:id root))]
+    {:type (or (when (map? pin) (:type pin)) (when (types/primitive? pin) pin)
+               ;; The physical FK may erase several different rich domains.
+               ;; A supplied ABI capsule cannot narrow an existing source declaration.
+               (if base-source
+                 (slots/slot-type-of (slots/own-ref base-source (:defs-by-name prepared))
+                                     (:base-name native) (:defs-by-name prepared))
+                 (or (get-in roots [fn-id :args name])
+                     (get-in roots [(:id root) :args (:base-name native)]))))
+     :module-name (or (:namespace definition) (:namespace-id root))}))
+
+
+(defn- closed-public-type
+  [graph prepared module-name type]
+  (let [names (:name->id prepared)
+        closed? #(binding [types/*type-aliases-override* (atom {})]
+                   (and (types/well-formed? %) (not (types/type-any? types/type-var? %))))]
+    (if (closed? type) type
+        (let [remaining (volatile! 8192)
+              consume! #(when (neg? (vswap! remaining dec))
+                          (throw (ex-info "Public type expansion exceeds its budget" {:type :input/source-surface :code :public-input-type-budget})))
+              functions (into (into {} (map (fn [[name id]] [id {:id id :name (clojure.core/name name)}])) (ids/primitive-fn-ids))
+                              (map (fn [row] [(:id row) (first (persisted/encode-rows [row] names (:namespace-id row)))]))
+                              (vals (:fn-map graph)))
+              resolve-type #(stored-types/stored-type-ref % {:fn-by-id functions :slot-by-id (:slot-map graph)
+                                                             :slots-by-fn (:fn-slots-by-fn graph)})
+              encoded (if (keyword? type)
+                        [nominal/tag (str (stored-types/resolve-type-ref (parse/normalize-ref type names module-name) names))]
+                        (:constraint (first (persisted/encode-rows [{:constraint type}] names module-name))))
+              decoded (nominal/decode encoded resolve-type consume!)]
+          (when (closed? decoded) decoded)))))
+
+
+(defn public-input-receipt
+  "Authenticate a free supplied name and every original occurrence receiving
+   its cell. Closed declarations are read from the frozen source or native
+   ABI, independently of any proposed root input or projection row."
+  [prepared owner roots field]
+  (let [graph (owner-index prepared owner)
+        definitions (into {} (map (juxt :fn-id identity)) (vals (:defs-by-name prepared)))]
+    (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+              registry/*per-org-rich-override* (atom {})]
+      (when-let [{:keys [readers]} (env-routes/supplied-reader-ownership graph owner field)]
+        (let [types (map (fn [{:keys [slot-id] :as reader}]
+                           (let [slot (get-in graph [:slot-map slot-id])
+                                 {:keys [type module-name]} (original-reader-type graph prepared definitions roots reader)]
+                             (when (and type
+                                        (= (:type-fn-id slot) (stored-types/resolve-type-ref type (:name->id prepared))))
+                               (closed-public-type graph prepared module-name type)))) readers)
+              readers (into #{} (map #(assoc % :required (boolean (:required (get-in graph [:slot-map (:slot-id %)]))))) readers)]
+          (when (and (seq readers) (= 1 (count (set types))) (every? some? types))
+            (let [type (first types)
+                  absent (:readers (env-routes/absent-reader-ownership graph owner))
+                  omitted-nil? (every? #(contains? absent (dissoc % :required)) readers)
+                  nil-default? (and (some :required readers) omitted-nil?
+                                    (binding [types/*type-aliases-override* (atom {})] (types/subtype? :null type)))]
+              (cond-> {:field field :type type :required false :readers readers :omitted-nil? omitted-nil?}
+                nil-default? (assoc :default nil)))))))))
 
 
 (defn- writes-captured-slot?

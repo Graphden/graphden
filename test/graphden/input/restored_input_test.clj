@@ -38,12 +38,18 @@
         writer (ids/binding-id root slot)]
     (is (= :authored-source-equivalent (:verification entry)) (pr-str (:blocked result)))
     (when (= :authored-source-equivalent (:verification entry))
-      (let [built (execution/compile-package (:package result) root signatures impls)
+      (let [legacy-module {:namespace module :fns [(dissoc (:source entry) :namespace :source-file)]}
+            staged-text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))
+            staged (execution/compile-staged-module
+                     (:package result) root signatures impls
+                     {:legacy-module legacy-module :bytes (.getBytes ^String staged-text "UTF-8")
+                      :sha256 (ids/digest-hex "SHA-256" staged-text) :visible-fn-ids (set (keys (:declarations (:package result))))})
+            built (execution/compile-package (:package result) root signatures impls)
             frozen (:context (snapshot/freeze-invocation (:package result) root signatures))
             cold (compiled/compile-stored (context/build-context (select-keys frozen [:fns :fields :members :bindings]))
                                           root (update-vals signatures (fn [s] {:signature s :impl (get impls (:fn-id s))})))
             programs [(fn [args] (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom {})} root args))
-                      #((:invoke built) % {}) #((:invoke cold) % {})]]
+                      #((:invoke built) % {}) #((:invoke cold) % {}) #((:invoke staged) % {})]]
         (is (= (get-in old [:slot-map slot]) (get-in frozen [:fields slot])))
         (is (= {:id writer :ref-fn-id (ids/fn-id module :read) :scope-path []}
                (select-keys (get-in frozen [:bindings writer]) [:id :ref-fn-id :scope-path])))

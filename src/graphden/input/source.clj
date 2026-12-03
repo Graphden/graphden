@@ -234,7 +234,8 @@
                   annotation (assoc :annotation annotation)
                   scoped-annotation (assoc :scoped-annotation scoped-annotation)
                   rename (assoc :rename rename :expression [:project [(:alias rename)]])
-                  (:lexical-certificate rename) (assoc :scope-certificate (:lexical-certificate rename))))))
+                  (:lexical-certificate rename) (assoc :scope-certificate (:lexical-certificate rename))
+                  (:public-copies rename) (assoc :scoped-copies (:public-copies rename))))))
           (:args definition))))
 
 
@@ -472,7 +473,9 @@
         configuration (into {} (map (fn [[path v]] [(get lexical (first path) path) v])) (field-assertions source arguments))
         bindings (into (array-map)
                        (map (fn [{:keys [source-path expression]}]
-                              [(get lexical (second source-path) (second source-path)) expression])) binds)]
+                              [(get lexical (second source-path) (second source-path)) expression])) binds)
+        bindings (into bindings (for [argument arguments copy (get-in argument [:rename :public-copies])]
+                                  [(:public-path copy) [:project (:source-names copy)]]))]
     (cond-> (dissoc source :args)
       (seq declarations) (assoc :input declarations)
       (or (seq bindings) (and (contains? source :args) (empty? declarations) (empty? configuration)))
@@ -938,6 +941,17 @@
         records (:records legacy)
         bindings (filterv #(= :binding (:kind %)) records)
         legacy-context (source-context/declaration-context environment prepared records bindings)
+        _ (doseq [argument (:arguments legacy) :let [field (second (:source-path argument))]
+                  :when (get-in environment [:context :graphden.input.source-rename/public-aliases definition-id field])]
+            (let [origin (rename/public-alias-origin (:context environment) prepared
+                                                     (some #(when (= definition-id (:id %)) %) records)
+                                                     (group-by :kind records) field (get-in prepared [:args field]))
+                  certificates (into [(:lexical-certificate origin)] (:public-copies origin))]
+              (when-not (and origin (= origin (:rename argument))
+                             (= (:lexical-certificate origin) (:scope-certificate argument))
+                             (= (:public-copies origin) (:scoped-copies argument))
+                             (every? #(= [:project (:source-names %)] (get-in proposed [:bind (:public-path %)])) certificates))
+                (throw (ex-info "Public alias reader receipt changed" {:code :public-alias-receipt-mismatch})))))
         arguments (cond-> (:arguments legacy)
                     (seq existing-input-projections) (conj {:forwarded-certificates existing-input-projections}))
         proofs (inline-proof-index definition-id arguments legacy-leaf)
@@ -1258,7 +1272,34 @@
         (assoc :readers (update-vals destinations #(into #{} (map (comp first :target-path :row)) %)))))))
 
 
-(defn with-forwarded-parent
+(defn- with-public-alias-parent
+  [context {owner :identity :keys [verification legacy v2]}]
+  (let [arguments (filter #(contains? (:rename %) :public-copies) (:arguments legacy))]
+    (if (empty? arguments)
+      context
+      (let [checked (rename/prepare-context context)
+            records (:records legacy)
+            own (some #(when (= owner (:id %)) %) records)
+            witnesses (get-in context [::rename/public-aliases owner])
+            links (into {} (map (fn [{:keys [source-path rename]}]
+                                  (let [field (second source-path)
+                                        definition (get-in witnesses [field :definition])
+                                        origin (graphden.input.source-rename/public-alias-origin
+                                                 checked definition own (group-by :kind records) field (get-in definition source-path))
+                                        certificates (into [(:lexical-certificate origin)] (:public-copies origin))
+                                        input (some #(when (= (:alias-id origin) (:id %)) %) (get-in v2 [:contract :fields]))]
+                                    (when-not (and (= :authored-source-equivalent verification) origin (= origin rename)
+                                                   (= (:declaration origin) (:declaration input))
+                                                   (every? #(= (:row %) (get-in v2 [:scoped-inputs (:public-path %) :row])) certificates))
+                                      (throw (ex-info "Unverified public alias parent" {:code :public-alias-parent-required})))
+                                    [(:alias-id origin) (:field-id origin)]))) arguments)
+            prior (get-in context [::source-context/forwarded-parent-links owner])]
+        (when (some (fn [[field target]] (and (contains? prior field) (not= target (get prior field)))) links)
+          (throw (ex-info "Conflicting public alias parent" {:code :public-alias-parent-required})))
+        (assoc-in context [::source-context/forwarded-parent-links owner] (merge prior links))))))
+
+
+(defn- with-forwarded-parent*
   "Allow descendants to read the legacy declaration under an already verified
    forwarding proof. Bind only the exact original local and destination IDs."
   [context {owner-id :identity :keys [verification v2 legacy implicit-legacy proposed]}]
@@ -1299,3 +1340,9 @@
                 (and composed-reader? (= [inherited-reader-slot] (:target-path row)) (contains? rows row)))
               (mapcat :forwarded-certificates (:arguments legacy)))
         (assoc-in [::source-context/composed-owner owner-id] {:links links :syntax (select-keys proposed [:parent :parents :input :bind :configure])})))))
+
+
+(defn with-forwarded-parent
+  "Reuse independently checked forwarding and public-alias links in descendants."
+  [context entry]
+  (with-public-alias-parent (with-forwarded-parent* context entry) entry))

@@ -60,14 +60,14 @@
         all (volatile! #{})
         remaining (volatile! 8192)]
     (letfn [(read!
-              [fid env callbacks id name]
+              [fid env callbacks uses id name]
               (when-not (uuid? id) (reject! :reader-id))
               (vswap! all conj id)
               (when (identical? value (if (contains? env id) (get env id) (get env name)))
-                (vswap! reads conj {:fn-id fid :slot-id id :name name :callbacks callbacks})))
+                (vswap! reads conj {:fn-id fid :slot-id id :name name :callbacks callbacks :uses uses})))
             (walk
-              [fid caller callbacks]
-              (let [state [fid caller callbacks]]
+              [fid caller callbacks uses]
+              (let [state [fid caller callbacks uses]]
                 (when-not (contains? @seen state)
                   (when (neg? (vswap! remaining dec)) (reject! :budget))
                   (vswap! seen conj state)
@@ -88,29 +88,31 @@
                       (case (:kind writer)
                         :ref (walk (:ref-id writer) (reference-environment graph fid
                                                                            (#'eager/binding-scope env caller (:env-name writer) route-ids) writer)
-                                   (cond-> callbacks (callback-edge graph fid writer) (conj (callback-edge graph fid writer))))
+                                   (cond-> callbacks (callback-edge graph fid writer) (conj (callback-edge graph fid writer)))
+                                   (conj uses (:id (lookups/closest-binding-for-slot fid (:slot-id writer) graph))))
                         :value nil))
                     (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
                       (case kind
-                        :free (read! fid env callbacks (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
+                        :free (read! fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
                         :ref (let [writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
                                    local (if writer (#'eager/binding-scope env caller ext-name
                                                                            (writer-routes graph fid native writer)) env)]
                                (walk ref-id (reference-environment graph fid local binding)
-                                     (cond-> callbacks (callback-edge graph fid binding) (conj (callback-edge graph fid binding)))))
+                                     (cond-> callbacks (callback-edge graph fid binding) (conj (callback-edge graph fid binding)))
+                                     (conj uses (:id (lookups/closest-binding-for-slot fid slot-id graph)))))
                         :seq (doseq [item items]
                                (cond
-                                 (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks)
+                                 (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)))
                                  (:projection-slot-id item)
-                                 (read! fid env callbacks (:projection-slot-id item)
+                                 (read! fid env callbacks uses (:projection-slot-id item)
                                         (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])))
                                  (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
                                  (let [name (keyword (get-in item [:value :as]))
                                        id (get-in graph [:slot-by-fn-name [(or binder-fn-id fid) name] :id])]
-                                   (read! fid env callbacks id name))))
+                                   (read! fid env callbacks uses id name))))
                         (:value :fn-ref) nil
                         (reject! kind)))))))]
-      (walk owner supplied [])
+      (walk owner supplied [] [])
       {:readers @reads :all-reader-ids @all})))
 
 
@@ -128,3 +130,10 @@
     (let [value (Object.)
           supplied (surface/translate-arguments (surface/surface-entries owner graph) {field value})]
       (reader-ownership* graph owner nil value supplied))))
+
+
+(defn absent-reader-ownership
+  "Original free reads that receive nil with no supplied caller arguments.
+   Opaque reference initializers and local literal writers remain distinct."
+  [graph owner]
+  (reader-ownership* graph owner nil nil {}))

@@ -1696,7 +1696,7 @@
 (defn- forwarded-certificate
   [snapshot before {:keys [owner-id source-address target-address projection-id
                            field-id source-type target-type target-fn-id target-field-id root-use-id
-                           multiple-readers? nested-reader? generic-reference list-operand untyped-rename? named-leaf? inherited-reader-slot composed-reader?]}]
+                           multiple-readers? nested-reader? generic-reference list-operand untyped-rename? named-leaf? inherited-reader-slot composed-reader? public-input-receipt]}]
   (let [address (if nested-reader? target-address (occurrence before target-field-id (when multiple-readers? root-use-id)))
         [[root uses] target-path] address
         source-type (context/call-with-types snapshot #(types/resolve-alias source-type))
@@ -1728,7 +1728,11 @@
                             :reference-field-origin-mismatch)]
       (when-not (and (= target-fn-id (:target-fn-id (first edges)))
                      (or (nil? list-operand) (= list-operand (:source-list-operand (second edges))))
-                     (= 1 (count source-names)) (= (conj (mapv :name edges) (first source-names)) target-names))
+                     (= 1 (count source-names))
+                     (or (= (conj (mapv :name edges) (first source-names)) target-names)
+                         (and public-input-receipt (:source-public-input-readers snapshot)
+                              (= public-input-receipt ((:source-public-input-readers snapshot) (first source-names)))
+                              (some #(= address [[owner-id (:uses %)] [(:slot-id %)]]) (:readers public-input-receipt)))))
         (reject! :unproved-forwarded-use))
       (cond-> {:snapshot-id (:snapshot-id snapshot)
                :row (rows/normalize {:kind :input-binding :id projection-id :fn-id owner-id
@@ -1738,6 +1742,7 @@
                                      :projection-scope-path [] :projection-path [field-id]})
                :edges edges :field-owner field-owner :owner-parents (get-in snapshot [:fns owner-id :parent-ids])
                :address address :public-path target-names :source-names source-names}
+        public-input-receipt (assoc :public-input-receipt public-input-receipt)
         composed-reader? (assoc :composed-reader? true)
         generic-reference (assoc :generic-reference generic-reference)
         pattern (assoc :target-pattern pattern)
@@ -1758,11 +1763,19 @@
                                          (= :value (get-in graph [:public-input :bindings from :reference :mode]))
                                          (= binding-id (get-in graph [:public-input :bindings from :binding-id])))]
                           from))
-          addresses (set (for [[scope contract] (get-in graph [:public-input :scope-contracts])
-                               field (:fields contract)
-                               :let [address [scope [(:id field)]]]
-                               :when (and (= name (:name field)) (not (occupied address)))]
-                           address))
+          public-receipts (set (keep (comp :public-input-receipt first) readers))
+          public-receipt (first public-receipts)
+          addresses (if (seq public-receipts)
+                      (do (when-not (and (= 1 (count public-receipts)) (:source-public-input-readers snapshot)
+                                         (= public-receipt ((:source-public-input-readers snapshot) name))
+                                         (every? #(= public-receipt (:public-input-receipt (first %))) readers))
+                            (reject! :unproved-forwarded-readers))
+                          (into #{source} (map #(vector [(ffirst source) (:uses %)] [(:slot-id %)])) (:readers public-receipt)))
+                      (set (for [[scope contract] (get-in graph [:public-input :scope-contracts])
+                                 field (:fields contract)
+                                 :let [address [scope [(:id field)]]]
+                                 :when (and (= name (:name field)) (not (occupied address)))]
+                             address)))
           verified (into #{source} (map (comp :address second)) readers)
           witness (:source-independent-reader? snapshot)]
       (when-not (or (= addresses verified)

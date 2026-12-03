@@ -10,6 +10,7 @@
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.scoped-source :as scoped-source]
+    [graphden.input.source :as semantic-source]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-list :as source-list]
     [graphden.input.source-rich-types :as rich]
@@ -422,6 +423,44 @@
       (assoc span :after (patched-text (:before span) local)))))
 
 
+(defn- canonical-reference-text
+  [text target]
+  (let [payload (-> (z/of-string text {:track-position? true}) z/down z/right)
+        edit (node-edit text (line-starts text) payload (constantly (migration/stable-edn target)))]
+    (patched-text text [edit])))
+
+
+(defn- captured-arguments-edit
+  [source starts loc {:keys [definition fields input projections]}]
+  (when-not (and (= :map (z/tag (value-at loc [:args])))
+                 (not-any? #(key-loc loc %) [:input :bind :configure])
+                 (= (set (keys fields)) (set (keys (z/sexpr (value-at loc [:args]))))))
+    (refuse :invalid-captured-arguments {:definition definition}))
+  (let [args (value-at loc [:args])
+        key-edit (rename-edit source starts loc definition [:args] :bind)
+        span (node-edit source starts args identity)
+        spans (field-spans
+                source starts args
+                (fn [field value]
+                  (let [{:keys [operation expression]} (get fields field)
+                        edit (case (:op operation)
+                               :inline-ref (inline-edit source starts value (:body operation) [:args field])
+                               :list-builder (list-builder-edit source starts value operation)
+                               (leaf-edit source starts value (:op operation) [:args field]))]
+                    (if (and (= :ref (first expression)) (qualified-keyword? (second expression)))
+                      (update edit :after canonical-reference-text (second expression))
+                      edit))))
+        spans (mapv (fn [{:keys [field] :as part}]
+                      (let [target (get-in fields [field :target])]
+                        (update part :text #(str (migration/stable-edn target) (subs % (count (str field))))))) spans)
+        chunks (field-chunks source span spans)]
+    {:start (:start key-edit) :end (:end span)
+     :before (subs source (:start key-edit) (:end span))
+     :after (str ":input " (migration/stable-edn input) " :bind"
+                 (subs source (:end key-edit) (:start span))
+                 "{" (str/join (map second chunks)) (binding-insertions projections) "}")}))
+
+
 (defn- partition-composed-edit
   [source starts loc {:keys [definition path declarations position-inputs operators forwarded-bindings
                              scoped-paths copied-bindings shared-inputs scoped-defaults]}]
@@ -746,6 +785,9 @@
                                   (every? (fn [[path expression]]
                                             (and (scoped-path? path) (= [:project [(peek path)]] expression))) %)))
 
+      :captured-arguments
+      (captured-arguments-edit source starts loc operation)
+
       :partition-composed-args
       (partition-composed-edit source starts loc operation)
 
@@ -1014,10 +1056,41 @@
        empty-bind? (assoc :empty-bind? true))]))
 
 
+(defn- captured-entry-operations
+  [{:keys [source proposed legacy captured-inputs verification]}]
+  (let [{:keys [anchors readers initializer baseline]} captured-inputs
+        arguments (:arguments legacy)
+        fields (into {} (map (fn [{:keys [source-path expression origin scope-certificate] :as argument}]
+                               [(second source-path)
+                                {:target (if (= (:binding-id origin) (get-in initializer [:row :id]))
+                                           (:field initializer)
+                                           (or (:public-path scope-certificate) (second source-path)))
+                                 :expression expression :operation (binding-operation source argument)}])) arguments)
+        bindings (into {} (map (fn [[_ {:keys [target expression]}]] [target expression])) fields)
+        baseline-bindings (apply dissoc bindings (map :field anchors))
+        expected (semantic-source/captured-input-proposal
+                   (cond-> (dissoc source :args) (seq baseline-bindings) (assoc :bind baseline-bindings))
+                   anchors readers)
+        projections (into {} (map (juxt :public-path #(vector :project (:source-names %)))) readers)]
+    (when-not (and (= :authored-source-equivalent verification (:verification baseline))
+                   (every? #(and (= :binding (:kind %)) (not (:annotation %)) (not (:rename %))) arguments)
+                   (= (set (keys (:args source))) (set (keys fields)))
+                   (= (count arguments) (count fields) (count bindings)) (empty? (:configure proposed))
+                   (every? #(not (:configuration %)) readers)
+                   (empty? (set/intersection (set (keys projections)) (set (keys bindings))))
+                   (every? (fn [anchor]
+                             (or (not (:expression anchor))
+                                 (= (:expression anchor) (get bindings (:field anchor))))) anchors)
+                   (migration/same-edn? expected proposed))
+      (refuse :planner-ledger-mismatch {}))
+    [{:op :captured-arguments :definition (:name source) :path [:args]
+      :fields fields :input (:input expected) :projections projections}]))
+
+
 (defn entry-operations
   "Bridge one SUPPORTED graphden.input.source/plan-module entry to CST operations.
-   The semantic planner owns reference resolution. Ref spellings are retained;
-   value payloads and the proposed form must agree exactly with its ledger.
+   The semantic planner owns reference resolution. Captured references use its
+   canonical spelling while retaining surrounding comments; value payloads and the proposed form must agree exactly with its ledger.
    The caller binds this entry to the original file snapshot before calling plan."
   [{owner-id :identity :keys [source proposed status kind legacy implicit-legacy blockers existing-input-projections verification v2] :as entry}]
   (when-not (and (= :supported status) (empty? blockers) (map? source) (map? proposed)
@@ -1078,6 +1151,8 @@
 
       :composed
       (cond
+        (get-in entry [:captured-inputs :initializer :caller]) (captured-entry-operations entry)
+
         (seq existing-input-projections)
         (let [bindings (forwarded-bindings (for [{:keys [source-names] :as certificate} existing-input-projections]
                                              {:source-path (into [:args] source-names) :forwarded-certificates [certificate]}))

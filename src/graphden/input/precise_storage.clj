@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
@@ -75,7 +76,7 @@
                           (when-not (and member (empty? more) (migration/same-edn? expected member))
                             (context/reject! :precise-field-membership-required {:field-id field}))
                           [(str field) (str (:type-fn-id original-row)) (str (:id member)) (:position member)
-                           (schema type names module-name)])) (sort-by (comp str key) plans))
+                           (or (history/token original-row) (schema type names module-name))])) (sort-by (comp str key) plans))
         value [receipt/tag entries]
         owner-row (some #(when (= owner (:id %)) %) rows)]
     (when-not (and (= :fn (:kind owner-row)) (nil? (:constraint owner-row)))
@@ -87,12 +88,29 @@
             (if (= owner (:id row)) (assoc row :constraint value) row)) rows)))
 
 
+(defn- historical-fields
+  [{:keys [definition-by-id records-of]} owner-id]
+  (let [rows (records-of (get definition-by-id owner-id))
+        members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner-id (:fn-id %))) rows))]
+    (into {}
+          (keep (fn [row]
+                  (when (history/token row)
+                    (let [field (:id row)
+                          [member & others] (get members field)]
+                      (when-not (and (= :slot (:kind row)) (= field (ids/slot-id owner-id (:name row)))
+                                     (= (:id member) (ids/fn-slot-id owner-id field)) (empty? others))
+                        (context/reject! :precise-field-membership-required {:field-id field}))
+                      [field {:source-owner owner-id :original-row row :original-membership member
+                              :type (::history/logical-type (meta row))}])))) rows)))
+
+
 (defn adapt
   "Only the generated input-type Fn's versioned constraint changes. The
    original slot and membership rows, IDs, FKs and hashes remain unchanged."
   [environment ordered declaration]
   (let [names (get-in environment [:context :name->id])
-        originals (into {} (mapcat #(original-fields environment (get-in % [:owner :id]))) ordered)
+        declared (into {} (mapcat #(original-fields environment (get-in % [:owner :id]))) ordered)
+        originals (merge declared (into {} (mapcat #(historical-fields environment (get-in % [:owner :id]))) ordered))
         plans (into {} (keep (fn [{:keys [id type type-id]}]
                                (when-let [{old-type :type :keys [original-row module-name] :as proof} (get originals id)]
                                  (when-not (and (= (:type-fn-id original-row) type-id)
@@ -112,10 +130,36 @@
   (let [owner (ids/fn-id (:namespace definition) (:name definition))
         environment {:definition-by-id {owner definition} :records-of (constantly original-rows)
                      :context {:name->id names}}
-        plans (into {} (original-fields environment owner))
+        plans (merge (into {} (original-fields environment owner)) (historical-fields environment owner))
         rows (persisted/encode-rows original-rows names (:namespace definition))]
     {:precise-fields plans
      :declaration-records (if (seq plans) (attach rows owner plans names) rows)}))
+
+
+(defn correction-type-id
+  "Recover the logical FK only for a branch-local receipt on this input
+   type and the matching immutable slot and membership."
+  [type-rows names owner {:keys [id type type-id]}]
+  (when (and owner id)
+    (let [field (first (filter #(= :slot (:kind %)) (get type-rows id)))
+          revision (history/revision field)
+          receipt-owner (first (filter #(= :fn (:kind %)) (get type-rows owner)))]
+      (when (and revision (= (:after revision) type)
+                 (= type-id (:type-fn-id field) (records/resolve-type-ref (:before revision) names))
+                 (some (fn [{:keys [field-id membership-id position] :as entry}]
+                         (and (= id field-id) (= type-id (:type-id entry))
+                              (= [history/tag (str (history/revision-id field))] (:type entry))
+                              (some #(and (= :fn-slot (:kind %)) (= owner (:fn-id %))
+                                          (= id (:slot-id %)) (= position (:position %)))
+                                    (get type-rows membership-id))))
+                       (receipt/entries (:constraint receipt-owner))))
+        (records/resolve-type-ref type names)))))
+
+
+(defn corrected-source-field?
+  [type-rows names {:keys [input-type-id origin-ledger]} {:keys [id] :as field}]
+  (and (history/token (get-in origin-ledger [:precise-fields id :original-row]))
+       (correction-type-id type-rows names input-type-id field)))
 
 
 (defn adapt-record

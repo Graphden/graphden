@@ -6,6 +6,7 @@
   (:require
     [clojure.tools.logging :as log]
     [graphden.packages.rebase :as rebase]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.slot-resolution :as slot-res]
     [graphden.packages.records.types :as types]
@@ -918,7 +919,8 @@
                            (if (= 2 (count ft)) (pop canonical) canonical))
              :description description}])
          :else             (parse-base-fn fn-def (:args fn-def) name->id))
-       (attach-fn-meta fn-def))))
+       (attach-fn-meta fn-def)
+       (as-> rows (mapv #(history/immutable-slot % (fn [t] (types/resolve-type-ref t name->id))) rows)))))
 
 
 (defn- inline-anon-fn-def?

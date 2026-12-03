@@ -14,6 +14,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.nullable-operands :as nullable-operands]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
@@ -479,7 +480,7 @@
         source (get field-by-id (first (:projection-path row)))]
     (and (= "projection" (:expression-kind row)) (= [] (:scope-path row) (:projection-scope-path row))
          (= [(:id target)] target-path) (= [(:id source)] (:projection-path row))
-         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (:type-id source))
+         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (or (precise/correction-type-id type-rows type-ids (:type-id contract) source) (:type-id source)))
          (= type (:type source))
          (or (descriptor/stored-source-type? type type-override-fn-id type-ids)
              (rich/inline-record-return? type-rows type-override-fn-id type type-ids)
@@ -760,6 +761,7 @@
                                            (or (every? #{:type :required :description :value} (keys declaration))
                                                (nullable-string-field-default? entry field))))
                                   (or (descriptor/stored-source-type? type type-id named-ids)
+                                      (precise/corrected-source-field? type-rows named-ids entry field)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
                                       (rich/callable-field? type-rows type-id type named-ids)
                                       (rich/inline-record-return? type-rows type-id type type-ids))))

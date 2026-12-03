@@ -7,7 +7,8 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
-    [graphden.executor.runtime :as runtime]))
+    [graphden.executor.runtime :as runtime]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- reject!
@@ -20,16 +21,21 @@
   (lookups/env-binding-route-ids owner writer native (lookups/fn-owned-slot-ids owner graph) graph))
 
 
-(defn- callback-invocation
-  [graph owner env {:keys [ref-id slot-id] :as binding} value]
-  (let [row (or (lookups/closest-binding-for-slot owner slot-id graph) binding)
-        parameters (renames/hof-lambda-params ref-id slot-id row owner graph)
+(defn- invoke-callback
+  [graph owner env {:keys [ref-id slot-id]} resolver-entry value]
+  (let [parameters (renames/hof-lambda-params ref-id slot-id resolver-entry owner graph)
         positional (renames/hof-lambda-slot-routes ref-id parameters graph)
         captured (renames/build-hof-translation ref-id parameters graph)]
     {:parameters parameters :positional positional :sparse? (> (count parameters) 1)
      :arguments (#'eager/with-hof-lambda-args
                  (#'eager/apply-hof-translation (apply dissoc env (keys positional)) captured)
                  (into {} (map #(vector % (if (= :positional (:kind value)) (assoc value :parameter %) value))) parameters) positional)}))
+
+
+(defn- callback-invocation
+  [graph owner env binding value]
+  (let [row (or (lookups/closest-binding-for-slot owner (:slot-id binding) graph) binding)]
+    (invoke-callback graph owner env binding row value)))
 
 
 (defn- callback-environment
@@ -166,6 +172,30 @@
       {:readers @reads :all-reader-ids @all})))
 
 
+(defn- raw-entry-row
+  "Keep the physical source row selected by the original classifier. A native
+   slot can resolve through an inherited rename onto a different binding FK.
+   Environment entries use the closest value-bearing row on their selected slot."
+  [graph owner {:keys [slot-id env-name kind ref-id value]}]
+  (let [row (if env-name
+              (some (fn [id]
+                      (let [row (get-in graph [:binding-by-fn-slot [id slot-id]])]
+                        (when (or (bindings/value-binding? row) (bindings/ref-binding? row)
+                                  (bindings/list-binding? row))
+                          row)))
+                    (lookups/inheritance-chain* owner graph))
+              (#'bindings/effective-binding owner slot-id graph))]
+    (when-not (and (uuid? (:fn-id row)) (uuid? (:slot-id row))
+                   (= (:id row) (ids/binding-id (:fn-id row) (:slot-id row)))
+                   (= row (get-in graph [:binding-by-fn-slot [(:fn-id row) (:slot-id row)]]))
+                   (case kind
+                     :ref (and (uuid? ref-id) (= ref-id (:ref-fn-id row)))
+                     :value (and (bindings/value-binding? row) (= value (:value row)))
+                     false))
+      (reject! :effective-entry-origin))
+    row))
+
+
 (defn origin-cell-index
   "Index lexical origin cells with the original resolver, without native
    execution. The raw walk retains one all-origin state set and 8192-state
@@ -220,7 +250,7 @@
                       (vswap! answers update-in [query :readers] conj reader))))))
              (writer-context!
                [fid caller env callbacks uses writer route-ids]
-               (let [row (lookups/closest-binding-for-slot fid (:slot-id writer) graph)
+               (let [row (raw-entry-row graph fid writer)
                      origin (writer-origin fid callbacks uses writer row)
                      scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
                      mode (cond (= :value (:kind writer)) :literal
@@ -232,10 +262,10 @@
                           :environment (update-vals scope origin-cell) :route-ids route-ids})
                  origin))
              (reference
-               [fid env binding callbacks uses]
-               (let [parameter {:kind :positional :edge (callback-edge graph fid binding) :uses uses :callbacks callbacks}]
+               [fid env binding edge callbacks uses]
+               (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
                  (if (and (:is-fn binding) (not (:produces-callable? binding)))
-                   (let [{:keys [arguments sparse?]} (callback-invocation graph fid env binding parameter)]
+                   (let [{:keys [arguments sparse?]} (invoke-callback graph fid env binding binding parameter)]
                      ;; Legacy per-writer queries retain their existing full-map
                      ;; replay. Only the new all-origin authority is incomplete
                      ;; without independently proved callback key presence.
@@ -264,7 +294,7 @@
                                                        (ex-info "Unproved original reader routing" {:type ::unsupported :reason :writer}))
                                                 supported))) active writers)
                            env (reduce (fn [result [writer route-ids]]
-                                         (let [row (lookups/closest-binding-for-slot fid (:slot-id writer) graph)
+                                         (let [row (raw-entry-row graph fid writer)
                                                cell (writer-origin fid callbacks uses writer row)
                                                token (if (= :deferred (:transport cell))
                                                        (or (get @tokens cell)
@@ -282,10 +312,12 @@
                          (attempt needed
                                   (fn []
                                     (let [scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
-                                          arguments (reference fid scope writer callbacks uses)
                                           origin (writer-context! fid caller env callbacks uses writer route-ids)
-                                          child-uses (conj uses (:id (lookups/closest-binding-for-slot fid (:slot-id writer) graph)))
-                                          child-callbacks (cond-> callbacks (callback-edge graph fid writer) (conj (callback-edge graph fid writer)))]
+                                          edge (when (and (:is-fn writer) (not (:produces-callable? writer)))
+                                                 [fid (:slot-id writer) (:ref-id writer) (:binding-id origin)])
+                                          arguments (reference fid scope writer edge callbacks uses)
+                                          child-uses (conj uses (:binding-id origin))
+                                          child-callbacks (cond-> callbacks edge (conj edge))]
                                       (vswap! invocations update origin (fnil conj #{})
                                               {:entry entry :arguments (update-vals arguments origin-cell)
                                                :frame {:fn-id (:ref-id writer) :uses child-uses :callbacks child-callbacks}
@@ -294,11 +326,14 @@
                        (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
                          (case kind
                            :free (read! active fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
-                           :ref (let [writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
+                           :ref (let [row (raw-entry-row graph fid binding)
+                                      edge (when (and (:is-fn binding) (not (:produces-callable? binding)))
+                                             [fid slot-id ref-id (:id row)])
+                                      writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
                                       local (if writer (#'eager/binding-scope env caller ext-name (writer-routes graph fid native writer)) env)]
-                                  (walk ref-id (reference fid local binding callbacks uses)
-                                        (cond-> callbacks (callback-edge graph fid binding) (conj (callback-edge graph fid binding)))
-                                        (conj uses (:id (lookups/closest-binding-for-slot fid slot-id graph))) active))
+                                  (walk ref-id (reference fid local binding edge callbacks uses)
+                                        (cond-> callbacks edge (conj edge))
+                                        (conj uses (:id row)) active))
                            :seq (doseq [[position item] (map-indexed vector items)
                                         :let [operand {:item-id (:id item) :item-position position :list-slot-id slot-id
                                                        :item-owner (or binder-fn-id fid)}]]

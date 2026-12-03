@@ -123,12 +123,11 @@
       (is (= :owner (some-> index :answers (get ::routes/origins) :error ex-data :reason)))
       (is (thrown? clojure.lang.ExceptionInfo (routes/absent-reader-ownership missing root index)))
       (let [collect bindings/collect-bindings
-            closest lookups/closest-binding-for-slot
-            edge (random-uuid)
-            slot (random-uuid)]
-        (with-redefs [bindings/collect-bindings (fn [id g] (if (= id produce) [{:kind :ref :slot-id slot :ref-id produce}] (collect id g)))
-                      lookups/closest-binding-for-slot (fn [id sid g] (if (= id produce) {:id edge} (closest id sid g)))]
-          (let [cyclic (routes/origin-cell-index graph root)]
+            slot (random-uuid)
+            row {:id (ids/binding-id produce slot) :fn-id produce :slot-id slot :ref-fn-id produce}
+            recursive-graph (assoc-in graph [:binding-by-fn-slot [produce slot]] row)]
+        (with-redefs [bindings/collect-bindings (fn [id g] (if (= id produce) [{:kind :ref :slot-id slot :ref-id produce}] (collect id g)))]
+          (let [cyclic (routes/origin-cell-index recursive-graph root)]
             (is (= expected (routes/reader-ownership graph root writer cyclic)))
             (is (= :budget (some-> cyclic :answers (get ::routes/origins) :error ex-data :reason)))
             (is (= 8192 (get-in cyclic [:answers ::routes/origins :states])))
@@ -282,3 +281,49 @@
       (let [query [root (:slot-id selected)]
             cached ((:legacy-query index) query)]
         (is (identical? cached ((:legacy-query index) query)))))))
+
+
+(deftest raw-native-callback-retains-the-effective-renamed-reference-origin
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [module "origin-inherited-override"
+          id #(ids/fn-id module %)
+          forms [{:name :host :args {:cb [:fn {:x :any} :any]} :return-type :any}
+                 {:name :read :args {:x :any} :return-type :any}
+                 {:name :body :parent :read :lambda-params [:x]}
+                 {:name :renamed :parent :host :args {:cb {:as :selected}}}
+                 {:name :child :parent :renamed :args {:selected :body}}]
+          rows (group-by :kind (parse/parse-prepared-module (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})))
+          graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                        :bindings (:binding rows) :list-items (:binding-list-item rows)})
+          root (id :child)
+          native-slot (ids/slot-id (id :host) :cb)
+          selected (ids/slot-id (id :renamed) :selected)
+          actual (ids/binding-id root selected)
+          inherited (ids/binding-id (id :renamed) native-slot)
+          resolve-parameters renames/hof-lambda-params
+          resolver-entries (atom [])
+          recording (fn [target slot entry caller g]
+                      (swap! resolver-entries conj [target slot entry caller])
+                      (resolve-parameters target slot entry caller g))
+          index (with-redefs [renames/hof-lambda-params recording] (routes/origin-cell-index graph root))
+          raw-entries @resolver-entries
+          pairs (filter #(= :positional (get-in % [:origin :kind])) (:reads index))
+          observed (set (map (fn [{:keys [origin reader]}] [(:edge origin) (:uses reader) (:parameter origin)]) pairs))
+          bad-row (assoc-in graph [:binding-by-fn-slot [root selected] :id] inherited)]
+      (is (= inherited (:id (lookups/closest-binding-for-slot root native-slot graph))))
+      (is (= (id :body) (:ref-id (first (bindings/collect-bindings root graph)))))
+      (let [sample (atom nil)
+            natives {:host {:name :host :impl (fn [args _] ((runtime/resolve-arg args :cb) @sample))}
+                     :read {:name :read :impl (fn [args _] (runtime/resolve-arg args :x))}}
+            exec-graph (assoc graph :base-fns (registry/compute-base-fns-map natives))
+            child (eager/compile-fn (id :body) exec-graph)
+            _ (reset! resolver-entries [])
+            run (with-redefs [renames/hof-lambda-params recording] (eager/compile-fn root exec-graph {(id :body) child}))]
+        (is (= [[(id :body) native-slot (first (bindings/collect-bindings root graph)) root]] raw-entries))
+        (is (= raw-entries @resolver-entries))
+        (is (= [false nil "sample"] (mapv #(do (reset! sample %) (run {} {})) [false nil "sample"]))))
+      (is (:complete? index))
+      (is (= #{[[root native-slot (id :body) actual] [actual] :x]} observed))
+      (is (= :effective-entry-origin (some-> (routes/origin-cell-index bad-row root) :answers
+                                             (get ::routes/origins) :error ex-data :reason))))))

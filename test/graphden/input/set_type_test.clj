@@ -50,9 +50,9 @@
 
 (defn- set-example
   []
-  (let [base (select-keys @fixtures/web-base-definitions [:every? :some? :to-set :contains?])
+  (let [base (select-keys @fixtures/web-base-definitions [:every? :some? :const :to-set :contains?])
         authored (vec (concat (fixtures/declarations "packages/core/hof/fns.edn" #{:every?})
-                              (fixtures/declarations "packages/core/logic/fns.edn" #{:some?})
+                              (fixtures/declarations "packages/core/logic/fns.edn" #{:some? :const})
                               (fixtures/declarations "packages/core/collections/fns.edn" #{:contains?})
                               (fixtures/declarations "packages/web/crud-types/fns.edn" #{:to-set})
                               (map #(assoc % :namespace "set-example")
@@ -60,7 +60,9 @@
                                     {:name :accept :parent :some? :args {:value {:as :item}}}
                                     {:name :truth :parent :every? :args {:pred :accept}}
                                     {:name :membership :parent :every? :args {:pred :members}}
-                                    {:name :lookup :parent :contains? :args {:coll :members}}])))
+                                    {:name :lookup :parent :contains? :args {:coll :members}}
+                                    {:name :body :parent :const :args {:value {:as :body :type :jsonb}}}
+                                    {:name :json-lookup :parent :contains? :args {:coll :body}}])))
         prepared (parse/prepare-module authored {} {})
         records (parse/parse-prepared-module prepared)
         rows (group-by :kind records)
@@ -99,3 +101,14 @@
         (is (true? (invoke {:coll #{"known"}} {})))
         (is (false? (invoke {:coll #{"absent"}} {})))
         (is (true? (invoke {:coll []} {})))))))
+
+
+(deftest json-membership-retains-the-collection-check-at-its-reader
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
+    (doseq [invoke ((set-example) :json-lookup)]
+      (let [lookup #(invoke {:coll {:body %} :key :item} {})]
+        (is (true? (lookup {:item false})))
+        (is (false? (lookup {})))
+        (is (false? (lookup nil)))
+        (is (= :execution-error/type-mismatch
+               (try (lookup 12) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))))))

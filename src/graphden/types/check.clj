@@ -616,6 +616,19 @@
       :else expected)))
 
 
+(defn- jsonb-binding-target
+  "Set values cannot be produced by a JSONB input. Check the remaining JSON
+   alternatives using the usual gradual rules. The reader retains its full type."
+  [expected actual]
+  (when (and (= :jsonb actual) (types/union-type? expected)
+             (not (types/contains-marker? expected)))
+    (let [members (types/union-members expected)
+          residual (remove types/set-type? members)]
+      (when (and (some types/set-type? members) (seq residual)
+                 (every? #(types/subtype? % :jsonb) residual))
+        (types/make-union residual)))))
+
+
 (defn- checked-refinement?
   [expected actual expression]
   (or (= expected actual)
@@ -634,7 +647,7 @@
   [{:keys [address expected actual expression substitution]}]
   (if (nil? actual)
     {:status :deferred :reason :missing-actual-type :substitution substitution}
-    (let [expected (map-binding-target expected actual)
+    (let [expected (or (jsonb-binding-target expected actual) (map-binding-target expected actual))
           b-form (when (= :value (:kind expression)) {:value (:value expression)})]
       (try
         (let [next-subst (binding [*source-info* {}]

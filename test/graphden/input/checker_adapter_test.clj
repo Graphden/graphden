@@ -75,6 +75,17 @@
     (is (= :runtime-type-obligation (:reason result)))))
 
 
+(deftest json-inputs-retain-their-runtime-obligation-in-a-set-union
+  (let [check #(check/check-input-binding {:actual :jsonb :expected % :expression {:kind :type-fact}})
+        domain '[:union :null [:list :any] [:map k :any]]]
+    (is (= :runtime-type-obligation (:reason (check domain))))
+    (is (= (check domain) (check (conj domain [:set :any]))))
+    (doseq [expected [[:set :any] [:union [:set :any] [:fn {:x :any} :any]]
+                      [:union [:set :any] [:secret :text]]]]
+      (is (= :types/check-failed
+             (try (check expected) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))))
+
+
 (deftest wrapped-identity-checks-the-target-id-without-an-execution-dependency-test
   (let [[owner root field edge target identity-type] (repeatedly 6 random-uuid)
         ctx (context/build-context

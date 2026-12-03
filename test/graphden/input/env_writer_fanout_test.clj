@@ -8,6 +8,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
+    [graphden.input.joint-writer-cells-test :as joint]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-certification :as cert]
     [graphden.input.source-env-routes :as routes]
@@ -134,7 +135,7 @@
 
 
 (deftest the-same-physical-reader-is-not-merged-across-a-local-shadow
-  (let [{:keys [root raw signatures entry result legacy calls]} (fixture true)
+  (let [{:keys [root raw signatures entry result legacy calls] :as data} (fixture true)
         consumer (ids/fn-id "writer-fanout-shadow" :consumer)
         slot (ids/slot-id consumer :state)
         writer (binding [registry/*rich-types-override* (atom {:by-id signatures :by-name {}})]
@@ -147,10 +148,12 @@
     (reset! calls 0)
     (is (= [["computed" "local" "computed"] ["computed" "local" "computed"]] (legacy {})))
     (is (= 1 @calls))
-    ;; The local writer belongs to :right. Its unresolved scoped binding
-    ;; prevents the enclosing root from certifying all three reader paths.
-    (is (not= :authored-source-equivalent (:verification entry)))
-    (let [right (ids/fn-id "writer-fanout-shadow" :right)]
-      (is (= {:code :unverified-source-declaration :fn-id right :blockers [:ref-scope-required]}
-             (get-in result [:blocked root])))
-      (is (= :scope-replay-mismatch (get-in result [:blocked right :code]))))))
+    ;; The joint packet retains the independently bound local occurrence and
+    ;; projects only the two exact original shared-writer occurrences.
+    (is (= :authored-source-equivalent (:verification entry)) (pr-str (:blocked result)))
+    (is (seq (get-in entry [:captured-inputs :joint-writers])))
+    (doseq [program (:all (joint/programs data))]
+      (reset! calls 0)
+      (is (= [["computed" "local" "computed"] ["computed" "local" "computed"]]
+             (vec ((:invoke program) {} {}))))
+      (is (= 1 @calls)))))

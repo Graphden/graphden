@@ -1150,7 +1150,7 @@
 
 (defn- verify-captured-inputs
   [environment {owner :identity :keys [source proposed legacy captured-inputs] :as definition}]
-  (let [{:keys [baseline anchors readers initializer initializers owner-value? public-cells]} captured-inputs
+  (let [{:keys [baseline anchors readers initializer initializers owner-value? public-cells joint-writers]} captured-inputs
         cell-plans public-cells
         public-cells (mapv (partial public-cells/resolved-plan (get-in environment [:context :name->id]) source owner) cell-plans)
         initializers (or initializers [initializer])
@@ -1171,14 +1171,17 @@
                    (public-input-projections? owner anchors readers)
                    (or (empty? cell-plans) (= cell-plans (into [] (keep (fn [{:keys [public-receipt]}]
                                                                           (when public-receipt (public-cells/plan source owner public-receipt)))) anchors)))
-                   (restored/source-anchors? owner source initializer (filterv (complement :public-receipt) anchors) (filterv (complement :public-input?) readers)
-                                             (when (get-in initializer [:caller :public-identity])
-                                               (let [ctx (:context environment)
-                                                     roots (:graphden.input.source-legacy-readers/frozen-roots ctx)
-                                                     graph ((requiring-resolve 'graphden.input.source-legacy-readers/owner-index) ctx owner)
-                                                     binding (some #(when (= (get-in initializer [:row :id]) (:id %)) %) origins)]
-                                                 (:public-identity ((requiring-resolve 'graphden.input.source-legacy-readers/restored-public-input)
-                                                                    ctx graph owner roots (:source-field initializer) binding)))))
+                   (if (or joint-writers (get-in environment [:context ::joint-capture-verifiers owner]))
+                     (when-let [verify (get-in environment [:context ::joint-capture-verifiers owner])]
+                       (verify source records captured-inputs))
+                     (restored/source-anchors? owner source initializer (filterv (complement :public-receipt) anchors) (filterv (complement :public-input?) readers)
+                                               (when (get-in initializer [:caller :public-identity])
+                                                 (let [ctx (:context environment)
+                                                       roots (:graphden.input.source-legacy-readers/frozen-roots ctx)
+                                                       graph ((requiring-resolve 'graphden.input.source-legacy-readers/owner-index) ctx owner)
+                                                       binding (some #(when (= (get-in initializer [:row :id]) (:id %)) %) origins)]
+                                                   (:public-identity ((requiring-resolve 'graphden.input.source-legacy-readers/restored-public-input)
+                                                                      ctx graph owner roots (:source-field initializer) binding))))))
                    (every? (fn [{:keys [field authored public-receipt] :as anchor}]
                              (and (= (get-in source [:args (or (:source-field anchor) field)]) authored)
                                   (or (nil? public-receipt)

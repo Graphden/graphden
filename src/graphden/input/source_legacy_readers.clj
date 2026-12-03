@@ -7,6 +7,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
     [graphden.input.persisted-type :as persisted]
+    [graphden.input.source-callable-entries :as callable-entries]
     [graphden.input.source-env-routes :as env-routes]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-public-domains :as public-domains]
@@ -58,12 +59,20 @@
 (defn- owner-provenance
   [prepared owner roots]
   (let [rows (delay (owner-rows prepared owner))
-        compiler (delay (index-rows @rows))]
-    {:prepared prepared :owner owner :roots roots :rows rows :compiler compiler
+        compiler (delay (index-rows @rows))
+        origins (delay (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                                 registry/*per-org-rich-override* (atom {})]
+                         (env-routes/origin-cell-index @compiler owner)))]
+    {:origins origins
+     :positional-origins (delay (when (vector? (get-in @compiler [:fn-map owner :lambda-params]))
+                                  (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                                            registry/*per-org-rich-override* (atom {})]
+                                    (env-routes/origin-cell-index @compiler owner {} {:mode :positional}))))
+     :prepared prepared :owner owner :roots roots :rows rows :compiler compiler
      :definition-index (delay (into {} (map (juxt :fn-id identity)) (vals (:defs-by-name prepared))))
      :absent (delay (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
                               registry/*per-org-rich-override* (atom {})]
-                      (:readers (env-routes/absent-reader-ownership @compiler owner))))}))
+                      (:readers (env-routes/absent-reader-ownership @compiler owner @origins))))}))
 
 
 (defn- original-reader-type
@@ -440,7 +449,7 @@
                      (let [graph @compiler writer (env-reader field binding)]
                        (when (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner graph)))
                          (let [{:keys [readers all-reader-ids]}
-                               (try (env-routes/reader-ownership graph owner writer)
+                               (try (env-routes/reader-ownership graph owner writer @(:origins provenance))
                                     (catch clojure.lang.ExceptionInfo error
                                       (when-not (#{::env-routes/unsupported :compile/ambiguous-lambda-params} (:type (ex-data error)))
                                         (throw error))
@@ -918,7 +927,10 @@
   [prepared owner roots legacy-graph]
   (let [bundle (owner-provenance prepared owner roots)
         local (memoize (fn [id] (if (= id owner) bundle (owner-provenance prepared id roots))))]
-    {:source-callback-readers (callback-readers* bundle)
+    {:source-callable-entry-coverage (delay (callable-entries/callable-entry-coverage (assoc prepared ::frozen-roots roots) owner legacy-graph))
+     :source-origin-cells (:origins bundle)
+     :source-positional-origin-cells (:positional-origins bundle)
+     :source-callback-readers (callback-readers* bundle)
      :source-env-callback-readers (env-callback-readers* bundle)
      :source-value-readers (value-reader-witness* bundle legacy-graph)
      :source-overridable-value-readers (value-reader-policy-witness* bundle legacy-graph false)

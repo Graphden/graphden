@@ -53,3 +53,56 @@
                           (when (and one (empty? more)) (:address one)))) readers)]
     (when (and (seq readers) (every? some? matches) (= (count readers) (count (set matches))))
       (set matches))))
+
+
+(defn original-reader-context
+  "Relate value and callback boundaries to one independently traced original
+   reader. Callback identities come from that original trace, not names or
+   equality of physical slots. Existing value-only normalization stays strict."
+  [context graph [root prefix] expected-callbacks]
+  (when (and (= root (:fn-id graph) (get-in graph [:scopes [] :fn-id]))
+             (vector? prefix) (every? uuid? prefix) (<= (count prefix) 64)
+             (vector? expected-callbacks) (get-in graph [:scopes prefix]))
+    (loop [path prefix result () callbacks (seq (reverse expected-callbacks))]
+      (if (empty? path)
+        (when-not callbacks {:uses (vec result) :callbacks expected-callbacks})
+        (let [id (peek path)
+              parent (pop path)
+              child (get-in graph [:scopes path :fn-id])
+              [edge & more] (filter #(= [root path] (:to %)) (:dependencies graph))
+              edge-address (:from edge)
+              entry (get-in graph [:scopes parent :bindings edge-address])
+              fragment (get-in context [:source-list-fragments child])
+              scoped (get-in context [:source-scoped-references id])
+              {:keys [row address]} scoped
+              scope (:scope-path row)
+              n (- (count path) (count scope) 1)
+              origin (when (and (seq scope) (<= 0 n)) (subvec path 0 n))]
+          (when (and edge (empty? more) (= id (:binding-id edge))
+                     (= (:from edge) [[root parent] (second (:from edge))]))
+            (case (:mode edge)
+              :graph-callable
+              (let [fields (second (:from edge))
+                    expected (first callbacks)
+                    owners (set [(get-in graph [:scopes parent :fn-id]) (:origin-fn-id entry)])
+                    matched (some #(when (= expected [% (first fields) child id]) %) owners)]
+                (when (and (= 1 (count fields)) matched
+                           (= id (:binding-id entry)) (= child (get-in entry [:expression :fn-id]))
+                           (= :ref (get-in entry [:expression :kind]))
+                           (map? (get-in graph [:closures (:from edge)])) (not fragment) (not scoped))
+                  (recur parent (conj result id) (next callbacks))))
+              (:value :callable-producer)
+              (cond
+                (and origin (= (:fn-id row) (get-in graph [:scopes origin :fn-id]))
+                     (= scope (subvec path n (dec (count path)))) (= id (:id row))
+                     (= row (get-in context [:bindings id]))
+                     (= address [[(:fn-id row) scope] (:target-path row)])
+                     (= child (:ref-fn-id row)))
+                (recur origin (conj result id) callbacks)
+                scoped nil
+                (nil? fragment) (recur parent (conj result id) callbacks)
+                (and (= child (:builder-id fragment)) (= id (:binding-id fragment))
+                     (= (builder/origin (:owner-id fragment) (:target-id fragment))
+                        (select-keys fragment [:owner-id :target-id :binding-id :builder-id :tail-id])))
+                (recur parent result callbacks))
+              nil)))))))

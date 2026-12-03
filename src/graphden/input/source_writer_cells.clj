@@ -1,0 +1,111 @@
+(ns graphden.input.source-writer-cells
+  "Joint offline writer plan. This is a draft, never checker authority.")
+
+
+(defn- incomplete
+  [reason data]
+  (merge {:status :incomplete :reason reason} data))
+
+
+(defn- root-origin?
+  [owner origin]
+  (and (= :writer (:kind origin)) (= owner (:fn-id origin))
+       (= [] (:uses origin)) (= [] (:callbacks origin))))
+
+
+(defn- own-declarations
+  [index owner]
+  (into {}
+        (keep (fn [[origin contexts]]
+                (when (root-origin? owner origin)
+                  (let [[one & more] contexts]
+                    (when (some #(= owner (get-in % [:binding :fn-id])) contexts)
+                      [(:binding-id origin) [origin (when (and one (empty? more)) one)]])))))
+        (:initializers index)))
+
+
+(defn- prefix?
+  [prefix path]
+  (and (vector? path) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
+
+
+(defn- body-reads
+  [index origin]
+  (let [prefix (conj (:uses origin) (:binding-id origin))]
+    (filter #(prefix? prefix (get-in % [:reader :uses])) (:reads index))))
+
+
+(defn- evaluation
+  [index origin declaration]
+  (if (= :literal (:mode declaration))
+    {:status :known :mode :literal :declaration declaration}
+    (let [[one & more] (get-in index [:invocations origin])]
+      (if (and one (empty? more) (= :value (:mode declaration))
+               (= :captured-value (:evaluation one))
+               (= {:fn-id (get-in declaration [:writer :ref-id])
+                   :uses [(:binding-id origin)] :callbacks []} (:frame one)))
+        {:status :known :mode :value :declaration declaration :invocation one}
+        (incomplete :initializer-invocation-context {:origin origin})))))
+
+
+(defn- cell
+  [index [origin declaration] original anchor-of]
+  (let [row (:binding declaration)
+        context (evaluation index origin declaration)
+        expression (cond
+                     (true? (:value-present row)) [:value (:value row)]
+                     (uuid? (:ref-fn-id row)) [:ref (:ref-fn-id row)])]
+    (if-not (and (= :known (:status context)) (= row (:binding original))
+                 (uuid? (:id row)) (= (:id row) (:binding-id origin))
+                 expression (= expression (or (:meaning original) (:expression original))))
+      (incomplete :original-writer-context {:origin origin :context context})
+      (let [anchor (anchor-of original)
+            expected (keyword (str "_initializer_" (:id row)))
+            dependencies (into #{} (comp (map :origin) (filter #(= :writer (:kind %)))) (body-reads index origin))]
+        (if-not (and (= expected (:field anchor)) (= (:expression original) (:expression anchor))
+                     (= (:id row) (get-in anchor [:row :id]))
+                     (= (:fn-id row) (get-in anchor [:row :fn-id]))
+                     (= [] (get-in anchor [:row :scope-path])))
+          (incomplete :writer-anchor-identity {:origin origin})
+          {:status :draft :origin origin :original original :anchor anchor :evaluation context
+           :dependencies dependencies :readers (get-in index [:readers-by-origin origin] #{})})))))
+
+
+(defn plan
+  "Plan ALL own lexical writers together, preserving their original cells.
+   originals and anchor-of come from independently prepared source. A complete
+   original index and exact initializer frame are necessary, not sufficient:
+   callers must emit every row before whole checking and source/cold replay."
+  [index owner originals anchor-of]
+  (let [declarations (own-declarations index owner)
+        originals-by-id (group-by #(get-in % [:binding :id]) originals)]
+    (if-not (and (:complete? index) (= owner (:owner index))
+                 (= (set (keys declarations)) (set (keys originals-by-id)))
+                 (every? #(= 1 (count %)) (vals originals-by-id)))
+      (incomplete :original-writer-coverage {:owner owner})
+      (let [cells (mapv (fn [[id origin]] (cell index origin (first (get originals-by-id id)) anchor-of))
+                        (sort-by (comp str key) declarations))
+            failures (filterv #(not= :draft (:status %)) cells)]
+        (if (seq failures)
+          (incomplete :initializer-context {:failures failures})
+          {:status :draft :owner owner :entry (:entry index) :cells cells
+           :original-binding-ids (set (keys declarations))
+           :readers (into #{} (mapcat :readers) cells)})))))
+
+
+(defn projections
+  "Resolve every original occurrence without merging equal physical slots.
+   No partial row set is returned if one address is missing or occupied."
+  [candidate resolve-reader project]
+  (if-not (= :draft (:status candidate))
+    (incomplete :joint-plan-required {})
+    (let [entries (vec (for [{:keys [anchor readers origin]} (:cells candidate)
+                             reader readers]
+                         {:origin origin :reader reader :address (resolve-reader reader) :anchor anchor}))
+          addresses (mapv :address entries)]
+      (if-not (and (every? some? addresses) (= (count addresses) (count (set addresses))))
+        (incomplete :reader-correspondence {:readers (mapv :reader entries)})
+        (let [rows (mapv project entries)]
+          (if (and (every? some? rows) (= (count rows) (count (set (map :id rows)))))
+            {:status :draft :rows rows :addresses (set addresses) :cells (:cells candidate)}
+            (incomplete :reader-occupancy {})))))))

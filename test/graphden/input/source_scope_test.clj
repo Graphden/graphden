@@ -62,6 +62,63 @@
         (is (= :capture-replay-mismatch code))))))
 
 
+(deftest joint-projections-preserve-an-independently-bound-same-slot-reader
+  (let [owner (demo-id :joint-shadow)
+        producer (demo-id :producer)
+        slot (ids/slot-id producer :value)
+        local (ids/slot-id owner :local)
+        scopes (mapv #(vector owner [(ids/binding-id owner (ids/slot-id owner %))]) [:left :right :shadow])
+        addresses (mapv #(vector % [slot]) scopes)
+        shadow (peek addresses)
+        local-at [(peek scopes) [local]]
+        field {:id slot :name :value :type :any :required true}
+        contract {:type {:value :any} :fields [field]}
+        literal {:binding-id (random-uuid) :origin-fn-id owner
+                 :expression {:kind :value :value "local"} :reference {:mode :literal}}
+        put (fn [graph [[_ uses] _ :as at] binding]
+              (-> graph (assoc-in [:scopes uses :bindings at] binding)
+                  (assoc-in [:public-input :bindings at] binding)))
+        before (put {:fn-id owner :status :checked
+                     :scopes (into {} (map #(vector (second %) {:configured-contract contract})) scopes)
+                     :public-input {:scope-contracts (zipmap scopes (repeat contract))}} shadow literal)
+        writer {:id (random-uuid) :fn-id owner :target-path [(ids/slot-id owner :computed)]
+                :expression-kind "ref" :ref-fn-id producer}
+        from [[owner []] (:target-path writer)]
+        readers (mapv (fn [[[_ uses] fields :as at]]
+                        {:address at :public-path [(first uses) :value]
+                         :row {:id (random-uuid) :fn-id owner :scope-path uses :target-path fields
+                               :expression-kind "projection" :projection-scope-path [] :projection-path (:target-path writer)}})
+                      (pop addresses))
+        after (reduce (fn [graph {:keys [address row]}]
+                        (put graph address {:binding-id (:id row) :origin-fn-id owner
+                                            :expression {:kind :projection :scope (first from) :path (second from)}
+                                            :reference {:mode :projection :source from}}))
+                      (put before from {:binding-id (:id writer) :origin-fn-id owner
+                                        :expression {:kind :ref :fn-id producer} :reference {:mode :value}}) readers)
+        capture {:initializer {:row writer} :readers readers :joint-writers {:version 1}}
+        link {:binding-id (random-uuid) :origin-fn-id owner
+              :expression {:kind :projection :scope (first local-at) :path (second local-at)}
+              :reference {:mode :projection :source local-at}}
+        linked-before (-> before (put shadow link) (put local-at literal))
+        linked-after (-> after (put shadow link) (put local-at literal))
+        replay (fn [old new proof] (scope/verify-captured-inputs old new proof))]
+    (is (nil? (replay before after capture)))
+    (is (nil? (replay linked-before linked-after capture)))
+    (doseq [[old new proof] [[before after (dissoc capture :joint-writers)]
+                             [(put before shadow (dissoc literal :binding-id)) after capture]
+                             [before (put after shadow (assoc-in literal [:expression :value] "different")) capture]
+                             [before (assoc-in after [:scopes (second (peek scopes)) :configured-contract :fields 0 :type] :text) capture]
+                             [linked-before (put linked-after local-at (assoc-in literal [:expression :value] false)) capture]
+                             [(put before shadow link) (put after shadow link) capture]
+                             [(-> before (put shadow link) (put local-at (assoc link :reference {:mode :projection :source shadow}
+                                                                                :expression {:kind :projection :scope (first shadow) :path (second shadow)})))
+                              (-> after (put shadow link) (put local-at (assoc link :reference {:mode :projection :source shadow}
+                                                                               :expression {:kind :projection :scope (first shadow) :path (second shadow)}))) capture]]]
+      (let [code (try (replay old new proof)
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))]
+        (is (= :capture-replay-mismatch code))))))
+
+
 (defn- fixture
   ([remote-value duplicate?] (fixture remote-value duplicate? :text))
   ([remote-value duplicate? result]

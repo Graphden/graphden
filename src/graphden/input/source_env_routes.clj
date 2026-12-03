@@ -1,6 +1,7 @@
 (ns graphden.input.source-env-routes
   "Offline ownership of original compiler read keys. Never executes native code."
   (:require
+    [clojure.set :as set]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
@@ -25,10 +26,10 @@
         parameters (renames/hof-lambda-params ref-id slot-id row owner graph)
         positional (renames/hof-lambda-slot-routes ref-id parameters graph)
         captured (renames/build-hof-translation ref-id parameters graph)]
-    {:parameters parameters :positional positional
+    {:parameters parameters :positional positional :sparse? (> (count parameters) 1)
      :arguments (#'eager/with-hof-lambda-args
                  (#'eager/apply-hof-translation (apply dissoc env (keys positional)) captured)
-                 (zipmap parameters (repeat value)) positional)}))
+                 (into {} (map #(vector % (if (= :positional (:kind value)) (assoc value :parameter %) value))) parameters) positional)}))
 
 
 (defn- callback-environment
@@ -37,12 +38,13 @@
 
 
 (defn- reference-environment
-  [graph owner env {:keys [ref-id is-fn produces-callable?] :as binding}]
-  (cond
-    (and is-fn (not produces-callable?)) (callback-environment graph owner env binding)
-    produces-callable? env
-    :else (reduce-kv (fn [result target source] (assoc result target (get env source)))
-                     env (renames/build-ref-renames ref-id owner graph))))
+  ([graph owner env binding] (reference-environment graph owner env binding ::parameter))
+  ([graph owner env {:keys [ref-id is-fn produces-callable?] :as binding} parameter]
+   (cond
+     (and is-fn (not produces-callable?)) (:arguments (callback-invocation graph owner env binding parameter))
+     produces-callable? env
+     :else (reduce-kv (fn [result target source] (assoc result target (get env source)))
+                      env (renames/build-ref-renames ref-id owner graph)))))
 
 
 (defn- callback-edge
@@ -51,7 +53,51 @@
     [owner slot-id ref-id (:id (lookups/closest-binding-for-slot owner slot-id graph))]))
 
 
-(defn- reader-ownership*
+(defn- origin-cell
+  [value]
+  (or (::origin (meta value)) value))
+
+
+(defn- writer-origin
+  [fid callbacks uses writer row]
+  {:kind :writer :writer-kind (:kind writer) :fn-id fid
+   :slot-id (:slot-id writer) :binding-id (:id row) :uses uses :callbacks callbacks
+   :transport (if (or (and (= :ref (:kind writer))
+                           (not (and (:is-fn writer) (not (:produces-callable? writer)))))
+                      (and (= :value (:kind writer)) (runtime/thunk? (:value writer))))
+                :deferred :plain)})
+
+
+(defn- inert-thunk
+  [origin]
+  (vary-meta (runtime/thunk #(reject! :forced-provenance)) assoc ::origin origin))
+
+
+(defn- entry-environment
+  [graph owner supplied {:keys [mode] :as entry}]
+  (when-not (= #{:mode} (set (keys entry))) (reject! :entry-context))
+  (let [arguments (reduce-kv (fn [result key value]
+                               (let [origin {:kind :supplied :input-key key :value value}]
+                                 (assoc result key (if (runtime/thunk? value) (inert-thunk origin) origin)))) {} supplied)]
+    (case mode
+      :named {:entry entry :arguments arguments}
+      :positional
+      (let [declared (get-in graph [:fn-map owner :lambda-params])]
+        (when-not (and (vector? declared) (<= (count declared) 128)) (reject! :entry-parameters))
+        (let [parameters (#'renames/declared-lambda-params owner graph)
+              positional (renames/hof-lambda-slot-routes owner parameters graph)
+              captured (renames/build-hof-translation owner parameters graph)
+              values (into {} (map #(vector % {:kind :positional :entry? true :fn-id owner :parameter %
+                                               :uses [] :callbacks [] :edge [owner :positional-entry]})) parameters)]
+          {:entry {:mode mode :parameters parameters :positional positional}
+           :sparse? (> (count parameters) 1)
+           :arguments (#'eager/with-hof-lambda-args
+                       (#'eager/apply-hof-translation (apply dissoc arguments (keys positional)) captured)
+                       values positional)}))
+      (reject! :entry-mode))))
+
+
+(defn- legacy-reader-ownership*
   "Prove every read that receives this original writer cell. Follow value
    producers even when their result is callable; actual graph callbacks get
    their own positional cells. Local initializers restore their caller keys.
@@ -120,10 +166,206 @@
       {:readers @reads :all-reader-ids @all})))
 
 
+(defn origin-cell-index
+  "Index lexical origin cells with the original resolver, without native
+   execution. Each legacy writer query retains its own initializer exclusion,
+   visited states, error and 8192-state budget within this shared walk."
+  ([graph owner] (origin-cell-index graph owner {}))
+  ([graph owner supplied] (origin-cell-index graph owner supplied {:mode :named}))
+  ([graph owner supplied entry]
+   (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
+         queries (into #{nil ::origins} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
+         answers (volatile! (zipmap queries (repeat {:readers #{} :all-reader-ids #{} :seen #{}})))
+         pending (volatile! [])
+         reads (volatile! #{})
+         origins (volatile! #{})
+         initializers (volatile! {})
+         invocations (volatile! {})
+         tokens (volatile! {})
+         other (Object.)
+         callable (Object.)
+         selected (zipmap (disj queries nil) (repeatedly #(Object.)))]
+     (letfn [(fail!
+               [active error]
+               (doseq [query active]
+                 (vswap! answers update query #(if (:error %) % (assoc % :error error)))))
+             (attempt
+               [active f]
+               (try (f) (catch clojure.lang.ExceptionInfo error (fail! active error))))
+             (query-cell
+               [query value]
+               (let [cell (origin-cell value)]
+                 (case (:kind cell)
+                   :writer (if (= query [(:fn-id cell) (:slot-id cell)])
+                             (get selected query)
+                             (cond (= :value (:writer-kind cell)) ::literal
+                                   (= :deferred (:transport cell)) other
+                                   :else callable))
+                   :supplied (:value cell)
+                   :positional ::parameter
+                   nil)))
+             (enter!
+               [active fid caller callbacks uses]
+               (into #{} (filter (fn [query]
+                                   (let [{:keys [seen error]} (get @answers query)
+                                         state [fid (if (= ::origins query) caller (update-vals caller #(query-cell query %))) callbacks uses]]
+                                     (when (and (not error) (not (contains? seen state)))
+                                       (if (>= (count seen) 8192)
+                                         (do (fail! #{query} (ex-info "Unproved original reader routing" {:type ::unsupported :reason :budget})) false)
+                                         (do (vswap! answers update-in [query :seen] conj state) true)))))) active))
+             (read!
+               ([active fid env callbacks uses id name]
+                (read! active fid env callbacks uses id name nil))
+               ([active fid env callbacks uses id name operand]
+                (when-not (uuid? id) (reject! :reader-id))
+                (let [origin (or (origin-cell (if (contains? env id) (get env id) (get env name))) {:kind :absent})
+                      reader (merge {:fn-id fid :slot-id id :name name :callbacks callbacks :uses uses} operand)]
+                  (vswap! origins conj origin)
+                  (vswap! reads conj {:origin origin :reader reader :queries active})
+                  (doseq [query active]
+                    (vswap! answers update-in [query :all-reader-ids] conj id)
+                    (when (if query (= query [(:fn-id origin) (:slot-id origin)]) (= :absent (:kind origin)))
+                      (vswap! answers update-in [query :readers] conj reader))))))
+             (writer-context!
+               [fid caller env callbacks uses writer route-ids]
+               (let [row (lookups/closest-binding-for-slot fid (:slot-id writer) graph)
+                     origin (writer-origin fid callbacks uses writer row)
+                     scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
+                     mode (cond (= :value (:kind writer)) :literal
+                                (and (:is-fn writer) (not (:produces-callable? writer))) :callback
+                                :else :value)]
+                 (vswap! initializers update origin (fnil conj #{})
+                         {:origin origin :binding row :writer writer :mode mode
+                          :declaration-frame {:fn-id fid :uses uses :callbacks callbacks}
+                          :environment (update-vals scope origin-cell) :route-ids route-ids})
+                 origin))
+             (reference
+               [fid env binding callbacks uses]
+               (let [parameter {:kind :positional :edge (callback-edge graph fid binding) :uses uses :callbacks callbacks}]
+                 (if (and (:is-fn binding) (not (:produces-callable? binding)))
+                   (let [{:keys [arguments sparse?]} (callback-invocation graph fid env binding parameter)]
+                     ;; Legacy per-writer queries retain their existing full-map
+                     ;; replay. Only the new all-origin authority is incomplete
+                     ;; without independently proved callback key presence.
+                     (when sparse? (fail! #{::origins} (ex-info "Unproved original reader routing"
+                                                                {:type ::unsupported :reason :sparse-callback-presence})))
+                     arguments)
+                   (reference-environment graph fid env binding parameter))))
+             (walk
+               [fid caller callbacks uses requested]
+               (vswap! pending conj [fid caller callbacks uses requested]))
+             (visit!
+               [fid caller callbacks uses requested]
+               (let [active (enter! requested fid caller callbacks uses)]
+                 (when (seq active)
+                   (try
+                     (when-not (get-in graph [:fn-map fid]) (reject! :owner))
+                     (let [caller (renames/apply-rename-aliases caller (renames/compute-rename-aliases fid graph))
+                           native (bindings/collect-bindings fid graph)
+                           writers (bindings/collect-env-bindings fid graph)
+                           routes (mapv (partial writer-routes graph fid native) writers)
+                           active (reduce (fn [active writer]
+                                            (if (#{:value :ref} (:kind writer))
+                                              active
+                                              (let [supported (set/intersection active #{[fid (:slot-id writer)]})]
+                                                (fail! (set/difference active supported)
+                                                       (ex-info "Unproved original reader routing" {:type ::unsupported :reason :writer}))
+                                                supported))) active writers)
+                           env (reduce (fn [result [writer route-ids]]
+                                         (let [row (lookups/closest-binding-for-slot fid (:slot-id writer) graph)
+                                               cell (writer-origin fid callbacks uses writer row)
+                                               token (if (= :deferred (:transport cell))
+                                                       (or (get @tokens cell)
+                                                           (let [token (inert-thunk cell)] (vswap! tokens assoc cell token) token))
+                                                       cell)]
+                                           (when-not (uuid? (:binding-id cell)) (reject! :writer-id))
+                                           (vswap! origins conj cell)
+                                           (reduce #(assoc %1 %2 token) (assoc result (:env-name writer) token) route-ids)))
+                                       caller (map vector writers routes))]
+                       (doseq [[writer route-ids] (map vector writers routes)]
+                         (writer-context! fid caller env callbacks uses writer route-ids))
+                       (doseq [[writer route-ids] (map vector writers routes)
+                               :let [needed (disj active [fid (:slot-id writer)])]
+                               :when (and (seq needed) (= :ref (:kind writer)))]
+                         (attempt needed
+                                  (fn []
+                                    (let [scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
+                                          arguments (reference fid scope writer callbacks uses)
+                                          origin (writer-context! fid caller env callbacks uses writer route-ids)
+                                          child-uses (conj uses (:id (lookups/closest-binding-for-slot fid (:slot-id writer) graph)))
+                                          child-callbacks (cond-> callbacks (callback-edge graph fid writer) (conj (callback-edge graph fid writer)))]
+                                      (vswap! invocations update origin (fnil conj #{})
+                                              {:entry entry :arguments (update-vals arguments origin-cell)
+                                               :frame {:fn-id (:ref-id writer) :uses child-uses :callbacks child-callbacks}
+                                               :evaluation (if (and (:is-fn writer) (not (:produces-callable? writer))) :callback-invocation :captured-value)})
+                                      (walk (:ref-id writer) arguments child-callbacks child-uses needed)))))
+                       (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
+                         (case kind
+                           :free (read! active fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
+                           :ref (let [writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
+                                      local (if writer (#'eager/binding-scope env caller ext-name (writer-routes graph fid native writer)) env)]
+                                  (walk ref-id (reference fid local binding callbacks uses)
+                                        (cond-> callbacks (callback-edge graph fid binding) (conj (callback-edge graph fid binding)))
+                                        (conj uses (:id (lookups/closest-binding-for-slot fid slot-id graph))) active))
+                           :seq (doseq [[position item] (map-indexed vector items)
+                                        :let [operand {:item-id (:id item) :item-position position :list-slot-id slot-id
+                                                       :item-owner (or binder-fn-id fid)}]]
+                                  (cond
+                                    (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)) active)
+                                    (:projection-slot-id item) (read! active fid env callbacks uses (:projection-slot-id item)
+                                                                      (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])) operand)
+                                    (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
+                                    (let [name (keyword (get-in item [:value :as]))
+                                          id (get-in graph [:slot-by-fn-name [(or binder-fn-id fid) name] :id])]
+                                      (read! active fid env callbacks uses id name operand))))
+                           (:value :fn-ref) nil
+                           (reject! kind))))
+                     (catch clojure.lang.ExceptionInfo error (fail! active error))))))]
+       (when sparse-entry?
+         (fail! #{::origins} (ex-info "Unproved original reader routing"
+                                      {:type ::unsupported :reason :sparse-entry-presence})))
+       (walk owner supplied [] [] queries)
+       (loop []
+         (when-let [frame (peek @pending)]
+           (vswap! pending pop)
+           (let [base (count @pending)]
+             (apply visit! frame)
+             ;; A stack preserves the original depth-first child order without
+             ;; consuming the JVM stack before the checked state budget.
+             (vswap! pending #(into (subvec % 0 base) (rseq (subvec % base)))))
+           (recur)))
+       {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
+        :legacy-answers (into {} (map (fn [query]
+                                        [query (delay (try
+                                                        (legacy-reader-ownership* graph owner
+                                                                                  (when query {:slot-id (second query)})
+                                                                                  (when query (runtime/thunk (constantly ::selected))) {})
+                                                        (catch clojure.lang.ExceptionInfo error error)))])
+                                      (disj queries ::origins)))
+        :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))
+        :readers-by-origin (reduce (fn [result {:keys [origin reader]}]
+                                     (update result origin (fnil conj #{}) reader)) {} @reads)}))))
+
+
+(defn indexed-reader-ownership
+  "Project one writer query without repeating the original graph walk."
+  [index owner selected]
+  (when-not (= owner (:owner index)) (reject! :index-owner))
+  (let [answer @(get-in index [:legacy-answers [owner (:slot-id selected)]])]
+    (if (instance? clojure.lang.ExceptionInfo answer) (throw answer) answer)))
+
+
+(defn- reader-ownership*
+  [graph owner selected value supplied]
+  (legacy-reader-ownership* graph owner selected value supplied))
+
+
 (defn reader-ownership
   "Actual physical reads of one original delayed environment writer cell."
-  [graph owner selected]
-  (reader-ownership* graph owner selected (runtime/thunk (constantly ::selected)) {}))
+  ([graph owner selected]
+   (indexed-reader-ownership (origin-cell-index graph owner) owner selected))
+  ([_graph owner selected index]
+   (indexed-reader-ownership index owner selected)))
 
 
 (defn supplied-reader-ownership
@@ -181,5 +423,9 @@
 (defn absent-reader-ownership
   "Original free reads that receive nil with no supplied caller arguments.
    Opaque reference initializers and local literal writers remain distinct."
-  [graph owner]
-  (reader-ownership* graph owner nil nil {}))
+  ([graph owner]
+   (legacy-reader-ownership* graph owner nil nil {}))
+  ([_graph owner index]
+   (when-not (= owner (:owner index)) (reject! :index-owner))
+   (let [answer @(get-in index [:legacy-answers nil])]
+     (if (instance? clojure.lang.ExceptionInfo answer) (throw answer) answer))))

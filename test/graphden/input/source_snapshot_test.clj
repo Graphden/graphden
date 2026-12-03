@@ -17,6 +17,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
+    [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-named-types :as named-types]
     [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-scope :as scope]
@@ -29,6 +30,30 @@
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
+
+
+(deftest completed-owner-proofs-do-not-repeat-provenance-analysis
+  (let [owner (ids/fn-id "fixture" :owner)
+        entry {:identity owner :verification :authored-source-equivalent :legacy {:arguments []}}
+        package {:prepared {}}]
+    (with-redefs [snapshot/migrate-binding (fn [& _] entry)
+                  legacy-readers/owner-witnesses (fn [& _] (throw (ex-info "Unnecessary source traversal" {})))]
+      (is (= {:prepared {} :closure-baselines {owner entry}}
+             (snapshot/with-migrated-bindings package [owner] {}))))))
+
+
+(deftest joint-migration-keeps-unexpected-errors-and-unavailable-dependencies
+  (let [owner (ids/fn-id "fixture" :owner)
+        dependency (ids/fn-id "fixture" :dependency)]
+    (doseq [data [{:type :implementation/failed :code :capture-replay-mismatch}
+                  {:type :input/source-scope :code :stale-input-surface}
+                  {:type :input/source-snapshot :code :unverified-source-declaration :fn-id dependency}]]
+      (let [failure (ex-info "Original source failure" data)
+            result (with-redefs [snapshot/migrate-binding (fn [& _] (throw failure))
+                                 legacy-readers/owner-witnesses (fn [& _] (throw (ex-info "Unexpected retry" {})))]
+                     (try (snapshot/with-migrated-bindings {:prepared {}} [owner] {})
+                          (catch clojure.lang.ExceptionInfo error error)))]
+        (is (identical? failure result))))))
 
 
 (defn- read-package-edn

@@ -189,10 +189,11 @@
   "Verify local scope rewrites using source proofs from the declaring packages.
    An imported declaration keeps its original name resolution and verified
    rows even when the importing package uses a different reference spelling."
-  [prepared originals {:keys [definitions baselines legacy-graph query-lookups positional-products terminal-products]} roots]
+  [prepared originals {:keys [definitions baselines legacy-graph joint-capture-verifiers query-lookups positional-products terminal-products]} roots]
   (let [visible (into originals definitions)
         legacy-graph (when legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph))))
         prepared (cond-> prepared
+                   (seq joint-capture-verifiers) (update ::source/joint-capture-verifiers merge (select-keys joint-capture-verifiers (keys baselines)))
                    legacy-graph (assoc ::source-list/authored-terminals (memoize (partial list-ends/authored-terminals legacy-graph (::writers/incoming legacy-graph)))
                                        ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)
                                        ::source-context/parent-alias? (memoize (partial writers/inherited-alias? legacy-graph roots))))
@@ -222,9 +223,10 @@
                         (keep (partial binding-product snapshot/terminal-product package roots) local-proofs))
         inline-ids (for [entry (vals local-proofs)
                          child (rest (tree-seq (comp seq :inline-definitions) (comp vals :inline-definitions) (:v2 entry)))]
-                     (:fn-id child))]
+                     (:fn-id child))
+        exported (merge baselines (select-keys (:closure-baselines package) inline-ids) local-proofs)]
     {:context context :plan verified :certified certified :blocked blocked :package package
      ;; Replaying a certified parent in a dependent package rechecks its
      ;; inline occurrences against their independently certified child rows.
      :source-proof {:definitions visible :query-lookups (:query-lookups package) :positional-products (:positional-products package) :terminal-products (:terminal-products package)
-                    :baselines (merge baselines (select-keys (:closure-baselines package) inline-ids) local-proofs)}}))
+                    :baselines exported :joint-capture-verifiers (select-keys (::source/joint-capture-verifiers context) (keys exported))}}))

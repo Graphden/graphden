@@ -1,0 +1,267 @@
+(ns ^:serial graphden.input.source-origin-cells-test
+  (:require
+    [clojure.set :as set]
+    [clojure.test :refer [deftest is]]
+    [graphden.executor.compile-eager :as eager]
+    [graphden.executor.compile.bindings :as bindings]
+    [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.renames :as renames]
+    [graphden.executor.registry.core :as registry]
+    [graphden.executor.runtime :as runtime]
+    [graphden.input.env-writer-fanout-test :as fanout]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]))
+
+
+(defn original
+  []
+  (let [forms [{:name :produce :args {} :return-type :any}
+               {:name :read :args {:value :any} :return-type :any}
+               {:name :pair :args {:left :any :right :any :third :any :extra :any :free {:type :any :required false}} :return-type :any}
+               {:name :a :parent :read :args {:value {:as :state} :state {:value nil}}}
+               {:name :b :parent :read :args {:value {:as :state} :state {:value false}}}
+               {:name :external :parent :read :args {:value {:as :external-state}}}
+               {:name :root :parent :pair :args {:left :a :right :b :third :a :extra :external :external-state :produce}}]
+        prepared (parse/prepare-module (mapv #(assoc % :namespace "origin-cells") forms) {} {})
+        rows (group-by :kind (parse/parse-prepared-module prepared))]
+    {:prepared prepared :root (ids/fn-id "origin-cells" :root)
+     :graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                    :bindings (:binding rows) :list-items (:binding-list-item rows)})}))
+
+
+(deftest same-name-literal-origins-and-repeated-call-paths-remain-distinct
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [{:keys [graph root]} (original)
+          index (routes/origin-cell-index graph root)
+          a (ids/fn-id "origin-cells" :a)
+          b (ids/fn-id "origin-cells" :b)
+          writers (filter #(= :writer (:kind %)) (:origins index))
+          a-origins (filter #(= a (:fn-id %)) writers)
+          b-origins (filter #(= b (:fn-id %)) writers)]
+      (is (:complete? index))
+      (is (>= (get-in index [:answers ::routes/origins :states]) (get-in index [:answers nil :states])))
+      (is (= 2 (count a-origins)))
+      (is (= 1 (count b-origins)))
+      (is (= 2 (count (set (map :uses a-origins)))))
+      (is (= 1 (count (set (map :binding-id a-origins)))))
+      (is (not= (set a-origins) (set b-origins)))
+      (doseq [origin (concat a-origins b-origins)]
+        (is (uuid? (:binding-id origin)))
+        (is (= :value (:writer-kind origin))))
+      (let [absent (routes/absent-reader-ownership graph root index)
+            writer-readers (into #{} (mapcat #(get-in index [:readers-by-origin %])) writers)]
+        (is (seq (:readers absent)))
+        (is (empty? (set/intersection writer-readers (:readers absent))))))))
+
+
+(deftest one-index-serves-every-root-writer-without-another-resolver-walk
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [{:keys [graph root]} (original)
+          index (routes/origin-cell-index graph root)
+          writers (bindings/collect-env-bindings root graph)
+          expected (mapv #(routes/reader-ownership graph root % index) writers)]
+      (is (seq writers))
+      (with-redefs [bindings/collect-bindings (fn [& _] (throw (ex-info "Unexpected graph rescan" {})))]
+        (is (= expected (mapv #(routes/reader-ownership graph root % index) writers))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unproved" (routes/indexed-reader-ownership index (random-uuid) (first writers)))))))
+
+
+(deftest missing-and-supplied-nil-or-false-are-separate-origins
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [{:keys [graph root]} (original)
+          field (ids/slot-id (ids/fn-id "origin-cells" :pair) :free)
+          missing (routes/origin-cell-index graph root)
+          nil-input (routes/origin-cell-index graph root {field nil})
+          false-input (routes/origin-cell-index graph root {field false})
+          origins-for (fn [index] (into #{} (keep #(when (= field (get-in % [:reader :slot-id])) (:origin %))) (:reads index)))]
+      (is (= #{{:kind :absent}} (origins-for missing)))
+      (is (= #{{:kind :supplied :input-key field :value nil}} (origins-for nil-input)))
+      (is (= #{{:kind :supplied :input-key field :value false}} (origins-for false-input)))
+      (is (not= (origins-for nil-input) (origins-for false-input))))))
+
+
+(deftest nested-callbacks-keep-separate-positional-cells-at-the-same-physical-reader
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [forms [{:name :map :args {:func [:fn {:item :any} :any] :coll [:list :any]} :return-type [:list :any]}
+                 {:name :pair :args {:left :any :right :any} :return-type :any}
+                 {:name :read :args {:value :any} :return-type :any}
+                 {:name :item :parent :read :args {:value {:as :item}} :lambda-params [:item]}
+                 {:name :inner :parent :map :args {:func :item :coll {:value []}}}
+                 {:name :outer :parent :pair :args {:left :item :right :inner} :lambda-params [:item]}
+                 {:name :root :parent :map :args {:func :outer :coll {:value []}}}]
+          prepared (parse/prepare-module (mapv #(assoc % :namespace "origin-nested") forms) {} {})
+          rows (group-by :kind (parse/parse-prepared-module prepared))
+          graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                        :bindings (:binding rows) :list-items (:binding-list-item rows)})
+          index (routes/origin-cell-index graph (ids/fn-id "origin-nested" :root))
+          cells (into {} (filter (fn [[origin _]] (= :positional (:kind origin)))) (:readers-by-origin index))]
+      (is (= 2 (count cells)))
+      (is (= 1 (count (set (mapcat #(map :slot-id %) (vals cells))))))
+      (is (= #{:item} (set (map :parameter (keys cells)))))
+      (is (= 2 (count (set (map :edge (keys cells))))))
+      (is (= #{0 1} (set (map (comp count :callbacks) (keys cells))))))))
+
+
+(deftest a-selected-initializer-is-excluded-before-errors-and-budget
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [{:keys [graph root]} (original)
+          produce (ids/fn-id "origin-cells" :produce)
+          writer (first (filter #(= produce (:ref-id %)) (bindings/collect-env-bindings root graph)))
+          expected (routes/reader-ownership graph root writer)
+          missing (update graph :fn-map dissoc produce)
+          index (routes/origin-cell-index missing root)]
+      (is (some? writer))
+      (is (false? (:complete? index)))
+      (is (= expected (routes/reader-ownership missing root writer index)))
+      (is (= :owner (some-> index :answers (get nil) :error ex-data :reason)))
+      (is (thrown? clojure.lang.ExceptionInfo (routes/absent-reader-ownership missing root index)))
+      (let [collect bindings/collect-bindings
+            closest lookups/closest-binding-for-slot
+            edge (random-uuid)
+            slot (random-uuid)]
+        (with-redefs [bindings/collect-bindings (fn [id g] (if (= id produce) [{:kind :ref :slot-id slot :ref-id produce}] (collect id g)))
+                      lookups/closest-binding-for-slot (fn [id sid g] (if (= id produce) {:id edge} (closest id sid g)))]
+          (let [cyclic (routes/origin-cell-index graph root)]
+            (is (= expected (routes/reader-ownership graph root writer cyclic)))
+            (is (= :budget (some-> cyclic :answers (get nil) :error ex-data :reason)))
+            (is (= 8192 (get-in cyclic [:answers nil :states])))
+            (is (< (get-in cyclic [:answers [root (:slot-id writer)] :states]) 8192))))))))
+
+
+(deftest deferred-reference-capture-retains-the-original-shadow-without-forcing
+  (let [{:keys [raw root signatures calls legacy]} (fanout/fixture true)]
+    (binding [registry/*rich-types-override* (atom {:by-id signatures :by-name {}})
+              registry/*per-org-rich-override* (atom {})]
+      (let [writer (first (filter #(= :state (:env-name %)) (bindings/collect-env-bindings root raw)))
+            index (routes/origin-cell-index raw root)
+            observed (routes/reader-ownership raw root writer index)]
+        (is (:complete? index))
+        (is (= 2 (count (:readers observed))))
+        (is (= 1 (count (set (map :slot-id (:readers observed))))))
+        (is (zero? @calls))
+        (is (= [["computed" "local" "computed"] ["computed" "local" "computed"]] (legacy {})))
+        (is (= 1 @calls))))))
+
+
+(deftest repeated-sequence-projection-keeps-both-original-operand-identities
+  (let [owner (random-uuid)
+        slot (random-uuid)
+        list-slot (random-uuid)
+        items [{:id (random-uuid) :projection-slot-id slot} {:id (random-uuid) :projection-slot-id slot}]
+        graph {:fn-map {owner {:id owner}} :slot-map {slot {:id slot :name "item"}}}]
+    (with-redefs [bindings/collect-env-bindings (fn [& _] [])
+                  bindings/collect-bindings (fn [& _] [{:kind :seq :slot-id list-slot :items items}])]
+      (let [index (routes/origin-cell-index graph owner)
+            observed (get-in index [:answers nil :readers])]
+        (is (:complete? index))
+        (is (= 2 (count observed)))
+        (is (= (set (map :id items)) (set (map :item-id observed))))
+        (is (= #{0 1} (set (map :item-position observed))))
+        (is (= #{list-slot} (set (map :list-slot-id observed))))))))
+
+
+(defn- throw-old!
+  [reason]
+  (throw (ex-info "Unproved original reader routing" {:reason reason})))
+
+
+;; Frozen pre-index interpreter: its selected writer is always a thunk,
+;; including literal writers. Keep this compatibility oracle independent
+;; from the all-origin engine and its query cache.
+(defn- frozen-old-reader-ownership
+  "Prove every read that receives this original writer cell. Follow value
+   producers even when their result is callable; actual graph callbacks get
+   their own positional cells. Local initializers restore their caller keys.
+   The bounded walk retains environment state because sibling frames may
+   shadow the same physical alias with different writers."
+  [graph owner selected value supplied]
+  (let [other (runtime/thunk (constantly ::other))
+        seen (volatile! #{})
+        reads (volatile! #{})
+        all (volatile! #{})
+        remaining (volatile! 8192)]
+    (letfn [(read!
+              [fid env callbacks uses id name]
+              (when-not (uuid? id) (throw-old! :reader-id))
+              (vswap! all conj id)
+              (when (identical? value (if (contains? env id) (get env id) (get env name)))
+                (vswap! reads conj {:fn-id fid :slot-id id :name name :callbacks callbacks :uses uses})))
+            (walk
+              [fid caller callbacks uses]
+              (let [state [fid caller callbacks uses]]
+                (when-not (contains? @seen state)
+                  (when (neg? (vswap! remaining dec)) (throw-old! :budget))
+                  (vswap! seen conj state)
+                  (when-not (get-in graph [:fn-map fid]) (throw-old! :owner))
+                  (let [caller (renames/apply-rename-aliases caller (renames/compute-rename-aliases fid graph))
+                        native (bindings/collect-bindings fid graph)
+                        writers (bindings/collect-env-bindings fid graph)
+                        routes (mapv (partial #'routes/writer-routes graph fid native) writers)
+                        env (reduce (fn [result [writer route-ids]]
+                                      (let [cell (cond (= [owner (:slot-id selected)] [fid (:slot-id writer)]) value
+                                                       (= :value (:kind writer)) ::literal
+                                                       (= :ref (:kind writer)) other
+                                                       :else (throw-old! :writer))]
+                                        (reduce #(assoc %1 %2 cell) (assoc result (:env-name writer) cell) route-ids)))
+                                    caller (map vector writers routes))]
+                    (doseq [[writer route-ids] (map vector writers routes)
+                            :when (not= [owner (:slot-id selected)] [fid (:slot-id writer)])]
+                      (case (:kind writer)
+                        :ref (walk (:ref-id writer) (#'routes/reference-environment graph fid
+                                                                                    (#'eager/binding-scope env caller (:env-name writer) route-ids) writer)
+                                   (cond-> callbacks (#'routes/callback-edge graph fid writer) (conj (#'routes/callback-edge graph fid writer)))
+                                   (conj uses (:id (lookups/closest-binding-for-slot fid (:slot-id writer) graph))))
+                        :value nil))
+                    (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
+                      (case kind
+                        :free (read! fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
+                        :ref (let [writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
+                                   local (if writer (#'eager/binding-scope env caller ext-name
+                                                                           (#'routes/writer-routes graph fid native writer)) env)]
+                               (walk ref-id (#'routes/reference-environment graph fid local binding)
+                                     (cond-> callbacks (#'routes/callback-edge graph fid binding) (conj (#'routes/callback-edge graph fid binding)))
+                                     (conj uses (:id (lookups/closest-binding-for-slot fid slot-id graph)))))
+                        :seq (doseq [item items]
+                               (cond
+                                 (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)))
+                                 (:projection-slot-id item)
+                                 (read! fid env callbacks uses (:projection-slot-id item)
+                                        (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])))
+                                 (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
+                                 (let [name (keyword (get-in item [:value :as]))
+                                       id (get-in graph [:slot-by-fn-name [(or binder-fn-id fid) name] :id])]
+                                   (read! fid env callbacks uses id name))))
+                        (:value :fn-ref) nil
+                        (throw-old! kind)))))))]
+      (walk owner supplied [] [])
+      {:readers @reads :all-reader-ids @all})))
+
+
+(deftest legacy-two-parameter-queries-retain-their-frozen-answers
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [forms [{:name :host :args {:func [:fn {:x :any :y :any} :any]} :return-type :any}
+                 {:name :read :args {:value :any :x :any :y :any} :return-type :any}
+                 {:name :callback :parent :read :args {:value {:as :state}} :lambda-params [:x :y]}
+                 {:name :root :parent :host :args {:func :callback :state {:value false}}}]
+          prepared (parse/prepare-module (mapv #(assoc % :namespace "origin-sparse") forms) {} {})
+          rows (group-by :kind (parse/parse-prepared-module prepared))
+          graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                        :bindings (:binding rows) :list-items (:binding-list-item rows)})
+          root (ids/fn-id "origin-sparse" :root)
+          writer (first (bindings/collect-env-bindings root graph))
+          expected (frozen-old-reader-ownership graph root writer (runtime/thunk (constantly ::selected)) {})
+          index (routes/origin-cell-index graph root)]
+      (is (some? writer))
+      (is (seq (:readers expected)))
+      (is (= expected (routes/reader-ownership graph root writer index)))
+      (is (= expected (routes/reader-ownership graph root writer)))
+      (is (= (frozen-old-reader-ownership graph root nil nil {}) (routes/absent-reader-ownership graph root index)))
+      (is (false? (:complete? index)))
+      (is (= :sparse-callback-presence (some-> index :answers (get ::routes/origins) :error ex-data :reason))))))

@@ -31,8 +31,10 @@
     [graphden.input.source-rename :as rename]
     [graphden.input.source-restored-input :as restored]
     [graphden.input.source-use-paths :as use-paths]
+    [graphden.input.source-writer-cells :as writer-cells]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]))
 
@@ -1143,6 +1145,39 @@
             by-slot)))
 
 
+(defn- unchanged-occupied-reader?
+  [before after [[_ use-path] fields :as address]]
+  (let [old (descriptor/find-node (get-in before [:scopes use-path :configured-contract]) fields)
+        current (descriptor/find-node (get-in after [:scopes use-path :configured-contract]) fields)]
+    (and old (migration/same-edn? old current)
+         (loop [at address seen #{}]
+           (let [prior (reads/binding-at before at)
+                 installed (reads/binding-at after at)]
+             (and (not (seen at)) (uuid? (:binding-id prior))
+                  (migration/same-edn? prior installed)
+                  (case (get-in prior [:reference :mode])
+                    :literal (= :value (get-in prior [:expression :kind]))
+                    :value (and (= :ref (get-in prior [:expression :kind]))
+                                (uuid? (get-in prior [:expression :fn-id])))
+                    :projection (let [source (get-in prior [:reference :source])]
+                                  (and source
+                                       (= {:kind :projection :scope (first source) :path (second source)} (:expression prior))
+                                       (recur source (conj seen at))))
+                    false)))))))
+
+
+(defn- preserves-joint-projection-readers?
+  [before after projections]
+  (every? (fn [[slot certificates]]
+            (let [actual (into #{} (keep (fn [[scope contract]]
+                                           (when (some #(= slot (:id %)) (:fields contract)) [scope [slot]])))
+                               (get-in after [:public-input :scope-contracts]))
+                  requested (set (map :address certificates))]
+              (and (every? actual requested)
+                   (every? #(or (requested %) (unchanged-occupied-reader? before after %)) actual))))
+          (group-by #(first (get-in % [:row :target-path])) projections)))
+
+
 (defn- replacement-inputs?
   [snapshot analyze after {:keys [address public-path row]} capture-path inputs]
   (let [[[owner path]] address
@@ -1480,7 +1515,11 @@
           producers (or (::owner-producers snapshot) [{:producer-graph producer :initializer initializer}])
           expanded (mapv (fn [{:keys [producer-graph initializer]}]
                            {:graph producer-graph :initializer initializer
-                            :routes (filter #(= :input-field (:kind (val %))) (get-in producer-graph [:public-input :routes]))}) producers)
+                            :routes (filter (fn [[_ {[[_ uses] fields] :address :as route}]]
+                                              (and (= :input-field (:kind route))
+                                                   (not (contains? (::joint-input-addresses snapshot)
+                                                                   [[owner (into [(get-in initializer [:row :id])] uses)] fields]))))
+                                            (get-in producer-graph [:public-input :routes]))}) producers)
           producer-routes (mapcat :routes expanded)
           producer-addresses (into #{} (mapcat (fn [{:keys [initializer routes]}]
                                                  (map (fn [[_ {[[_ uses] path] :address}]]
@@ -1538,6 +1577,116 @@
 (defn- owner-initializer?
   [[{:keys [expression policy]} {:keys [ref-fn-id]}]]
   (and (= :ref (first expression)) (uuid? ref-fn-id) (empty? policy)))
+
+
+(defn- joint-reader-candidate
+  [snapshot owner reader {:keys [graph route prefix initializer]}]
+  (let [[path value] route
+        [[root uses] fields] (:address value)
+        context (use-paths/original-reader-context snapshot graph [root uses] (:callbacks reader))]
+    (when (and (= [(:slot-id reader)] fields)
+               (= (:fn-id reader) (get-in graph [:scopes uses :fn-id]))
+               (= (:uses reader) (into prefix (:uses context))) context)
+      (let [[path route certificate] (public-route-certificate snapshot graph owner [path value] prefix initializer)]
+        {:path path :route route :certificate certificate}))))
+
+
+(defn- joint-reader
+  [snapshot owner original anchor writer candidates reader]
+  (let [[one & more] (keep (partial joint-reader-candidate snapshot owner reader) candidates)]
+    (when (and one (empty? more))
+      (let [{:keys [path route certificate]} one
+            [[_ uses] fields :as address] (:address route)
+            row (rows/normalize {:kind :input-binding :fn-id owner :org-id (get-in snapshot [:fns owner :org-id])
+                                 :id (migration/derived-id :forwarded-field owner uses (first fields))
+                                 :scope-path uses :target-path fields :expression-kind "projection" :value-present false
+                                 :projection-scope-path [] :projection-path (:target-path writer)})]
+        (merge certificate
+               {:snapshot-id (:snapshot-id snapshot) :source-path (:source-path original)
+                :owner-parents (get-in snapshot [:fns owner :parent-ids])
+                :public-path path :address address :source-names [(:field anchor)]
+                :nested-reader? true :original-reader reader ::reads/owner-writer writer :row row})))))
+
+
+(defn joint-owner-value-input
+  "Prepare every own environment cell and every independently traced reader
+   together. No new candidate is analyzed here; the existing source parser and
+   whole captured-input replay must check the complete emitted proposal."
+  [{owner :identity :keys [source] :as entry} paths snapshot analyze]
+  (when-let [index-delay (:source-origin-cells snapshot)]
+    (let [index @index-delay
+          incoming (when-let [coverage (:source-callable-entry-coverage snapshot)] @coverage)]
+      ;; Owner-local replay proves named calls here. Incoming callback ABIs,
+      ;; including dominated/unused formals, need the separate per-site pass.
+      (when (and (:complete? index) (:complete? incoming)
+                 (every? #(= :value (:mode %)) (:contexts incoming))
+                 (empty? (get-in index [:graph :fn-map owner :lambda-params])))
+        (let [omitted (legacy-omissions entry paths snapshot [])
+              before (checked-graph analyze snapshot owner true)
+              originals (mapv (fn [[arg binding]]
+                                {:binding binding :argument arg :source-path (:source-path arg) :expression (:expression arg)
+                                 :meaning (if (true? (:value-present binding)) [:value (:value binding)] [:ref (:ref-fn-id binding)])}) omitted)
+              producers (into {} (keep (fn [{:keys [binding]}]
+                                         (when-let [target (:ref-fn-id binding)]
+                                           [(:id binding) (checked-graph analyze snapshot target true)]))) originals)
+              anchor-of (fn [{:keys [binding argument expression source-path]}]
+                          (let [field (restored/initializer-field (:id binding))
+                                type (if (true? (:value-present binding))
+                                       (literals/classify-literal (:value binding))
+                                       (get-in producers [(:id binding) :scopes [] :signature :return]))]
+                            (when-not (and type (not (types/type-any? types/type-var? type))
+                                           (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
+                              (reject! :joint-writer-type-required))
+                            {:field field :source-field (peek source-path) :type type :authored (get-in source source-path)
+                             :expression expression
+                             :row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner field)]] nil)
+                                    (:reference-configuration argument) (assoc :type-override-fn-id (:type-override-fn-id binding)))}))
+              plan (writer-cells/plan index owner originals anchor-of)
+              positional (when-let [proof (:source-positional-origin-cells snapshot)] @proof)
+              positional-plan (when positional (writer-cells/plan positional owner originals anchor-of))]
+          (when (and (= :draft (:status plan))
+                     (or (nil? positional-plan)
+                         (and (= :draft (:status positional-plan))
+                              (= (mapv #(select-keys % [:origin :readers]) (:cells plan))
+                                 (mapv #(select-keys % [:origin :readers]) (:cells positional-plan))))))
+            (let [cells (:cells plan)
+                  initializers (mapv (fn [{:keys [anchor original]}]
+                                       (merge (select-keys anchor [:field :type :source-field :row])
+                                              {:owner-value? true :slot-id (get-in original [:binding :slot-id])})) cells)
+                  producer-facts (vec (keep (fn [initializer]
+                                              (when-let [graph (get producers (get-in initializer [:row :id]))]
+                                                {:producer-graph graph :initializer initializer})) initializers))
+                  candidates (into (mapv (fn [route] {:graph before :route route :prefix []})
+                                         (filter #(= :input-field (:kind (val %))) (get-in before [:public-input :routes])))
+                                   (mapcat (fn [{:keys [producer-graph initializer]}]
+                                             (map (fn [route]
+                                                    {:graph producer-graph :route route
+                                                     :prefix [(get-in initializer [:row :id])] :initializer initializer})
+                                                  (filter #(= :input-field (:kind (val %))) (get-in producer-graph [:public-input :routes])))))
+                                   producer-facts)
+                  readers (into [] (mapcat (fn [{:keys [anchor original readers]}]
+                                             (map (partial joint-reader snapshot owner original anchor (:row anchor) candidates)
+                                                  (sort-by pr-str readers)))) cells)
+                  mapped (set (keep :address readers))
+                  uncovered (remove (fn [{:keys [producer-graph initializer]}]
+                                      (every? (fn [[_ {[[_ uses] fields] :address}]]
+                                                (mapped [[owner (into [(get-in initializer [:row :id])] uses)] fields]))
+                                              (filter #(= :input-field (:kind (val %))) (get-in producer-graph [:public-input :routes])))) producer-facts)
+                  shared (when (seq uncovered)
+                           (shared-producer-inputs (assoc snapshot ::owner-producers producer-facts ::joint-input-addresses mapped)
+                                                   before (:producer-graph (first producer-facts)) (first initializers)))
+                  all-readers (into readers (:readers shared))]
+              ;; Only the original public-input receipt may bridge external
+              ;; caller cells. Omitted values retain their own original policy.
+              (when (and (seq cells) (every? some? readers) (= (count readers) (count mapped))
+                         (or (empty? uncovered) shared)
+                         (= (count all-readers) (count (set (map :address all-readers)))))
+                {:before before :owner-value? true :shared-producer-inputs? true
+                 :needs-public-cells? (boolean (:needs-public-cells? shared))
+                 :initializer (first initializers) :initializers initializers :producer-graphs producer-facts
+                 :anchors (into (mapv #(dissoc (:anchor %) :row) cells) (:anchors shared)) :readers all-readers
+                 :joint-writers {:version 1 :owner owner :writer-binding-ids (:original-binding-ids plan)
+                                 :entry-modes (cond-> #{:named} positional-plan (conj :positional))}}))))))))
 
 
 (defn- owner-value-input-one
@@ -1817,7 +1966,7 @@
 
 (defn verify-captured-inputs
   "Recheck the complete projected graph after reading the staged declaration."
-  [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells]}]
+  [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells joint-writers]}]
   (let [owner (:fn-id before)
         initializers (or initializers [initializer])
         root-rows (into (mapv :row initializers) (map :writer-row) public-cells)
@@ -1833,7 +1982,9 @@
                    (or (not producer-graph) shared-producer-inputs? (seq producer-paths))
                    (or (not owner-value?) (owner-value-surface? before after readers producer-paths))
                    (preserves-occupancy? prior current (into readers root-certs))
-                   (preserves-projection-readers? after readers)
+                   (if joint-writers
+                     (preserves-joint-projection-readers? before after readers)
+                     (preserves-projection-readers? after readers))
                    (public-domains/retained? after anchors)
                    (public-cells/retained? after public-cells)
                    (external/preserves-capture-inputs? before after readers (constantly false))

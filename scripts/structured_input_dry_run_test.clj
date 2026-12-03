@@ -385,6 +385,26 @@
           (is (nil? (get-in artifact [:report :packages 0 :generated-patch]))))))))
 
 
+(deftest writer-verifiers-reach-dependent-packages-and-the-artifact-round-trips-as-edn
+  (with-repository
+    (fn [root roots]
+      (package! root "origin" [] [["base" "origin" [identity-fn]]])
+      (package! root "consumer" ["origin"] [["api" "consumer" [{:name :local :args {} :return-type :text}]]])
+      (let [owner (ids/fn-id "origin" :id)
+            verifier (fn [source rows receipt] (= [source rows receipt] [::source ::rows ::receipt]))
+            seen (atom {})
+            verify (fn [context definitions proof]
+                     (let [module (:namespace (first definitions))]
+                       (swap! seen assoc module (get-in proof [:joint-capture-verifiers owner]))
+                       {:context context
+                        :plan (input-source/verify-module (input-source/plan-module definitions context) context)
+                        :source-proof (if (= "origin" module) {:joint-capture-verifiers {owner verifier}} {})}))
+            artifact (dry/migration-artifact roots nil {:verify-scopes verify})]
+        (is (= {"origin" nil "consumer" verifier} @seen))
+        (is (= {:supported 2 :blocked 0} (get-in artifact [:report :counts])))
+        (is (= artifact (edn/read-string (pr-str artifact))))))))
+
+
 (deftest generated-projections-require-their-exact-binding-ledger
   (let [owner (random-uuid)
         id (random-uuid)

@@ -126,6 +126,7 @@
   (let [proofs (keep #(get-in states [% :source-proof]) (:dependencies package))]
     {:definitions (vec (distinct (mapcat :definitions proofs)))
      :baselines (reduce into {} (map :baselines proofs))
+     :joint-capture-verifiers (reduce into {} (map :joint-capture-verifiers proofs))
      :positional-products (reduce into {} (map :positional-products proofs))
      :terminal-products (reduce into {} (map :terminal-products proofs))
      :query-lookups (reduce into {} (map :query-lookups proofs))}))

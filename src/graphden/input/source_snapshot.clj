@@ -1195,28 +1195,51 @@
            :source-query-parameters (query-parameters/boundaries (:query-lookups package)))))
 
 
+(defn- scoped-analysis-view
+  [package owner roots entry paths witnesses]
+  (let [baseline (omit-arguments package owner (mapv second paths))
+        _ (when-not (source-context/has-reference-use? (:prepared baseline) (get-in baseline [:declarations owner]))
+            (reject! :missing-reference-use owner))
+        targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
+        {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
+        context (merge (with-callback-readers context package owner roots) witnesses)
+        analyze #(analysis/analyze-effective-input %1 %2 options)
+        original (delay (analyze context owner))]
+    {:baseline baseline :paths paths :context context :entry entry
+     :analyze (fn [candidate id]
+                (if (and (identical? context candidate) (= id owner)) @original (analyze candidate id)))}))
+
+
 (defn- scoped-analysis
   [package owner roots entry]
-  (let [blockers (:blockers entry)
-        paths (mapv :source-path blockers)]
+  (let [blockers (:blockers entry) paths (mapv :source-path blockers)]
     (when-not (and (seq paths) (every? #(= :ref-scope-required (:code %)) blockers)
                    (every? #(and (= 2 (count %)) (= :args (first %))) paths))
       (reject! :unsupported-scope-source owner))
-    (let [baseline (omit-arguments package owner (mapv second paths))
-          _ (when-not (source-context/has-reference-use? (:prepared baseline) (get-in baseline [:declarations owner]))
-              (reject! :missing-reference-use owner))
-          ;; The removed values may be references. Their declarations must
-          ;; belong to the frozen closure before the aggregate overlay runs.
-          targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
-          {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
-          context (with-callback-readers context package owner roots)
-          analyze #(analysis/analyze-effective-input %1 %2 options)
-          original (delay (analyze context owner))]
-      {:baseline baseline :paths paths :context context :entry entry
-       :analyze (fn [candidate id]
-                  (if (and (identical? context candidate) (= id owner))
-                    @original
-                    (analyze candidate id)))})))
+    (scoped-analysis-view package owner roots entry paths nil)))
+
+
+(defn- joint-scoped-analysis
+  [package owner roots entry]
+  (when (and (seq (:blockers entry)) (every? #(= :ref-scope-required (:code %)) (:blockers entry)))
+    (let [witnesses (readers/owner-witnesses (:prepared package) owner roots (:legacy-graph package))
+          index (some-> (:source-origin-cells witnesses) deref)
+          writer-ids (into #{} (keep (fn [[origin contexts]]
+                                       (when (and (= :writer (:kind origin)) (= owner (:fn-id origin))
+                                                  (= [] (:uses origin)) (= [] (:callbacks origin))
+                                                  (some #(= owner (get-in % [:binding :fn-id])) contexts))
+                                         (:binding-id origin)))) (:initializers index))
+          arguments (filter #(contains? writer-ids (get-in % [:origin :binding-id])) (get-in entry [:legacy :arguments]))
+          paths (mapv :source-path arguments)]
+      (when (and (:complete? index) (seq paths)
+                 (= writer-ids (set (map #(get-in % [:origin :binding-id]) arguments)))
+                 (= (count writer-ids) (count paths) (count (set paths)))
+                 (every? #(and (= 2 (count %)) (= :args (first %))) paths)
+                 (every? (set paths) (map :source-path (:blockers entry))))
+        ;; Omit every writer together, including literals the old planner could
+        ;; lower alone. Keep the actual original source and physical rows intact.
+        (let [view (assoc entry :blockers (mapv #(hash-map :code :ref-scope-required :source-path %) paths))]
+          (scoped-analysis-view package owner roots view paths witnesses))))))
 
 
 (defn- scoped-certificates
@@ -1236,29 +1259,59 @@
                  annotations))))
 
 
+(defn- capture-public-cells
+  [entry owner capture]
+  (assoc capture :public-cells
+         (when (:needs-public-cells? capture)
+           (into [] (keep (fn [{:keys [public-receipt]}]
+                            (when public-receipt (public-cells/plan (:source entry) owner public-receipt)))) (:anchors capture)))))
+
+
+(defn- source-capture
+  [capture]
+  (dissoc capture :before :producer-graph :producer-graphs))
+
+
+(defn- joint-source-verifier
+  [owner {:keys [entry paths context analyze]} baseline]
+  ;; Derive a second recipe from immutable original inputs, never from the
+  ;; candidate. Retain only source receipts, not an analyzer/whole graph per owner.
+  (let [expected (some->> ((requiring-resolve 'graphden.input.source-scope/joint-owner-value-input) entry paths context analyze)
+                          (capture-public-cells entry owner)
+                          source-capture)
+        original-source (:source entry)
+        original-records (get-in entry [:legacy :records])]
+    (fn [source records capture]
+      (and (migration/same-edn? source original-source)
+           (migration/same-edn? records original-records)
+           (migration/same-edn? baseline (:baseline capture))
+           expected
+           (migration/same-edn? expected (dissoc capture :baseline))))))
+
+
 (defn- migrate-captured-inputs
-  [package owner roots {:keys [entry baseline]} capture]
+  [package owner roots {:keys [entry baseline] :as scoped} capture]
   (let [baseline-entry (plan-entry baseline owner)
-        prepared (assoc (:prepared package) :fn-defs [(get-in package [:declarations owner])])
-        {:keys [anchors readers before] :as capture}
-        (assoc capture :public-cells
-               (when (:needs-public-cells? capture)
-                 (into [] (keep (fn [{:keys [public-receipt]}]
-                                  (when public-receipt (public-cells/plan (:source entry) owner public-receipt)))) (:anchors capture))))
+        verifier (when (:joint-writers capture)
+                   (joint-source-verifier owner scoped baseline-entry))
+        prepared (cond-> (assoc (:prepared package) :fn-defs [(get-in package [:declarations owner])])
+                   verifier (assoc-in [::source/joint-capture-verifiers owner] verifier))
+        {:keys [anchors readers before] :as capture} (capture-public-cells entry owner capture)
         candidate (assoc entry :status :supported :blockers []
-                         :captured-inputs (assoc (dissoc capture :before :producer-graph :producer-graphs) :baseline baseline-entry)
+                         :captured-inputs (assoc (source-capture capture) :baseline baseline-entry)
                          :proposed (source/captured-input-proposal (:proposed baseline-entry) anchors readers (:public-cells capture)))
         checked-entry (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
     (when-not (= :authored-source-equivalent (:verification checked-entry))
       (reject! (or (get-in checked-entry [:blockers 0 :code]) :unverified-captured-input) owner))
-    (let [replay (assoc-in package [:closure-baselines owner] checked-entry)
+    (let [replay (cond-> (assoc-in package [:closure-baselines owner] checked-entry)
+                   verifier (assoc-in [:prepared ::source/joint-capture-verifiers owner] verifier))
           {:keys [context options]} (freeze-source-analysis replay [owner] roots)
           after (analysis/analyze-effective-input context owner options)]
       (let [plans (get-in checked-entry [:legacy-leaf :public-cells])]
         (scope/verify-captured-inputs before after
                                       (assoc capture :public-cells plans
                                              :readers (public-cells/materialized-readers owner readers plans))))
-      checked-entry)))
+      (cond-> checked-entry verifier (assoc ::source/joint-capture-verifier verifier)))))
 
 
 (defn verify-binding
@@ -1794,15 +1847,42 @@
         (update :prepared source-context/with-scoped-references result))))
 
 
+(defn- joint-writer-retry?
+  [{:keys [type code] :as data}]
+  (or (owner-value-proof-rejection? data)
+      (case type
+        :input/source-scope (contains? #{:scope-replay-mismatch :nonunique-reference-input :missing-reference-input
+                                         :nonunique-reference-use :unproved-reference-binding :invalid-lambda-params} code)
+        :input/source-snapshot (contains? #{:missing-reference-use :unsupported-legacy-leaf
+                                            :legacy-use-binding-mismatch :unsupported-scope-source} code)
+        :input/unresolved-contract (contains? #{:projection-cycle :reference-cycle} code)
+        false)))
+
+
+(defn- migrate-all-writers
+  [package owner roots]
+  (try
+    (migrate-binding package owner roots)
+    (catch clojure.lang.ExceptionInfo failure
+      (when-not (joint-writer-retry? (ex-data failure)) (throw failure))
+      (or (when-let [scoped (joint-scoped-analysis package owner roots (plan-entry package owner))]
+            (when-let [capture ((requiring-resolve 'graphden.input.source-scope/joint-owner-value-input)
+                                (:entry scoped) (:paths scoped) (:context scoped) (:analyze scoped))]
+              (migrate-captured-inputs package owner roots scoped capture)))
+          (throw failure)))))
+
+
 (defn with-migrated-bindings
   "Certify legacy binding owners in dependency order. Record the exact checked
    rows so later owners can freeze a closure containing those dependencies."
   [package owners roots]
   (reduce (fn [package owner]
-            (let [{:keys [verification] :as result} (migrate-binding package owner roots)]
+            (let [result (migrate-all-writers package owner roots)
+                  verifier (::source/joint-capture-verifier result)
+                  {:keys [verification] :as result} (dissoc result ::source/joint-capture-verifier)]
               (when-not (= :authored-source-equivalent verification)
                 (reject! :unverified-scoped-declaration owner))
-              (-> package
+              (-> (cond-> package verifier (assoc-in [:prepared ::source/joint-capture-verifiers owner] verifier))
                   (assoc-in [:closure-baselines owner] result)
                   (update :prepared source-context/with-scoped-references result))))
           package owners))

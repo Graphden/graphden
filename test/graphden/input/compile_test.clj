@@ -951,8 +951,6 @@
         checked (analysis/analyze-effective-input ctx (fixture/id :root) {:check-expression (requiring-resolve 'graphden.types.check/check-input-binding)})
         opts {:context ctx :implementations (fixture/implementations definitions functions)}
         callable (compile/compile-named checked opts)]
-    (is (= :unsupported-browser-callback-default
-           (rejection-code #(browser/export-named checked (assoc opts :snapshot-id (:snapshot-id ctx) :allow-fn? (constantly true))))))
     (is (= [[true true] [false false]] (invoke callable {} {})))
     (is (= [true false] @observed))
     (reset! observed [])

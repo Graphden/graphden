@@ -248,8 +248,6 @@
     ;; The checked browser closure opcode can only run in its root frame.
     (when (some (fn [[frame layout]] (and (not= root-scope frame) (some creators (:scopes layout)))) frame-layouts)
       (ir/reject! :unsupported-closure-scope {}))
-    (when (seq (get-in frame-layouts [root-scope :local-default-inputs]))
-      (ir/reject! :unsupported-browser-callback-default {}))
     (check-defaults! analysis plan options)
     (when (and closed?
                (or (seq parameters)

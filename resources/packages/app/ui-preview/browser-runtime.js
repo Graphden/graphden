@@ -706,8 +706,11 @@
                 || functions.get(value.source)?.frame !== frame.frame) {
               throw new Error('Unsupported browser expression');
             }
-            const input = frame.slots.has(value.slot)
-              ? force(frame.slots.get(value.slot)) : call(value.source, frame);
+            // The raw override belongs to the declaring invocation; the
+            // default itself still evaluates in this fresh callback frame.
+            const supplied = frame.slots.has(value.slot) ? frame.slots : frame.parent?.slots;
+            const input = supplied?.has(value.slot)
+              ? force(supplied.get(value.slot)) : call(value.source, frame);
             return checkedInput(input, value.type, tick);
           }
           case 'validate':

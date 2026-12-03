@@ -87,6 +87,8 @@
                     (into {}
                           (map (fn [{:keys [field nullable? enum-name] field-type :type}]
                                  [field (cond-> {:type field-type :nullable? nullable?}
+                                          (and (#{:fn :fn-version} entity-name) (= :constraint field))
+                                          (assoc :type-constraint? true)
                                           enum-name (assoc :enum-name enum-name))])
                                fields))))
            {}))))

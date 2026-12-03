@@ -222,7 +222,8 @@
 
 (defn- type-constraint?
   [field-spec value]
-  (and (= (:uuid field-spec) (get-in gds/fn-fields [:constraint :uuid]))
+  (and (or (true? (:type-constraint? field-spec))
+           (= (:uuid field-spec) (get-in gds/fn-fields [:constraint :uuid])))
        (nominal/structural-body? {:constraint value})))
 
 

@@ -9,6 +9,7 @@
   (:require
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.packages.records.types :as record-types]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -50,6 +51,32 @@
 ;; ============================================================================
 ;; wrap-with-versioning / versioned-storage? / unwrap / current-branch-id
 ;; ============================================================================
+
+(deftest polymorphic-fn-constraints-survive-postgres-and-branch-resolution
+  (let [base (base-storage)
+        body '[:fn {:item a} [:set a] :any :unknown]
+        type-row #(first (record-types/inline-fn-type-rows-from-form %))
+        {type-id :id body-hash :anonymous-hash :as original} (type-row body)]
+    (try
+      (let [main (vs/wrap-with-versioning base)
+            _ (sp/create-entity main :fn (dissoc original :kind))
+            slot (sp/create-entity main :slot {:name "ordinary-json" :type-fn-id type-id})
+            ordinary (sp/create-entity main :binding {:fn-id type-id :slot-id (:id slot) :value 'a})
+            old (vs/switch-branch main (:id (vs/create-branch! main "read-types")))
+            version (first (sp/query-entities base :fn-version {:fn-id type-id}))]
+        (doseq [row [(sp/read-entity base :fn type-id) version
+                     (sp/read-entity old :fn type-id)
+                     (first (filter #(= type-id (:id %)) (res/resolve-all-entities base :fn (vs/current-branch-id old) {})))]]
+          (is (= body (:constraint row)))
+          (let [reparsed (type-row (:constraint row))]
+            (is (= body-hash (:anonymous-hash reparsed)))
+            (is (= type-id (:id reparsed)))))
+        (is (= "a" (:value (sp/read-entity old :binding (:id ordinary)))))
+        (sp/update-entity old :binding (:id ordinary) {:value body})
+        (is (= [:fn {:item "a"} [:set "a"] :any :unknown]
+               (:value (sp/read-entity old :binding (:id ordinary))))))
+      (finally (sp/close base)))))
+
 
 (deftest wrap-with-versioning-test
   (let [base (base-storage)

@@ -25,7 +25,8 @@
       (:by-id @registry/*rich-types-override*))))
 
 
-(defn- arguments
+(defn cli-options
+  "Parse the shared trusted-package and explicit repository options."
   [args]
   (let [[pairs source-options] (split-with #(not= "--repo" %) args)]
     (when-not (and (seq pairs) (even? (count pairs))
@@ -37,24 +38,36 @@
     (assoc (dry/cli-options source-options) :packages (mapv second (partition 2 pairs)))))
 
 
+(defn- migration-inputs
+  [{:keys [packages manifest]}]
+  (let [roots (trusted-signatures packages)]
+    {:pinned (when manifest (inventory/read-edn manifest (slurp manifest)))
+     :options {:legacy-leaves? true
+               :verify-scopes #(certification/verify-plan %1 %2 %3 roots)
+               :emit-generated #(generated/emit %1 %2 roots)}}))
+
+
+(defn generate-artifact
+  "Build the entire checked artifact without publishing or changing inputs."
+  [{:keys [repositories] :as arguments}]
+  (let [{:keys [pinned options]} (migration-inputs arguments)]
+    (dry/migration-artifact repositories pinned options)))
+
+
 (defn- source-report
-  [{:keys [packages repositories manifest artifact]}]
-  (let [pinned (when manifest (inventory/read-edn manifest (slurp manifest)))
-        roots (trusted-signatures packages)
-        options {:legacy-leaves? true
-                 :verify-scopes #(certification/verify-plan %1 %2 %3 roots)
-                 :emit-generated #(generated/emit %1 %2 roots)}]
-    (if artifact
-      (let [result (dry/migration-artifact repositories pinned options)]
-        (dry/write-artifact! artifact result)
-        (:report result))
+  [{:keys [repositories artifact] :as arguments}]
+  (if artifact
+    (let [result (generate-artifact arguments)]
+      (dry/write-artifact! artifact result)
+      (:report result))
+    (let [{:keys [pinned options]} (migration-inputs arguments)]
       (dry/dry-run repositories pinned options))))
 
 
 (defn -main
   [& args]
   (try
-    (let [options (arguments args)
+    (let [options (cli-options args)
           stdout System/out
           report (try
                    ;; Native package logs go to stderr. Stdout is EDN for the caller.

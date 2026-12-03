@@ -10,6 +10,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.source :as source]
     [graphden.packages.rebase :as rebase]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
     [graphden.types.core :as types]
@@ -156,7 +157,14 @@
                                  :cause-type (:type (ex-data failure)))))))
               (:source-definitions package))]
     (if (seq diagnostics) diagnostics
-        [(assoc (problem package :package-preparation-failed) :cause-type (:type (ex-data error)))])))
+        [(assoc (problem package :package-preparation-failed)
+                :cause-type (:type (ex-data error)) :cause-code (:code (ex-data error))
+                :cause-fn-id (:fn-id (ex-data error))
+                :cause-site (some (fn [frame]
+                                    (when (str/starts-with? (.getClassName ^StackTraceElement frame) "graphden.input.")
+                                      [(.getClassName ^StackTraceElement frame) (.getLineNumber ^StackTraceElement frame)]))
+                                  (.getStackTrace ^Exception error))
+                :cause-class (.getName (class error)))])))
 
 
 (defn- summarize-definition
@@ -189,6 +197,7 @@
    :counts {:supported 0 :blocked (count (:source-definitions package))}
    :definitions (mapv (fn [definition]
                         {:definition [(:namespace definition) (:name definition)]
+                         :identity (ids/fn-id (:namespace definition) (:name definition))
                          :file (:source-file definition) :status :blocked})
                       (:source-definitions package))})
 

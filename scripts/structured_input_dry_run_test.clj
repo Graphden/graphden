@@ -132,6 +132,9 @@
       (let [report (dry/dry-run roots)]
         (is (= 2 (count (:blockers (package-result report "bad")))))
         (is (= 2 (count (filter #(= :cyclic-package-dependency (:code %)) (:blockers report)))))
+        (is (= #{(ids/fn-id "bad" :one) (ids/fn-id "bad" :two) (ids/fn-id "a" :id) (ids/fn-id "b" :id)}
+               (set (map :identity (mapcat :definitions (:packages report))))))
+        (is (not-any? :origins (mapcat :definitions (:packages report))))
         (is (= {:supported 0 :blocked 4} (:counts report)))))))
 
 

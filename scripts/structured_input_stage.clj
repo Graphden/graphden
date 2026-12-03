@@ -147,6 +147,74 @@
       receipt)))
 
 
+(defn- input-identities
+  ;; New diagnostic files may change dirty?; HEAD/tree and all input hashes remain pinned.
+  [identities]
+  (mapv #(update % :source-identity dissoc :dirty?) identities))
+
+
+(defn- checked-complete-inputs
+  [{:keys [artifact-format report modules]} repositories]
+  (let [manifest (inventory/inventory repositories)
+        identities (mapv #(select-keys % [:label :source-identity]) (:repositories manifest))
+        expected (into #{} (for [{:keys [label source-identity]} identities
+                                 path (keys (:file-checksums source-identity))
+                                 :when (= "fns.edn" (str (fs/file-name path)))] [label path]))
+        actual (mapv (juxt :repository :path) modules)
+        definitions (mapcat :definitions (:packages report))
+        owner-ids (mapv :identity definitions)
+        origins (mapcat :origins definitions)
+        total (get-in manifest [:totals :definitions])]
+    (when-not (= (:report-sha256 report)
+                 (ids/digest-hex "SHA-256" (inventory/report-text (dissoc report :report-sha256))))
+      (refuse :invalid-report-hash))
+    (when-not (and (= 1 artifact-format) (vector? modules)
+                   (= (input-identities identities) (input-identities (:source-identities report))))
+      (refuse :source-identity-mismatch))
+    (when-not (and (true? (:coverage-complete? report))
+                   (= 0 (get-in report [:counts :blocked])) (empty? (:blockers report))
+                   (= total (get-in report [:counts :supported])
+                      (get-in report [:inventory-totals :definitions])
+                      (get-in report [:verification :authored-source-equivalence :verified-definitions])
+                      (count definitions))
+                   (every? #(= :prepared (:status %)) (:packages report))
+                   (every? #(and (= :supported (:status %)) (= :authored-source-equivalent (:verification %))) definitions)
+                   (= expected (set actual)) (= (count actual) (count expected))
+                   (every? #(= :verified (:status %)) modules))
+      (refuse :incomplete-migration))
+    (when-not (and (every? uuid? owner-ids) (= (count owner-ids) (count (set owner-ids)))
+                   (every? (fn [{owner-id :identity :keys [definition origins]}]
+                             (and (= owner-id (apply ids/fn-id definition))
+                                  (some #(= [:fn owner-id] ((juxt :kind :id) %)) origins))) definitions)
+                   (every? #(uuid? (:id %)) origins)
+                   (every? #(= 1 (count (set %))) (vals (group-by (juxt :kind :id) origins))))
+      (refuse :global-origin-ledger-mismatch))
+    identities))
+
+
+(defn stage-complete!
+  "Publish all repositories under one new directory, or none. Completeness,
+   original source identities and existing module/product guards are mandatory."
+  [artifact repositories output]
+  (let [identities (checked-complete-inputs artifact repositories)
+        destination (fs/absolutize output)]
+    (when (or (fs/exists? destination) (not (fs/directory? (fs/parent destination))))
+      (refuse :new-staging-directory-required))
+    (let [temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".input-complete-"})]
+      (try
+        (let [receipts (mapv (fn [{:keys [label root]}]
+                               (stage! artifact label root (fs/path temp label))) repositories)
+              after (mapv #(select-keys % [:label :source-identity]) (:repositories (inventory/inventory repositories)))
+              receipt {:artifact-format 1 :complete? true :repositories receipts}]
+          (when-not (= (input-identities identities) (input-identities after))
+            (refuse :source-identity-mismatch))
+          (spit (str (fs/path temp "structured-input-complete.edn")) (inventory/report-text receipt) :encoding "UTF-8")
+          (Files/move temp destination (into-array CopyOption [java.nio.file.StandardCopyOption/ATOMIC_MOVE]))
+          receipt)
+        (finally
+          (when (fs/exists? temp) (fs/delete-tree temp)))))))
+
+
 (when (= *file* (System/getProperty "babashka.file"))
   (try
     (let [[artifact repository checkout output :as args] *command-line-args*]

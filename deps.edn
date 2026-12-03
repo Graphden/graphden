@@ -190,7 +190,7 @@
    :extra-deps {babashka/fs {:mvn/version "0.5.34"}
                 babashka/process {:mvn/version "0.6.25"}
                 rewrite-clj/rewrite-clj {:mvn/version "1.3.59"}}
-   :main-opts ["-m" "structured-input-checked-migration"]}
+   :main-opts ["-m" "structured-input-migrate"]}
 
   ;; Build uberjar
   :build

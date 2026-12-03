@@ -1111,5 +1111,40 @@
       (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
 
 
+(deftest public-alias-projections-require-the-complete-original-reader-receipt
+  (let [owner (ids/fn-id "demo" :owner)
+        slot (ids/slot-id (ids/fn-id "demo" :reader) :wire)
+        alias-id (ids/slot-id owner :item)
+        paths [[(ids/binding-id owner (ids/slot-id owner :left))]
+               [(ids/binding-id owner (ids/slot-id owner :right))]]
+        receipt {:readers (set (map (fn [uses] {:uses uses :slot-id slot}) paths))}
+        certificate (fn [uses target]
+                      {:address [[owner uses] [slot]] :edges (mapv #(hash-map :binding-id %) uses)
+                       :source-names [:item] :public-path target :public-input-receipt receipt
+                       :row {:fn-id owner :scope-path uses :target-path [slot]
+                             :projection-scope-path [] :projection-path [alias-id]
+                             :expression-kind "projection" :value-present false}})
+        primary (certificate (first paths) [:left :wire])
+        secondary (certificate (second paths) [:right :wire])
+        declaration {:type :any :required false :default nil}
+        original {:name :owner :parent :both :args {:wire {:as :item}}}
+        proposed (assoc (dissoc original :args) :input {:item declaration}
+                        :bind {[:left :wire] [:project [:item]] [:right :wire] [:project [:item]]})
+        argument {:source-path [:args :wire] :kind :binding :expression [:project [:item]] :policy {}
+                  :origin {:slot-id slot} :scope-certificate primary :scoped-copies [secondary]
+                  :rename {:alias :item :alias-id alias-id :field-id slot :declaration declaration
+                           :lexical-certificate primary :public-copies [secondary]}}
+        entry {:identity owner :status :supported :kind :composed :verification :authored-source-equivalent
+               :source original :proposed proposed :legacy {:arguments [argument]}}
+        text "{:namespace \"demo\" :fns [{:name :owner :parent :both :args {:wire {:as ; alias comment\r\n :item}}}]}"
+        patch (cst/plan text {:namespace "demo" :operations (cst/entry-operations entry)})]
+    (is (= proposed (first (:fns (edn/read-string (:target-text patch))))))
+    (is (str/includes? (:target-text patch) "; alias comment\r\n"))
+    (doseq [changed [(assoc-in entry [:legacy :arguments 0 :scoped-copies] [])
+                     (assoc-in entry [:legacy :arguments 0 :scope-certificate :row :projection-path] [(random-uuid)])
+                     (update-in entry [:proposed :input :item] dissoc :default)]]
+      (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

@@ -1087,6 +1087,54 @@
       :fields fields :input (:input expected) :projections projections}]))
 
 
+(defn- public-alias-copies
+  [owner {:keys [source-path expression origin rename scope-certificate scoped-copies]}]
+  (let [certificates (into [scope-certificate] scoped-copies)
+        receipt (:public-input-receipt scope-certificate)
+        addresses (set (map :address certificates))
+        expected (into #{} (map (fn [{:keys [uses slot-id]}] [[owner uses] [slot-id]])) (:readers receipt))]
+    (when-not (and receipt (= (:public-copies rename) scoped-copies)
+                   (= addresses expected) (= (count certificates) (count addresses))
+                   (= [:project [(:alias rename)]] expression)
+                   (every? (fn [{:keys [row edges address source-names public-path public-input-receipt]}]
+                             (and (= receipt public-input-receipt) (= source-names [(:alias rename)])
+                                  (scoped-path? public-path)
+                                  (= (:scope-path row) (mapv :binding-id edges) (second (first address)))
+                                  (= [(:slot-id origin)] (:target-path row) (second address))
+                                  (= owner (:fn-id row) (first (first address)))
+                                  (= [] (:projection-scope-path row))
+                                  (= [(ids/slot-id owner (:alias rename))] (:projection-path row))
+                                  (= ["projection" false] ((juxt :expression-kind :value-present) row)))) certificates))
+      (refuse :planner-ledger-mismatch {:path source-path}))
+    (into {} (map (fn [{:keys [public-path]}] [public-path expression])) scoped-copies)))
+
+
+(defn- public-alias-entry-operations
+  [{owner :identity :keys [source proposed legacy verification]}]
+  (let [arguments (:arguments legacy)
+        renamed (filter :rename arguments)
+        fields (into {} (map (fn [{:keys [source-path expression scope-certificate] :as argument}]
+                               [(second source-path)
+                                {:target (or (:public-path scope-certificate) (second source-path))
+                                 :expression expression :operation (binding-operation source argument)}])) arguments)
+        bindings (into {} (map (fn [[_ {:keys [target expression]}]] [target expression])) fields)
+        inputs (into {} (map (comp (juxt :alias :declaration) :rename)) renamed)
+        copies (into {} (mapcat #(public-alias-copies owner %)) renamed)
+        expected (assoc (dissoc source :args) :input inputs :bind (merge bindings copies))]
+    (when-not (and (= :authored-source-equivalent verification) (seq renamed)
+                   (every? #(and (= :binding (:kind %)) (not (:annotation %))) arguments)
+                   (= (set (keys (:args source))) (set (keys fields)))
+                   (= (count arguments) (count fields) (count bindings)) (= (count inputs) (count renamed))
+                   (every? (fn [{:keys [source-path rename]}]
+                             (= {:as (:alias rename)} (get-in source source-path))) renamed)
+                   (every? #(or (:rename %) (empty? (:scoped-copies %))) arguments)
+                   (empty? (set/intersection (set (keys bindings)) (set (keys copies))))
+                   (migration/same-edn? expected proposed))
+      (refuse :planner-ledger-mismatch {}))
+    [{:op :captured-arguments :definition (:name source) :path [:args]
+      :fields fields :input inputs :projections copies}]))
+
+
 (defn entry-operations
   "Bridge one SUPPORTED graphden.input.source/plan-module entry to CST operations.
    The semantic planner owns reference resolution. Captured references use its
@@ -1152,6 +1200,9 @@
       :composed
       (cond
         (get-in entry [:captured-inputs :initializer :caller]) (captured-entry-operations entry)
+
+        (some #(get-in % [:rename :lexical-certificate :public-input-receipt]) (:arguments legacy))
+        (public-alias-entry-operations entry)
 
         (seq existing-input-projections)
         (let [bindings (forwarded-bindings (for [{:keys [source-names] :as certificate} existing-input-projections]

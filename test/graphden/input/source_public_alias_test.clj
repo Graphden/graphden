@@ -66,6 +66,12 @@
       (doseq [program [{:invoke (fn [args _]
                                   (exec/execute {:compiled-registry (atom legacy) :graph-cache (atom raw)} owner args))}
                        (execution/compile-package result owner signatures impls)
+                       (let [legacy-module {:namespace "alias.probe" :fns [(dissoc (:source entry) :namespace :source-file)]}
+                             text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))]
+                         (execution/compile-staged-module
+                           result owner signatures impls
+                           {:legacy-module legacy-module :bytes (.getBytes ^String text "UTF-8")
+                            :sha256 (ids/digest-hex "SHA-256" text) :visible-fn-ids (set (keys (:declarations result)))}))
                        (input/compile-stored (context/build-context frozen) owner trusted)]
               args [{} {:item nil} {:item false} {:item "hello"} {:item {:a 1}}]]
         (let [actual (exec/with-fresh-call-cache #((:invoke program) args {}))

@@ -16,6 +16,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.signatures :as-alias signatures]
     [graphden.input.source-collection-checks :as collections]
+    [graphden.input.source-direct-writers :as direct]
     [graphden.input.source-external :as external]
     [graphden.input.source-formal-ports :as formal-ports]
     [graphden.input.source-forward-generic :as generic]
@@ -1605,15 +1606,38 @@
       (let [{:keys [path route certificate chain]} one
             [[_ uses] fields :as address] (:address route)
             row (rows/normalize {:kind :input-binding :fn-id owner :org-id (get-in snapshot [:fns owner :org-id])
-                                 :id (migration/derived-id :forwarded-field owner uses (first fields))
+                                 :id (if (empty? uses) (ids/binding-id owner (first fields)) (migration/derived-id :forwarded-field owner uses (first fields)))
                                  :scope-path uses :target-path fields :expression-kind "projection" :value-present false
                                  :projection-scope-path [] :projection-path (:target-path writer)})]
-        (merge certificate
-               {:snapshot-id (:snapshot-id snapshot) :source-path (:source-path original)
-                :owner-parents (get-in snapshot [:fns owner :parent-ids])
-                :public-path path :address address :source-names [(:field anchor)]
-                :nested-reader? true :original-reader reader :retained-projection-chain chain
-                ::reads/owner-writer writer :row row})))))
+        (when-not (and (empty? uses) (some? (:org-id row)))
+          (merge certificate
+                 {:snapshot-id (:snapshot-id snapshot) :source-path (:source-path original)
+                  :owner-parents (get-in snapshot [:fns owner :parent-ids])
+                  :public-path path :address address :source-names [(:field anchor)]
+                  :nested-reader? true :original-reader reader :retained-projection-chain chain
+                  ::reads/owner-writer writer :row (if (empty? uses) (dissoc row :org-id) row)}))))))
+
+
+(defn- owner-structure
+  [analyze snapshot owner index omitted]
+  (let [structural (::owner-structure snapshot)
+        checked (when (or (not structural) (::retained-use? snapshot))
+                  (try (checked-graph analyze snapshot owner true)
+                       (catch clojure.lang.ExceptionInfo error
+                         (when-not (and structural (or (= :types/check-failed (:type (ex-data error)))
+                                                       (= :incomplete-reference-analysis (:code (ex-data error)))))
+                           (throw error)))))]
+    (if checked
+      {:before checked}
+      (let [contracts (direct/original-contracts owner index (memoize #(checked-graph analyze snapshot % true)))
+            ids (set (map (comp :id second) omitted))
+            structure (when contracts (structural (:donor-signatures contracts)))]
+        (when-not (and contracts
+                       (empty? @(:source-public-input-names snapshot))
+                       (direct/dominated-reads? index)
+                       (direct/original-structure? contracts (:snapshot-id snapshot) owner ids structure))
+          (reject! :original-writer-structure-required))
+        {:before structure :original-contracts contracts}))))
 
 
 (defn- joint-owner-draft
@@ -1627,7 +1651,7 @@
           eligible (formal-ports/plan index incoming owner)]
       (when eligible
         (let [omitted (legacy-omissions entry paths snapshot [])
-              before (checked-graph analyze snapshot owner true)
+              {before :before :as base} (owner-structure analyze snapshot owner index omitted)
               formals (update eligible :ignored-formals
                               #(filterv (fn [{:keys [field]}]
                                           (not= :input-field (get-in before [:public-input :routes [field] :kind]))) %))
@@ -1691,13 +1715,17 @@
                          (every? some? readers) (= (count readers) (count mapped))
                          (or (empty? uncovered) shared)
                          (= (count all-readers) (count (set (map :address all-readers)))))
-                {:before before :owner-value? true :shared-producer-inputs? true
-                 :needs-public-cells? (boolean (:needs-public-cells? shared))
-                 :initializer (first initializers) :initializers initializers :producer-graphs producer-facts
-                 :anchors (into (into (mapv #(dissoc (:anchor %) :row) cells) (:ignored-formals formals)) (:anchors shared)) :readers all-readers
-                 :joint-writers {:version 1 :owner owner :writer-binding-ids (:original-binding-ids plan)
-                                 :entry-modes (cond-> #{:named} positional-plan (conj :positional))
-                                 :callable-entries formals}}))))))))
+                (merge (cond-> base (:original-contracts base)
+                               (assoc-in [:original-contracts :writers]
+                                         (into {} (map (fn [{:keys [row type]}]
+                                                         [[[owner []] (:target-path row)] {:binding-id (:id row) :type type}])) initializers)))
+                       {:owner-value? true :shared-producer-inputs? true
+                        :needs-public-cells? (boolean (:needs-public-cells? shared))
+                        :initializer (first initializers) :initializers initializers :producer-graphs producer-facts
+                        :anchors (into (into (mapv #(dissoc (:anchor %) :row) cells) (:ignored-formals formals)) (:anchors shared)) :readers all-readers
+                        :joint-writers {:version 1 :owner owner :writer-binding-ids (:original-binding-ids plan)
+                                        :entry-modes (cond-> #{:named} positional-plan (conj :positional))
+                                        :callable-entries formals}})))))))))
 
 
 (defn joint-owner-value-input
@@ -1814,7 +1842,7 @@
 
 
 (defn- captured-input-checks?
-  [before after writer-address root-row readers writer-rows]
+  [before after writer-address root-row readers writer-rows original-contracts]
   (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
         old (set (:obligations before))
         certified (into {} (map (juxt :address identity)) readers)
@@ -1835,6 +1863,7 @@
                           from (get-in prior [:reference :source])]
                       (cond
                         (= check replacement) result
+                        (and original-contracts (nil? replacement) (direct/checked-provisional-read? original-contracts before after check)) result
                         (and (nil? replacement) (some ::reads/owner-writer readers)
                              (reads/projected-record-result? before after certified check)) result
                         (and (= [:value-type :field-read] ((juxt :kind :trigger) check))
@@ -1986,7 +2015,7 @@
 
 (defn verify-captured-inputs
   "Recheck the complete projected graph after reading the staged declaration."
-  [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells joint-writers]}]
+  [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells joint-writers original-contracts]}]
   (let [owner (:fn-id before)
         initializers (or initializers [initializer])
         root-rows (into (mapv :row initializers) (map :writer-row) public-cells)
@@ -1999,6 +2028,7 @@
         current (get-in after [:public-input :bindings])
         supplied (get-in after [:public-input :routes])]
     (when-not (and (= :checked (:status after)) (= owner (:fn-id after))
+                   (or (not original-contracts) (direct/complete? original-contracts after))
                    (or (not producer-graph) shared-producer-inputs? (seq producer-paths))
                    (or (not owner-value?) (owner-value-surface? before after readers producer-paths (get-in joint-writers [:callable-entries :ignored-formals])))
                    (if-let [entries (:callable-entries joint-writers)]
@@ -2012,7 +2042,7 @@
                    (public-domains/retained? after anchors)
                    (public-cells/retained? after public-cells)
                    (external/preserves-capture-inputs? before after readers (constantly false))
-                   (captured-input-checks? before after address root-row readers root-rows)
+                   (captured-input-checks? before after address root-row readers root-rows original-contracts)
                    (installed-captured-writer? owner current root-row)
                    (every? #(installed-captured-writer? owner current %) root-rows)
                    (every? (fn [{:keys [field type expression]}]

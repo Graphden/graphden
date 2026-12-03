@@ -688,7 +688,8 @@
                                        (when (= [:project (:source-names c)] (get-in definition [:bind (:public-path c)]))
                                          [(:public-path c) [field-name (first (:source-names c))]])))) (:args original))))
         projections (into (into (array-map) (vals lexical)) (keep (fn [[arg form]]
-                                                                    (when (and (simple-keyword? arg) (format/local-projection? form))
+                                                                    (when (and (simple-keyword? arg) (format/local-projection? form)
+                                                                               (not= form (get-in context [::local-writer-projections id arg])))
                                                                       [arg (first (second form))])))
                           (when (map? (:bind definition)) (:bind definition)))
         rename-form (fn [arg exposed]

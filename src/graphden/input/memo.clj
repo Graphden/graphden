@@ -67,7 +67,7 @@
               (let [memo-address [anchor address]]
                 (if-let [entry (find @result memo-address)]
                   (val entry)
-                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default default-source projected-root-writer?] ::list-domain/keys [tail-cell?]}
+                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default default-source projected-root-writer? memo-value-owner] ::list-domain/keys [tail-cell?]}
                         (get-in ir [:expressions address])
                         type (or memo-type type)
                         known (if (= :supplied op) (get supplied address default) value)
@@ -92,6 +92,8 @@
                                 (cond-> [:record (into {} (map (fn [[name child]] [name (token anchor child)])) fields)]
                                   (seq (get supplied address)) (conj [:whole-input (get cells address)]))
                                 (= :closure op) [:closure type (get cells address)]
+                                (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
+                                [::writer-cell type (get cells address)]
                                 (and (= :invoke op) projected-root-writer? (nil? invocation-key)) [::writer-cell type (get cells address)]
                                 (= :invoke op)
                                 (if (inside? anchor (first address))

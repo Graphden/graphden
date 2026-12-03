@@ -362,6 +362,7 @@
              (vswap! pending #(into (subvec % 0 base) (rseq (subvec % base)))))
            (recur)))
        {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
+        :original-frames (into #{} (map (fn [[id _ callbacks uses]] [id uses callbacks])) (get-in @answers [::origins :seen]))
         :legacy-query legacy-query
         :legacy-answers (into {} (map #(vector % (legacy-query %))) legacy-queries)
         :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))

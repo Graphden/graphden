@@ -930,6 +930,15 @@
     (reduce #(legacy-leaf-context %1 %2 original-bindings) result other-initializers)))
 
 
+(defn- with-local-reader-ids
+  [context readers]
+  (if (seq readers)
+    (let [ids (into {} (map (juxt :address (comp :id :row))) readers)
+          original (:binding-id context)]
+      (assoc context :binding-id (fn [scope path] (or (get ids [scope path]) (original scope path)))))
+    context))
+
+
 (defn- verification-context
   [environment owner-id proofs bindings]
   (let [type-names (get-in environment [:context :name->id])]
@@ -969,7 +978,8 @@
         (-> (source-list/replay-context (source-context/declaration-context environment lowered rows origins)
                                         (source-list/verified-traces args) args type-names)
             (merge (source-context/scoped-reference-context (assoc environment :inline-proofs proofs) lowered rows args))
-            (legacy-leaf-context legacy-leaf origins))))))
+            (legacy-leaf-context legacy-leaf origins)
+            (with-local-reader-ids (get-in environment [::local-writer-readers id])))))))
 
 
 (defn- public-cell-environment
@@ -1113,12 +1123,24 @@
     (assoc result :source source :legacy legacy)))
 
 
+(defn- local-writer-reader?
+  [{:keys [original-reader edges address public-path row]}]
+  (and original-reader (empty? edges) (= 1 (count public-path))
+       (= [(:fn-id row) []] (first address))
+       (= (:id row) (ids/binding-id (:fn-id row) (first (:target-path row))))))
+
+
+(defn- reader-bind-key
+  [reader]
+  (if (local-writer-reader? reader) (first (:public-path reader)) (:public-path reader)))
+
+
 (defn captured-input-proposal
   "Write one local input per original environment name and route all of its
    checked readers to the same cell."
   ([proposed anchors readers] (captured-input-proposal proposed anchors readers []))
   ([proposed anchors readers public-cells]
-   (when (some #(or (contains? (:bind proposed) (:public-path %)) (contains? (:configure proposed) (:public-path %))) readers)
+   (when (some #(or (contains? (:bind proposed) (reader-bind-key %)) (contains? (:configure proposed) (:public-path %))) readers)
      (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
    (public-cells/proposal
      (reduce
@@ -1128,10 +1150,10 @@
          (cond-> (assoc-in draft [:input field] (cond-> {:type type :required (if (contains? anchor :required) required true)}
                                                   (contains? anchor :default) (assoc :default (:default anchor))))
            expression (assoc-in [:bind field] expression)))
-       (reduce (fn [form {:keys [public-path source-names configuration]}]
+       (reduce (fn [form {:keys [public-path source-names configuration] :as reader}]
                  (if configuration
                    (assoc-in form [:configure public-path] configuration)
-                   (assoc-in form [:bind public-path] [:project source-names])))
+                   (assoc-in form [:bind (reader-bind-key reader)] [:project source-names])))
                proposed readers)
        anchors) readers public-cells)))
 
@@ -1164,12 +1186,17 @@
         origins (filterv #(= :binding (:kind %)) records)
         root-bindings (get-in baseline [:v2 :bindings])
         materialized (public-cells/materialized-readers owner readers public-cells)
+        scoped (remove local-writer-reader? materialized)
+        local (into {} (map (juxt reader-bind-key #(vector :project (:source-names %)))) (filter local-writer-reader? materialized))
         generated (mapv #(merge (select-keys (first readers) [:snapshot-id :owner-parents]) (public-cells/certificate owner %)) public-cells)
         expected (into (set root-bindings) (concat (map :row materialized) (map :row initializers)
                                                    (map :writer-row public-cells) (map (comp :row :raw-projection) public-cells)))
         draft (captured-input-proposal (:proposed baseline) anchors readers public-cells)
-        environment (public-cell-environment environment owner anchors public-cells)]
-    (when-not (and (= :authored-source-equivalent (:verification baseline))
+        environment (-> (public-cell-environment environment owner anchors public-cells)
+                        (assoc-in [:context ::source-context/local-writer-projections owner] local)
+                        (assoc-in [::local-writer-readers owner] (filterv local-writer-reader? materialized)))]
+    (when-not (and (or (empty? local) (and joint-writers (get-in environment [:context ::joint-capture-verifiers owner])))
+                   (= :authored-source-equivalent (:verification baseline))
                    (= owner (:identity baseline)) (every? #(= owner (get-in % [:row :fn-id])) initializers)
                    (= records (:records legacy))
                    (public-input-projections? owner anchors readers)
@@ -1201,7 +1228,7 @@
                         (update-in environment [:context ::rename/proven-captured-owners] (fnil conj #{}) owner) environment)
           args (mapv (fn [argument]
                        (if (and owner-value? (some #(= [:args (or (:source-field %) (:field %))] (:source-path argument)) initializers))
-                         (assoc argument :forwarded-certificates (into materialized generated))
+                         (assoc argument :forwarded-certificates (into (vec scoped) generated))
                          argument))
                      (:arguments legacy))
           proofs (into (inline-proof-index owner args leaf)
@@ -1242,7 +1269,7 @@
                      (migration/same-edn? parsed reread)
                      (= expected (set (:bindings v2)))
                      (= (count expected) (count (:bindings v2)))
-                     (= (into (set (keys (get-in baseline [:v2 :scoped-inputs]))) (comp (remove :configuration) (map :public-path)) (into materialized generated)) (set (keys (:scoped-inputs v2))))
+                     (= (into (set (keys (get-in baseline [:v2 :scoped-inputs]))) (comp (remove :configuration) (map :public-path)) (into (vec scoped) generated)) (set (keys (:scoped-inputs v2))))
                      (= (into (set (map :field anchors)) (map :field) public-cells)
                         (into #{} (keep (fn [{:keys [id name]}]
                                           (when (= id (ids/slot-id owner name)) name)))

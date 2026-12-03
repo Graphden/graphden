@@ -5,7 +5,9 @@
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.registry.core :as registry]
     [graphden.input.source-reader-writers :as writers]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.slot-resolution :as slots]
+    [graphden.types.core :as types]))
 
 
 (defn- callers
@@ -43,18 +45,72 @@
       (assoc base :mode :unproved :reason :unproved-physical-binding))))
 
 
+(defn- schema-type
+  [type]
+  (binding [types/*type-aliases-override* (atom {})]
+    (types/resolve-alias (if (= :sequence type) [:list :any] type))))
+
+
+(defn- list-operand
+  [prepared graph roots slot-id]
+  (loop [slot-id slot-id seen #{}]
+    (when (and (uuid? slot-id) (not (seen slot-id)) (< (count seen) 32))
+      (let [slot (get-in graph [:slot-map slot-id])
+            owner (get-in graph [:fn-by-slot slot-id])
+            row (get-in graph [:fn-map owner])
+            native (get roots owner)
+            field (some-> (:name slot) keyword)
+            definition (when (string? (:name row))
+                         (get (:defs-by-name prepared) (keyword (or (:namespace-id row) "") (:name row))))
+            declared (when definition (slots/slot-type-of (slots/own-ref definition (:defs-by-name prepared)) field (:defs-by-name prepared)))]
+        (if (and native declared (= owner (:fn-id native))
+                 (= owner (ids/fn-id (:namespace definition) (:name definition)))
+                 (= [(:namespace-id row) (:name row)] [(:namespace native) (some-> (:name native) name)])
+                 (empty? (:parent-ids row)) (= slot-id (ids/slot-id owner field))
+                 (contains? (:args native) field)
+                 (= (schema-type declared) (schema-type (get-in native [:args field]))))
+          {:fn-id owner :slot-id slot-id :argument field :type declared}
+          (recur (:source-slot-id slot) (conj seen slot-id)))))))
+
+
+(defn- list-context
+  [prepared graph roots target caller edges entry position item]
+  (let [edge (some #(when (= item (:row %)) %) edges)
+        binding (some #(when (= (:binding-id edge) (:id %)) %) (get-in graph [:bindings-by-fn (:owner edge)]))
+        operand (list-operand prepared graph roots (:slot-id entry))]
+    (if (and edge operand (uuid? (:id item)) (= target (:ref-fn-id item))
+             (= (:binding-id edge) (:binding-id item) (:id binding))
+             (= (:id binding) (ids/binding-id (:fn-id binding) (:slot-id binding)))
+             (= (:id item) (ids/binding-list-item-id (:id binding) (:position item)))
+             (some #{item} (get-in graph [:items-by-binding (:binding-id edge)]))
+             (not (or (:projection-slot-id item) (some? (:value item)))))
+      {:owner caller :target-fn-id target :mode :value :slot-id (:slot-id entry)
+       :binding-slot-id (:slot-id binding) :binding-id (:id binding)
+       :list-item-id (:id item) :item-position (:position item) :effective-position position
+       :item-owner (:owner edge) :uses [(:id item)] :list-operand operand
+       :entry-kind (if (:env-name entry) :environment-list :native-list) :lazy-seq? (:lazy-seq? entry)}
+      {:owner caller :target-fn-id target :mode :unproved :reason :unproved-list-value-entry})))
+
+
 (defn- caller-contexts
-  [graph target caller edges]
+  [prepared graph roots target caller edges]
   (let [chain (set (lookups/inheritance-chain* caller graph))
-        rows (keep #(when (chain (:owner %)) (:row %)) edges)
+        relevant (filter #(chain (:owner %)) edges)
+        rows (keep #(when (= :ref-fn-id (:kind %)) (:row %)) relevant)
+        lists (filter #(= :list (:kind %)) relevant)
         entries (concat (bindings/collect-bindings caller graph) (bindings/collect-env-bindings caller graph))]
-    (mapv #(classified-entry graph target caller rows %) (filter #(= target (:ref-id %)) entries))))
+    (vec (concat
+           (map #(classified-entry graph target caller rows %) (filter #(= target (:ref-id %)) entries))
+           (for [entry entries :when (= :seq (:kind entry))
+                 [position item] (map-indexed vector (:items entry)) :when (= target (:ref-fn-id item))]
+             (list-context prepared graph roots target caller lists entry position item))))))
 
 
 (defn callable-entry-coverage
-  "Enumerate effective original callback sites, including inherited callers,
-   from verify-plan's immutable corpus-wide graph and incoming-use index.
-   Sparse map-callable invocations need independent per-key presence evidence."
+  "Enumerate effective original reference and list-item call sites, including
+   inherited callers, from the immutable corpus graph and incoming-use index.
+   List items follow actual value dispatch; sparse callbacks need separate
+   per-key presence evidence."
   [prepared target graph]
   (let [roots (:graphden.input.source-legacy-readers/frozen-roots prepared)
         incoming (::writers/incoming graph)]
@@ -62,11 +118,11 @@
       (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
                 registry/*per-org-rich-override* (atom {})]
         (let [edges (get @incoming target)
-              refs (filterv #(= :ref-fn-id (:kind %)) edges)
+              refs (filterv #(contains? #{:ref-fn-id :list} (:kind %)) edges)
               caller-ids (sort (callers graph (map :owner refs)))
-              contexts (into [] (mapcat #(caller-contexts graph target % refs))
+              contexts (into [] (mapcat #(caller-contexts prepared graph roots target % refs))
                              (filter (:fn-map graph) caller-ids))
-              reason (or (when (some #(not= :ref-fn-id (:kind %)) edges) :non-reference-entry)
+              reason (or (when (some #(not (contains? #{:ref-fn-id :list} (:kind %))) edges) :non-reference-entry)
                          (when-not (every? (:fn-map graph) caller-ids) :missing-original-caller)
                          (some :reason contexts)
                          (when (some #(< 1 (count (:parameters %))) contexts) :sparse-callback-presence))]

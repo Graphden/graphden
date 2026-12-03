@@ -901,6 +901,26 @@
       scope)))
 
 
+(defn- projected-writer-owner
+  "Recover the declaring scope of an exact source writer projected into a
+   descendant consumer. Physical placement does not make that writer local."
+  [analysis [[root path] field :as address] {:keys [binding-id origin-fn-id expression reference]}]
+  (when (and (= :value (:mode reference)) (seq path)
+             (contains? (::projection-sources analysis) address))
+    (when-let [row (some-> (get (::input-bindings analysis) binding-id) rows/normalize)]
+      (let [relative (:scope-path row)
+            depth (- (count path) (count relative))
+            declaring (when (<= 0 depth) (subvec path 0 depth))
+            node (get-in analysis [:scopes declaring])]
+        (when (and (seq relative) declaring
+                   (= path (into declaring relative))
+                   (= origin-fn-id (:fn-id row)) (= binding-id (:id row))
+                   (some #{origin-fn-id} (:declaration-order node))
+                   (= "ref" (:expression-kind row)) (= (:fn-id expression) (:ref-fn-id row))
+                   (= field (:target-path row)))
+          [root declaring])))))
+
+
 (defn- projected-root-writer?
   "A root-owned scoped input-binding row supplies this exact projected address
    in the root frame. Callback-local bindings retain their invocation keys."
@@ -930,7 +950,8 @@
         (reject! :dependency-mismatch {:address address :binding-id binding-id}))
       (let [{:keys [to target-fn-id mode]} (first dependency)
             resolver? (= :resolved-value (:mode reference))
-            owner (when (= :value (:mode reference)) (captured-value-owner analysis address binding))]
+            owner (when (= :value (:mode reference)) (captured-value-owner analysis address binding))
+            memo-owner (projected-writer-owner analysis address binding)]
         (when-not (and (= to [(ffirst address) (conj (second (first address)) binding-id)])
                        (if resolver?
                          (and (= :resolved-value mode) (contains? (get-in analysis [::resolver-plan :scopes]) to)
@@ -941,6 +962,7 @@
         (cond-> {:op (if (= :graph-callable (:mode reference)) :closure :invoke)
                  :scope to :target-id target-fn-id :binding-id binding-id}
           resolver? (assoc :resolver-call? true)
+          memo-owner (assoc :memo-value-owner memo-owner)
           (projected-root-writer? analysis address binding) (assoc :projected-root-writer? true)
           owner (assoc :lexical-value-owner owner))))
     (reject! :reference-mode-required {:address address :mode (:mode reference)})))

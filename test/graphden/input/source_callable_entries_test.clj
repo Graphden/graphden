@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as executor]
+    [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
@@ -135,3 +136,113 @@
                                            (execute #((:invoke p) {} {}))))))]]
               [name {:inputs inputs :old (execute #(executor/execute {:compiled-registry (atom old) :graph-cache (atom {})} root {}))
                      :source (get-in verified [:blocked root]) :normal (run execution/compile-package) :cold (run frozen-program)}])))))
+
+
+(defn- list-module
+  [module element-type calls result]
+  (let [source (mapv #(assoc % :namespace module)
+                     [{:name :produce :args (if (fn? result) {:x {:type :int :required false :default 0}} {}) :return-type element-type :effects #{:time}}
+                      {:name :host :args {:items {:type [:list element-type]}} :return-type [:list element-type]}
+                      (cond-> {:name :owner :parent :produce :effects #{:time}} (fn? result) (assoc :lambda-params [:x]))
+                      {:name :listing :parent :host :args {:items [:owner :owner]} :effects #{:time}}
+                      {:name :inherited :parent :listing :effects #{:time}}])
+        data (module-data source)
+        impls {:produce (fn [_ _] (swap! calls inc) result)
+               :host (fn [args _] (runtime/resolve-arg args :items))}
+        natives (into {} (for [d source :when (impls (:name d))] [(:name d) (assoc d :impl (impls (:name d)))]))]
+    (doseq [[name d] natives] (registry/record-rich-types! (ids/fn-id module name) name d))
+    (assoc data :natives natives :signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) (:rows data)))))
+
+
+(deftest original-list-items-are-value-invocations-even-when-the-result-is-callable
+  (doseq [[module element-type result] [["test.list.scalar" :text "value"]
+                                        ["test.list.callable" [:fn {:x :int} :int] (fn [x] (inc x))]]]
+    (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+              registry/*per-org-rich-override* (atom {})
+              eager/*always-fresh-fn-ids* (atom #{})]
+      (let [id #(ids/fn-id module %)
+            calls (atom 0)
+            {:keys [graph prepared natives signatures]} (list-module module element-type calls result)
+            _ (eager/set-always-fresh-fn-ids! (map id [:produce :owner :listing :inherited]))
+            with-incoming #(assoc % ::writers/incoming (delay (writers/incoming-uses %)))
+            full (with-incoming graph)
+            capsule (assoc prepared :graphden.input.source-legacy-readers/frozen-roots signatures)
+            coverage (entries/callable-entry-coverage capsule (id :owner) full)
+            contexts (:contexts coverage)
+            list-entry (first (filter #(= :seq (:kind %)) (bindings/collect-bindings (id :listing) graph)))
+            _ (eager/reset-compile-all-cache!)
+            old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
+            values (executor/execute {:compiled-registry (atom old) :graph-cache (atom {})} (id :listing) {})]
+        (is (= :seq (:kind list-entry)))
+        (is (= [(id :owner) (id :owner)] (mapv :ref-fn-id (:items list-entry))))
+        (is (= [0 1] (mapv :position (:items list-entry))))
+        (is (every? #(= (:id %) (ids/binding-list-item-id (:binding-id %) (:position %))) (:items list-entry)))
+        (is (:complete? coverage))
+        (is (= 4 (count contexts)))
+        (is (= #{:value} (set (map :mode contexts))))
+        (is (not-any? #(contains? % :parameters) contexts))
+        (is (= #{0 1} (set (map :effective-position contexts))))
+        (is (= 2 (count (set (map :list-item-id contexts)))))
+        (is (every? #(= [(:list-item-id %)] (:uses %)) contexts))
+        (is (zero? @calls))
+        (is (= [result result] (vec values)))
+        (is (= 2 @calls))
+        (when (fn? result) (is (= 8 ((first values) 7))))
+        (let [bad (assoc-in capsule [:graphden.input.source-legacy-readers/frozen-roots (id :host) :args :items] [:list :int])]
+          (is (= :unproved-list-value-entry (:reason (entries/callable-entry-coverage bad (id :owner) full)))))
+        (let [binding (first (get-in graph [:bindings-by-fn (id :listing)]))
+              forged (update-in graph [:items-by-binding (:id binding)]
+                                #(assoc-in % [0 :id] (random-uuid)))
+              coverage (entries/callable-entry-coverage capsule (id :owner) (with-incoming forged))]
+          (is (false? (:complete? coverage)))
+          (is (= :unproved-list-value-entry (:reason coverage))))))))
+
+
+(deftest joint-writer-inside-repeated-value-list-keeps-original-source-and-cells
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})
+            eager/*always-fresh-fn-ids* (atom #{})]
+    (let [module "test.list.joint"
+          id #(ids/fn-id module %)
+          calls (atom 0)
+          source (conj (vec (for [d (declarations module)
+                                  :when (not (contains? #{:ignore :unary :both :r0 :r1 :r2 :inherited} (:name d)))]
+                              (case (:name d)
+                                :owner (-> d (assoc-in [:args :state] :produce) (assoc-in [:args :left] :consumer) (assoc :effects #{:time}))
+                                :state-reader (assoc d :args {:v :any} :return-type :any)
+                                :pair (update-in d [:args :y] dissoc :default)
+                                d)))
+                       {:namespace module :name :produce :args {} :return-type :text :effects #{:time}}
+                       {:namespace module :name :host :args {:items {:type [:list :any]}} :return-type [:list :any]}
+                       {:namespace module :name :listing :parent :host :args {:items [:owner :owner]} :effects #{:time}})
+          {:keys [graph prepared rows]} (module-data source)
+          implementations {:read (fn [args _] (runtime/resolve-arg args :value))
+                           :pass (fn [args _] (runtime/resolve-arg args :value))
+                           :state-reader (fn [args _] (runtime/resolve-arg args :v))
+                           :pair (fn [args _] (mapv #(runtime/resolve-arg args %) [:left :right :y]))
+                           :produce (fn [_ _] (str "computed-" (swap! calls inc)))
+                           :host (fn [args _] (runtime/resolve-arg args :items))}
+          natives (into {} (for [d source :when (implementations (:name d))]
+                             [(:name d) (assoc d :impl (implementations (:name d)))]))
+          _ (doseq [[name d] natives] (registry/record-rich-types! (id name) name d))
+          signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
+          impls (into {} (map (fn [[name impl]] [(id name) impl])) implementations)
+          _ (eager/reset-compile-all-cache!)
+          old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
+          root (id :listing)
+          _ (eager/set-always-fresh-fn-ids! (map id [:produce :owner :listing]))
+          run (fn [invoke]
+                (reset! calls 0)
+                (let [result (invoke)]
+                  (is (zero? @calls))
+                  (let [values (vec result)] [values @calls])))
+          expected (run #(executor/execute {:compiled-registry (atom old) :graph-cache (atom {})} root {}))
+          verified (cert/verify-plan prepared source {:definitions [] :legacy-graph graph} signatures)
+          package (:package verified)]
+      (is (= 2 (second expected)))
+      (is (= [["computed-1" "computed-1" nil] ["computed-2" "computed-2" nil]] (first expected)))
+      (is (= 2 (count (first expected))))
+      (is (contains? (:certified verified) (id :owner)) (pr-str (get-in verified [:blocked (id :owner)])))
+      (doseq [make-program [execution/compile-package frozen-program]]
+        (let [program (make-program package root signatures impls)]
+          (is (= expected (run #((:invoke program) {} {})))))))))

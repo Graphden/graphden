@@ -223,3 +223,34 @@
       (is (not= (checked reader-a) (checked reader-b))))
     (is (not= (keys-for a) (get (memo/scope-keys (model)) a)))
     (is (not-any? realized? (vals (:cells f))))))
+
+
+(deftest a-projected-outer-writer-retains-its-declaring-cell-lifetime
+  (let [a [:root [:a]] b [:root [:b]]
+        left-a [:root [:a :left]] left-b [:root [:b :left]]
+        right-a [:root [:a :right]] right-b [:root [:b :right]]
+        produce-a [:root [:a :left :producer]] produce-b [:root [:b :left :producer]]
+        expressions {[left-a [:x]] {:op :invoke :binding-id :writer :target-id :producer :type :text
+                                    :scope produce-a :memo-value-owner a}
+                     [left-b [:x]] {:op :invoke :binding-id :writer :target-id :producer :type :text
+                                    :scope produce-b :memo-value-owner b}
+                     [right-a [:x]] {:op :read :type :text :source [left-a [:x]]}
+                     [right-b [:x]] {:op :read :type :text :source [left-b [:x]]}
+                     [a [:result]] {:op :invoke :binding-id :left :target-id :consumer :type :text :scope left-a}
+                     [b [:result]] {:op :invoke :binding-id :left :target-id :consumer :type :text :scope left-b}}
+        arguments {a {:result [:result]} b {:result [:result]}
+                   left-a {:x [:x]} left-b {:x [:x]} right-a {:x [:x]} right-b {:x [:x]}
+                   produce-a {} produce-b {}}
+        model (frame expressions arguments)
+        input-keys (memo/scope-keys model)]
+    (is (= (input-keys left-a) (input-keys right-a)))
+    (is (not= (input-keys left-a) (input-keys left-b)))
+    ;; Local computations remain eligible for ordinary pure memo sharing.
+    (is (= (input-keys a) (input-keys b)))
+    (is (not= (input-keys left-a) (get (memo/scope-keys (frame expressions arguments)) left-a)))
+    (let [callback (memo/scope-keys (assoc model :invocation-key (Object.)))]
+      (is (= (callback left-a) (callback right-a)))
+      (is (not= (callback left-a) (callback left-b))))
+    (is (not= (input-keys left-a)
+              (get (memo/scope-keys (assoc-in model [:ir :value-obligations [right-a [:x]]] [:text])) right-a)))
+    (is (not-any? realized? (vals (:cells model))))))

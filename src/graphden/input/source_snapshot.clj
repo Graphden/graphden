@@ -1220,11 +1220,15 @@
 (defn- scoped-analysis-view
   [package owner roots entry paths witnesses]
   (let [baseline (omit-arguments package owner (mapv second paths))
-        _ (when-not (source-context/has-reference-use? (:prepared baseline) (get-in baseline [:declarations owner]))
+        retained-use? (source-context/has-reference-use? (:prepared baseline) (get-in baseline [:declarations owner]))
+        _ (when-not (or witnesses retained-use?)
             (reject! :missing-reference-use owner))
         targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
         {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
         context (merge (with-callback-readers context package owner roots) witnesses)
+        context (cond-> context witnesses (assoc ::scope/retained-use? retained-use?
+                                                 ::scope/owner-structure (fn [signatures]
+                                                                           (analysis/analyze-effective-input (update context :signatures merge signatures) owner (dissoc options :infer-signature)))))
         analyze #(analysis/analyze-effective-input %1 %2 options)
         original (delay (analyze context owner))]
     {:baseline baseline :paths paths :context context :entry entry
@@ -1291,7 +1295,7 @@
 
 (defn- source-capture
   [capture]
-  (dissoc capture :before :producer-graph :producer-graphs))
+  (dissoc capture :before :producer-graph :producer-graphs :original-contracts))
 
 
 (defn- joint-source-verifier

@@ -60,7 +60,8 @@
   ;; secret at `/api/execute`. `:h-raw` needs no rule — its `:string`
   ;; input can't accept a `[:secret :text]` (taint can't be stripped).
   {:as-ui-view {:impl as-ui-view :taint-propagate? true}
-   :encode-view {:impl encode-view :return-type-rule encode-view-return-rule :taint-propagate? true}
+   :encode-view {:impl encode-view :return-type-rule encode-view-return-rule
+                 :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :render-hiccup {:impl render-hiccup :taint-propagate? true}
    :h-raw h-raw
    :hiccup {:impl hiccup-element :taint-propagate? true}})

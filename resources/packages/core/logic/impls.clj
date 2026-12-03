@@ -518,7 +518,8 @@
           :return-type-rule cond-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true
           :lazy-seq-args #{:clauses}}
-   :case {:impl case-fn :return-type-rule case-return-rule :taint-propagate? true}
+   :case {:impl case-fn :return-type-rule case-return-rule
+          :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :coalesce {:impl coalesce :return-type-rule coalesce-return-rule
               :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :const {:impl const :taint-propagate? true}

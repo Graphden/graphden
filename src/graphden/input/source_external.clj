@@ -1,7 +1,9 @@
 (ns graphden.input.source-external
   "Check the relationship between callable parameters, external inputs and source bindings."
   (:require
+    [graphden.input.callback-input :as callbacks]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.hof-contracts :as hof]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.input.source-query-parameters :as query-parameters]
@@ -401,6 +403,14 @@
            (and (or original-use? (and (vector? declaration) (= parameters (mapv keyword declaration))))
                 (or (matched-callable? (:expected-type bound) callable-type original-use?)
                     (explicit-nullary-signature? declaration closure (:expected-type bound))
+                    (and (original-call-site? graph snapshot edge address closure)
+                         (some (fn [{:keys [expected-type additional-types]}]
+                                 (and (= 1 (count additional-types))
+                                      (hof/specialization graph from expected-type (first additional-types))))
+                               (filter #(= from (:address %)) (:obligations graph))))
+                    (and (callbacks/every-graph-predicate? graph from)
+                         (original-call-site? graph snapshot edge address closure)
+                         (matched-callable? (types/set-predicate-signature (:expected-type bound)) callable-type true))
                     (checked-positional-map? graph snapshot edge address closure (:expected-type bound))
                     (checked-positional-record? graph snapshot edge address closure (:expected-type bound))
                     (checked-declared-callable? graph snapshot edge address closure (:expected-type bound))))))))

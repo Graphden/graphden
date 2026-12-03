@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.hof-contracts :as hof]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]))
@@ -98,6 +99,9 @@
       (check-subsumes? graph incoming expected-type prior)
       (assoc by-id id (cond-> incoming
                         (:additional-types existing) (assoc :additional-types (:additional-types existing))))
+      (and (= :field-read (:trigger incoming)) (empty? (:additional-types existing))
+           (hof/specialization graph (:address incoming) prior expected-type))
+      (assoc by-id id (assoc existing :additional-types [expected-type]))
       ;; The JVM accepts sequential lists, while its jsonb predicate accepts
       ;; vectors. Check both on the original occurrence, without realizing it.
       (and (= :field-read (:trigger incoming))

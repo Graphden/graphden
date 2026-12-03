@@ -6,6 +6,7 @@
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.source-env-routes :as env-routes]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-surface :as shared]
@@ -297,6 +298,49 @@
                              (unshadowed-env-readers? free field readers)
                              (writers/closed-value-writer? legacy-graph owner field writer readers))
                     readers))))))))))
+
+
+(defn routed-value-reader-witness
+  "Authenticate closed env-writer fanout using actual original read keys,
+   including captured callback inputs and callable-producing value refs."
+  [prepared owner roots legacy-graph]
+  (when legacy-graph
+    (let [compiler (delay (owner-index prepared owner))]
+      (memoize (fn [field {:keys [slot-id ref-fn-id] :as binding}]
+                 (when (and (uuid? ref-fn-id) (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
+                   (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                             registry/*per-org-rich-override* (atom {})]
+                     (let [graph @compiler writer (env-reader field binding)]
+                       (when (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner graph)))
+                         (let [{:keys [readers all-reader-ids]}
+                               (try (env-routes/reader-ownership graph owner writer)
+                                    (catch clojure.lang.ExceptionInfo error
+                                      (when-not (#{::env-routes/unsupported :compile/ambiguous-lambda-params} (:type (ex-data error)))
+                                        (throw error))
+                                      nil))
+                               physical (into #{} (map :slot-id) readers)]
+                           (when (and (seq readers) (every? #(= field (:name %)) readers)
+                                      (writers/closed-routed-writer? legacy-graph owner field writer physical all-reader-ids))
+                             {:owner owner :readers physical :overridable #{} :closed-owner? true :routed? true
+                              :callback-readers (reduce (fn [result {:keys [callbacks slot-id]}]
+                                                          (reduce #(update %1 %2 (fnil assoc {}) slot-id field) result callbacks))
+                                                        {} readers)})))))))))))
+
+
+(defn with-routed-callback-readers
+  "Extend only an existing exact legacy callback witness with the physical
+   reads independently observed in this writer's original callback frame."
+  [snapshot {writer-owner :owner readers-by-edge :callback-readers}]
+  (update snapshot :source-callback-readers
+          (fn [reader]
+            (when reader
+              (fn [slot target id & mode]
+                (when-let [witness (apply reader slot target id mode)]
+                  (let [matches (for [[[owner field fn-id binding] captured] readers-by-edge
+                                      :when (and (= owner writer-owner) (= [slot target id] [field fn-id binding]))]
+                                  captured)]
+                    (when (<= (count matches) 1)
+                      (update witness :captured merge (first matches))))))))))
 
 
 (defn- locally-shadowed-reader-routes?

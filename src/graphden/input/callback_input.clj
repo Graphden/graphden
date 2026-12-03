@@ -8,9 +8,9 @@
     [graphden.types.validator :as validator]))
 
 
-(def ^:private signatures
-  {:map ['{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b]]
-   :filter ['{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} '[:list a]]})
+(def unary-list-abis
+  {:map [:func '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b]]
+   :filter [:pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} '[:list a]]})
 
 
 (defn- validatable?
@@ -96,15 +96,15 @@
 
 (defn- consumer
   [analysis expressions scopes closures [scope path] record]
-  (some (fn [[name [args returned]]]
+  (some (fn [[name [field args returned]]]
           (let [id (ids/fn-id "core.hof" name)
                 paths (get-in scopes [scope :argument-paths])
-                callback [scope (get paths (if (= :map name) :func :pred))]]
+                callback [scope (get paths field)]]
             (when (and (= path (:coll paths))
                        (domain/native? analysis scopes scope id args returned #{})
                        (= :closure (get-in expressions [callback :op]))
                        (guarded-callback? analysis expressions closures callback record))
-              name))) signatures))
+              name))) unary-list-abis))
 
 
 (defn- indexes
@@ -142,6 +142,22 @@
   (and (= readers (get-in index [:reads address] #{}))
        (not (contains? (:captures index) address))
        (not (container-escape? index address))))
+
+
+(defn list-parameter-entry
+  "Find the protected supplied parameter cell for a filter's declared list.
+   The callback stays confined to this physical native input."
+  [expressions scopes closures address collection element]
+  (let [{:keys [parameters call-sites record-addresses]} (get closures address)
+        index (indexes expressions scopes closures)]
+    (when (and (= 1 (count parameters)) (seq call-sites) (empty? record-addresses)
+               (exclusive? index address #{}) (exclusive? index collection #{})
+               (every? (fn [site]
+                         (let [cell (expressions (:address site))]
+                           (and (= (first parameters) (:name site)) (= :supplied (:op cell))
+                                (= element (:type cell)) (not (:optional-native-read? cell)))))
+                       call-sites))
+      (:address (first call-sites)))))
 
 
 (defn- filter-entry-cell
@@ -287,6 +303,13 @@
 (def ^:private every-args
   '{:pred [:union [:fn {:item a} :any #{} :unknown] [:set :any]]
     :coll [:union [:list a] [:set a]]})
+
+
+(defn every-graph-predicate?
+  [graph [scope path]]
+  (let [source (get-in graph [:scopes (second scope) :signature-source])]
+    (and (= path [(ids/slot-id every-id :pred)])
+         (domain/native-source? source every-id every-args :bool #{}))))
 
 
 (defn- collection-element

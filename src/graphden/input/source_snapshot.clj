@@ -1151,6 +1151,7 @@
          :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
          :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
+         :source-routed-value-readers (readers/routed-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
 
@@ -1302,7 +1303,10 @@
   [package owner roots]
   (let [scoped (scoped-analysis package owner roots (plan-entry package owner))]
     (try
-      (migrate-existing-readers package owner roots scoped)
+      (if (scope/routed-owner-value-required? (:entry scoped) (:paths scoped) (:context scoped) (:analyze scoped))
+        (or (migrate-owner-value package owner roots scoped)
+            (reject! :incomplete-routed-writer owner))
+        (migrate-existing-readers package owner roots scoped))
       (catch clojure.lang.ExceptionInfo failure
         (when-not (and (= :input/source-scope (:type (ex-data failure)))
                        (#{:scope-replay-mismatch :nonunique-reference-input} (:code (ex-data failure))))

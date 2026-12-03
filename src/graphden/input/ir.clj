@@ -8,6 +8,7 @@
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.generic-runtime :as generic]
+    [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
@@ -80,10 +81,20 @@
 (defn- declared-data-read-type
   [analysis [[_ path] field :as address] expected op]
   (let [node (get-in analysis [:scopes path])
-        actual (get-in node [:bindings address :reference :actual-type])]
-    (when (and (= :invoke op) (= :value (get-in node [:bindings address :reference :mode]))
-               (or (= :any actual) (= expected actual))
-               (= expected (:type (descriptor/node-at (:declared-contract node) field)))
+        {:keys [reference expression expected-type]} (get-in node [:bindings address])
+        actual (:actual-type reference)
+        declared (:type (descriptor/node-at (:declared-contract node) field))]
+    (when (and (or (and (= :invoke op) (= :value (:mode reference))
+                        (= expected declared) (or (= :any actual) (= expected actual)))
+                   (and (= :read op) (= :projection (:mode reference) (:kind expression))
+                        (= (:source reference) ((juxt :scope :path) expression))
+                        (= expected expected-type actual)
+                        (or (= expected declared)
+                            (= expected (:type (descriptor/find-node
+                                                 (get-in analysis [:scopes (second (:scope expression)) :declared-contract])
+                                                 (:path expression)))))
+                        (not (types/type-any? #(or (types/record-type? %)
+                                                   (and (types/map-type? %) (not= :any (types/map-val %)))) expected))))
                (operand-reads/data-domain? expected))
       expected)))
 
@@ -516,7 +527,8 @@
                     (recursion/read-type analysis expressions scopes closures address expected-type))
         check (when (and op (= :value-type kind) (= :field-read trigger))
                 (if closure
-                  (when (or (= expected-type (:type closure))
+                  (when (or (contains? (::hof/contracts closure) expected-type)
+                            (= expected-type (:type closure))
                             (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
@@ -1404,6 +1416,8 @@
                                      recursive-parameters?]}]]
                  (let [{:keys [scope binding-id type]} (get expressions address)
                        owner (first address)
+                       specialization (get (::hof/specializations analysis) address)
+                       type (or (:type specialization) type)
                        contract (get-in analysis [:scopes (second scope) :configured-contract])
                        reference (get-in analysis [:scopes (second owner) :bindings address :reference])
                        original-unary? (and original-parameters
@@ -1625,7 +1639,16 @@
           scopes (native-list-delivery analysis expressions scopes)
           expressions (lookup-abi/single-collection-inputs analysis expressions scopes)
           expressions (optional-native-inputs expressions scopes original-projections)
+          specializations (hof/checked-calls analysis scopes)
+          analysis (assoc analysis ::hof/specializations specializations)
           closures (closure-plans analysis expressions scopes routes detached-closures?)
+          closures (reduce-kv (fn [result address {:keys [contracts guard collection]}]
+                                (let [cell (when guard (callback-input/list-parameter-entry expressions scopes closures address collection guard))]
+                                  (when (and guard (nil? cell))
+                                    (reject! :unproved-closure-contract {:address address}))
+                                  (cond-> (assoc-in result [address ::hof/contracts] contracts)
+                                    cell (assoc-in [address ::callback-input/entry-cell] cell))))
+                              closures specializations)
           expressions (lookup-abi/single-list-inputs analysis expressions scopes closures)
           expressions (collection-results/filter-parameters analysis expressions scopes closures)
           scopes (callback-input/with-every-boundaries analysis expressions scopes closures)
@@ -1645,7 +1668,10 @@
           filter-checks (callback-input/filter-primary-checks analysis expressions scopes closures)
           closures (reduce-kv #(assoc-in %1 [%2 ::callback-input/entry-cell] %3) closures (:entries filter-checks))
           analysis (assoc analysis ::callback-input/domains (callback-input/domains analysis expressions scopes closures)
-                          ::callback-input/primary-reads (:reads filter-checks))
+                          ::callback-input/primary-reads (into (:reads filter-checks)
+                                                               (keep (fn [{:keys [collection guard]}]
+                                                                       (when guard [collection [:list guard]])))
+                                                               (vals specializations)))
           checks (read-obligations analysis expressions scopes closures)
           closures (update-vals closures
                                 (fn [{:keys [record-addresses] :as closure}]
@@ -1656,6 +1682,6 @@
              {:version 1 :root-scope root :snapshot-id snapshot-id
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
-              ::callback-input/primary-reads (:reads filter-checks)
+              ::callback-input/primary-reads (::callback-input/primary-reads analysis)
               :required-addresses (get-in layouts [root :required-addresses])
               :parameters (get-in layouts [root :parameters])}))))

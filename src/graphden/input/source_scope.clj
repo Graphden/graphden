@@ -18,6 +18,7 @@
     [graphden.input.source-external :as external]
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-joint :as joint]
+    [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-literal-checks :as literal-checks]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
@@ -1398,6 +1399,20 @@
             (public-field-ids (get-in producer [:public-input :routes]))))
 
 
+(defn routed-owner-value-required?
+  "A proved shared captured writer cannot be certified by replacing just one
+   physical occurrence. Let the complete owner bridge retain its one cell."
+  [entry paths snapshot analyze]
+  (when (and (= 1 (count paths)) (:source-routed-value-readers snapshot))
+    (let [before (checked-graph analyze snapshot (:identity entry) true)
+          [[arg binding]] (legacy-omissions entry paths snapshot [])
+          field (peek (:source-path arg))
+          routes (filter #(and (= :input-field (:kind %)) (= field (:name %)))
+                         (vals (get-in before [:public-input :routes])))
+          receipt ((:source-routed-value-readers snapshot) field binding)]
+      (and receipt (seq (:callback-readers receipt)) (< 1 (count routes)) (= (:readers receipt) (set (map :origin-field-id routes)))))))
+
+
 (defn owner-value-input
   "Move a checked initializer to its original owner. Each physical reader
    retains its own checked domain and its original override policy."
@@ -1416,7 +1431,9 @@
               type (get-in producer [:scopes [] :signature :return])
               open? (some #(= :input-field (:kind %)) (vals (get-in producer [:public-input :routes])))
               source-inputs? (:source-owner-producer-inputs? snapshot)
-              {:keys [readers overridable closed-owner?]} (when-let [w (:source-owner-value-readers snapshot)] (w field binding))
+              routed (when-let [w (:source-routed-value-readers snapshot)] (w field binding))
+              {:keys [readers overridable closed-owner?]} (or (when-let [w (:source-owner-value-readers snapshot)] (w field binding)) routed)
+              snapshot (if routed (legacy-readers/with-routed-callback-readers snapshot routed) snapshot)
               closed (:source-value-readers snapshot)]
           (when (and type (not (types/type-any? types/type-var? type))
                      (or (not open?) (and source-inputs? (source-inputs? field binding) (independent-producer-fields? before producer)))
@@ -1436,7 +1453,7 @@
                                      routes)
                   row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner field)]] nil)
                         (:reference-configuration arg) (assoc :type-override-fn-id (:type-override-fn-id binding)))]
-              (when-not (some :captured-input (mapcat :edges certificates))
+              (when (or routed (not (some :captured-input (mapcat :edges certificates))))
                 {:before before :owner-value? true :producer-graph (when open? producer)
                  :initializer {:owner-value? true :field field :type type :slot-id slot-id :row row}
                  :anchors [{:field field :type type :authored (get-in source source-path) :expression expression}]
@@ -1588,6 +1605,9 @@
          (every? (fn [[path route]]
                    (let [prior (get (routes before) path)]
                      (or (= route prior)
+                         ;; Removing every certified captured leaf canonicalizes
+                         ;; the residual root to the ordinary empty input record.
+                         (and (empty? path) (empty? expected) (= {:kind :input-record :type {}} route))
                          (unchanged-input-group? path prior route @old-required @new-required))))
                  actual))))
 

@@ -1,0 +1,70 @@
+(ns ^:serial graphden.input.hof-contracts-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.executor.compile-runtime :as executor]
+    [graphden.executor.registry.core :as registry]
+    [graphden.input.compile :as stored]
+    [graphden.input.context :as context]
+    [graphden.input.hof-contracts :as hof]
+    [graphden.input.package-execution :as execution]
+    [graphden.input.runtime :as input]
+    [graphden.input.source-package-fixtures :as fx]
+    [graphden.input.source-snapshot :as snapshot]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]
+    [graphden.packages.sync :as sync]
+    [graphden.types.core :as types]))
+
+
+(deftest a-dynamic-filter-checks-the-declared-argument-at-each-invocation
+  (let [module "checked-filter"
+        calls (atom 0)
+        accepted {:namespace module :name :accept :args {:pair {:type :pair-input}}
+                  :return-type :bool :impl (fn [_ _] (swap! calls inc) true)}
+        native {:accept accepted :filter (:filter @fx/web-base-definitions)}
+        declarations (into (vec (fx/declarations "packages/core/hof/fns.edn" #{:filter}))
+                           [(dissoc accepted :impl)
+                            {:namespace module :name :pair-input :list :any}
+                            {:namespace module :name :predicate :parent :accept :lambda-params [:pair]}
+                            {:namespace module :name :example :parent :filter
+                             :args {:coll {:as :items :type [:list :any]} :pred :predicate}}])]
+    (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+              types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! declarations)
+      (doseq [[name base] native]
+        (registry/record-rich-types! (ids/fn-id (:namespace base) name) name base))
+      (let [signatures (:by-id @registry/*rich-types-override*)
+            impls (into {} (map (fn [[n b]] [(ids/fn-id (:namespace b) n) (:impl b)])) native)
+            trusted (into {} (map (fn [[id f]] [id {:signature (signatures id) :impl f}])) impls)
+            pkg (snapshot/package-index (parse/prepare-module declarations {} {}) declarations)
+            id (ids/fn-id module :example)
+            rows (select-keys (:context (snapshot/freeze-invocation pkg id signatures)) [:fns :fields :bindings :members])]
+        (doseq [compile-program [#(execution/compile-package pkg id signatures impls)
+                                 #(stored/compile-stored (context/build-context rows) id trusted)]]
+          (let [{:keys [analysis invoke]} (compile-program)
+                obligation (first (filter #(seq (:additional-types %)) (:obligations analysis)))
+                {:keys [address expected-type additional-types]} obligation
+                node-path [:scopes (second (first address))]
+                proof #(hof/specialization % address expected-type (first additional-types))
+                site (first (get-in analysis [:closures address :call-sites]))
+                [target field] (:target site)
+                target-path [:scopes (second target)]
+                value [:good]
+                tail (atom 0)
+                bad (lazy-seq (cons value (lazy-seq (cons false (lazy-seq (swap! tail inc) nil)))))
+                run #(executor/with-fresh-call-cache (fn [] (vec (invoke (input/record-view {:items (input/value-cell %)}) {}))))]
+            (is (= [:list :any] (:guard (proof analysis))))
+            (is (nil? (proof (assoc-in analysis (into node-path [:signature-source :root-entry :effects]) #{:db}))))
+            (is (nil? (proof (assoc-in analysis (into node-path [:bindings address :reference :mode]) :projection))))
+            (is (nil? (proof (-> analysis
+                                 (update-in (conj target-path :declared-contract :fields)
+                                            (fn [fields] (mapv #(cond-> % (= (:id %) (first field)) (assoc :type :any)) fields)))
+                                 (update-in target-path dissoc :metadata-proofs)))))
+            (is (nil? (proof (assoc-in analysis [:closures address :call-sites 0 :value-path] [:item]))))
+            (reset! calls 0)
+            (is (identical? value (first (run [value]))))
+            (reset! calls 0)
+            (is (= :execution-error/type-mismatch
+                   (try (run bad) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+            (is (= 1 @calls))
+            (is (zero? @tail))))))))

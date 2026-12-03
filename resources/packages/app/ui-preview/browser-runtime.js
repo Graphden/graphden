@@ -622,9 +622,10 @@
         let check = arg.expr;
         while (check?.kind === 'validate') { tick(); check = check.expr; }
         const type = check?.type;
-        if (check?.kind !== 'supplied' || check.slot !== id || !Array.isArray(type?.mapOf)
-            || Object.keys(type).length !== 1 || type.mapOf.length !== 2
-            || !['keyword', 'text'].includes(type.mapOf[0]) || type.mapOf[1] !== 'any') {
+        const flatMap = Array.isArray(type?.mapOf) && type.mapOf.length === 2
+          && ['keyword', 'text'].includes(type.mapOf[0]) && type.mapOf[1] === 'any';
+        if (check?.kind !== 'supplied' || check.slot !== id || (!flatMap && type?.listOf !== 'any')
+            || Object.keys(type).length !== 1) {
           throw new Error('Invalid browser callback entry cell');
         }
         return id;

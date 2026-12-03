@@ -257,6 +257,13 @@ function filterAtEntry(coll, {predicate = entryPredicate, check = entryItem, sup
 const goodRow = new Map([[graph.keyword('value'), false]]);
 const suppliedRows = {kind: 'supplied', slot: 'rows', type: {listOf: 'any'}};
 assert.equal(filterAtEntry(suppliedRows, {supplied: {rows: [goodRow]}})[0], goodRow);
+const listItem = scopedFn('item', 'callback', 'const', {
+  value: {kind: 'supplied', slot: 'item', type: {listOf: 'any'}},
+});
+const pair = [false];
+assert.equal(filterAtEntry(suppliedRows, {check: listItem, supplied: {rows: [pair]}})[0], pair);
+assert.throws(() => filterAtEntry({kind: 'seq', items: [literal(false), fault]}, {check: listItem}),
+  (e) => e.fnId === 'item' && /does not match/.test(e.message));
 const deferredRow = record(field('untouched', fault));
 const [deferred] = filterAtEntry({kind: 'seq', items: [deferredRow]});
 assert.equal(deferred.size, 1);

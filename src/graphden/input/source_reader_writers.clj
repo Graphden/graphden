@@ -269,3 +269,18 @@
     (closed-environment-writer? graph owner-id field (set (concat written prefer-incoming))
                                 {:kind :value :env-name field :value value :slot-id slot-id :routes write-mask}
                                 companion nil)))
+
+
+(defn closed-routed-writer?
+  "A proved runtime read set may omit unused carrier aliases. A collision on
+   such an alias cannot join distinct readers; every actual selected reader
+   still needs the original closed incoming-frame proof."
+  [graph owner field writer readers all-reader-ids]
+  (let [native (bindings/collect-bindings owner graph)
+        routes (set (lookups/env-binding-route-ids owner writer native (lookups/fn-owned-slot-ids owner graph) graph))
+        binding (get-in graph [:binding-by-fn-slot [owner (:slot-id writer)]])
+        carriers (remove readers routes)]
+    (and (seq readers) (contains? readers (:slot-id writer))
+         (= field (:env-name writer)) (supplies-row? binding writer)
+         (not-any? all-reader-ids carriers)
+         (closed-environment-writer? graph owner field readers (assoc writer :routes routes) nil binding))))

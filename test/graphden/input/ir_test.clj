@@ -730,7 +730,7 @@
         expressions {source {:op :invoke :scope producer :lexical-value-owner root}
                      reader {:op :read :source source}}
         closures {creator {:scope callback :record-addresses #{}}}
-        layouts #(#'ir/frame-layouts root %1 expressions %2 [] #{})
+        layouts #(#'ir/frame-layouts root %1 expressions %2 [] #{} nil)
         rejection (fn [scopes closures]
                     (try (layouts scopes closures)
                          (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
@@ -904,7 +904,7 @@
         expressions {source {:op :supplied} address {:op :read :source source :enclosing-projection enclosing}}
         layouts (fn [expressions detachable?]
                   (try (set (keys (#'ir/frame-layouts root scopes expressions
-                                                      {creator {:scope callback :record-addresses #{} :detachable? detachable?}} [] #{})))
+                                                      {creator {:scope callback :record-addresses #{} :detachable? detachable?}} [] #{} nil)))
                        (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
     (is (= owner enclosing))
     (is (nil? (#'ir/enclosing-projection-scope #{} address binding)))

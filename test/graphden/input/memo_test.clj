@@ -190,3 +190,36 @@
     (is (not= source-key (key-for (assoc-in model [:ir :value-obligations projection-address] [:uuid]) b)))
     (is (not= source-key (key-for (assoc-in model [:ir :container-obligations projection-address] {:key-type :keyword}) b)))
     (is (not-any? realized? (vals (:cells model))))))
+
+
+(deftest repeated-host-field-occurrences-share-only-within-one-frame-and-read-contract
+  (let [slot (random-uuid) other (random-uuid)
+        [a b c d e] (mapv #(vector :root [%]) (range 5))
+        tp [:fn {:x :text} :text :any :unknown]
+        caller (fn [x] x)
+        expr {:op :supplied :type tp}
+        specs {a slot b slot c other d slot e slot}
+        address (fn [scope] [scope [(specs scope)]])
+        model (fn []
+                (-> (frame (into {} (map #(vector (address %) expr)) (keys specs))
+                           (update-vals specs #(hash-map :callback [%])))
+                    (assoc :supplied (into {} (map #(vector (address %) caller)) (keys specs)))
+                    (assoc-in [:supplied (address d)] str)
+                    (assoc-in [:ir :value-obligations (address e)] [:any tp])))
+        f (model)
+        keys-for (memo/scope-keys f)]
+    (is (= (keys-for a) (keys-for b)))
+    (doseq [scope [c d e]] (is (not= (keys-for a) (keys-for scope))))
+    (let [reader-a [:reader [:a]] reader-b [:reader [:b]]
+          model (reduce (fn [model [reader original]]
+                          (let [site [reader [slot]]]
+                            (-> model (assoc-in [:ir :scopes reader :argument-paths] {:f [slot]})
+                                (assoc-in [:present site] true)
+                                (assoc-in [:ir :expressions site] {:op :read :type tp :source (address original)}))))
+                        f [[reader-a a] [reader-b b]])
+          same (memo/scope-keys model)
+          checked (memo/scope-keys (assoc-in model [:ir :value-obligations [reader-b [slot]]] [tp]))]
+      (is (= (same reader-a) (same reader-b)))
+      (is (not= (checked reader-a) (checked reader-b))))
+    (is (not= (keys-for a) (get (memo/scope-keys (model)) a)))
+    (is (not-any? realized? (vals (:cells f))))))

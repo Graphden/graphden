@@ -11,6 +11,8 @@
   (:import
     (java.io
       InputStream)
+    (java.util
+      IdentityHashMap)
     (org.httpkit.server
       AsyncChannel)))
 
@@ -54,7 +56,8 @@
    invocation cannot reuse a stale captured result from a shared request memo.
    Known eager literals/parameters retain value equality through projections."
   [{:keys [ir supplied input-sources present cells scopes invocation-key]}]
-  (let [result (volatile! {})]
+  (let [result (volatile! {})
+        hosts (IdentityHashMap.)]
     (letfn [(arguments
               [anchor scope]
               (into {} (map (fn [[name path]] [name (token anchor [scope path])]))
@@ -73,6 +76,9 @@
                                 (= :read op) (let [source-key (token anchor source)]
                                                (cond
                                                  (= :value (first source-key)) [:value type (last source-key)]
+                                                 (#{::host-input ::host-read} (first source-key))
+                                                 [::host-read type source-key (get-in ir [:value-obligations address])
+                                                  (get-in ir [:container-obligations address])]
                                                  ;; A projection of the same cell adds no new read contract.
                                                  (and (= ::writer-cell (first source-key)) (= type (second source-key))
                                                       (not (get-in ir [:container-obligations address]))
@@ -105,10 +111,22 @@
                                 (and (= :supplied op) (or (instance? InputStream known) (instance? AsyncChannel known))
                                      (get cells address))
                                 [:cell type (get cells address)]
-                                ;; Host functions have no value-equality key. Keep their original
-                                ;; occurrence cell, before the validator installs a guarded wrapper.
+                                ;; Repeated occurrences of the same physical host field can
+                                ;; feed the same compiled dependency. Intern the raw identity
+                                ;; inside this frame; each read still installs its own guard.
                                 (and (= :supplied op) (fn? known) (host/host-contract? type) (get cells address))
-                                [:cell type (get cells address)]
+                                (let [[_ path] address
+                                      checks (get-in ir [:value-obligations address])]
+                                  (if (and (contains? supplied address) (= type (get-in ir [:expressions address :type]))
+                                           (= 1 (count path)) (uuid? (first path))
+                                           (not (get-in ir [:container-obligations address]))
+                                           (every? #{type} checks))
+                                    (let [identity-cell (or (.get hosts known)
+                                                            (let [cell (get cells address)]
+                                                              (.put hosts known cell)
+                                                              cell))]
+                                      [::host-input path type checks identity-cell])
+                                    [:cell type (get cells address)]))
                                 (capture/safe-value? known)
                                 [:value (if (and (= :literal op) (= {} known))
                                           ;; An authored empty map has no entries to validate against a scoped binder.

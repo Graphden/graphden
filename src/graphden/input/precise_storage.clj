@@ -2,9 +2,9 @@
   "Emit versioned local field domains without changing immutable slot FKs."
   (:require
     [graphden.input.context :as context]
-    [graphden.input.field-default :as field-default]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
+    [graphden.input.source-rename :as rename]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
@@ -65,7 +65,8 @@
                            :type (:type spec) :original-row row :original-membership (members id)
                            :omitted-nil? (and (= #{:as :type} (set (keys spec)))
                                               (uuid? (:source-slot-id row))
-                                              (field-default/supported? (:required row) (:type spec) nil))}]))))
+                                              (false? (:required row))
+                                              (rename/nil-default-supported? context (:type spec)))}]))))
               specs)))))
 
 

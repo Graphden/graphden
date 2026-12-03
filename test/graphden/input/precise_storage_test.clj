@@ -8,12 +8,15 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as list-receipt]
     [graphden.input.source :as source]
+    [graphden.input.source-rename :as rename]
     [graphden.input.stored-named-types-test :as fixture]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
+    [graphden.test-infra.input-rows :as stored-rows]
     [graphden.types.core :as types]
-    [graphden.types.field-receipt :as receipt]))
+    [graphden.types.field-receipt :as receipt]
+    [graphden.types.validator :as validator]))
 
 
 (use-fixtures :each (fn [run]
@@ -150,3 +153,36 @@
         index (first (keep-indexed (fn [i entry] (when (= :typed (get-in entry [:source :name])) i)) (:definitions planned)))
         changed (assoc-in planned [:definitions index :proposed :input :items :type] [:list :any])]
     (is (seq (:blockers (source/verify-module changed prepared))))))
+
+
+(deftest named-nullable-membership-proof-does-not-use-process-aliases
+  (doseq [aliases [{} {:keyword-map :bool :precise-alias-lifecycle/keyword-map :bool}]]
+    (binding [types/*type-aliases-override* (atom aliases)]
+      (let [domain [:union :null [:list :keyword-map]]
+            declarations (mapv #(assoc % :namespace "precise-alias-lifecycle")
+                               (into [{:name :keyword-map :map {:key :keyword :value :any}}] (forms domain)))
+            prepared (parse/prepare-module declarations {} {})
+            checked (source/verify-module (source/plan-module declarations prepared) prepared)
+            owner (ids/fn-id "precise-alias-lifecycle" :typed)
+            records (mapcat (fn [{:keys [v2]}] (concat (:declaration-records v2) (:bindings v2))) (:definitions checked))
+            cold (stored-rows/collect records owner (constantly nil))
+            original (parse/parse-prepared-module prepared)
+            emitted (into {} (map (juxt (juxt :kind :id) identity)) records)
+            field (ids/slot-id owner :items)
+            input-id (get-in cold [:fns owner :input-type-fn-id])
+            member (first (filter #(= field (:slot-id %)) (get-in cold [:members input-id])))
+            node (descriptor/find-node (descriptor/resolve-contract cold owner) [field])]
+        (is (empty? (:blockers checked)))
+        (doseq [row original :when (#{:slot :fn-slot} (:kind row))]
+          (is (= row (get emitted [(:kind row) (:id row)]))))
+        (is (= {:value nil} (:input-default member)))
+        (is (= (types/make-union [:null [:list [:map :keyword :any]]]) (:type node)))
+        (is (contains? node :default))
+        (is (nil? (:default node)))
+        (doseq [value [nil [] [{:ok false}]]]
+          (is (= value (validator/validate! (:type node) value))))
+        (doseq [bad [false [false] [{"wrong-key" false}]]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (validator/validate! (:type node) bad))))
+        (let [wrong (assoc-in prepared [:name->id :keyword-map] (ids/fn-id "precise-alias-lifecycle" :another-type))]
+          (is (rename/nil-default-supported? prepared domain))
+          (is (not (rename/nil-default-supported? wrong domain))))))))

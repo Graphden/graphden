@@ -1,6 +1,7 @@
 (ns graphden.input.zipmap-abi
   "Runtime read checks for native zipmap and its source-backed list builders."
   (:require
+    [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -98,6 +99,21 @@
          (closed-values-read-type analysis expressions scopes values (get-in expressions [values :type])))))
 
 
+(defn- projected-operand-result
+  [analysis expressions builder bound [[root uses] path :as address]]
+  (let [{:keys [op source]} (get expressions address)
+        [provider field] source
+        operands (get-in builder [:generated-list :operands])
+        position (first (keep-indexed (fn [i name] (when (= path (get-in builder [:argument-paths name])) i)) operands))]
+    (when (and (= :read op) (some? position) (= provider [root (pop uses)])
+               (= :projection (get-in bound [:reference :mode]))
+               (= source (get-in bound [:reference :source]))
+               (= {:kind :projection :scope provider :path field} (:expression bound))
+               (= (:owner-id (:generated-list builder)) (:origin-fn-id bound))
+               (= (ids/binding-list-item-id (peek uses) position) (:binding-id bound)))
+      (domain/value-scope analysis expressions source))))
+
+
 (defn closed-record-operand-type
   "Keep the exact record check on a sealed zipmap result read by an ordered values list."
   [analysis expressions scopes [[root use-path :as list-scope] path :as address] expected]
@@ -110,14 +126,21 @@
           operand (get-in analysis [:scopes use-path :bindings address])
           result-scope (get-in analysis [:scopes (second result)])]
       (when (and (= list-scope (get-in expressions [vals-address :scope]))
-                 (= :invoke op) (= :value (get-in operand [:reference :mode]))
-                 (= expected type (:expected-type operand) (get-in operand [:reference :actual-type])
-                    (get-in result-scope [:signature :return]))
-                 (uuid? binding-id) (= binding-id (:binding-id operand)) (= result [root (conj use-path binding-id)])
-                 (= target-id (:fn-id result-scope) (get-in operand [:expression :fn-id]))
-                 (some #(= path (get (:argument-paths builder) %)) (get-in builder [:generated-list :operands]))
-                 (closed-values-read-type analysis expressions scopes vals-address list-type)
-                 (closed-record-result? analysis expressions scopes result expected))
+                 (or (and (= expected (:expected-type operand)) (= :invoke op) (= :value (get-in operand [:reference :mode]))
+                          (= expected type (get-in operand [:reference :actual-type]) (get-in result-scope [:signature :return]))
+                          (uuid? binding-id) (= binding-id (:binding-id operand)) (= result [root (conj use-path binding-id)])
+                          (= target-id (:fn-id result-scope) (get-in operand [:expression :fn-id]))
+                          (closed-values-read-type analysis expressions scopes vals-address list-type)
+                          (closed-record-result? analysis expressions scopes result expected))
+                     (when-let [source (projected-operand-result analysis expressions builder operand address)]
+                       ;; Appended values follow this fixed operand. Its own
+                       ;; validator observes only the original projected cell.
+                       (and (operand-reads/data-domain? expected)
+                            (or (= expected (:expected-type operand))
+                                (= :any type (:expected-type operand) (get-in operand [:reference :actual-type])))
+                            (generated-argument-list analysis expressions scopes vals-address :vals 'v list-type)
+                            (closed-record-result? analysis expressions scopes source expected))))
+                 (some #(= path (get (:argument-paths builder) %)) (get-in builder [:generated-list :operands])))
         expected))))
 
 

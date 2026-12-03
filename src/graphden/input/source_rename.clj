@@ -143,6 +143,13 @@
             (catch clojure.lang.ExceptionInfo _ false)))))
 
 
+(defn nil-default-supported?
+  "Prove nil admission from this prepared source's bounded, authenticated
+   aliases. Process-wide alias registration supplies no proof."
+  [prepared type]
+  (nil-pin? prepared type))
+
+
 (defn- inherited-callable-pin?
   [{:keys [name->id defs-by-name] :as context} author target field alias-type]
   (let [target-id (get name->id target)

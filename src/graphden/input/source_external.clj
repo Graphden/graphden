@@ -222,7 +222,8 @@
                   fields (:target-path row)
                   local (when (<= (count caller-path) depth) (subvec path (count caller-path) depth))
                   binding (get-in graph [:scopes use-path :bindings [[root use-path] fields]])]
-              (when (and (seq local) (= local (:scope-path row)) (= [(:fn-id row) local] (first address))
+              (when (and (seq local) (= row (get-in snapshot [:bindings id]))
+                         (= local (:scope-path row)) (= [(:fn-id row) local] (first address))
                          (= (get-in graph [:scopes caller-path :fn-id]) (:fn-id row) (:origin-fn-id binding))
                          (= caller-scope (:lexical-value-owner binding))
                          (= fields (second address)) (= 1 (count fields)) (uuid? (first fields))
@@ -307,7 +308,11 @@
                        (and (contains? field-readers (installed-slot target))
                             (if (= 1 (count (second target)))
                               (or (= field-name (peek value-path))
-                                  (and (= [] value-path) (= to (first target))))
+                                  (and (= [] value-path) (= to (first target)))
+                                  ;; A scoped lexical writer retains one shared cell even
+                                  ;; when its input record exposes deeper producer reads.
+                                  (and (= field-id (lexical-capture-slot graph snapshot (first from) to target))
+                                       (some #{field-name} value-path)))
                               (some #{field-name} value-path))))
                      named-readers)
              (= field-readers (into #{} (map (comp installed-slot :target)) named-readers)))))))

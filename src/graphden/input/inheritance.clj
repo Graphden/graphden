@@ -6,6 +6,7 @@
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.native-schema :as native]
+    [graphden.input.rows :as rows]
     [graphden.types.core :as types]))
 
 
@@ -82,6 +83,60 @@
       (filter #(contains? visible (:fn-id %)) (vals bindings)))))
 
 
+(defn- plain-scoped-projection?
+  [row]
+  (and (= "projection" (:expression-kind row)) (seq (:scope-path row))
+       (= 1 (count (:target-path row)) (count (:projection-path row)))
+       (= [] (:projection-scope-path row))
+       (not-any? some? (map row [:type-override-fn-id :required :description :terminal]))))
+
+
+(defn- declares-input?
+  [ctx owner slot]
+  (let [input-id (get-in ctx [:fns owner :input-type-fn-id])]
+    (some #(= slot (:slot-id %)) (get-in ctx [:members input-id]))))
+
+
+(defn- open-projection-source?
+  [ctx owner field visible]
+  (let [lineage (set (declaration-order ctx owner))]
+    (not-any? (fn [row]
+                (and (lineage (:fn-id row)) (empty? (:scope-path row))
+                     (or (empty? (:target-path row)) (= [field] (rows/uuid-path (:target-path row))))
+                     (or (rows/occupied? row) (rows/default-source? row) (:terminal row))))
+              visible)))
+
+
+(defn- overridden-projection
+  [ctx fields visible [left right & others]]
+  (when (and right (empty? others))
+    (let [[parent child] (if (= [(:fn-id right)] (get-in ctx [:fns (:fn-id left) :parent-ids]))
+                           [right left] [left right])
+          [old new] (mapv (comp first :projection-path rows/normalize) [parent child])
+          owner (:fn-id parent)
+          descendant (:fn-id child)]
+      (when (and (= [owner] (get-in ctx [:fns descendant :parent-ids]))
+                 (not= old new) (get fields old) (get fields new)
+                 (= (:type (fields old)) (:type (fields new)))
+                 (declares-input? ctx owner old)
+                 (open-projection-source? ctx owner old visible)
+                 (declares-input? ctx descendant new) (not (declares-input? ctx owner new)))
+        (:id parent)))))
+
+
+(defn- effective-bindings
+  [ctx order fields]
+  (let [visible (visible-bindings ctx order)
+        projections (filter plain-scoped-projection? visible)]
+    (if (or (empty? (next order)) (some #(next (get-in ctx [:fns % :parent-ids])) order)
+            (empty? (next (distinct (map :fn-id projections)))))
+      visible
+      (let [by-id (into {} (map (juxt :id identity)) fields)
+            by-address (group-by (fn [row] (mapv #(rows/uuid-path (row %)) [:scope-path :target-path])) projections)
+            hidden (into #{} (keep (partial overridden-projection ctx by-id visible)) (vals by-address))]
+        (remove (comp hidden :id) visible)))))
+
+
 (defn declared-view
   "Returns the derived declared contract and origin-preserving authored rows
    visible through parent identity. A diamond visits a declaration once.
@@ -100,7 +155,7 @@
             rich (reduce #(preserve-wrappers %2 %1) structural (distinct (map :type contracts)))
             bindings (into []
                            (map #(assoc % :origin-fn-id (:fn-id %) :fn-id fn-id))
-                           (sort-by (comp str :id) (visible-bindings ctx order)))]
+                           (sort-by (comp str :id) (effective-bindings ctx order fields)))]
         {:contract (input/input-contract {:type rich :fields fields
                                           :declaration-type-ids (mapv :type-id contracts)})
          :declaration-order order :bindings bindings}))))

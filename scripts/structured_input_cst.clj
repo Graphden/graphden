@@ -716,6 +716,10 @@
     (when-not (migration/same-edn? from (z/sexpr target))
       (refuse :planner-ledger-mismatch {:definition definition :path path}))
     (case op
+      :alias-shadow-header
+      (let [edit (rename-edit source starts loc definition [:args] :bind)]
+        (assoc edit :after (str ":input " (migration/stable-edn (:input to))
+                                " :configure " (migration/stable-edn (:configure to)) " :bind")))
       :query-lookup-header
       (let [edit (rename-edit source starts loc definition [:args] :bind)]
         (when (or (key-loc loc :return-type) (not= {:request {:type :ring-request-shape}} to))
@@ -737,7 +741,7 @@
   (let [loc (or (get definitions definition)
                 (refuse :missing-definition {:definition definition}))]
     (case op
-      (:query-lookup-header :query-lookup-parent :query-lookup-bind)
+      (:alias-shadow-header :query-lookup-header :query-lookup-parent :query-lookup-bind)
       (query-lookup-edit source starts loc operation)
       :field-annotations (annotation-map-edit source starts loc (:configuration operation)
                                               (if (:empty-bind? operation) ":bind {} " "")
@@ -1185,9 +1189,31 @@
         annotation-only? (every? #(or (:annotation %) (contains? (:scope-certificate %) :configuration))
                                  (:arguments legacy))
         rename (fn [op] (if has-args? [{:op op :definition (:name source) :path [:args]}] []))]
-    (case (cond (and (= :composed kind) (seq (:arguments legacy)) annotation-only?) :annotations
+    (case (cond (and (= :composed kind) (:inherited-alias-shadow? entry)) :inherited-alias-shadow
+                (and (= :composed kind) (seq (:arguments legacy)) annotation-only?) :annotations
                 (and (= :composed kind) pin) :self-pin
                 :else kind)
+      :inherited-alias-shadow
+      (let [[ambient spec] (first (:args source))
+            originals (:records legacy)
+            original (first (filter #(and (= :binding (:kind %)) (= owner-id (:fn-id %))) originals))
+            field (:slot-id original)
+            binding-id (:id original)
+            parent (:parent-ids (first (filter #(= owner-id (:id %)) originals)))]
+        (when-not (and (= :authored-source-equivalent verification)
+                       (= 1 (count parent)) (simple-keyword? ambient) (simple-keyword? (:as spec))
+                       (= {ambient {:as (:as spec)}} (:args source))
+                       (= owner-id (:fn-id v2) (get-in v2 [:origin-ledger :source-owner]))
+                       (= field (ids/slot-id (first parent) ambient))
+                       (= binding-id (ids/binding-id owner-id field)
+                          (get-in v2 [:origin-ledger :mapping :binding-origins [[owner-id []] [field]]]))
+                       (= (dissoc source :args :source-file :namespace) (dissoc proposed :input :bind :configure))
+                       (migration/same-edn? (:source v2) proposed))
+          (refuse :planner-ledger-mismatch {:definition (:name source)}))
+        [{:op :alias-shadow-header :definition (:name source) :path [:args]
+          :from (:args source) :to (select-keys proposed [:input :configure])}
+         {:op :query-lookup-bind :definition (:name source) :path [:args] :from (:args source) :to (:bind proposed)}])
+
       :query-lookup
       (do
         (when-not (and (= (dissoc source :parent :args) (dissoc proposed :parent :bind :input :return-type))

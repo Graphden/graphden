@@ -105,7 +105,7 @@
             (when (and (= path (:coll paths))
                        (domain/native? analysis scopes scope id args returned #{})
                        (= :closure (get-in expressions [callback :op]))
-                       (guarded-callback? analysis expressions closures callback record))
+                       (guarded-callback? analysis expressions closures callback record (= :map name)))
               name))) unary-list-abis))
 
 

@@ -132,6 +132,34 @@
       (reader-ownership* graph owner nil value supplied))))
 
 
+(defn competing-input-readers
+  "Compare two independently supplied names through actual named translation.
+   Opaque, distinct markers distinguish precedence from equal data values."
+  [graph owner exposed ambient]
+  (let [names (set [exposed ambient])]
+    (when (and (= 2 (count names)) (= names (:accepted (surface/surface-names owner graph))))
+      (let [entries (surface/surface-entries owner graph)
+            markers (zipmap [exposed ambient] [(Object.) (Object.)])
+            observed (fn [fields marker]
+                       (let [input (into (array-map) (map #(find markers %)) fields)
+                             env (surface/translate-arguments entries input)]
+                         (:readers (reader-ownership* graph owner nil marker env))))
+            precedence (fn [order] (into {} (map #(vector % (observed order (markers %)))) names))
+            both (precedence [exposed ambient])]
+        (when (= both (precedence [ambient exposed]))
+          {:single (into {} (map #(vector % (observed [%] (markers %)))) names)
+           :both both :ambient-alone-nil (observed [ambient] nil) :absent (observed [] nil)})))))
+
+
+(defn callback-readers
+  "Replay an original callback's positional translation over a named ambient input."
+  [graph owner binding values]
+  (let [env (callback-environment graph owner values binding)]
+    {:positional (:readers (reader-ownership* graph (:ref-id binding) nil ::parameter env))
+     :ambient (when (seq values)
+                (:readers (reader-ownership* graph (:ref-id binding) nil (val (first values)) env)))}))
+
+
 (defn absent-reader-ownership
   "Original free reads that receive nil with no supplied caller arguments.
    Opaque reference initializers and local literal writers remain distinct."

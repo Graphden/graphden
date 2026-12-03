@@ -218,7 +218,7 @@
          false)))
 
 
-(defn- original-occurrence
+(defn original-occurrence
   [graph [uses fields]]
   ;; The V2 builder has its own call scope. The original sequence reads the
   ;; item's binding-list-item UUID directly in the contributing frame.
@@ -251,6 +251,67 @@
                positional (renames/hof-lambda-slot-routes child parameters graph)]
            (and (= [exposed] parameters)
                 (every? #(= exposed (get positional %)) slots))))))
+
+
+(defn- caller-keeps-ambient?
+  [graph incoming initial field targets]
+  (loop [todo (vec initial) seen #{}]
+    (if-let [owner (peek todo)]
+      (if (seen owner)
+        (recur (pop todo) seen)
+        (let [parents (get incoming owner)]
+          (when (and (get-in graph [:fn-map owner])
+                     (uniform-input? graph owner field targets)
+                     (every? #(preserves-frame? graph field targets nil %) parents))
+            (recur (into (pop todo) (map :owner) parents) (conj seen owner)))))
+      true)))
+
+
+(defn split-alias-occurrences
+  "Prove the two precedence groups at named and positional boundaries. Each
+   group is identified by its complete original use path and physical reader.
+   Incoming callers can propagate the ambient name only as one uniform value."
+  [graph parent child supplied ambient occurrences]
+  (when-let [observed (routes/competing-input-readers graph child supplied ambient)]
+    (let [addresses (fn [rs]
+                      (when (every? (comp empty? :callbacks) rs)
+                        (into #{} (map (fn [{:keys [uses slot-id]}] [uses [slot-id]])) rs)))
+          expected (into #{} (map (partial original-occurrence graph)) occurrences)
+          uses (get @(::incoming graph) child)
+          preferred (addresses (get-in observed [:both supplied]))
+          fallback (addresses (get-in observed [:both ambient]))
+          slots (set (map (comp first second) preferred))
+          others (set (map (comp first second) fallback))
+          ambient-only (addresses (get-in observed [:single ambient]))]
+      (when (and (seq expected) (= (count expected) (count occurrences))
+                 (= expected (addresses (get-in observed [:single supplied]))
+                    (supplied-occurrences graph parent ambient))
+                 (or (= expected ambient-only)
+                     (and (= fallback ambient-only)
+                          (every? (or (addresses (:ambient-alone-nil observed)) #{}) preferred)))
+                 (every? (or (addresses (:absent observed)) #{}) expected)
+                 (seq preferred) (seq fallback)
+                 (not-any? fallback preferred) (not-any? others slots)
+                 (= expected (into preferred fallback))
+                 (seq uses)
+                 (every? (fn [{:keys [kind owner row target]}]
+                           (let [slot (:slot-id row)
+                                 [reader & more] (filter #(= slot (:slot-id %)) (bindings/collect-bindings owner graph))]
+                             (and (= :ref-fn-id kind) (= child target (:ref-id reader) (:ref-fn-id row))
+                                  (= row (lookups/closest-binding-for-slot owner slot graph))
+                                  (empty? more) (:is-fn reader) (not (:produces-callable? reader))
+                                  (let [parameters (renames/hof-lambda-params child slot row owner graph)
+                                        positional (renames/hof-lambda-slot-routes child parameters graph)
+                                        captured (renames/build-hof-translation child parameters graph)
+                                        env {ambient (Object.)}
+                                        replay (routes/callback-readers graph owner reader env)]
+                                    (and (= [supplied] parameters)
+                                         (= (zipmap slots (repeat supplied)) (select-keys positional (into slots others)))
+                                         (= (zipmap others (repeat ambient)) (select-keys captured others))
+                                         (= expected (addresses (:positional (routes/callback-readers graph owner reader {}))))
+                                         (= preferred (addresses (:positional replay))) (= fallback (addresses (:ambient replay)))))))) uses)
+                 (caller-keeps-ambient? graph @(::incoming graph) (map :owner uses) ambient others))
+        {:preferred preferred :ambient-fallback? (= expected ambient-only)}))))
 
 
 (defn inherited-alias?

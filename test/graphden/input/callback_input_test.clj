@@ -26,7 +26,7 @@
 
 
 (defn- fixture
-  [filtered? escape?]
+  [filtered? escape? & [external?]]
   (let [record {:id :uuid :title :text :flag :bool :payload :int}
         _ (types/register-type-alias! :record-shape record)
         functions (:base-fn-defs (loader/load-packages ["core"]))
@@ -37,7 +37,7 @@
                      (map #(assoc % :namespace "callback-input-fixture")
                           [{:name :record-shape :type record}
                            {:name :producer :return-type :any :args {}}
-                           {:name :reader :args {:row {:type :record-shape}} :return-type :any}
+                           {:name :reader :args (cond-> {:row {:type :record-shape}} external? (assoc :suffix :text)) :return-type :any}
                            {:name :pred :args {:row {:type :record-shape}} :return-type :bool}
                            {:name :callback :parent :reader :lambda-params [:row]}
                            {:name :predicate :parent :pred :lambda-params [:row]}
@@ -54,7 +54,10 @@
                  :payload (input-runtime/field-cell (fn [] (swap! forces inc) (throw (ex-info "Unused" {}))))})
               {:id (random-uuid) :title "two" :flag false :payload 42}]
         custom {:producer (fn [_ _] rows)
-                :reader (fn [args _] (let [row (runtime/resolve-arg args :row)] (swap! calls conj :read) (get row @key)))
+                :reader (fn [args _]
+                          (let [row (runtime/resolve-arg args :row)]
+                            (swap! calls conj :read)
+                            (if external? (str (get row @key) (runtime/resolve-arg args :suffix)) (get row @key))))
                 :pred (fn [args _] (get (runtime/resolve-arg args :row) :flag))}
         native (into (select-keys functions #{:map :filter})
                      (for [{:keys [name] :as fd} source :when (custom name)] [name (assoc fd :impl (custom name))]))
@@ -124,3 +127,16 @@
                              [(get-in closures [callback-address :scope]) [(random-uuid)]])))
       (is (reject? analysis (assoc expressions escape {:op :read :source address :type type})
                    (assoc scopes extra-scope {:argument-paths {:escape (second escape)}}) closures)))))
+
+
+(deftest mapped-element-and-external-capture-retain-independent-checks
+  (let [{:keys [source stored key forces]} (fixture false false true)]
+    (doseq [build [source stored]]
+      (let [program (build)
+            invoke (fn [suffix] (executor/with-fresh-call-cache #(vec ((:invoke program) {:func {:suffix suffix}} {}))))]
+        (reset! key :title)
+        (is (= ["one!" "two!"] (invoke "!")))
+        (is (= :execution-error/type-mismatch (:type (error-data #(invoke false)))))
+        (reset! key :id)
+        (is (= :execution-error/type-mismatch (:type (error-data #(invoke "!")))))
+        (is (zero? @forces))))))

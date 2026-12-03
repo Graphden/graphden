@@ -55,6 +55,17 @@
   (index-rows (owner-rows prepared owner)))
 
 
+(defn- owner-provenance
+  [prepared owner roots]
+  (let [rows (delay (owner-rows prepared owner))
+        compiler (delay (index-rows @rows))]
+    {:prepared prepared :owner owner :roots roots :rows rows :compiler compiler
+     :definition-index (delay (into {} (map (juxt :fn-id identity)) (vals (:defs-by-name prepared))))
+     :absent (delay (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                              registry/*per-org-rich-override* (atom {})]
+                      (:readers (env-routes/absent-reader-ownership @compiler owner))))}))
+
+
 (defn- original-reader-type
   [graph prepared definitions roots {:keys [fn-id slot-id name]}]
   (let [definition (get definitions fn-id)
@@ -99,21 +110,23 @@
           (binding [types/*type-aliases-override* (atom {})] (types/resolve-alias decoded)))))))
 
 
+(defn- public-input-names*
+  [{:keys [owner roots] :as provenance}]
+  (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (:accepted (surface/surface-names owner @(:compiler provenance)))))
+
+
 (defn public-input-names
   "Original accepted caller names; no candidate names or process registry."
   [prepared owner roots]
-  (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
-            registry/*per-org-rich-override* (atom {})]
-    (:accepted (surface/surface-names owner (owner-index prepared owner)))))
+  (public-input-names* (owner-provenance prepared owner roots)))
 
 
-(defn public-input-receipt
-  "Authenticate a free supplied name and every original occurrence receiving
-   its cell. Closed declarations are read from the frozen source or native
-   ABI, independently of any proposed root input or projection row."
-  [prepared owner roots field]
-  (let [graph (owner-index prepared owner)
-        definitions (into {} (map (juxt :fn-id identity)) (vals (:defs-by-name prepared)))]
+(defn- public-input-receipt*
+  [{:keys [prepared owner roots] :as provenance} field]
+  (let [graph @(:compiler provenance)
+        definitions @(:definition-index provenance)]
     (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
               registry/*per-org-rich-override* (atom {})]
       (when-let [{:keys [readers]} (env-routes/supplied-reader-ownership graph owner field)]
@@ -128,7 +141,7 @@
               readers (into #{} (map #(assoc % :required (boolean (:required (get-in graph [:slot-map (:slot-id %)]))))) readers)]
           (when (and (seq readers) (or uniform? joined))
             (let [type (or (:type joined) (first types))
-                  absent (:readers (env-routes/absent-reader-ownership graph owner))
+                  absent @(:absent provenance)
                   omitted-nil? (every? #(contains? absent (dissoc % :required)) readers)
                   nil-default? (and (or (some :required readers) (some :required (vals (:reader-domains joined)))
                                         (some (fn [{:keys [fn-id slot-id]}]
@@ -140,6 +153,14 @@
               (cond-> {:field field :type type :required false :readers readers :omitted-nil? omitted-nil?}
                 joined (merge joined)
                 nil-default? (assoc :default nil)))))))))
+
+
+(defn public-input-receipt
+  "Authenticate a free supplied name and every original occurrence receiving
+   its cell. Closed declarations are read from the frozen source or native
+   ABI, independently of any proposed root input or projection row."
+  [prepared owner roots field]
+  (public-input-receipt* (owner-provenance prepared owner roots) field))
 
 
 (defn- writes-captured-slot?
@@ -197,23 +218,33 @@
             (= :environment mode) (assoc :writes-captured-slot? (partial writes-captured-slot? graph))))))))
 
 
-(defn callback-readers
-  "Replay original positional and captured readers for a direct binding or an
-   owner-local environment binding. Keep the frozen graph private to its owner."
-  [prepared owner roots]
-  (let [compiler (delay (owner-index prepared owner))]
+(defn- callback-readers*
+  [{:keys [owner roots] :as provenance}]
+  (let [compiler (:compiler provenance)]
     (fn
       ([slot target id] (callback-reader @compiler owner roots slot target id :direct))
       ([slot target id mode]
        (when (= :environment mode) (callback-reader @compiler owner roots slot target id :owner-environment))))))
 
 
+(defn callback-readers
+  "Replay original positional and captured readers for a direct binding or an
+   owner-local environment binding. Keep the frozen graph private to its owner."
+  [prepared owner roots]
+  (callback-readers* (owner-provenance prepared owner roots)))
+
+
+(defn- env-callback-readers*
+  [{:keys [owner roots] :as provenance}]
+  (let [compiler (:compiler provenance)]
+    (fn [slot target id]
+      (callback-reader @compiler owner roots slot target id :environment))))
+
+
 (defn env-callback-readers
   "Replay the physical callback installed by a legacy environment writer."
   [prepared owner roots]
-  (let [compiler (delay (owner-index prepared owner))]
-    (fn [slot target id]
-      (callback-reader @compiler owner roots slot target id :environment))))
+  (env-callback-readers* (owner-provenance prepared owner roots)))
 
 
 (defn selected-binding
@@ -367,12 +398,11 @@
                    (preserves-writer-reads? free owner field slot-id routes)))))))))
 
 
-(defn value-reader-witness
-  "Read the complete slot set supplied by one closed original value writer."
-  [prepared owner roots legacy-graph]
+(defn- value-reader-witness*
+  [{:keys [owner roots] :as provenance} legacy-graph]
   (when legacy-graph
-    (let [rows (delay (owner-rows prepared owner))
-          indexed (delay (index-rows @rows))]
+    (let [rows (:rows provenance)
+          indexed (:compiler provenance)]
       (fn [field {:keys [id slot-id ref-fn-id value-present value] :as binding}]
         (when (and (or (uuid? ref-fn-id) (and (true? value-present) (string? value)))
                    (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
@@ -393,12 +423,16 @@
                     readers))))))))))
 
 
-(defn routed-value-reader-witness
-  "Authenticate closed env-writer fanout using actual original read keys,
-   including captured callback inputs and callable-producing value refs."
+(defn value-reader-witness
+  "Read the complete slot set supplied by one closed original value writer."
   [prepared owner roots legacy-graph]
+  (value-reader-witness* (owner-provenance prepared owner roots) legacy-graph))
+
+
+(defn- routed-value-reader-witness*
+  [{:keys [owner roots] :as provenance} legacy-graph]
   (when legacy-graph
-    (let [compiler (delay (owner-index prepared owner))]
+    (let [compiler (:compiler provenance)]
       (memoize (fn [field {:keys [slot-id ref-fn-id] :as binding}]
                  (when (and (uuid? ref-fn-id) (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
                    (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
@@ -418,6 +452,13 @@
                               :callback-readers (reduce (fn [result {:keys [callbacks slot-id]}]
                                                           (reduce #(update %1 %2 (fnil assoc {}) slot-id field) result callbacks))
                                                         {} readers)})))))))))))
+
+
+(defn routed-value-reader-witness
+  "Authenticate closed env-writer fanout using actual original read keys,
+   including captured callback inputs and callable-producing value refs."
+  [prepared owner roots legacy-graph]
+  (routed-value-reader-witness* (owner-provenance prepared owner roots) legacy-graph))
 
 
 (defn restored-owner-input
@@ -580,13 +621,11 @@
          (= (name field) (:name alias-slot)) (= (ids/slot-id native :coll) (:source-slot-id alias-slot)))))
 
 
-(defn value-reader-policy-witness
-  "Identify readers that take a text literal or computed initializer when
-   the caller supplies no value at their physical UUID."
-  [prepared owner roots legacy-graph include-closed?]
+(defn- value-reader-policy-witness*
+  [{:keys [owner roots] :as provenance} legacy-graph include-closed?]
   (when legacy-graph
-    (let [rows (delay (owner-rows prepared owner))
-          indexed (delay (index-rows @rows))]
+    (let [rows (:rows provenance)
+          indexed (:compiler provenance)]
       (fn [field {:keys [id slot-id ref-fn-id] :as binding} & [edge]]
         (when (and (or (uuid? ref-fn-id) (and (true? (:value-present binding)) (string? (:value binding))))
                    (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
@@ -619,6 +658,13 @@
                       (and include-closed? (= #{slot-id} readers) (empty? overridable)
                            (writers/closed-value-writer? legacy-graph owner field writer readers))
                       (assoc :closed-owner? true))))))))))))
+
+
+(defn value-reader-policy-witness
+  "Identify readers that take a text literal or computed initializer when
+   the caller supplies no value at their physical UUID."
+  [prepared owner roots legacy-graph include-closed?]
+  (value-reader-policy-witness* (owner-provenance prepared owner roots) legacy-graph include-closed?))
 
 
 (defn overridable-value-reader-witness
@@ -826,11 +872,9 @@
             (throw (ex-info "Ambiguous original public input" {:type :input/source-surface :code :unproved-shared-input}))))))))
 
 
-(defn captured-default-witness
-  "Identify a captured map input whose physical UUID overrides the same
-   original environment writer that supplies a separately overridable collection."
-  [prepared owner roots]
-  (let [original (delay (owner-index prepared owner))]
+(defn- captured-default-witness*
+  [{:keys [owner roots] :as provenance}]
+  (let [original (:compiler provenance)]
     (fn [binding field outer-slot caller edge]
       (let [graph @original
             slot (:slot-id binding)
@@ -856,3 +900,26 @@
                                                             (lookups/fn-owned-slot-ids owner graph) graph))]
             (when (and (written slot) (not (written reader)) (not (written outer-slot)) (not= reader outer-slot))
               {:physical reader :positional (:positional abi) :parameters (:parameters abi)})))))))
+
+
+(defn captured-default-witness
+  "Identify a captured map input whose physical UUID overrides the same
+   original environment writer that supplies a separately overridable collection."
+  [prepared owner roots]
+  (captured-default-witness* (owner-provenance prepared owner roots)))
+
+
+(defn owner-witnesses
+  "Share only original rows, graph and omission dispatch within this frozen
+   owner proof. Every invocation creates a new private provenance bundle."
+  [prepared owner roots legacy-graph]
+  (let [bundle (owner-provenance prepared owner roots)]
+    {:source-callback-readers (callback-readers* bundle)
+     :source-env-callback-readers (env-callback-readers* bundle)
+     :source-value-readers (value-reader-witness* bundle legacy-graph)
+     :source-overridable-value-readers (value-reader-policy-witness* bundle legacy-graph false)
+     :source-owner-value-readers (value-reader-policy-witness* bundle legacy-graph true)
+     :source-public-input-names (delay (public-input-names* bundle))
+     :source-public-input-readers (memoize (partial public-input-receipt* bundle))
+     :source-routed-value-readers (routed-value-reader-witness* bundle legacy-graph)
+     :source-captured-default-witness (captured-default-witness* bundle)}))

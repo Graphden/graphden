@@ -125,6 +125,33 @@
                       expected)))))
 
 
+(defn declared-record-input?
+  "Check the declaration, required bits and anonymous record rows together.
+   A named leaf must resolve to its independently frozen type identity."
+  [rows-by-id {:keys [type-id type declaration fields required]} type-ids]
+  (let [shape (:type declaration)]
+    (and (map? shape) (seq fields)
+         (every? #{:type :required} (keys declaration))
+         (or (not (contains? declaration :required)) (= required (:required declaration)))
+         (= (set (keys shape)) (set (map :name fields)))
+         (= type (into {} (map (juxt :name :type)) fields))
+         (every? (fn [{:keys [name type required type-id]}]
+                   (let [spec (get shape name)
+                         declared (if (map? spec) (:type spec) spec)]
+                     (and (or (not (map? spec))
+                              (and (= #{:type :required} (set (keys spec)))
+                                   (boolean? (:required spec)) (= required (:required spec))))
+                          (keyword? declared) (= declared type)
+                          (= type-id (get type-ids declared)))))
+                 fields)
+         (let [[record :as expected] (parse/inline-record-rows-for-return-type shape type-ids)]
+           (and (= type-id (:id record)) (uuid? type-id)
+                (every? (fn [{:keys [id] :as row}]
+                          (let [stored (get rows-by-id id)]
+                            (and (seq stored) (every? #(migration/same-edn? row %) stored))))
+                        expected))))))
+
+
 (defn- pin-row
   [owner slot type-id]
   {:kind :input-binding :id (ids/binding-id owner slot) :fn-id owner :scope-path [] :target-path [slot]

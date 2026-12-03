@@ -21,6 +21,7 @@
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.signatures :as signatures]
     [graphden.input.source :as source]
+    [graphden.input.source-alias-shadow :as alias-shadow]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-composed-readers :as composed]
     [graphden.input.source-context :as source-context]
@@ -593,7 +594,12 @@
          (some #{row} bindings) (some #{producer-row} bindings)
          (rows/default-source? row)
          (= address [[id (:scope-path row)] (:target-path row)])
-         (= (:id row) (migration/derived-id :default-projection id uses field))
+         (if (seq uses)
+           (= (:id row) (migration/derived-id :default-projection id uses field))
+           (and (= path [(:name (descriptor/find-node contract [field]))])
+                (= (:id row) (ids/binding-id id field))
+                (not= field (first (:projection-path row)))
+                (= [] (:projection-scope-path row))))
          (= (:address producer) [[id (:projection-scope-path row)] (:projection-path row)]))))
 
 
@@ -786,16 +792,17 @@
                        (rich/callable-field? type-rows (:return-type-fn-id owner) return named-ids)
                        (rich/inline-record-return? type-rows (:return-type-fn-id owner) return type-ids))
                    (every? (fn [{:keys [type type-id declaration] :as field}]
-                             (and (or (= type declaration)
-                                      (and (map? declaration) (= type (:type declaration))
-                                           (or (every? #{:type :required :description :value} (keys declaration))
-                                               (optional-alias-field-default? type-rows entry field)
-                                               (proven-public-field-default? entry field))))
-                                  (or (descriptor/stored-source-type? type type-id named-ids)
-                                      (precise/corrected-source-field? type-rows named-ids entry field)
-                                      (and (uuid? type-id) (= type-id (get named-ids type)))
-                                      (rich/callable-field? type-rows type-id type named-ids)
-                                      (rich/inline-record-return? type-rows type-id type type-ids))))
+                             (or (rich/declared-record-input? type-rows field type-ids)
+                                 (and (or (= type declaration)
+                                          (and (map? declaration) (= type (:type declaration))
+                                               (or (every? #{:type :required :description :value} (keys declaration))
+                                                   (optional-alias-field-default? type-rows entry field)
+                                                   (proven-public-field-default? entry field))))
+                                      (or (descriptor/stored-source-type? type type-id named-ids)
+                                          (precise/corrected-source-field? type-rows named-ids entry field)
+                                          (and (uuid? type-id) (= type-id (get named-ids type)))
+                                          (rich/callable-field? type-rows type-id type named-ids)
+                                          (rich/inline-record-return? type-rows type-id type type-ids)))))
                            (:fields contract)))
       (reject! :rich-type-source-required (:id owner)))))
 
@@ -1175,20 +1182,14 @@
 
 (defn- with-callback-readers
   [context package owner roots]
-  (assoc context :source-callback-readers (readers/callback-readers (:prepared package) owner roots)
-         :source-nested-callback-readers (memoize #(readers/callback-readers (:prepared package) % roots))
-         :source-env-callback-readers (readers/env-callback-readers (:prepared package) owner roots)
-         :source-value-readers (readers/value-reader-witness (:prepared package) owner roots (:legacy-graph package))
-         :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
-         :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
-         :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
-         :source-public-input-names (delay (readers/public-input-names (:prepared package) owner roots))
-         :source-public-input-readers (memoize (partial readers/public-input-receipt (:prepared package) owner roots))
-         :source-restored-owner-input (partial readers/restored-owner-input (:legacy-graph package) owner roots)
-         :source-restored-public-input (partial readers/restored-public-input (:prepared package) (:legacy-graph package) owner roots)
-         :source-routed-value-readers (readers/routed-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
-         :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
-         :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
+  (let [prepared (:prepared package)
+        witnesses (readers/owner-witnesses prepared owner roots (:legacy-graph package))]
+    (assoc (merge context witnesses)
+           :source-nested-callback-readers (memoize #(readers/callback-readers prepared % roots))
+           :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
+           :source-restored-owner-input (partial readers/restored-owner-input (:legacy-graph package) owner roots)
+           :source-restored-public-input (partial readers/restored-public-input prepared (:legacy-graph package) owner roots)
+           :source-query-parameters (query-parameters/boundaries (:query-lookups package)))))
 
 
 (defn- scoped-analysis
@@ -1880,9 +1881,19 @@
                       (get-in entry [:legacy :records]))
         next-package (reduce #(certify-owner %1 %2 roots active) package parents)
         next-entry (plan-entry next-package owner)]
-    (when (some #(= :inherited-projection-required (:code %)) (:blockers next-entry))
-      (reject! :unproved-inherited-projection owner))
-    (certify-owner next-package owner roots (disj active owner))))
+    (if (some #(= :inherited-projection-required (:code %)) (:blockers next-entry))
+      (if-let [verified (and (= 1 (count parents))
+                             (alias-shadow/prepare next-package owner next-entry (get-in next-package [:closure-baselines (first parents)])
+                                                   roots #(freeze-source-analysis next-package % roots)))]
+        (-> next-package
+            (assoc-in [:closure-baselines owner] verified)
+            (assoc-in [:prepared ::source/normalized-verifiers owner]
+                      (fn [staged]
+                        (when (and (migration/same-edn? (:source verified) (:source staged))
+                                   (migration/same-edn? (:proposed verified) (dissoc (:proposed staged) :namespace :source-file)))
+                          verified))))
+        (reject! :unproved-inherited-projection owner))
+      (certify-owner next-package owner roots (disj active owner)))))
 
 
 (defn- certify-owner-step

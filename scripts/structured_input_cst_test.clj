@@ -1207,5 +1207,29 @@
                                         :operations (assoc-in operations [0 :input field :default] false)}))))))))
 
 
+(deftest inherited-alias-shadow-preserves-source-comments-and-original-binding
+  (let [raw "{:namespace \"test\" :fns [{:name :child :parent :parent :args {:row ; old reader\n {:as :item}}}]}"
+        source (first (:fns (edn/read-string raw)))
+        owner (ids/fn-id "test" :child)
+        parent (ids/fn-id "test" :parent)
+        field (ids/slot-id parent :row)
+        id (ids/binding-id owner field)
+        proposed (-> source (dissoc :args)
+                     (assoc :input {:item {:type :any :required false}}
+                            :bind {} :configure {[:row] {:default [:project [:item]]}}))
+        entry {:identity owner :status :supported :verification :authored-source-equivalent
+               :kind :composed :inherited-alias-shadow? true :source source :proposed proposed
+               :legacy {:records [{:kind :fn :id owner :parent-ids [parent]}
+                                  {:kind :binding :id id :slot-id field :fn-id owner}]}
+               :v2 {:fn-id owner :source proposed :origin-ledger {:source-owner owner
+                                                                  :mapping {:binding-origins {[[owner []] [field]] id}}}}}
+        plan (cst/plan-verified-module raw [entry] identity)]
+    (is (str/includes? (:target-text plan) "; old reader\n"))
+    (is (= proposed (first (:fns (edn/read-string (:target-text plan))))))
+    (is (= :already-applied (:status (cst/apply-text plan (:target-text plan)))))
+    (is (= :planner-ledger-mismatch (reason #(cst/entry-operations (assoc-in entry [:v2 :origin-ledger :mapping] {})))))
+    (is (= :planner-ledger-mismatch (reason #(cst/entry-operations (assoc-in entry [:proposed :configure] {})))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

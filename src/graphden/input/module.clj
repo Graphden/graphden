@@ -37,7 +37,7 @@
   [[path spec]]
   (and (vector? path) (seq path) (every? simple-keyword? path)
        (map? spec)
-       (or (and (< 1 (count path)) (scoped/projected-default? spec))
+       (or (scoped/projected-default? spec)
            (and (every? #{:type :description} (keys spec))
                 (or (not (contains? spec :description)) (string? (:description spec)))
                 (or (not (contains? spec :type)) (format/configuration-type? (:type spec))
@@ -162,6 +162,19 @@
                       (rich/projected-callable-id (first scope) path (:path expression) contract
                                                   (group-by :id declaration-records) type (or named-projection-type-id {})))]
     (cond
+      (scoped/projected-default? spec)
+      (let [source (:path (input/resolve-address contract scope (second (:default spec))))
+            writer (get state [scope source])
+            id (binding-id scope path)]
+        (when-not (and (= id (ids/binding-id (first scope) (first path))) (= 1 (count path))
+                       (not= path source) (nil? expression)
+                       (uuid? (:binding-id writer)) (contains? #{:ref :value} (get-in writer [:expression :kind])))
+          (reject! :unproved-default-source))
+        [names (assoc spec :target-path path :address [scope path]
+                      :row (rows/normalize {:kind :input-binding :id id :fn-id (first scope)
+                                            :scope-path [] :target-path path :expression-kind nil :value-present false
+                                            :projection-scope-path [] :projection-path source}))])
+
       (and (not (contains? state [scope path])) (get field-annotations names))
       (let [annotation (get field-annotations names)
             original (annotations/configuration annotation)

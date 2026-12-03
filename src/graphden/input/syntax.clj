@@ -48,10 +48,10 @@
                                      (builder/reference-expression trace form name->id (get list-inline-at path))
                                      (reject! :missing-list-construction path))
                      :project (do
-                                (when-not (and (= 1 (count path)) (format/local-projection? form))
+                                (when-not (and (seq path) (format/local-projection? form))
                                   (reject! :unsupported-projection path))
                                 (let [source (input/resolve-address root-contract scope payload)]
-                                  (when (= path (:path source)) (reject! :projection-cycle path))
+                                  (when (= (first path) (first (:path source))) (reject! :projection-cycle path))
                                   (assoc (select-keys source [:scope :path]) :kind :projection)))
                      :ref (if-let [id (if (map? payload)
                                         (let [child (get inline-at path)]

@@ -690,7 +690,9 @@
                                   target (value-at loc [:args field])
                                   form (z/sexpr target)
                                   pin (:configuration (projection-leaf source starts target))]
-                              (when-not (and (map? spec) (= #{:type :required} (set (keys spec)))
+                              (when-not (and (map? spec)
+                                             (or (= #{:type :required} (set (keys spec)))
+                                                 (and (= #{:type :required :default} (set (keys spec))) (nil? (:default spec))))
                                              (format/projection-input-type? (:type spec)) (false? (:required spec))
                                              (= (cond-> {:as exposed}
                                                   (contains? form :type) (assoc :type (:type spec))

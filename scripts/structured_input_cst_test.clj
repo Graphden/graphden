@@ -1146,5 +1146,33 @@
       (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
 
 
+(deftest shipped-nullable-alias-defaults-survive-the-complete-cst-replay
+  (let [forms (fn [path wanted]
+                (let [module (edn/read-string (slurp (str "resources/packages/" path "/fns.edn")))]
+                  (mapv #(assoc % :namespace (:namespace module)) (filter #(wanted (:name %)) (:fns module)))))
+        children (into (forms "app/lookups" #{:_frbi-id-narrowed}) (forms "app/views" #{:_view-filter-nonnull-text}))
+        declarations (into (into (forms "core/logic" #{:assert-some})
+                                 (forms "core/refinements" #{:nullable-text :nullable-uuid})) children)
+        context (parse/prepare-module declarations {} {})
+        verify #(get (source/verify-module {:definitions %} context) :definitions)
+        entries (verify (:definitions (source/plan-module children context)))]
+    (is (= 2 (count entries)))
+    (doseq [entry entries]
+      (let [text (pr-str {:namespace (get-in entry [:source :namespace])
+                          :fns [(dissoc (:source entry) :namespace :source-file)]})
+            patch (cst/plan-verified-module text [entry] verify)
+            result (first (:fns (edn/read-string (:target-text patch))))
+            operations (cst/entry-operations entry)
+            field (first (keys (:input result)))]
+        (is (= :authored-source-equivalent (:verification entry)))
+        (is (= (:input (:proposed entry)) (:input result)))
+        (is (contains? (get-in result [:input field]) :default))
+        (is (nil? (get-in result [:input field :default])))
+        (is (= :already-applied (:status (cst/apply-text patch (:target-text patch)))))
+        (is (= :invalid-projection-declaration
+               (reason #(cst/plan text {:namespace (get-in entry [:source :namespace])
+                                        :operations (assoc-in operations [0 :input field :default] false)}))))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

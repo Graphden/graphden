@@ -18,6 +18,49 @@
          (= input-id (:fn-id member)) (empty? others))))
 
 
+(defn- original-member?
+  [ctx owner field]
+  (let [[member & others] (filter #(= (:id field) (:slot-id %)) (get-in ctx [:members owner]))
+        local (get-in ctx [:members (get-in ctx [:fns owner :input-type-fn-id])])]
+    (and (owned-field? ctx owner field) (empty? others)
+         (= [owner (ids/fn-slot-id owner (:id field))] ((juxt :fn-id :id) member))
+         (some #(and (= (:id field) (:slot-id %)) (= (:position member) (:position %))) local))))
+
+
+(defn- accepts-absent-value?
+  [type]
+  (let [domain (types/resolve-alias type)]
+    (or (contains? #{:null :any :jsonb} domain)
+        (and (types/union-type? domain) (some #{:null} (types/union-members domain))))))
+
+
+(defn optional-port-rename?
+  "An omitted, originally optional alias completes to nil only at a native
+   port which admits nil. Supplying the alias still checks its own field."
+  [ctx implementations node {:keys [binding-id origin-fn-id address]} [from path] field port]
+  (when (and (= from (first address)) (= path [(:id field)]) (= (second address) [(:id port)])
+             (false? (:required field)) (true? (:required port))
+             (= (:id port) (get-in ctx [:fields (:id field) :source-slot-id]))
+             (accepts-absent-value? (:type port)))
+    (let [{:keys [base-fn-id root-entry argument-paths]} (get implementations (:fn-id node))
+          argument (:name port)
+          raw (get-in ctx [:bindings binding-id])
+          stored (when raw (rows/normalize raw))]
+      (and (uuid? base-fn-id) (= base-fn-id (:fn-id root-entry))
+           (= (:id port) (ids/slot-id base-fn-id argument))
+           (= [(:id port)] (get argument-paths argument))
+           (accepts-absent-value? (get-in root-entry [:args argument]))
+           (some #{origin-fn-id} (:declaration-order node))
+           (some #{base-fn-id} (:declaration-order node))
+           (false? (get-in ctx [:fields (:id field) :required]))
+           (true? (get-in ctx [:fields (:id port) :required]))
+           (original-member? ctx origin-fn-id field) (original-member? ctx base-fn-id port)
+           (= binding-id (ids/binding-id origin-fn-id (:id port)))
+           (= [origin-fn-id "projection" [] [(:id port)] [] [(:id field)]]
+              ((juxt :fn-id :expression-kind :scope-path :target-path :projection-scope-path :projection-path) stored))
+           (not-any? some? (map stored [:type-override-fn-id :required :terminal]))))))
+
+
 (defn projection-links
   "Recover canonical equal-domain FKs only for actual projection addresses.
    Membership lookup includes external field owners without resolving dormant

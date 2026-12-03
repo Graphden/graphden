@@ -65,7 +65,7 @@
                (= {:mode :literal :actual-type :empty-map} (bind to))
                (= :invoke map-op) (= :closure vec-op)
                (domain/native? analysis scopes scope collector {:to collection-arm :from collection-arm} '[:union [:list :any] [:map a :any]] #{})
-               (domain/native? analysis scopes map-scope mapper '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b] #{})
+               (domain/native? analysis scopes map-scope mapper '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
                (domain/native? analysis scopes vec-scope vectorizer '{:coll [:list a]} '[:list a] #{}))
       (let [{:keys [address tail result]} (entry-list analysis expressions scopes vec-scope)]
         (when (and result (= [:map :any :any] (get-in analysis [:scopes (second scope) :signature :return]))

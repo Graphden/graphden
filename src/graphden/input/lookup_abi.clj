@@ -642,7 +642,7 @@
         keyed? (#{:sort-by :group-by} name)
         module (if (or keyed? (#{:filter :map} name)) "core.hof" "core.collections")
         expected (cond-> '{:coll [:list a]}
-                   (= :first name) (assoc :coll '[:union :null [:list a]])
+                   (or keyed? (#{:first :map :filter} name)) (assoc :coll '[:union :null [:list a]])
                    (= :map name) (assoc :func '[:fn {:item a} b :any :unknown])
                    keyed? (assoc :key-fn '[:fn {:item a} b #{} :unknown])
                    (= :filter name) (assoc :pred '[:fn {:item a} :bool #{} :unknown]))]

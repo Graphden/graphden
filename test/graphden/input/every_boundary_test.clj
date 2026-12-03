@@ -103,7 +103,7 @@
           leaf (get-in closures [callback :call-sites 0 :address])
           guarded (fn [a e s c]
                     (callbacks/every-read-type (stock a e s c) address expected))]
-      (is (= [:union [:list :any] [:set :any]] (guarded analysis expressions scopes closures)))
+      (is (= [:union :null [:list :any] [:set :any]] (guarded analysis expressions scopes closures)))
       (is (nil? (guarded (assoc-in analysis [:scopes (second scope) :signature-source :root-entry :effects] #{:db})
                          expressions (assoc-in scopes [scope :root-entry :effects] #{:db}) closures)))
       (is (nil? (guarded analysis (assoc-in expressions [leaf :type] :any) scopes closures)))

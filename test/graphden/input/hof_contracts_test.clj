@@ -62,6 +62,11 @@
                                  (update-in target-path dissoc :metadata-proofs)))))
             (is (nil? (proof (assoc-in analysis [:closures address :call-sites 0 :value-path] [:item]))))
             (reset! calls 0)
+            (is (= [] (run [])))
+            (doseq [bad-container [nil false]]
+              (is (= :execution-error/type-mismatch
+                     (try (run bad-container) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+            (is (zero? @calls))
             (is (identical? value (first (run [value]))))
             (reset! calls 0)
             (is (= :execution-error/type-mismatch

@@ -103,7 +103,7 @@
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name native :args args :return returned :effects #{}}
                  :argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys args))}))
         scopes {scope {:argument-paths {}}
-                producer (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b])
+                producer (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b])
                 serializer (abi "core.system" :to-json-string {:data :jsonb} :text)}
         binding {:binding-id binding-id :expected-type :jsonb :expression {:kind :ref :fn-id mapper-id}
                  :reference {:mode :value :actual-type list-type}}
@@ -290,8 +290,8 @@
               (let [id (ids/fn-id module name)]
                 {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return result :effects #{}}
                  :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
-        filter-abi (abi "core.hof" :filter '{:coll [:list a] :pred [:fn {:item a} :bool #{} :unknown]} '[:list a])
-        map-abi (abi "core.hof" :map '{:coll [:list a] :func [:fn {:item a} b :any :unknown]} '[:list b])
+        filter-abi (abi "core.hof" :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]} '[:list a])
+        map-abi (abi "core.hof" :map '{:coll [:union :null [:list a]] :func [:fn {:item a} b :any :unknown]} '[:list b])
         zip-abi (abi "core.collections" :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
         root [(random-uuid) []]
         rows [(first root) [(random-uuid)]]
@@ -795,7 +795,7 @@
           paths (into {} (map (fn [k] [k [(ids/slot-id native k)]])) [arg :coll])
           abi {:base-fn-id native :argument-paths paths
                :root-entry {:fn-id native :name name :namespace "core.hof" :effects #{}
-                            :args {:coll '[:list a] arg callback} :return ret}}
+                            :args {:coll '[:union :null [:list a]] arg callback} :return ret}}
           verified? (fn [source path]
                       (lookup/positional-collection-callback? {:scopes {[] {:signature-source source}}}
                                                               {scope source} [scope path]))]

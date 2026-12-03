@@ -9,8 +9,8 @@
 
 
 (def unary-list-abis
-  {:map [:func '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b]]
-   :filter [:pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} '[:list a]]})
+  {:map [:func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
+   :filter [:pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]})
 
 
 (defn- validatable?
@@ -172,8 +172,8 @@
     ;; the original supplied cell for the parameter, never a record view.
     (when (and (exclusive? index address #{}) (exclusive? index callback #{})
                (= :filter (consumer analysis expressions scopes closures address element))
-               (= [:list element] (get-in expressions [address :type])
-                  (get-in analysis [:scopes (second scope) :bindings address :expected-type]))
+               (= [:list element] (types/strip-null (get-in expressions [address :type]))
+                  (types/strip-null (get-in analysis [:scopes (second scope) :bindings address :expected-type])))
                (= producer-type (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type]))
                (= :bool (types/fn-ret type)) (= #{} (types/fn-effects type))
                (= (first parameters) (:name (first call-sites)))
@@ -249,7 +249,7 @@
                     reads (nullable-primary-reads expressions @index primary start type)]
                 (if (and (every? some? entries) (contains? reads origin))
                   (-> result (update :entries into entries) (update :reads merge reads)
-                      (update :reads into (map #(vector % list-type) sinks)))
+                      (update :reads into (map #(vector % (get-in expressions [% :type])) sinks)))
                   result))
               result))
           result))
@@ -263,13 +263,13 @@
   [analysis expressions scopes closures]
   (let [index (indexes expressions scopes closures)
         candidates (into {} (keep (fn [[address {:keys [type]}]]
-                                    (when (and (types/list-type? type) (validatable? (types/list-elem type)))
+                                    (when (and (types/list-type? (types/strip-null type)) (validatable? (types/list-elem (types/strip-null type))))
                                       [address type]))) expressions)
         uses (into {}
                    (for [[address type] candidates
                          :let [[scope] address
                                native? (contains? (:arguments index) address)
-                               kind (when native? (consumer analysis expressions scopes closures address (types/list-elem type)))
+                               kind (when native? (consumer analysis expressions scopes closures address (types/list-elem (types/strip-null type))))
                                returns (when (= :filter kind) (get-in index [:returns scope]))
                                readers (get-in index [:reads address] #{})]]
                      [address {:terminal? (= :map kind)
@@ -307,7 +307,7 @@
 
 (def ^:private every-args
   '{:pred [:union [:fn {:item a} :any #{} :unknown] [:set :any]]
-    :coll [:union [:list a] [:set a]]})
+    :coll [:union :null [:list a] [:set a]]})
 
 
 (defn every-graph-predicate?
@@ -323,7 +323,7 @@
     (types/list-type? type) (types/list-elem type)
     (types/set-type? type) (second type)
     (types/union-type? type)
-    (let [arms (types/union-members type)
+    (let [arms (disj (set (types/union-members type)) :null)
           list-arm (some #(when (types/list-type? %) %) arms)
           set-arm (some #(when (types/set-type? %) %) arms)]
       (when (and (= 2 (count arms)) list-arm set-arm (= (types/list-elem list-arm) (second set-arm)))
@@ -331,10 +331,14 @@
 
 
 (defn- collection-shape
-  [type]
-  (cond (types/list-type? type) [:list :any]
-        (types/set-type? type) [:set :any]
-        :else [:union [:list :any] [:set :any]]))
+  [declared contract]
+  (let [domain (if (= :any declared) contract declared)
+        shape (let [items (types/strip-null domain)]
+                (cond (types/list-type? items) [:list :any]
+                      (types/set-type? items) [:set :any]
+                      :else [:union [:list :any] [:set :any]]))]
+    (if (and (types/union-type? domain) (some #{:null} (types/union-members domain)))
+      (types/make-union [:null shape]) shape)))
 
 
 (defn with-every-boundaries
@@ -359,7 +363,7 @@
                  (domain/native? analysis scopes scope every-id every-args :bool #{})
                  (guarded-callback? analysis expressions checked-closures callback element true))
           (assoc result scope (assoc native ::every-boundary
-                                     (->EveryBoundary declared contract (collection-shape declared))))
+                                     (->EveryBoundary declared contract (collection-shape declared contract))))
           result))) scopes scopes))
 
 

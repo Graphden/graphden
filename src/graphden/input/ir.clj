@@ -325,7 +325,7 @@
                  (types/list-type? result) (= result (get-in bound [:reference :actual-type]))
                  (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
                  (list-domain/native? analysis scopes child mapper
-                                      '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b] #{}))
+                                      '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{}))
         (let [[sink & others] (keep (fn [[where expression]] (when (= origin (:source expression)) where)) expressions)]
           (when (and sink (empty? others) (or (= address origin) (= address sink))
                      (= {:op :read :type :jsonb :source origin}

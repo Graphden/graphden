@@ -665,6 +665,23 @@
     (is (= 1 @calls))))
 
 
+(deftest required-list-and-nullable-list-obligations-keep-their-intersection
+  (let [{:keys [analysis]} (fixture/model {:root {:input {:x [:list :any]} :return :any}} :root)
+        address (fixture/address :root [] :root [:x])
+        checks (fn [types]
+                 (obligations/separate
+                   (assoc analysis :diagnostics
+                          (mapv #(hash-map :address address :code :runtime-type-obligation :expected-type %) types))))
+        nullable [:union :null [:list :int]]]
+    (doseq [carrier [[:list :any] :sequence]
+            order [[carrier nullable] [nullable carrier]]]
+      (is (= [[:list :int]] (mapv :expected-type (:obligations (checks order))))))
+    (doseq [incompatible [[[:list :text] nullable]
+                          [[:list :any] [:union :null :text [:list :int]]]
+                          [[:list :any] '[:union :null [:list a]]]]]
+      (is (= :conflicting-runtime-obligations (rejection-code #(checks incompatible)))))))
+
+
 (deftest wider-implementation-obligation-keeps-the-narrow-field-read-validator
   (let [definitions {:root {:input {:x :text} :return :text}}
         {:keys [context analysis]} (fixture/model definitions :root)

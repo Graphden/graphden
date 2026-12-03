@@ -89,31 +89,46 @@
           (check-implies? narrow domain)))))
 
 
+(defn- required-list-intersection
+  "List<Any> excludes nil. The other guard supplies the checked element type."
+  [left right]
+  (let [untyped-list? #{:sequence [:list :any]}
+        domain (cond (untyped-list? left) right (untyped-list? right) left)]
+    (when (types/union-type? domain)
+      (let [list-arm (types/strip-null domain)]
+        (when (and (types/list-type? list-arm)
+                   (= #{:null list-arm} (set (types/union-members domain)))
+                   (not (types/type-any? types/type-var? list-arm)))
+          list-arm)))))
+
+
 (defn- retain-obligation
   [graph by-id {:keys [id expected-type] :as incoming}]
   (if-let [{prior :expected-type :as existing} (get by-id id)]
-    (cond
-      (or (some #(check-subsumes? graph incoming % expected-type) (cons prior (:additional-types existing)))
-          (and (= :field-read (:trigger incoming))
-               (reference/same-unary-contract? prior expected-type))) by-id
-      (check-subsumes? graph incoming expected-type prior)
-      (assoc by-id id (cond-> incoming
-                        (:additional-types existing) (assoc :additional-types (:additional-types existing))))
-      (and (= :field-read (:trigger incoming)) (empty? (:additional-types existing))
-           (hof/specialization graph (:address incoming) prior expected-type))
-      (assoc by-id id (assoc existing :additional-types [expected-type]))
-      ;; The JVM accepts sequential lists, while its jsonb predicate accepts
-      ;; vectors. Check both on the original occurrence, without realizing it.
-      (and (= :field-read (:trigger incoming))
-           (= #{[:list :any] :jsonb} (set [expected-type prior])))
-      (assoc by-id id (assoc incoming :expected-type [:list :any] :additional-types [:jsonb]))
-      (and (= :container-materialization (:trigger incoming))
-           (or (materialized-dictionary? expected-type prior)
-               (materialized-dictionary? prior expected-type)))
-      (let [record (if (types/record-type? prior) prior expected-type)
-            dictionary (if (keyword-map-check? prior) prior expected-type)]
-        (assoc by-id id (assoc incoming :expected-type record :additional-types [dictionary])))
-      :else (context/reject! :conflicting-runtime-obligations (select-keys incoming [:address :kind :trigger])))
+    (let [intersection (when (= :field-read (:trigger incoming)) (required-list-intersection prior expected-type))]
+      (cond
+        (or (some #(check-subsumes? graph incoming % expected-type) (cons prior (:additional-types existing)))
+            (and (= :field-read (:trigger incoming))
+                 (reference/same-unary-contract? prior expected-type))) by-id
+        (check-subsumes? graph incoming expected-type prior)
+        (assoc by-id id (cond-> incoming
+                          (:additional-types existing) (assoc :additional-types (:additional-types existing))))
+        intersection (assoc by-id id (assoc existing :expected-type intersection))
+        (and (= :field-read (:trigger incoming)) (empty? (:additional-types existing))
+             (hof/specialization graph (:address incoming) prior expected-type))
+        (assoc by-id id (assoc existing :additional-types [expected-type]))
+        ;; The JVM accepts sequential lists, while its jsonb predicate accepts
+        ;; vectors. Check both on the original occurrence, without realizing it.
+        (and (= :field-read (:trigger incoming))
+             (= #{[:list :any] :jsonb} (set [expected-type prior])))
+        (assoc by-id id (assoc incoming :expected-type [:list :any] :additional-types [:jsonb]))
+        (and (= :container-materialization (:trigger incoming))
+             (or (materialized-dictionary? expected-type prior)
+                 (materialized-dictionary? prior expected-type)))
+        (let [record (if (types/record-type? prior) prior expected-type)
+              dictionary (if (keyword-map-check? prior) prior expected-type)]
+          (assoc by-id id (assoc incoming :expected-type record :additional-types [dictionary])))
+        :else (context/reject! :conflicting-runtime-obligations (select-keys incoming [:address :kind :trigger]))))
     (assoc by-id id incoming)))
 
 

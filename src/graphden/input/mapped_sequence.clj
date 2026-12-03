@@ -15,7 +15,7 @@
 
 
 (def ^:private map-id (ids/fn-id "core.hof" :map))
-(def ^:private map-args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]})
+(def ^:private map-args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]})
 
 
 (defn- validatable?

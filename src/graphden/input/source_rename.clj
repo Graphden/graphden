@@ -267,7 +267,7 @@
                                             (= (ids/fn-id "core.collections" :get) target-id)
                                             (= '#{:null [:list :any] [:map a :any]}
                                                (set (types/union-members target-type))))))
-                         (or (= target-type alias-type) inherited?))
+                         (or (= (history/alias-declaration-type field-id target-type) alias-type) (= target-type alias-type) inherited?))
                      (= field-id (:source-slot-id slot))
                      (= logical-id (records/resolve-type-ref alias-type name->id))
                      (= (name exposed) (:name slot)) (false? (:required slot)) (nil? (:description slot))

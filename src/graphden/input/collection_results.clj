@@ -15,7 +15,7 @@
   {:vec '{:coll [:list a]}
    :distinct '{:coll [:list a]}
    :take '{:count [:refine :int [:>= 0]] :coll [:list a]}
-   :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]}})
+   :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}})
 
 
 (defn- native-reader?
@@ -23,7 +23,7 @@
   (let [hof? (#{:map :filter} name)
         id (ids/fn-id (if hof? "core.hof" "core.collections") name)]
     (if (= :map name)
-      (domain/native? analysis scopes scope id '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} '[:list b] #{})
+      (domain/native? analysis scopes scope id '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
       (when-let [args (preserving-inputs name)]
         (domain/native? analysis scopes scope id args '[:list a] #{})))))
 

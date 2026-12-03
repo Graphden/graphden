@@ -171,7 +171,7 @@
                  (= type-id (:type-fn-id field) (records/resolve-type-ref (:before revision) names))
                  (some (fn [{:keys [field-id membership-id position] :as entry}]
                          (and (= id field-id) (= type-id (:type-id entry))
-                              (= [history/tag (str (history/revision-id field))] (:type entry))
+                              (= (assoc revision :id (history/revision-id field)) (history/resolve-token (:type entry)))
                               (some #(and (= :fn-slot (:kind %)) (= owner (:fn-id %))
                                           (= id (:slot-id %)) (= position (:position %)))
                                     (get type-rows membership-id))))

@@ -177,3 +177,29 @@
         (reset! calls [])
         (is (= {} (native-inputs/projection-links polluted {:scopes (:scopes analysis)})))
         (is (empty? @calls))))))
+
+
+(deftest optional-alias-completes-only-at-a-null-admitting-port
+  (let [observations (atom [])
+        impl (fn [args _]
+               (when (runtime/resolve-arg args :inspect)
+                 (swap! observations conj [(contains? args :items) (runtime/resolve-arg args :items)]))
+               true)
+        {:keys [normal cold context trusted owner]} (program
+                                                      [{:name :observe :args {:inspect :bool :items {:type [:union :null [:list :text]]}}
+                                                        :return-type :bool}
+                                                       {:name :alias :parent :observe :args {:items {:as :routes}}}]
+                                                      :alias {:observe impl})]
+    (doseq [invoke [normal cold]]
+      (reset! observations [])
+      (is (true? (invoke {:inspect true} {})))
+      (is (true? (invoke {:inspect false :routes false} {})))
+      (is (true? (invoke {:inspect true :routes ["present"]} {})))
+      (is (true? (invoke {:inspect true :routes nil} {})))
+      (is (= [[true nil] [true ["present"]] [true nil]] @observations))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (invoke {:inspect true :routes false} {}))))
+    (let [field (ids/slot-id owner :routes)]
+      (doseq [[changed code] [[(update-in context [:fields field] dissoc :source-slot-id) :runtime-obligations-required]
+                              [(update-in context [:members owner] #(vec (remove (fn [row] (= field (:slot-id row))) %))) :missing-required-input]]]
+        (is (= code (try ((:invoke (compiled/compile-stored changed owner trusted)) {:inspect true} {}) nil
+                         (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))))

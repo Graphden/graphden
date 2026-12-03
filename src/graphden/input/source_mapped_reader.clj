@@ -13,7 +13,7 @@
   (let [{:keys [base-fn-id root-entry argument-paths]} (get-in graph [:scopes (second scope) :signature-source])
         mapper (ids/fn-id "core.hof" :map)]
     (when (and (= mapper base-fn-id (:fn-id root-entry))
-               (= '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} (:args root-entry))
+               (= '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} (:args root-entry))
                (= '[:list b] (:return root-entry))
                (= {:func [(ids/slot-id mapper :func)] :coll [(ids/slot-id mapper :coll)]} argument-paths))
       (update-vals argument-paths #(vector scope %)))))

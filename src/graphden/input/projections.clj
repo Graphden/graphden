@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.native-input-links :as links]
     [graphden.input.signatures :as-alias signatures]
     [graphden.types.core :as types]))
 
@@ -166,51 +167,53 @@
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
    is read and no shared declaration is modified."
-  [graph optional-renames]
-  (let [projections (filter #(= :projection (get-in (val %) [:expression :kind])) (entries graph))
-        routes (mapv (fn [[address {:keys [expression] :as entry}]]
-                       (let [source [(:scope expression) (:path expression)]
-                             source-contract (contract-at graph (first source))
-                             target (descriptor/node-at (contract-at graph (first address)) (second address))
-                             alias? (optional-rename? optional-renames entry source
-                                                      (descriptor/node-at source-contract (second source)) target)
-                             node (get-in graph [:scopes (second (first address))])
-                             optional (get-in node [:signature ::signatures/optional-identity])
-                             optional-identity? (and optional (= source (:source optional))
-                                                     (= (second address) (get-in node [:signature-source :argument-paths :value]))
-                                                     (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
-                         (cond-> {:from address :source source
-                                  :actual-type (source-read-type graph source (descriptor/read-type-at source-contract (second source)))
-                                  :required? (and (not alias?) (not optional-identity?)
-                                                  (or (empty? (second address)) (:required target)))}
-                           alias? (assoc :nil-when-absent? true))))
-                     (sort-by (comp context/address-sort-key key) projections))
-        by-writer (group-by :from (:dependencies graph))
-        routes (mapv (fn [{:keys [from source actual-type] :as route}]
-                       (let [[edge & others] (get by-writer source)]
-                         (if (seq others) route (merge route (identity-presence graph edge from actual-type))))) routes)
-        by-source (group-by :source routes)
-        by-scope (into {} (map (juxt :to identity)) (:dependencies graph))
-        routes (mapv #(if (callback-only-source? graph by-source by-scope %)
-                        (assoc % :callback-only? true) %) routes)
-        input-routes (mapv (fn [{:keys [source] :as route}]
-                             (assoc route :actual-type
-                                    (source-read-type graph source (descriptor/read-type-at (contract-at graph (first source)) (second source)))))
-                           (:input-routes graph))
-        graph (assoc graph :input-routes input-routes)]
-    (value-order (value-dependencies graph (concat routes input-routes)))
-    (reduce (fn [result {:keys [from source actual-type presence-source nil-when-absent? callback-only?] :as route}]
-              (let [at [:scopes (second (first from)) :bindings from]
-                    binder (outer-parameter-read graph by-scope route)
-                    reference (cond-> {:mode :projection :actual-type actual-type :source source}
-                                presence-source (assoc :presence-source presence-source)
-                                nil-when-absent? (assoc :nil-when-absent? true)
-                                callback-only? (assoc :callback-only? true))]
-                (update-in result at (fn [entry]
-                                       (cond-> (assoc entry :reference reference)
-                                         binder (assoc :outer-parameter-binder binder)
-                                         (not binder) (dissoc :outer-parameter-binder))))))
-            (assoc graph :projections routes) routes)))
+  ([graph optional-renames] (prepare graph optional-renames nil nil))
+  ([graph optional-renames ctx implementations]
+   (let [projections (filter #(= :projection (get-in (val %) [:expression :kind])) (entries graph))
+         routes (mapv (fn [[address {:keys [expression] :as entry}]]
+                        (let [source [(:scope expression) (:path expression)]
+                              source-contract (contract-at graph (first source))
+                              target (descriptor/node-at (contract-at graph (first address)) (second address))
+                              field (descriptor/node-at source-contract (second source))
+                              node (get-in graph [:scopes (second (first address))])
+                              alias? (or (optional-rename? optional-renames entry source field target)
+                                         (links/optional-port-rename? ctx implementations node entry source field target))
+                              optional (get-in node [:signature ::signatures/optional-identity])
+                              optional-identity? (and optional (= source (:source optional))
+                                                      (= (second address) (get-in node [:signature-source :argument-paths :value]))
+                                                      (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
+                          (cond-> {:from address :source source
+                                   :actual-type (source-read-type graph source (descriptor/read-type-at source-contract (second source)))
+                                   :required? (and (not alias?) (not optional-identity?)
+                                                   (or (empty? (second address)) (:required target)))}
+                            alias? (assoc :nil-when-absent? true))))
+                      (sort-by (comp context/address-sort-key key) projections))
+         by-writer (group-by :from (:dependencies graph))
+         routes (mapv (fn [{:keys [from source actual-type] :as route}]
+                        (let [[edge & others] (get by-writer source)]
+                          (if (seq others) route (merge route (identity-presence graph edge from actual-type))))) routes)
+         by-source (group-by :source routes)
+         by-scope (into {} (map (juxt :to identity)) (:dependencies graph))
+         routes (mapv #(if (callback-only-source? graph by-source by-scope %)
+                         (assoc % :callback-only? true) %) routes)
+         input-routes (mapv (fn [{:keys [source] :as route}]
+                              (assoc route :actual-type
+                                     (source-read-type graph source (descriptor/read-type-at (contract-at graph (first source)) (second source)))))
+                            (:input-routes graph))
+         graph (assoc graph :input-routes input-routes)]
+     (value-order (value-dependencies graph (concat routes input-routes)))
+     (reduce (fn [result {:keys [from source actual-type presence-source nil-when-absent? callback-only?] :as route}]
+               (let [at [:scopes (second (first from)) :bindings from]
+                     binder (outer-parameter-read graph by-scope route)
+                     reference (cond-> {:mode :projection :actual-type actual-type :source source}
+                                 presence-source (assoc :presence-source presence-source)
+                                 nil-when-absent? (assoc :nil-when-absent? true)
+                                 callback-only? (assoc :callback-only? true))]
+                 (update-in result at (fn [entry]
+                                        (cond-> (assoc entry :reference reference)
+                                          binder (assoc :outer-parameter-binder binder)
+                                          (not binder) (dissoc :outer-parameter-binder))))))
+             (assoc graph :projections routes) routes))))
 
 
 (defn- required-sources

@@ -41,3 +41,21 @@
     (is (false? (impl {:candidate nil :expected :text} {})))
     (is (true? (impl {:candidate nil :expected :any} {})))
     (is (true? (impl {:candidate :text :expected :text} {})))))
+
+
+(deftest nullable-collection-port-revisions-preserve-alias-rows-and-older-receipts
+  (let [every-id (ids/slot-id (ids/fn-id "core.hof" :every?) :coll)
+        older [history/tag (str every-id)]
+        current (conj older 2)]
+    (is (= '[:union [:list a] [:set a]] (:after (history/resolve-token older))))
+    (is (= '[:union :null [:list a] [:set a]] (:after (history/resolve-token current))))
+    (is (nil? (history/revision {})))
+    (doseq [[name arg empty-result] [[:map :func ()] [:filter :pred ()] [:sort-by :key-fn []] [:group-by :key-fn {}] [:every? :pred true]]]
+      (let [form (first (fixtures/declarations "packages/core/hof/fns.edn" #{name}))
+            before (assoc-in form [:args :coll :type] '[:list a])
+            child {:name :caller :namespace "fixture" :parent name :args {:coll {:as :items}}}
+            physical (fn [native] (into #{} (filter #(#{:slot :binding :fn-slot} (:kind %))) (parse/parse-module [native child] {})))
+            callback (fn [_] (throw (ex-info "Unexpected callback for an empty collection" {})))
+            invoke (get-in @fixtures/web-base-definitions [name :impl])]
+        (is (= (physical before) (physical form)))
+        (is (= empty-result (invoke {arg callback :coll nil} {})))))))

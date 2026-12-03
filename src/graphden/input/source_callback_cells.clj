@@ -23,6 +23,7 @@
                                        (= 1 (count (types/fn-args schema)))) name))) argument-paths)
         [argument & more] arguments]
     (when (and argument (empty? more) (not generated-list) (not record-constructor?)
+               (string? (:namespace root-entry)) (keyword? (:name root-entry))
                (= base-fn-id (:fn-id root-entry) (ids/fn-id (:namespace root-entry) (:name root-entry)))
                (= target-path [(ids/slot-id base-fn-id argument)]))
       argument)))

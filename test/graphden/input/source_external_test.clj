@@ -179,7 +179,7 @@
                  :external-captures [{:target address :value-path [:axis]}]}
         bound {:expected-type expected :reference {:mode :graph-callable :capture-resolved? true :callable-type callable}}
         abi {:base-fn-id mapper :argument-paths {:func [func] :coll [(ids/slot-id mapper :coll)]}
-             :root-entry {:fn-id mapper :args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]} :return '[:list b]}}
+             :root-entry {:fn-id mapper :args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} :return '[:list b]}}
         graph {:scopes {[] {:signature-source abi}
                         [use-id] {:fn-id target :configured-contract {:fields [{:id captured :name :axis}]}}}
                :closures {from closure} :public-input {:bindings {from bound}}}
@@ -235,7 +235,7 @@
         graph {:fn-id owner
                :scopes {[] {:fn-id owner
                             :signature-source {:base-fn-id native :root-entry {:fn-id native :name :map :namespace "core.hof"
-                                                                               :args '{:func [:fn {:item a} b :any :unknown] :coll [:list a]}
+                                                                               :args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
                                                                                :return '[:list b] :effects #{}}
                                                :argument-paths args}}
                         [use-id] {:fn-id callback :configured-contract {:fields [row {:id external :name :paths :type :text}]}}}
@@ -303,7 +303,7 @@
                  :external-captures [{:target capture :value-path [:ambient]}]}
         source {:base-fn-id native :argument-paths fields
                 :root-entry {:fn-id native :namespace "core.hof" :name :filter :effects #{}
-                             :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} :return '[:list a]}}
+                             :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} :return '[:list a]}}
         graph {:scopes {[] {:signature-source source}
                         [use-id] {:fn-id target :configured-contract {:fields [{:id ambient :name :ambient}]}}}
                :public-input {:bindings {from {:expected-type expected

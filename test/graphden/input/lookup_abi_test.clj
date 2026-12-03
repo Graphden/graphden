@@ -141,7 +141,7 @@
   (let [owner (random-uuid) edge (random-uuid) scope [owner []] child [owner [edge]]
         item 'element expected [:union :null [:list item]]
         first-abi (native-source "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
-        filter-abi (native-source "core.hof" :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} '[:list a])
+        filter-abi (native-source "core.hof" :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a])
         address [scope (get-in first-abi [:argument-paths :coll])]
         filtered [child (get-in filter-abi [:argument-paths :coll])]
         source [child [(random-uuid)]] reader [child [(random-uuid)]]

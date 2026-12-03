@@ -21,7 +21,7 @@
    ;; produces, leaving the collection's shape deterministic.
    :args {:func {:type [:fn {:item a} b]
                  :description "Callable applied to each item; may be effectful (effects propagate)."}
-          :coll {:type [:list a]
+          :coll {:type [:union :null [:list a]]
                  :description "Collection to map over. nil → empty seq (Clojure semantics)."}}
    :return-type [:list b]}
 
@@ -38,7 +38,7 @@
    ;; (effect-constraint violation) at save time.
    :args {:pred {:type [:fn {:item a} :bool #{}]
                  :description "Pure predicate callable; items where `(pred item)` is truthy are kept."}
-          :coll {:type [:list a]
+          :coll {:type [:union :null [:list a]]
                  :description "Collection to filter. nil → empty seq (Clojure semantics)."}}
    :return-type [:list a]}
 
@@ -90,7 +90,7 @@
    :description "True iff `(pred item)` is truthy for every item (Clojure's `every?`). True for empty input."
    :args {:pred {:type [:union [:fn {:item a} :any #{}] [:set :any]]
                  :description "Pure predicate or set invoked as a membership predicate."}
-          :coll {:type [:union [:list a] [:set a]]
+          :coll {:type [:union :null [:list a] [:set a]]
                  :description "Collection to scan."}}
    :return-type :bool}
 
@@ -109,7 +109,7 @@
    ;; buckets across runs.
    :args {:key-fn {:type [:fn {:item a} b #{}]
                    :description "Pure callable producing the grouping key per item."}
-          :coll {:type [:list a]
+          :coll {:type [:union :null [:list a]]
                  :description "Collection to group."}}
    :return-type [:map b [:list a]]}
 
@@ -128,7 +128,7 @@
    ;; consults it. An effectful key-fn breaks the sort invariant.
    :args {:key-fn {:type [:fn {:item a} b #{}]
                    :description "Pure callable producing the sort key per item."}
-          :coll {:type [:list a]
+          :coll {:type [:union :null [:list a]]
                  :description "Collection to sort."}}
    :return-type [:list a]}
 

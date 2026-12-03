@@ -66,7 +66,7 @@
         elem (get (types/fn-args callable-type) :item)]
     (if-not (and (= :checked (:status graph)) (= [direct] call-sites) (= [:item] parameters) (empty? captures)
                  (= map-id (:base-fn-id native) (get-in native [:root-entry :fn-id]))
-                 (= '["core.hof" :map {:func [:fn {:item a} b :any :unknown] :coll [:list a]} [:list b] #{}]
+                 (= '["core.hof" :map {:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} [:list b] #{}]
                     ((juxt :namespace :name :args :return :effects) (:root-entry native)))
                  (= {:func [function-slot] :coll [(ids/slot-id map-id :coll)]} (:argument-paths native))
                  (= :text elem) (= [:list elem] (get-in graph [:scopes [] :signature :resolved-bindings :coll :type]))

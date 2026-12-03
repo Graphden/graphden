@@ -41,13 +41,30 @@
    {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}})
 
 
+(def ^:private nullable-collections
+  (into {} (map (fn [port]
+                  [(field "core.hof" port :coll)
+                   {:before '[:list a] :after (if (= :every? port)
+                                                '[:union :null [:list a] [:set a]]
+                                                '[:union :null [:list a]])}]))
+        [:map :filter :sort-by :group-by :every?]))
+
+
+(defn alias-declaration-type
+  "A newly nullable native port retains its original when-present alias type."
+  [slot declared]
+  (let [{:keys [before after]} (nullable-collections slot)]
+    (if (and after (= declared after)) before declared)))
+
+
 (defn vector-binding-type
   "Keep the original append semantics when the slot now also admits nil."
   [slot type]
   (or (shapes/vector-binding-type type)
-      (let [{:keys [before after]} (revisions slot)]
+      (let [{:keys [before after]} (or (nullable-collections slot) (revisions slot))]
         (when (and (= after type) (shapes/list-type? before)
-                   (= [:union :null before] after))
+                   (or (= [:union :null before] after)
+                       (= before (shapes/vector-binding-type (into [:union] (remove #{:null}) (shapes/union-members after))))))
           before))))
 
 
@@ -56,14 +73,16 @@
 
 (defn revision-id
   [{:keys [id source-slot-id]}]
-  (if-let [own (revisions id)]
+  (if-let [own (or (nullable-collections id) (revisions id))]
     (when (= source-slot-id (:source own)) id)
     (when (#{subtype-candidate first-collection contains-collection every-predicate} source-slot-id) source-slot-id)))
 
 
 (defn token
   [row]
-  (when (::logical-type (meta row)) [tag (str (revision-id row))]))
+  (when-let [type (::logical-type (meta row))]
+    (let [id (revision-id row)]
+      (cond-> [tag (str id)] (= type (:after (nullable-collections id))) (conj 2)))))
 
 
 (defn revision-token?
@@ -76,8 +95,9 @@
   (when (revision-token? form)
     (let [[_ text] form
           id (when (string? text) (parse-uuid text))
-          revision (revisions id)]
-      (when-not (and revision (= form [tag (str id)]))
+          revision (cond (= form [tag (str id)]) (revisions id)
+                         (= form [tag (str id) 2]) (nullable-collections id))]
+      (when-not revision
         (throw (ex-info "Invalid field ABI revision" {:type :types/field-receipt :code :invalid-field-abi-revision})))
       (assoc revision :id id))))
 
@@ -92,7 +112,7 @@
 
 (defn revision
   [row]
-  (revisions (revision-id row)))
+  (let [id (revision-id row)] (or (nullable-collections id) (revisions id))))
 
 
 (defn declared-field-id
@@ -105,10 +125,11 @@
 
 (defn immutable-slot
   [row resolve-type]
-  (if-let [{:keys [before after descriptions]} (when (= :slot (:kind row)) (revision row))]
-    (if (= (:type-fn-id row) (resolve-type after))
+  (let [id (when (= :slot (:kind row)) (revision-id row))
+        matched (some #(when (and % (= (:type-fn-id row) (resolve-type (:after %)))) %)
+                      [(nullable-collections id) (revisions id)])]
+    (if-let [{:keys [before after descriptions]} matched]
       (with-meta (cond-> (assoc row :type-fn-id (resolve-type before))
-                   (and descriptions (= (:id row) (revision-id row)) (= (:description row) (second descriptions))) (assoc :description (first descriptions)))
+                   (and descriptions (= (:id row) id) (= (:description row) (second descriptions))) (assoc :description (first descriptions)))
         (assoc (meta row) ::logical-type after))
-      row)
-    row))
+      row)))

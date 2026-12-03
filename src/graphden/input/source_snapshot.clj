@@ -1159,6 +1159,7 @@
          :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
          :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
          :source-restored-owner-input (partial readers/restored-owner-input (:legacy-graph package) owner roots)
+         :source-restored-public-input (partial readers/restored-public-input (:prepared package) (:legacy-graph package) owner roots)
          :source-routed-value-readers (readers/routed-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
@@ -1208,7 +1209,7 @@
 (defn- migrate-captured-inputs
   [package owner roots {:keys [entry baseline]} capture]
   (let [baseline-entry (plan-entry baseline owner)
-        prepared (:prepared package)
+        prepared (assoc (:prepared package) :fn-defs [(get-in package [:declarations owner])])
         {:keys [anchors readers before] :as capture}
         capture
         candidate (assoc entry :status :supported :blockers []
@@ -1465,10 +1466,16 @@
             arguments (mapv #(merge % (select-keys (get prior (:source-path %))
                                                    [:scope-certificate :scoped-copies :forwarded-certificates]))
                             (get-in entry [:legacy :arguments]))
-            candidate (-> entry
-                          (assoc :status :supported :blockers []
-                                 :proposed (assoc-in (:proposed scoped) [:input exposed] {:type type :required false}))
-                          (assoc-in [:legacy :arguments] arguments))
+            captured (:captured-inputs scoped)
+            initializer (when captured (or (get-in captured [:initializer :source-field]) (get-in captured [:initializer :field])))
+            capture-baseline (when captured (plan-entry (omit-arguments package owner [initializer]) owner))
+            candidate (cond-> (-> entry
+                                  (assoc :status :supported :blockers []
+                                         :proposed (if captured
+                                                     (source/captured-input-proposal (:proposed capture-baseline) (:anchors captured) (:readers captured))
+                                                     (assoc-in (:proposed scoped) [:input exposed] {:type type :required false})))
+                                  (assoc-in [:legacy :arguments] arguments))
+                        captured (assoc :captured-inputs (assoc captured :baseline capture-baseline)))
             verified (first (:definitions (source/verify-module {:definitions [candidate]}
                                                                 (assoc (:prepared package) :fn-defs [(get-in package [:declarations owner])]))))]
         (when-not (= :authored-source-equivalent (:verification verified))
@@ -1556,10 +1563,24 @@
                                                   (= owner (:fn-id origin)))
                                          [name (:binding-id origin)]))))
                           (get-in baseline-entry [:legacy :arguments]))
+          captured (:captured-inputs baseline-entry)
+          captured-field (when captured (or (get-in captured [:initializer :source-field]) (get-in captured [:initializer :field])))
+          omittable (cond-> omittable
+                      (and captured (keyword? (get-in definition [:args captured-field])))
+                      (assoc captured-field (get-in captured [:initializer :row :id])))
           witness {:definition definition :definitions (:defs-by-name prepared) :original-records grouped
                    :origin origin :omittable omittable :receipt receipt :roots roots}
           package (assoc-in package [:prepared ::rename/public-aliases owner field] witness)
           full-entry (plan-entry package owner)
+          alias-baseline (when captured
+                           (let [partial-definition (update definition :args dissoc captured-field)
+                                 source (update (first (get-in package [:originals owner])) :args dissoc captured-field)
+                                 context (assoc (:prepared package) :fn-defs [partial-definition])
+                                 planned (source/plan-module [source] context)
+                                 checked (first (:definitions (source/verify-module planned context)))]
+                             (when-not (= :authored-source-equivalent (:verification checked))
+                               (reject! :unverified-public-alias-partial owner))
+                             checked))
           baseline-arguments (into {} (map (juxt :source-path identity)) (get-in baseline-entry [:legacy :arguments]))
           arguments (mapv (fn [argument]
                             (merge argument (select-keys (get baseline-arguments (:source-path argument))
@@ -1570,8 +1591,9 @@
                              (assoc-in form [:bind public-path] [:project source-names]))
                            (assoc-in (:proposed baseline-entry) [:input exposed] (:declaration origin))
                            (into [primary] copies))
-          candidate (-> full-entry (assoc :status :supported :blockers [] :proposed proposed)
-                        (assoc-in [:legacy :arguments] arguments))
+          candidate (cond-> (-> full-entry (assoc :status :supported :blockers [] :proposed proposed)
+                                (assoc-in [:legacy :arguments] arguments))
+                      captured (assoc :captured-inputs (assoc captured :baseline alias-baseline)))
           result (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared package))))]
       (when-not (= :authored-source-equivalent (:verification result))
         (reject! :unverified-public-alias owner))

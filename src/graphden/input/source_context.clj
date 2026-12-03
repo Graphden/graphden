@@ -261,11 +261,29 @@
            (not (and (map? form) (contains? field-names (:as form)))))))
 
 
+(defn- supplied-parent-field?
+  [{:keys [defs-by-name] :as context} parent child {field-names :fields :keys [links readers occurrences]}]
+  (let [[field-name spec] (first (:args child))
+        slot (ids/slot-id parent field-name)
+        targets (get readers slot)
+        original (get defs-by-name (slots/own-ref child defs-by-name))
+        id (:fn-id original)]
+    (when (and (uuid? id) (= 1 (count (:args child))) (contains? field-names field-name) (seq targets)
+               (= id (ids/fn-id (:namespace child) (:name child)))
+               (= (:args original) (:args child)))
+      (let [rows (parse/parse-prepared-module (assoc context :fn-defs [original]))]
+        (if (and (map? spec) (= #{:as} (set (keys spec))))
+          (when-let [verify (::parent-alias? context)]
+            (verify parent id field-name (:as spec) (get links slot) (get occurrences slot) rows))
+          (when-let [verify (::parent-writer? context)]
+            (verify parent id field-name links targets rows)))))))
+
+
 (defn transparent-parent-links
-  "Reuse the verified parent readers through free inheritance, or through
-   one immediate child whose original writer supplies all those readers."
+  "Reuse the parent's verified projections through transparent inheritance or
+   an immediate child whose original writer or rename supplies their readers."
   [{:keys [defs-by-name] :as context} definition parent]
-  (when-let [{field-names :fields :keys [links readers]} (get-in context [::transparent-forwarding parent])]
+  (when-let [{field-names :fields :keys [links] :as proof} (get-in context [::transparent-forwarding parent])]
     (loop [child definition seen #{}]
       (let [{id :fn-id :keys [args]} child
             inherited (when (empty? (:parents child)) (get defs-by-name (:parent child)))
@@ -273,13 +291,9 @@
         (when (and (uuid? next-id) (not (contains? seen id)))
           (if (every? (partial leaves-forwarded-fields-free? field-names) args)
             (if (= parent next-id) links (recur inherited (conj seen id)))
-            (when (and (= parent next-id) (= id (:fn-id definition)) (= 1 (count args)))
-              (let [field-name (ffirst args)
-                    targets (get readers (ids/slot-id parent field-name))
-                    check (::parent-writer? context)]
-                (when (and (contains? field-names field-name) (seq targets) check
-                           (check parent id field-name links targets (parse/parse-prepared-module (assoc context :fn-defs [child]))))
-                  links)))))))))
+            (when (and (= parent next-id) (= definition child)
+                       (supplied-parent-field? context parent child proof))
+              links)))))))
 
 
 (defn- alias-record-rows

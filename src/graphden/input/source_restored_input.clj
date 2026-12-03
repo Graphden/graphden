@@ -43,12 +43,15 @@
 (defn source-anchors?
   "Relate both generated declarations and the caller projection to the one
    original unary input. Private names derive from the original writer UUID."
-  [owner source {:keys [caller row field source-field slot-id type]} anchors readers]
+  [owner source {:keys [caller row field source-field slot-id type]} anchors readers original-public]
   (if caller
     (let [[writer raw & more] anchors
           [projection & others] (filter :restored? readers)
           computed (initializer-field (:id row))]
-      (and (= computed field (:field writer)) (= [source-field] (:lambda-params source))
+      (and (= computed field (:field writer))
+           (or (= [source-field] (:lambda-params source))
+               (and (:public-identity caller) (= (:public-identity caller) original-public)
+                    (= (:lambda-params source) (:lambda-params original-public))))
            (= source-field (:source-field writer) (:field caller) (:field raw)) (not (contains? raw :source-field))
            (= (:type caller) (:type raw)) (= type (:type writer))
            (boolean? (:required caller)) (= (:required raw) (:required caller)) (not (contains? writer :required))
@@ -80,7 +83,14 @@
                                               (= (:type caller) (:expected-type %)) (empty? (:additional-types %)))) installed)
                (= :projection (get-in bound [:reference :mode])) (= raw (get-in bound [:reference :source]))
                (= (:type caller) (:completion-type original) (:completion-type route))
-               (= raw (:address route)) (= :input-field (:kind route)) (false? (:required-now? route)) (false? (:required physical)) (true? (get-in bound [:reference :callback-only?]))
+               (= raw (:address route)) (= :input-field (:kind route)) (false? (:required-now? route)) (false? (:required physical))
+               (or (true? (get-in bound [:reference :callback-only?]))
+                   (let [public (:public-identity caller)]
+                     (and public (= id (:binding-id public))
+                          (= (:ref-fn-id row) (:target-fn-id public))
+                          (= name (:field public)) (= (:type caller) (:type public))
+                          (= #{(:address original)}
+                             (into #{} (map #(vector [(:fn-id producer) []] [(:slot-id %)])) (:supplied public))))))
                (= (:fn-id producer) (:ref-fn-id row) (get-in after [:scopes [id] :fn-id]))
                (not (get-in after [:public-input :routes [field]])))
       #{[name]})))

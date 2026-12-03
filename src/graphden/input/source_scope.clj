@@ -1436,7 +1436,8 @@
               cycle-proof (::restored-cycle snapshot)
               restored-input (when (and cycle-proof (= ref-fn-id (:target-fn-id cycle-proof)) (some #(= (:address cycle-proof) (:address %)) routes)
                                         (= ref-fn-id (get-in before [:scopes (second (first (:address cycle-proof))) :fn-id])))
-                               (when-let [w (:source-restored-owner-input snapshot)] (w field binding)))
+                               (or (when-let [w (:source-restored-owner-input snapshot)] (w field binding))
+                                   (when-let [w (:source-restored-public-input snapshot)] (w field binding))))
               type (if (and restored-input (::signatures/optional-identity inferred))
                      (types/make-union [:null (:return inferred)]) (:return inferred))
               anchor (if restored-input (restored/initializer-field (:id binding)) field)
@@ -1462,11 +1463,14 @@
                                      routes)
                   row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner anchor)]] nil)
                         (:reference-configuration arg) (assoc :type-override-fn-id (:type-override-fn-id binding)))
-                  caller (when restored-input (restored/caller-input owner field anchor binding row producer (first certificates)))]
+                  caller (when restored-input
+                           (when-let [caller (restored/caller-input owner field anchor binding row producer (first certificates))]
+                             (cond-> caller
+                               (:public-identity restored-input) (assoc :public-identity (:public-identity restored-input)))))]
               (when (and (or (not restored-input) caller) (or routed (not (some :captured-input (mapcat :edges certificates)))))
                 {:before before :owner-value? true :producer-graph (when open? producer)
                  :initializer (cond-> {:owner-value? true :field anchor :type type :slot-id slot-id :row row}
-                                caller (assoc :source-field field :caller (select-keys caller [:field :type :required])))
+                                caller (assoc :source-field field :caller (select-keys caller [:field :type :required :public-identity])))
                  :anchors (cond-> [(cond-> {:field anchor :type type :authored (get-in source source-path) :expression expression}
                                      caller (assoc :source-field field))]
                             caller (conj (merge (select-keys caller [:field :type :required]) {:authored (get-in source source-path)})))

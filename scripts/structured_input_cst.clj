@@ -1058,37 +1058,6 @@
        empty-bind? (assoc :empty-bind? true))]))
 
 
-(defn- captured-entry-operations
-  [{:keys [source proposed legacy captured-inputs verification]}]
-  (let [{:keys [anchors readers initializer baseline]} captured-inputs
-        arguments (:arguments legacy)
-        fields (into {} (map (fn [{:keys [source-path expression origin scope-certificate] :as argument}]
-                               [(second source-path)
-                                {:target (if (= (:binding-id origin) (get-in initializer [:row :id]))
-                                           (:field initializer)
-                                           (or (:public-path scope-certificate) (second source-path)))
-                                 :expression expression :operation (binding-operation source argument)}])) arguments)
-        bindings (into {} (map (fn [[_ {:keys [target expression]}]] [target expression])) fields)
-        baseline-bindings (apply dissoc bindings (map :field anchors))
-        expected (semantic-source/captured-input-proposal
-                   (cond-> (dissoc source :args) (seq baseline-bindings) (assoc :bind baseline-bindings))
-                   anchors readers)
-        projections (into {} (map (juxt :public-path #(vector :project (:source-names %)))) readers)]
-    (when-not (and (= :authored-source-equivalent verification (:verification baseline))
-                   (every? #(and (= :binding (:kind %)) (not (:annotation %)) (not (:rename %))) arguments)
-                   (= (set (keys (:args source))) (set (keys fields)))
-                   (= (count arguments) (count fields) (count bindings)) (empty? (:configure proposed))
-                   (every? #(not (:configuration %)) readers)
-                   (empty? (set/intersection (set (keys projections)) (set (keys bindings))))
-                   (every? (fn [anchor]
-                             (or (not (:expression anchor))
-                                 (= (:expression anchor) (get bindings (:field anchor))))) anchors)
-                   (migration/same-edn? expected proposed))
-      (refuse :planner-ledger-mismatch {}))
-    [{:op :captured-arguments :definition (:name source) :path [:args]
-      :fields fields :input (:input expected) :projections projections}]))
-
-
 (defn- public-alias-copies
   [owner {:keys [source-path expression origin rename scope-certificate scoped-copies]}]
   (let [certificates (into [scope-certificate] scoped-copies)
@@ -1109,6 +1078,45 @@
                                   (= ["projection" false] ((juxt :expression-kind :value-present) row)))) certificates))
       (refuse :planner-ledger-mismatch {:path source-path}))
     (into {} (map (fn [{:keys [public-path]}] [public-path expression])) scoped-copies)))
+
+
+(defn- captured-entry-operations
+  [{owner :identity :keys [source proposed legacy captured-inputs verification]}]
+  (let [{:keys [anchors readers initializer baseline]} captured-inputs
+        arguments (:arguments legacy)
+        renamed (filter :rename arguments)
+        alias-inputs (into {} (map (comp (juxt :alias :declaration) :rename)) renamed)
+        alias-copies (into {} (mapcat #(public-alias-copies owner %)) renamed)
+        fields (into {} (map (fn [{:keys [source-path expression origin scope-certificate] :as argument}]
+                               [(second source-path)
+                                {:target (if (= (:binding-id origin) (get-in initializer [:row :id]))
+                                           (:field initializer)
+                                           (or (:public-path scope-certificate) (second source-path)))
+                                 :expression expression :operation (binding-operation source argument)}])) arguments)
+        bindings (into {} (map (fn [[_ {:keys [target expression]}]] [target expression])) fields)
+        baseline-bindings (merge alias-copies (apply dissoc bindings (map :field anchors)))
+        expected (semantic-source/captured-input-proposal
+                   (cond-> (dissoc source :args)
+                     (seq alias-inputs) (assoc :input alias-inputs)
+                     (seq baseline-bindings) (assoc :bind baseline-bindings))
+                   anchors readers)
+        projections (into alias-copies (map (juxt :public-path #(vector :project (:source-names %)))) readers)]
+    (when-not (and (= :authored-source-equivalent verification (:verification baseline))
+                   (every? #(and (= :binding (:kind %)) (not (:annotation %))) arguments)
+                   (every? (fn [{:keys [source-path rename]}]
+                             (= {:as (:alias rename)} (get-in source source-path))) renamed)
+                   (= (count renamed) (count alias-inputs))
+                   (= (set (keys (:args source))) (set (keys fields)))
+                   (= (count arguments) (count fields) (count bindings)) (empty? (:configure proposed))
+                   (every? #(not (:configuration %)) readers)
+                   (empty? (set/intersection (set (keys projections)) (set (keys bindings))))
+                   (every? (fn [anchor]
+                             (or (not (:expression anchor))
+                                 (= (:expression anchor) (get bindings (:field anchor))))) anchors)
+                   (migration/same-edn? expected proposed))
+      (refuse :planner-ledger-mismatch {}))
+    [{:op :captured-arguments :definition (:name source) :path [:args]
+      :fields fields :input (:input expected) :projections projections}]))
 
 
 (defn- public-alias-entry-operations

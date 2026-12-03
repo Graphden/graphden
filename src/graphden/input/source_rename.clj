@@ -184,11 +184,26 @@
         origin))))
 
 
+(defn- captured-public-alias-origin
+  [context candidate owner records field spec]
+  (when (contains? (::proven-captured-owners context) (:id owner))
+    (when-let [{:keys [definition original-records]} (get-in context [::public-aliases (:id owner) field])]
+      (when-let [origin (public-alias-origin context definition owner original-records field spec)]
+        (let [field-ids #{(:alias-id origin)}
+              bindings #{(ids/binding-id (:id owner) (:field-id origin))}
+              select (fn [grouped]
+                       {:slot (filterv (comp field-ids :id) (:slot grouped))
+                        :fn-slot (mapv #(dissoc % :position) (filter (comp field-ids :slot-id) (:fn-slot grouped)))
+                        :binding (filterv (comp bindings :id) (:binding grouped))})]
+          (when (and (= spec (get-in candidate [:args field])) (= (select original-records) (select records))) origin))))))
+
+
 (defn origin
   "Match the true inherited field, alias, membership and authored rich type.
    A shared storage primitive alone cannot justify a rich field projection."
   [{:keys [name->id defs-by-name] :as context} definition owner records field spec]
   (or (public-alias-origin context definition owner records field spec)
+      (captured-public-alias-origin context definition owner records field spec)
       (when (and (seq (:parent-ids owner)) (map? spec) (contains? spec :as)
                  (every? #{:as :type :description} (keys spec))
                  (or (not (contains? spec :description)) (string? (:description spec)))

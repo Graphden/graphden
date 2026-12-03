@@ -6,6 +6,7 @@
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.source-env-routes :as routes]
     [graphden.input.source-record-writer :as record-writer]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]))
@@ -215,6 +216,79 @@
          :ref (and (false? (:value-present row)) (uuid? (:ref-fn-id row)) (= (:ref-id writer) (:ref-fn-id row))
                    (false? (:is-fn writer)) (false? (:produces-callable? writer)))
          false)))
+
+
+(defn- original-occurrence
+  [graph [uses fields]]
+  ;; The V2 builder has its own call scope. The original sequence reads the
+  ;; item's binding-list-item UUID directly in the contributing frame.
+  (loop [[binding-id item-id :as path] uses result []]
+    (cond
+      (empty? path) [result fields]
+      (some (fn [{:keys [id position ref-fn-id] :as item}]
+              (and (= item-id id) (= binding-id (:binding-id item)) (uuid? ref-fn-id)
+                   (= id (ids/binding-list-item-id binding-id position))))
+            (get-in graph [:items-by-binding binding-id]))
+      (recur (nnext path) (conj result item-id))
+      :else (recur (next path) (conj result binding-id)))))
+
+
+(defn- supplied-occurrences
+  [graph owner field]
+  (let [readers (:readers (routes/supplied-reader-ownership graph owner field))]
+    (when (every? (comp empty? :callbacks) readers)
+      (into #{} (map (fn [{:keys [uses slot-id]}] [uses [slot-id]])) readers))))
+
+
+(defn- positional-alias-use?
+  [graph child exposed slots {:keys [kind owner row]}]
+  (let [{:keys [slot-id ref-fn-id]} row
+        [edge & more] (filter #(= slot-id (:slot-id %)) (bindings/collect-bindings owner graph))]
+    (and (= :ref-fn-id kind) (= child ref-fn-id (:ref-id edge))
+         (= row (lookups/closest-binding-for-slot owner slot-id graph))
+         (empty? more) (:is-fn edge) (not (:produces-callable? edge))
+         (let [parameters (renames/hof-lambda-params child slot-id row owner graph)
+               positional (renames/hof-lambda-slot-routes child parameters graph)]
+           (and (= [exposed] parameters)
+                (every? #(= exposed (get positional %)) slots))))))
+
+
+(defn inherited-alias?
+  "Verify that a leaf child's original public rename feeds every exact use
+   of its parent's declared field. Any incoming callback must overwrite every
+   physical reader with its positional argument before the body runs."
+  [graph roots parent child field exposed source occurrences rows]
+  (let [parent-slot (ids/slot-id parent field)
+        alias-id (ids/slot-id child exposed)
+        alias-row (get-in graph [:slot-map alias-id])
+        member (get-in graph [:fn-slots-by-fn child])
+        binding (get-in graph [:binding-by-fn-slot [child parent-slot]])
+        expected (into #{} (map #(original-occurrence graph %)) occurrences)]
+    (when (and (seq occurrences) (simple-keyword? exposed) (not= field exposed)
+               (::incoming graph) (= (count occurrences) (count expected))
+               (= [parent] (get-in graph [:fn-map child :parent-ids]))
+               (= source (get-in graph [:slot-map parent-slot :source-slot-id]))
+               (some #(= [source] (second %)) occurrences)
+               (= [alias-id (name exposed) parent-slot] ((juxt :id :name :source-slot-id) alias-row))
+               (= [alias-row] (filter #(and (= :slot (:kind %)) (= alias-id (:id %))) rows))
+               (= [alias-id] (map :slot-id member))
+               (= (ids/fn-slot-id child alias-id) (:id (first member)))
+               (= [binding] (filter #(= :binding (:kind %)) rows))
+               (= (ids/binding-id child parent-slot) (:id binding))
+               (false? (:value-present binding))
+               (not-any? some? (map binding [:ref-fn-id :resolver-fn-id :type-override-fn-id
+                                             :required :description :list-closed :list-append :terminal])))
+      (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                registry/*per-org-rich-override* (atom {})]
+        (and (= expected (supplied-occurrences graph parent field)
+                (supplied-occurrences graph child exposed))
+             (every? (partial positional-alias-use? graph child exposed (set (map (comp first second) expected)))
+                     (get @(::incoming graph) child))
+             (every? (fn [key]
+                       (or (= exposed key)
+                           (when-let [other (supplied-occurrences graph child key)]
+                             (not-any? expected other))))
+                     (:accepted (surface/surface-names child graph))))))))
 
 
 (defn closed-parent-writer?

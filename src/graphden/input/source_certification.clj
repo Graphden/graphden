@@ -160,7 +160,8 @@
         legacy-graph (when legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph))))
         prepared (cond-> (shared-forwarding prepared baselines)
                    legacy-graph (assoc ::source-list/authored-terminals (memoize (partial list-ends/authored-terminals legacy-graph (::writers/incoming legacy-graph)))
-                                       ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)))
+                                       ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)
+                                       ::source-context/parent-alias? (memoize (partial writers/inherited-alias? legacy-graph roots))))
         package (snapshot/package-index prepared visible)
         package (-> package
                     (assoc :closure-baselines baselines :query-lookups query-lookups :positional-products positional-products :terminal-products terminal-products)

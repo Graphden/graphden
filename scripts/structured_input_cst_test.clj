@@ -1111,7 +1111,8 @@
       (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
 
 
-(deftest public-alias-projections-require-the-complete-original-reader-receipt
+(defn- public-alias-fixture
+  []
   (let [owner (ids/fn-id "demo" :owner)
         slot (ids/slot-id (ids/fn-id "demo" :reader) :wire)
         alias-id (ids/slot-id owner :item)
@@ -1136,13 +1137,45 @@
                            :lexical-certificate primary :public-copies [secondary]}}
         entry {:identity owner :status :supported :kind :composed :verification :authored-source-equivalent
                :source original :proposed proposed :legacy {:arguments [argument]}}
-        text "{:namespace \"demo\" :fns [{:name :owner :parent :both :args {:wire {:as ; alias comment\r\n :item}}}]}"
+        text "{:namespace \"demo\" :fns [{:name :owner :parent :both :args {:wire {:as ; alias comment\r\n :item}}}]}"]
+    {:entry entry :text text :proposed proposed}))
+
+
+(deftest public-alias-projections-require-the-complete-original-reader-receipt
+  (let [{:keys [entry text proposed]} (public-alias-fixture)
         patch (cst/plan text {:namespace "demo" :operations (cst/entry-operations entry)})]
     (is (= proposed (first (:fns (edn/read-string (:target-text patch))))))
     (is (str/includes? (:target-text patch) "; alias comment\r\n"))
     (doseq [changed [(assoc-in entry [:legacy :arguments 0 :scoped-copies] [])
                      (assoc-in entry [:legacy :arguments 0 :scope-certificate :row :projection-path] [(random-uuid)])
                      (update-in entry [:proposed :input :item] dissoc :default)]]
+      (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
+
+
+(deftest public-alias-copies-compose-with-restored-caller-projections
+  (let [{:keys [entry]} (public-alias-fixture)
+        writer #uuid "5c6584ce-9d3f-53c5-9892-95bcece270ad"
+        computed :_initializer_5c6584ce-9d3f-53c5-9892-95bcece270ad
+        anchors [{:field computed :type :any :expression [:ref :demo/state]}
+                 {:field :state :type :any :required false}]
+        readers [{:public-path [:left :state] :source-names [computed]}
+                 {:public-path [:right :state] :source-names [computed]}
+                 {:public-path [computed :state] :source-names [:state]}]
+        proposed (source/captured-input-proposal (:proposed entry) anchors readers)
+        entry (-> entry
+                  (assoc-in [:source :args :state] :state)
+                  (assoc :proposed proposed :captured-inputs
+                         {:anchors anchors :readers readers :baseline {:verification :authored-source-equivalent}
+                          :initializer {:field computed :row {:id writer} :caller {:field :state :type :any :required false}}})
+                  (update-in [:legacy :arguments] conj {:kind :binding :source-path [:args :state]
+                                                        :expression [:ref :demo/state] :origin {:binding-id writer}}))
+        text (str/replace (pr-str {:namespace "demo" :fns [(:source entry)]}) ":state :state" ":state ; initializer\r\n :state")
+        patch (cst/plan text {:namespace "demo" :operations (cst/entry-operations entry)})
+        target (:target-text patch)]
+    (is (= proposed (first (:fns (edn/read-string target)))))
+    (is (str/includes? target "; initializer\r\n"))
+    (doseq [changed [(assoc-in entry [:legacy :arguments 0 :scoped-copies] [])
+                     (update-in entry [:captured-inputs :readers] pop)]]
       (is (thrown? clojure.lang.ExceptionInfo (cst/entry-operations changed))))))
 
 

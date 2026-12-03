@@ -435,6 +435,34 @@
                                          {} current)})))))))
 
 
+(defn restored-public-input
+  "Prove the public caller cell and its initializer separately from every
+   value-reader cell supplied by the selected original environment writer."
+  [prepared graph owner roots field {:keys [slot-id ref-fn-id] :as row}]
+  (when (and graph (uuid? ref-fn-id) (= row (get-in graph [:binding-by-fn-slot [owner slot-id]]))
+             (empty? (get-in graph [:children-by-fn owner])))
+    (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+              registry/*per-org-rich-override* (atom {})]
+      (let [writer (env-reader field row)
+            target {:fn-id ref-fn-id :name field :slot-id slot-id :callbacks []}
+            supplied (:readers (env-routes/supplied-reader-ownership graph owner field))
+            current (:readers (env-routes/reader-ownership graph owner writer))
+            public (public-input-receipt prepared owner roots field)
+            producer (surface/surface-entries ref-fn-id graph)
+            physical (set (map #(select-keys % [:fn-id :name :slot-id :callbacks]) current))]
+        (when (and (= [writer] (bindings/collect-env-bindings owner graph))
+                   (= #{(assoc target :uses [(:id row)])} supplied)
+                   (= (set (map #(dissoc % :required) (:readers public))) supplied)
+                   (= #{target} physical) (seq current) (every? (comp seq :uses) current)
+                   (not-any? #(= [(:id row)] (:uses %)) current)
+                   (= #{field} (:accepted (surface/surface-names ref-fn-id graph)))
+                   (= #{slot-id} (set (map :slot-id producer))))
+          {:owner owner :readers #{slot-id} :overridable #{} :closed-owner? true :restored? true :callback-readers {}
+           :public-identity {:field field :type (:type public) :required false
+                             :binding-id (:id row) :target-fn-id ref-fn-id :supplied supplied :current current
+                             :lambda-params (when-let [params (get-in graph [:fn-map owner :lambda-params])] (mapv keyword params))}})))))
+
+
 (defn with-routed-callback-readers
   "Extend only an existing exact legacy callback witness with the physical
    reads independently observed in this writer's original callback frame."

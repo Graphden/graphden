@@ -913,12 +913,22 @@
             anchor (get-in legacy-leaf [:row :target-path])
             rows (if (:owner-value? legacy-leaf)
                    (mapv (fn [{:keys [kind source-slot-id] :as record}]
-                           (if (and (= :slot kind) (= anchor [(:id record)]) source-slot-id)
+                           (if (and (= :slot kind) source-slot-id
+                                    (or (= anchor [(:id record)])
+                                        (and (get-in legacy-leaf [:caller :public-identity])
+                                             (= (:id record) (ids/slot-id id (:source-field legacy-leaf))))))
                              (do (when-not (= (:slot-id legacy-leaf) source-slot-id)
                                    (throw (ex-info "Initializer field origin changed" {:code :owner-value-origin-mismatch})))
                                  (assoc record :source-slot-id nil))
                              record)) rows)
-                   rows)]
+                   rows)
+            rows (if (get-in legacy-leaf [:caller :public-identity])
+                   (let [original (get-in environment [:definition-by-id id])
+                         members (into {} (comp (filter #(and (= :fn-slot (:kind %)) (= id (:fn-id %))))
+                                                (map (juxt :id :position))) ((:records-of environment) original))
+                         fresh (filter #(and (= :fn-slot (:kind %)) (= id (:fn-id %)) (not (contains? members (:id %)))) rows)
+                         positions (merge (zipmap (map :id fresh) (range (inc (reduce max -1 (vals members))) (+ (inc (reduce max -1 (vals members))) (count fresh)))) members)]
+                     (mapv #(if (and (= :fn-slot (:kind %)) (= id (:fn-id %))) (assoc % :position (get positions (:id %))) %) rows)) rows)]
         (-> (source-list/replay-context (source-context/declaration-context environment lowered rows origins)
                                         (source-list/verified-traces args) args type-names)
             (merge (source-context/scoped-reference-context (assoc environment :inline-proofs proofs) lowered rows args))
@@ -1047,11 +1057,20 @@
     (when-not (and (= :authored-source-equivalent (:verification baseline))
                    (= owner (:identity baseline)) (= owner (get-in initializer [:row :fn-id]))
                    (= records (:records legacy))
-                   (restored/source-anchors? owner source initializer anchors readers)
+                   (restored/source-anchors? owner source initializer anchors readers
+                                             (when (get-in initializer [:caller :public-identity])
+                                               (let [ctx (:context environment)
+                                                     roots (:graphden.input.source-legacy-readers/frozen-roots ctx)
+                                                     graph ((requiring-resolve 'graphden.input.source-legacy-readers/owner-index) ctx owner)
+                                                     binding (some #(when (= (get-in initializer [:row :id]) (:id %)) %) origins)]
+                                                 (:public-identity ((requiring-resolve 'graphden.input.source-legacy-readers/restored-public-input)
+                                                                    ctx graph owner roots (:source-field initializer) binding)))))
                    (every? #(= (get-in source [:args (or (:source-field %) (:field %))]) (:authored %)) anchors)
                    (migration/same-edn? draft proposed))
       (throw (ex-info "Captured input source changed" {:code :captured-input-source-mismatch})))
-    (let [args (mapv (fn [argument]
+    (let [environment (if (get-in initializer [:caller :public-identity])
+                        (update-in environment [:context ::rename/proven-captured-owners] (fnil conj #{}) owner) environment)
+          args (mapv (fn [argument]
                        (if (and owner-value? (= [:args (or (:source-field initializer) (:field initializer))] (:source-path argument)))
                          (assoc argument :forwarded-certificates readers)
                          argument))
@@ -1082,7 +1101,9 @@
                      (migration/same-edn? parsed reread)
                      (= expected (set (:bindings v2)))
                      (= (count expected) (count (:bindings v2)))
-                     (= (into #{} (comp (remove :configuration) (map :public-path)) readers) (set (keys (:scoped-inputs v2))))
+                     (= (into (set (keys (get-in baseline [:v2 :scoped-inputs])))
+                              (comp (remove :configuration) (map :public-path)) readers)
+                        (set (keys (:scoped-inputs v2))))
                      (= (set (map :field anchors))
                         (into #{} (keep (fn [{:keys [id name]}]
                                           (when (= id (ids/slot-id owner name)) name)))
@@ -1269,7 +1290,8 @@
       (cond-> {:links (update-vals declared second) :fields (into #{} (map first) (vals declared))}
         (every? (fn [{:keys [address row]}]
                   (and (seq (:scope-path row)) (= address [[owner (:scope-path row)] (:target-path row)]))) projections)
-        (assoc :readers (update-vals destinations #(into #{} (map (comp first :target-path :row)) %)))))))
+        (assoc :readers (update-vals destinations #(into #{} (map (comp first :target-path :row)) %))
+               :occurrences (update-vals destinations #(into #{} (map (comp (juxt :scope-path :target-path) :row)) %)))))))
 
 
 (defn- with-public-alias-parent

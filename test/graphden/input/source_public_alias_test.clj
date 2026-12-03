@@ -19,6 +19,50 @@
     [graphden.packages.records.parse :as parse]))
 
 
+(deftest a-free-alias-retains-an-ordinary-bound-reference-during-declaration-replay
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [n "alias.routed"
+          forms (mapv #(assoc % :namespace n)
+                      [{:name :read :args {:value :any} :return-type :any}
+                       {:name :pass :args {:value :any} :return-type :any}
+                       {:name :consumer :parent :read :args {:value {:as :state}}}
+                       {:name :relay :parent :pass :args {:value :consumer :state {:as :x}}}])
+          id #(ids/fn-id n %)
+          owner (id :relay)
+          impl (fn [args _] (rt/resolve-arg args :value))
+          _ (doseq [d (take 2 forms)] (registry/record-rich-types! (id (:name d)) (:name d) d))
+          prepared (parse/prepare-module forms {} {})
+          records (parse/parse-prepared-module prepared)
+          grouped (group-by :kind records)
+          graph (lookups/build-lookups {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
+                                        :bindings (:binding grouped) :list-items (:binding-list-item grouped)})
+          natives (into {} (map (fn [d] [(:name d) (assoc d :impl impl)])) (take 2 forms))
+          original (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
+          signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) records)
+          impls {(id :read) impl (id :pass) impl}
+          result (snapshot/with-public-alias-projections (snapshot/package-index prepared forms) owner :state signatures)
+          entry (get-in result [:closure-baselines owner])
+          frozen (select-keys (:context (snapshot/freeze-invocation result owner signatures)) [:fns :fields :members :bindings])
+          trusted (into {} (map (fn [[id f]] [id {:signature (get signatures id) :impl f}])) impls)]
+      (is (= :authored-source-equivalent (:verification entry)))
+      (is (= records (parse/parse-prepared-module (:prepared result))))
+      (doseq [program [{:invoke (fn [args _] (exec/execute {:compiled-registry (atom original) :graph-cache (atom graph)} owner args))}
+                       (execution/compile-package result owner signatures impls)
+                       (let [legacy-module {:namespace n :fns [(dissoc (:source entry) :namespace :source-file)]}
+                             text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))]
+                         (execution/compile-staged-module result owner signatures impls
+                                                          {:legacy-module legacy-module :bytes (.getBytes ^String text "UTF-8")
+                                                           :sha256 (ids/digest-hex "SHA-256" text)
+                                                           :visible-fn-ids (set (keys (:declarations result)))}))
+                       (input/compile-stored (context/build-context frozen) owner trusted)]
+              args [{} {:x nil} {:x false} {:x "value"}]]
+        (is (= (get args :x) (exec/with-fresh-call-cache #((:invoke program) args {})))))
+      (doseq [changed [(update-in entry [:proposed :bind] dissoc :value)
+                       (assoc-in entry [:proposed :bind :value] [:value "changed"])]]
+        (is (= :blocked (:status (first (:definitions (source/verify-module {:definitions [changed]} (:prepared result)))))))))))
+
+
 (deftest a-free-reference-alias-retains-one-public-cell-and-every-original-reader
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
     (let [forms [{:namespace "alias.probe" :name :take :args {:value {:type :any}} :return-type :any}

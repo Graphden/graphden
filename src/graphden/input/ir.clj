@@ -1388,17 +1388,26 @@
     (supplied-record-containers! by-address expressions targets)))
 
 
+(defn- ancestor-scope?
+  [[source-owner source] [owner path]]
+  (and (= owner source-owner) (< (count source) (count path))
+       (= source (subvec path 0 (count source)))))
+
+
 (defn- root-projection-scopes
   [analysis expressions]
-  (let [root (:root-scope analysis)]
+  (let [root (:root-scope analysis)
+        parameters (into #{} (mapcat #(map :target (:call-sites %))) (vals (:closures analysis)))]
     (into #{}
-          (mapcat (fn [[[[owner path] :as address] {:keys [op source enclosing-projection]}]]
-                    (when (and (seq path) (= :read op) (or (= root (first source)) (= enclosing-projection (first source)))
-                               (contains? expressions source)
-                               (= {:kind :projection :scope (first source) :path (second source)}
-                                  (get-in analysis [:scopes path :bindings address :expression])))
-                      ;; Escaping an enclosing callback would also lose the
-                      ;; root cells needed by its nested callbacks.
+          (mapcat (fn [[[[owner path] :as address] {:keys [op source default-source enclosing-projection]}]]
+                    (when (or (and (seq path) (= :read op) (or (= root (first source)) (= enclosing-projection (first source)))
+                                   (contains? expressions source)
+                                   (= {:kind :projection :scope (first source) :path (second source)}
+                                      (get-in analysis [:scopes path :bindings address :expression])))
+                              ;; A missing parameter may read an explicit enclosing
+                              ;; initializer. It keeps that invocation's lifetime.
+                              (and (= :supplied op) (parameters address) default-source
+                                   (ancestor-scope? (first default-source) [owner path])))
                       (map (fn [depth] [owner (subvec path 0 depth)]) (range 1 (inc (count path)))))))
           expressions)))
 
@@ -1592,7 +1601,13 @@
                                                     (direct-list-operand? scopes address source))))
                                       (not= source (get-in callbacks [local :capture-sources address]))))))
                 :invoke (not= local (owner scope))
-                (:supplied :record) (and default-source (not= local (address-owner default-source)))
+                (:supplied :record)
+                (and default-source (not= local (address-owner default-source))
+                     (not (and (= :supplied op)
+                               (ancestor-scope? (address-owner default-source) local)
+                               (let [callback (callbacks local)]
+                                 (and callback (not (:detachable? callback))
+                                      (some #(= address (:address %)) (:call-sites callback)))))))
                 false)
           (reject! :cross-frame-expression {:address address}))))
     (into {} (map (fn [[frame scopes]]

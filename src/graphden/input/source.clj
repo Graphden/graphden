@@ -1467,7 +1467,7 @@
   "Allow descendants to read the legacy declaration under an already verified
    forwarding proof. Bind only the exact original local and destination IDs."
   [context {owner-id :identity :keys [verification v2 legacy implicit-legacy proposed]}]
-  (let [projections (filter :source-names (vals (:scoped-inputs v2)))
+  (let [projections (filter #(or (:source-names %) (:lexical-source-names %)) (vals (:scoped-inputs v2)))
         rows (set (:bindings v2))
         terminal? (some #(and (:named-leaf? %) (nil? (:inherited-reader-slot %))) projections)
         pairs (into #{} (map (fn [{:keys [row inherited-reader-slot]}]

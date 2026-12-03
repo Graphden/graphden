@@ -508,6 +508,16 @@
   }
   function matchesInput(value, type, tick) {
     if (typeof type === 'string') return matchesPrimitiveInput(value, type);
+    if (type && Object.hasOwn(type, 'textEnum')) {
+      if (typeof value !== 'string' || Object.keys(type).length !== 1 || !Array.isArray(type.textEnum)) return false;
+      let found = false;
+      for (const member of type.textEnum) {
+        tick();
+        if (typeof member !== 'string') return false;
+        if (member === value) found = true;
+      }
+      return found;
+    }
     if (Array.isArray(type?.anyOf)) {
       return type.anyOf.some((candidate) => {
         tick();

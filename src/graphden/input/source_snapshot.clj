@@ -1582,6 +1582,19 @@
       :else (reject! :unsupported-public-alias-baseline owner))))
 
 
+(defn- checked-root-reference?
+  [entry {:keys [fn-id slot-id binding-id]}]
+  ;; Declaration reconstruction temporarily omits executable :bind entries.
+  ;; An ordinary root reference needs the same treatment as a scoped read,
+  ;; but only when the independent baseline retained its original identity.
+  (and (= :authored-source-equivalent (:verification entry))
+       (= binding-id (get-in entry [:v2 :origin-ledger :mapping :binding-origins [[fn-id []] [slot-id]]]))
+       (some #(and (= binding-id (:id %)) (= fn-id (:fn-id %))
+                   (= [] (:scope-path %)) (= [slot-id] (:target-path %))
+                   (= "ref" (:expression-kind %)) (uuid? (:ref-fn-id %)))
+             (get-in entry [:v2 :bindings]))))
+
+
 (defn with-public-alias-projections
   "Replace one original free-reference alias with a shared explicit root cell.
    The original metadata binding becomes the primary read; additional reads
@@ -1656,8 +1669,9 @@
                   :lexical-certificate primary :public-copies copies}
           omittable (into {} (keep (fn [{:keys [source-path scope-certificate origin]}]
                                      (let [name (second source-path) raw (get-in definition source-path)]
-                                       (when (and (keyword? raw) scope-certificate
-                                                  (= (:binding-id origin) (get-in scope-certificate [:row :id]))
+                                       (when (and (keyword? raw)
+                                                  (or (and scope-certificate (= (:binding-id origin) (get-in scope-certificate [:row :id])))
+                                                      (checked-root-reference? baseline-entry origin))
                                                   (= owner (:fn-id origin)))
                                          [name (:binding-id origin)]))))
                           (get-in baseline-entry [:legacy :arguments]))

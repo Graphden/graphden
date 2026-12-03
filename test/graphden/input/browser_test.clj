@@ -97,6 +97,24 @@
   (agrees-with-browser definitions "Ada"))
 
 
+(deftest browser-checks-text-enum-members-at-the-supplied-field
+  (doseq [domain [[:refine :text [:in ["z" "a"]]]
+                  [:refine :text {:constraint [:in #{"z" "a"}]}]]]
+    (let [source (-> definitions
+                     (assoc-in [:root :input :coll :name] domain)
+                     (update-in [:root :bindings] dissoc [:coll :name]))
+          {:keys [analysis options]} (checked-model source)
+          invoke (jvm/compile-named analysis options)
+          inputs [{:coll {:name "a"}} {:coll {:name "wrong"}} {:coll {:name :a}}]
+          [valid & invalid] (run-browser (browser/export-named analysis options) inputs)]
+      (is (= {:textEnum ["a" "z"]} (#'browser/supplied-type! domain)))
+      (is (= "a" (invoke (first inputs) {})))
+      (is (= {:value (wire/encode-value "a") :sequence false} valid))
+      (doseq [[input result] (map vector (rest inputs) invalid)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match" (invoke input {})))
+        (is (= "Value does not match the required graph input type" (:error result)))))))
+
+
 (deftest browser-omits-unconfigured-empty-record-fields
   (agrees-with-browser (-> definitions
                            (assoc-in [:root :input :coll :empty] {})

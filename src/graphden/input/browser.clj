@@ -9,7 +9,8 @@
     [graphden.input.field-default :as field-default]
     [graphden.input.ir :as ir]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (def ^:private const-id (ids/fn-id "core.logic" :const))
@@ -51,7 +52,9 @@
     (types/list-type? type) {:listOf (supplied-type! (types/list-elem type))}
     (types/map-type? type) {:mapOf [(supplied-type! (types/map-key type))
                                     (supplied-type! (types/map-val type))]}
-    :else (ir/reject! :unsupported-browser-input-type {})))
+    :else (if-let [[_ members] (shapes/text-enum-constraint type)]
+            {:textEnum (vec (sort (set members)))}
+            (ir/reject! :unsupported-browser-input-type {}))))
 
 
 (defn- wire-presence

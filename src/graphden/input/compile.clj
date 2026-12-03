@@ -48,6 +48,7 @@
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations
                                          :detached-closures? detached-closures?})
+        plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
         checks (merge-with into
                            (into {} (keep (fn [[address {:keys [op type optional-native-read? resolver-argument?]}]]

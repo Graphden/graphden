@@ -83,15 +83,16 @@
       (let [field (first parameters)
             input (second (first derived))]
         (when-not (and (contains? (:hidden-input-addresses graph) address)
-                       (not (contains? field :fields)) (= (:type field) (:expected-type input))
+                       (= (:completion-type field) (:expected-type input))
                        (= (:value row) (:value input)) (= (:actual-type input) (literals/classify-literal (:value row))))
           (context/reject! :resolver-argument-evidence-required {:address address})))
-      [address (:value row)])))
+      [address {:field (first parameters) :value (:value row)}])))
 
 
 (defn lowering
   "Authorize a stored resolver call and reconstruct its sole effective argument
-   from the physical value binding. Structured parameter routing is separate."
+   from the physical value binding. Retain record field addresses for ordinary
+   named input routing and per-leaf validation."
   [graph rows]
   (when (or (seq (:lexical-boundaries graph)) (seq (:resolver-arguments graph)))
     (let [calls (filter #(= :resolved-value (:mode %)) (:dependencies graph))
@@ -103,20 +104,29 @@
       (when-not (and (= (set (keys (:resolver-arguments graph))) (set (keys inputs)))
                      (= (set (map second scopes)) (:lexical-boundaries graph)))
         (context/reject! :resolver-argument-evidence-required {}))
-      {:inputs inputs :scopes scopes})))
+      (let [records (into {} (filter (comp :fields :field val)) inputs)]
+        {:inputs (update-vals (apply dissoc inputs (keys records)) :value)
+         :records records :scopes scopes
+         :record-fields (into {} (mapcat (fn [{:keys [field]}]
+                                           (map (juxt :address identity) (tree-seq :fields :fields field)))) (vals records))}))))
 
 
 (defn check-boundaries!
   "Inline a closed resolver in the caller's frame only if its address graph
    cannot receive ambient arguments or export its cells to the caller."
-  [{:keys [scopes inputs] :as plan} expressions all-scopes]
+  [{:keys [scopes inputs record-fields] :as plan} expressions all-scopes closures]
   (when plan
-    (let [boundary (reduce (fn [m [root path :as scope]]
+    (let [callback-inputs (into #{} (mapcat (fn [[_ c]] (map :address (:call-sites c)))) closures)
+          boundary (reduce (fn [m [root path :as scope]]
                              (assoc m scope (if (scopes scope) scope (when (seq path) (m [root (pop path)])))))
                            {} (sort-by (comp count second) (keys all-scopes)))]
       (doseq [[address {:keys [op source default-source scope lexical-value-owner resolver-call?]}] expressions
               :let [local (boundary (first address))]]
-        (when (or (and local (#{:supplied :closure} op))
+        (when (or (and local (= :supplied op) (not (contains? record-fields address)) (not (callback-inputs address)))
+                  (and local (= :closure op) (not (and (contains? closures address) (= local (boundary scope))
+                                                       (every? #(= local (boundary (first %)))
+                                                               (let [{:keys [external-addresses capture-sources]} (closures address)]
+                                                                 (concat external-addresses (keys capture-sources) (vals capture-sources)))))))
                   (and source (not= local (boundary (first source))))
                   (and default-source (not= local (boundary (first default-source))))
                   (and lexical-value-owner (not= local (boundary lexical-value-owner)))
@@ -124,6 +134,14 @@
                                         (not (scopes scope))
                                         (not= local (boundary scope)))))
           (context/reject! :resolver-boundary-required {:address address})))
+      (doseq [[address field] record-fields
+              :let [expr (get expressions address)]]
+        (when-not (and (boundary (first address)) (= (:completion-type field) (:type expr))
+                       (not (callback-inputs address))
+                       (if (contains? field :fields)
+                         (and (= :record (:op expr)) (= (mapv (juxt :name :address) (:fields field)) (:fields expr)))
+                         (= :supplied (:op expr))))
+          (context/reject! :resolver-argument-evidence-required {:address address})))
       (doseq [address (keys inputs)]
         (when-not (and (boundary (first address)) (get-in expressions [address :resolver-argument?]))
           (context/reject! :resolver-argument-evidence-required {:address address}))))))

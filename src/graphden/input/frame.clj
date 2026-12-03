@@ -190,7 +190,7 @@
   [ir validators scope supplied input-sources parent external ctx]
   (when-not (map? supplied) (ir/reject! :address-map-required {}))
   (let [inherited (or parent external)
-        {:keys [scopes parameters record-inputs presence-program required-addresses]} (get-in ir [:frame-layouts scope])
+        {:keys [scopes parameters record-inputs presence-program required-addresses resolver-values]} (get-in ir [:frame-layouts scope])
         _ (when-not (every? (fn [[address value]]
                               (or (contains? parameters address)
                                   (and (contains? record-inputs address)
@@ -202,6 +202,7 @@
                                                           (get-in ir [:expressions address :fields])))))))
                             supplied)
             (ir/reject! :unknown-supplied-address {}))
+        supplied (if resolver-values (into supplied resolver-values) supplied)
         present (ir/present-addresses presence-program supplied (:present inherited {}))
         required (required-on-entry presence-program required-addresses supplied)
         missing (filterv #(not (get present %)) required)]

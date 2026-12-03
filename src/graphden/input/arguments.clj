@@ -48,3 +48,20 @@
                                        nil)
                                    (get record name))))]
     [supplied @sources]))
+
+
+(defn with-resolver-values
+  "Route stored literal records through their checked fields. Each invocation
+   constructs its own record view and validates only the leaves actually read."
+  [plan]
+  (update plan :frame-layouts
+          (fn [layouts]
+            (update-vals layouts
+                         (fn [{:keys [resolver-records] :as layout}]
+                           (if (seq resolver-records)
+                             (let [supplied (into {} (mapcat (fn [{:keys [field value]}]
+                                                               (route-values {:root {:fields [field]}
+                                                                              :whole-record-inputs (:whole-record-inputs plan)}
+                                                                             {(:name field) value}))) resolver-records)]
+                               (-> layout (dissoc :resolver-records) (assoc :resolver-values supplied)))
+                             layout))))))

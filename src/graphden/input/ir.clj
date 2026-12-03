@@ -1461,7 +1461,7 @@
 
 
 (defn- frame-layouts
-  [root scopes expressions closures program required]
+  [root scopes expressions closures program required resolver-plan]
   (let [callbacks (into {} (map (juxt :scope identity)) (vals closures))
         external (into #{} (mapcat :external-addresses) (vals closures))
         initializers (into {} (keep (fn [[address {:keys [scope lexical-value-owner]}]]
@@ -1483,8 +1483,14 @@
                           external root
                           lexical-addresses (get lexical-addresses address)
                           (owner (first address))))
+        resolver-fields (:record-fields resolver-plan)
+        resolver-records (group-by (comp address-owner :address :field) (vals (:records resolver-plan)))
         by-frame (group-by (comp address-owner :address) program)
         required (group-by address-owner required)]
+    (doseq [{:keys [field]} (vals (:records resolver-plan))
+            child (tree-seq :fields :fields field)]
+      (when-not (= (address-owner (:address field)) (address-owner (:address child)))
+        (reject! :resolver-boundary-required {:address (:address child)})))
     (doseq [[creator {:keys [scope capture-sources]}] closures
             [destination source] capture-sources]
       (when-not (and (= scope (owner (first destination))) (= (owner (first creator)) (address-owner source)))
@@ -1507,14 +1513,14 @@
     (into {} (map (fn [[frame scopes]]
                     (let [rules (get by-frame frame)
                           inputs-by-kind (group-by :kind rules)
-                          parameters (into #{} (map :address) (:supplied inputs-by-kind))
-                          records (into #{} (map :address) (:supplied-record inputs-by-kind))
+                          parameters (into #{} (comp (map :address) (remove #(contains? resolver-fields %))) (:supplied inputs-by-kind))
+                          records (into #{} (comp (map :address) (remove #(contains? resolver-fields %))) (:supplied-record inputs-by-kind))
                           callback (get callbacks frame)]
                       (when (and callback (or (not= parameters (into #{} (map :address) (:call-sites callback)))
                                               (not= records (:record-addresses callback))))
                         (reject! :unrouted-callback-input {:scope frame}))
                       [frame {:scopes scopes :presence-program rules :parameters parameters
-                              :record-inputs records
+                              :record-inputs records :resolver-records (get resolver-records frame)
                               :required-addresses (into (set (get required frame))
                                                         (:required-parameters callback))}])))
           (group-by owner (keys scopes)))))
@@ -1614,7 +1620,6 @@
       (when-not (= {:op :read :source source}
                    (select-keys (get expressions address) [:op :source]))
         (reject! :input-route-not-lowered {:address address})))
-    (resolvers/check-boundaries! resolver-plan expressions scopes)
     (references! expressions)
     (let [default-members (record-defaults! analysis expressions scopes)
           scopes (native-list-delivery analysis expressions scopes)
@@ -1624,10 +1629,12 @@
           expressions (lookup-abi/single-list-inputs analysis expressions scopes closures)
           expressions (collection-results/filter-parameters analysis expressions scopes closures)
           scopes (callback-input/with-every-boundaries analysis expressions scopes closures)
+          _ (resolvers/check-boundaries! resolver-plan expressions scopes closures)
           record-inputs (into (public-record-inputs analysis expressions)
-                              (mapcat :record-addresses) (vals closures))
+                              (concat (mapcat :record-addresses (vals closures))
+                                      (keep (fn [[address field]] (when (:fields field) address)) (:record-fields resolver-plan))))
           program (presence-program {:expressions expressions :root-scope root :record-inputs record-inputs})
-          layouts (frame-layouts root scopes expressions closures program (:required-addresses analysis))
+          layouts (frame-layouts root scopes expressions closures program (:required-addresses analysis) resolver-plan)
           _ (when (and (seq default-members)
                        (or (some (fn [[scope n]] (some #(default-members [scope %]) (vals (:argument-paths n)))) scopes)
                            (some (fn [[_ c]]

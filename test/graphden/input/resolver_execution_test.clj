@@ -7,8 +7,10 @@
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
+    [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.types.validator :as validator]))
 
 
 (defn- id
@@ -16,14 +18,13 @@
   (ids/fn-id "resolver-test" name))
 
 
-(defn- prepared
-  [resolver-args value]
+(defn- prepared-rows
+  [value resolver-declarations]
   (let [field (fn [t] {:type t :required true})
-        declarations [{:name :observe :args {:left (field :any) :right (field :any)
-                                             :item (field :any) :read (field :bool)} :return-type :any}
-                      {:name :lookup :args resolver-args :return-type :any :effects #{:network}}
-                      {:name :view :parent :observe :args {:left {:resolver :lookup :value value}
-                                                           :right {:resolver :lookup :value value}}}]
+        declarations (into [{:name :observe :args {:left (field :any) :right (field :any)
+                                                   :item (field :any) :read (field :bool)} :return-type :any}
+                            {:name :view :parent :observe :args {:left {:resolver :lookup :value value}
+                                                                 :right {:resolver :lookup :value value}}}] resolver-declarations)
         raw (group-by :kind (parse/parse-module (mapv #(assoc % :namespace "resolver-test") declarations)))
         plan (migration/plan raw)
         _ (is (empty? (:exceptions plan)))
@@ -33,6 +34,11 @@
      :members (merge (into {} (keep #(when-let [input (:input-type-fn-id %)] [input []])) (:fn snapshot))
                      (group-by :fn-id (:fn-slot snapshot)))
      :bindings (index (:input-binding snapshot))}))
+
+
+(defn- prepared
+  [resolver-args value]
+  (prepared-rows value [{:name :lookup :args resolver-args :return-type :any :effects #{:network}}]))
 
 
 (defn- natives
@@ -111,3 +117,81 @@
       (is (zero? @calls))
       (is (= :execution-error/type-mismatch (:type (checked-failure #(invoke {:item "ignored" :read true} {})))))
       (is (= 1 @calls)))))
+
+
+(defn- programs
+  [rows trusted]
+  (let [root (id :view)
+        ctx (context/build-context rows)
+        {:keys [analysis implementations]} (compile/analyze-stored ctx root trusted)]
+    [(compile/compile-named analysis {:context ctx :implementations implementations})
+     (:invoke (compile/compile-stored (context/build-context (edn/read-string (pr-str rows))) root trusted))]))
+
+
+(deftest resolver-record-routes-leaves-through-lazy-field-cells
+  (let [shape {:flag :bool :payload :text}
+        rows (prepared-rows {:flag false :payload "valid"}
+                            [{:name :row :type shape}
+                             {:name :lookup :args {:item {:type :row :required true}} :return-type :any :effects #{:network}}])
+        seen (atom [])
+        trusted (assoc-in (natives {:item shape} seen) [(id :lookup) :impl]
+                          (fn [args _]
+                            (let [row (runtime/resolve-arg args :item)]
+                              (swap! seen conj [(input/record-view? row) (set (keys row))])
+                              (:flag row))))]
+    (doseq [invoke (programs rows trusted)]
+      (reset! seen [])
+      (is (nil? (invoke {:item "caller" :read false} {})))
+      (is (empty? @seen))
+      (is (= [false false false] (invoke {:item "caller" :read true} {})))
+      (is (= [[true #{:flag :payload}] [true #{:flag :payload}]] @seen)))))
+
+
+(deftest nested-resolver-callback-gets-only-its-invocation-argument
+  (let [contract [:fn {:n :text} :text #{} :unknown]
+        rows (prepared-rows "stored" [{:name :apply-one :args {:func {:type contract} :item {:type :text}} :return-type :any}
+                                      {:name :echo :args {:n {:type :text}} :return-type :text}
+                                      {:name :callback :parent :echo :lambda-params [:n]}
+                                      {:name :lookup :parent :apply-one :args {:func :callback}}])
+        seen (atom [])
+        trusted (-> (natives {} seen)
+                    (dissoc (id :lookup))
+                    (assoc (id :apply-one)
+                           {:signature {:fn-id (id :apply-one) :name :apply-one :args {:func contract :item :text} :return :any :effects #{}}
+                            :impl (fn [args _] ((runtime/resolve-arg args :func) (runtime/resolve-arg args :item)))}
+                           (id :echo)
+                           {:signature {:fn-id (id :echo) :name :echo :args {:n :text} :return :text :effects #{}}
+                            :impl (fn [args _] (let [n (runtime/resolve-arg args :n)] (swap! seen conj n) n))}))]
+    (doseq [invoke (programs rows trusted)]
+      (reset! seen [])
+      (is (nil? (invoke {:item "caller" :read false} {})))
+      (is (empty? @seen))
+      (is (= ["stored" "stored" "stored"] (invoke {:item "caller" :read true} {})))
+      (is (= ["stored" "stored"] @seen)))))
+
+
+(deftest resolver-record-checks-only-the-selected-leaf
+  (let [shape {:flag :bool :payload :text}
+        declarations [{:name :row :type shape}
+                      {:name :lookup :args {:item {:type :row :required true}} :return-type :any :effects #{:network}}]
+        rows (prepared-rows {:flag false :payload "leaf-probe"} declarations)
+        wrong (prepared-rows {:flag false :payload 1} declarations)
+        selected (atom :flag)
+        checked (atom 0)
+        build validator/build
+        tracked (fn [t]
+                  (let [validate (build t)]
+                    (fn [value]
+                      (when (and (string? value) (= "leaf-probe" value)) (swap! checked inc))
+                      (validate value))))
+        trusted (assoc-in (natives {:item shape} (atom [])) [(id :lookup) :impl]
+                          (fn [args _] (get (runtime/resolve-arg args :item) @selected)))]
+    (is (= :types/check-failed (:type (checked-failure #(programs wrong trusted)))))
+    (doseq [invoke (with-redefs [validator/build tracked] (programs rows trusted))]
+      (reset! selected :flag)
+      (reset! checked 0)
+      (is (= [false false false] (invoke {:item "caller" :read true} {})))
+      (is (zero? @checked))
+      (reset! selected :payload)
+      (is (= ["leaf-probe" "leaf-probe" "leaf-probe"] (invoke {:item "caller" :read true} {})))
+      (is (pos? @checked)))))

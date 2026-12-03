@@ -237,4 +237,40 @@ assert.deepEqual(validateForm([null, validForm]), [null, validForm]);
 assert.throws(() => validateForm([new Map()]), /does not match/);
 assert.throws(() => validateForm([new Map([[graph.keyword('name'), false]])]), /does not match/);
 
-console.log('PASS deferred browser record fields, presence, and version admission');
+// A filter returns the original item. Force its compiled parameter cell even
+// for a constant predicate, and leave unconstrained map values deferred.
+const entryPredicate = {...structuredCallback, kind: 'checked-entry-closure', entryCell: 'item'};
+const entryItem = scopedFn('item', 'callback', 'const', {
+  value: {kind: 'supplied', slot: 'item', type: {mapOf: ['keyword', 'any']}},
+});
+const constantTrue = scopedFn('callback', 'callback', 'const', {value: literal(true)});
+function filterAtEntry(coll, {predicate = entryPredicate, check = entryItem, supplied = {}} = {}) {
+  const entry = scopedFn('entry', 'entry', 'filter', {pred: predicate, coll});
+  const plan = {
+    format: 2, primitiveAbi: 1, entries: {view: 'entry'},
+    inputs: {entry: {structured: {fields: [{name: 'rows', slot: 'rows'}], required: [], presence: []}}},
+    primitives: ['filter', 'const'].map((op) => ({id: op, op})),
+    functions: [entry, constantTrue, check],
+  };
+  return [...graph.createRuntime(plan).run('view', supplied)];
+}
+const goodRow = new Map([[graph.keyword('value'), false]]);
+const suppliedRows = {kind: 'supplied', slot: 'rows', type: {listOf: 'any'}};
+assert.equal(filterAtEntry(suppliedRows, {supplied: {rows: [goodRow]}})[0], goodRow);
+const deferredRow = record(field('untouched', fault));
+const [deferred] = filterAtEntry({kind: 'seq', items: [deferredRow]});
+assert.equal(deferred.size, 1);
+assert.throws(() => deferred.get(graph.keyword('untouched')), /Unsupported browser expression/);
+const badRows = {kind: 'seq', items: [deferredRow, literal(new Map([['bad', 1]])), fault]};
+assert.throws(() => filterAtEntry(badRows), (e) => e.fnId === 'item' && /does not match/.test(e.message));
+for (const options of [
+  {predicate: {...entryPredicate, entryCell: 'callback'}},
+  {predicate: {...entryPredicate, entryCell: undefined}},
+  {check: {...entryItem, frame: 'entry'}},
+  {check: scopedFn('item', 'callback', 'const', {value: literal(true)})},
+  {check: scopedFn('item', 'callback', 'const', {value: {...entryItem.args[0].expr, type: 'any'}})},
+]) {
+  assert.throws(() => filterAtEntry(literal([]), options), /Invalid browser callback entry cell/);
+}
+
+console.log('PASS deferred browser record fields, callback entry guards, presence, and version admission');

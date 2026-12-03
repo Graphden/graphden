@@ -64,6 +64,22 @@
                :native-schema (native/schema base fields expected return-type-fn-id expected-return))))))
 
 
+(defn- implementation-owners
+  [{:keys [fns bindings] :as ctx} owner]
+  (let [;; An input schema can carry defaults valid only on its owning
+        ;; declaration. Resolve a record constructor only at a callable use.
+        targets (into (into #{owner} (mapcat :parent-ids) (vals fns))
+                      (keep (fn [{:keys [expression-kind ref-fn-id resolver-fn-id value-present]}]
+                              (case expression-kind
+                                "ref" ref-fn-id
+                                "value" (when value-present resolver-fn-id)
+                                nil)))
+                      (vals bindings))]
+    (keep (fn [[id row]]
+            (when (or (:input-type-fn-id row) (and (targets id) (constructor/record-row? ctx id))) id))
+          fns)))
+
+
 (defn resolve-closure
   "Resolve all stored callable IDs in a frozen input closure. The caller
    supplies implementations and signatures by trusted base UUID. Definitions
@@ -74,6 +90,6 @@
   (context/call-with-types
     ctx
     (fn []
-      (let [owners (into [] (keep (fn [[id row]] (when (or (:input-type-fn-id row) (constructor/record-row? ctx id)) id))) (:fns ctx))
+      (let [owners (implementation-owners ctx owner)
             resolve-base (memoize #(or (constructor/implementation ctx %) (lists/implementation ctx %) (implementation ctx trusted %)))]
         (into {} (map (fn [id] [id (resolve-base (root-id ctx id))])) owners)))))

@@ -1,6 +1,7 @@
 (ns graphden.input.stored-implementations-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.stored-implementations :as implementations]
     [graphden.packages.records.ids :as ids]))
@@ -49,3 +50,26 @@
            (rejection #(resolve-with (assoc-in trusted [base :signature :return] :bool)))))
     (is (= :rule-signature-view-required
            (rejection #(resolve-with (assoc-in trusted [base :signature :return-type-rule] identity)))))))
+
+
+(deftest stored-value-resolver-can-target-a-record-constructor
+  (let [{:keys [context base child field trusted]} (fixture)
+        ctor (random-uuid)
+        member (ids/slot-id ctor :item)
+        edge (ids/binding-id base field)
+        ctx (-> context
+                (assoc-in [:fns ctor] {:id ctor :name "one-item"})
+                (assoc-in [:members ctor] [{:slot-id member :position 0}])
+                (assoc-in [:fields member] {:id member :name "item" :type-fn-id (ids/primitive-fn-id :text) :required true})
+                (assoc-in [:fields field :type-fn-id] (ids/primitive-fn-id :any))
+                (assoc-in [:bindings edge] {:id edge :fn-id base :target-path [field] :scope-path []
+                                            :expression-kind "value" :value-present true :value "stored" :resolver-fn-id ctor}))
+        trusted (assoc-in trusted [base :signature :args :body] :any)
+        {:keys [analysis implementations]} (compile/analyze-stored ctx child trusted)]
+    (is (true? (get-in implementations [ctor :record-constructor?])))
+    (is (= :checked (:status analysis)))
+    (is (= [:resolved-value] (mapv :mode (:dependencies analysis))))
+    (is (= ["stored"] (mapv :value (vals (:resolver-arguments analysis)))))
+    (is (not (contains? (implementations/resolve-closure (update-in ctx [:bindings edge] dissoc :resolver-fn-id)
+                                                         child trusted)
+                        ctor)))))

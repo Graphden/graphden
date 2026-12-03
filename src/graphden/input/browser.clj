@@ -4,6 +4,7 @@
     [graphden.executor.browser-plan :as browser]
     [graphden.executor.capabilities :as capabilities]
     [graphden.input.browser-default :as browser-default]
+    [graphden.input.callback-input :as callback-input]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.field-default :as field-default]
     [graphden.input.ir :as ir]
@@ -65,21 +66,31 @@
    :required (vec (sort (map address-ids required-addresses)))})
 
 
+(defn- supplied-read-type
+  [wire address type]
+  (or (callback-input/read-type (::callback-input/primary-reads wire) address type) type))
+
+
 (declare ^:private input-fields)
 
 
 (defn- closure-expr
-  [{:keys [scope parameters call-sites parameter-surface]}
+  [{:keys [scope parameters call-sites parameter-surface] entry-cell ::callback-input/entry-cell}
    {:keys [scope-ids layouts address-ids encode]}]
   (when (> (count parameters) 1)
     (ir/reject! :unsupported-browser-callback-arity {}))
   (let [{:keys [record-inputs] :as layout} (get layouts scope)
+        slots (mapv (comp address-ids :address) call-sites)
+        entry-id (get address-ids entry-cell)
         record-params (when parameter-surface
                         (mapv #(select-keys % [:fields :slot])
                               (input-fields (get-in parameter-surface [:root :fields])
                                             address-ids record-inputs #{} encode)))]
-    (merge (cond-> {:kind "checked-closure" :fn (get scope-ids scope)
-                    :slots (if (seq record-params) [] (mapv (comp address-ids :address) call-sites))}
+    (when (and entry-cell (not (and entry-id (some #{entry-id} slots) (empty? record-params))))
+      (ir/reject! :unsupported-browser-callback-entry {}))
+    (merge (cond-> {:kind (if entry-cell "checked-entry-closure" "checked-closure") :fn (get scope-ids scope)
+                    :slots (if (seq record-params) [] slots)}
+             entry-cell (assoc :entryCell entry-id)
              (= 1 (count record-params)) (assoc :record (first record-params))
              (> (count record-params) 1) (assoc :records record-params))
            (wire-presence layout address-ids))))
@@ -97,7 +108,7 @@
               source-call))
     :invoke (call-expr (get scope-ids scope))
     :closure (closure-expr (get closures address) wire)
-    :supplied (cond-> {:kind "supplied" :slot (get address-ids address) :type (supplied-type! type)}
+    :supplied (cond-> {:kind "supplied" :slot (get address-ids address) :type (supplied-type! (supplied-read-type wire address type))}
                 (contains? expression :default)
                 (assoc :kind "supplied-default" :fallback (encode (:default expression)))
                 default-source
@@ -195,7 +206,7 @@
 (defn- expression-plan
   [{:keys [address-ids value-obligations container-obligations] :as wire} owners [address expression]]
   (let [checks (get value-obligations address)
-        checks (if (= :supplied (:op expression)) (remove #{(:type expression)} checks) checks)
+        checks (if (= :supplied (:op expression)) (remove #{(supplied-read-type wire address (:type expression))} checks) checks)
         emitted (reduce validate-expression (browser-expression expression address wire) checks)
         emitted (if-let [{:keys [required key-type]} (get container-obligations address)]
                   {:kind "validate" :type {:recordKeys (mapv (juxt namespace name) required) :keyType (name key-type)} :expr emitted}

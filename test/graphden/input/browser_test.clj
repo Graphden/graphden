@@ -20,6 +20,7 @@
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.sync :as sync]
     [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
@@ -573,8 +574,9 @@
         signature (binding [registry/*rich-types-override* (atom {})
                             types/*type-aliases-override* (atom (:aliases ctx))]
                     (get-in (registry/record-rich-types! base-id :hiccup native) [:by-id base-id]))
-        {:keys [analysis implementations]} (jvm/analyze-stored ctx owner {base-id {:signature signature :impl (:impl native)}})]
-    {:analysis analysis :context ctx :snapshot-id (:snapshot-id ctx) :implementations implementations
+        trusted {base-id {:signature signature :impl (:impl native)}}
+        {:keys [analysis implementations]} (jvm/analyze-stored ctx owner trusted)]
+    {:analysis analysis :context ctx :snapshot-id (:snapshot-id ctx) :implementations implementations :trusted trusted
      :allow-fn? #(contains? (:fns ctx) %) :owner owner :input (:input-type-id parsed)}))
 
 
@@ -602,7 +604,7 @@
 
 
 (deftest browser-rechecks-occurrence-ownership-and-disclosure
-  (let [{:keys [analysis owner input context] :as options} (stored-default-projection :left "Ada")
+  (let [{:keys [analysis owner input context trusted implementations] :as options} (stored-default-projection :left "Ada")
         left (ids/slot-id owner :left)
         record (get-in context [:fields left :type-fn-id])
         leaf (ids/slot-id record :label)
@@ -612,6 +614,10 @@
         refusal (fn [opts]
                   (try (browser/export-named analysis opts) nil
                        (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
+    (is (not (contains? implementations input)))
+    (is (= :invalid-field-default
+           (try (jvm/analyze-stored context input trusted) nil
+                (catch clojure.lang.ExceptionInfo ex (:code (ex-data ex))))))
     (doseq [id [owner input record field-default/nullable-text-id]]
       (is (= :browser-field-default-unsupported (refusal (assoc options :allow-fn? #(not= id %)))))
       (is (= :browser-field-default-unsupported (refusal (update-in options [:context :fns] dissoc id)))))
@@ -759,3 +765,57 @@
     (is (= "Value does not match the required graph input type" (:error invalid)))
     (is (= "Value does not match the required graph input type" (:error nil-element)))
     (is (= (wire/encode-value nil) (:value empty-list)))))
+
+
+(defn- filter-entry-graph
+  []
+  (let [natives (for [[module names] [["hof" [:map :filter]] ["logic" [:coalesce :if :nil? :const]]]
+                      name names]
+                  (shipped-declaration module name))
+        ns-id "browser-filter-entry"
+        root (ids/fn-id ns-id :example)
+        authored [{:name :rows-type :list :keyword-map}
+                  {:name :optional-rows :union [:null :rows-type]}
+                  {:name :choose :parent :coalesce :args {:value {:as :items :type :optional-rows} :default {:value []}}}
+                  ;; A genuine portable predicate that always returns true. Its
+                  ;; typed row is the unselected branch of the conditional.
+                  {:name :predicate :parent :nil? :lambda-params [:row]
+                   :args {:value {:parent :if :args {:test {:value true} :then {:value nil}
+                                                     :else {:as :row :type :keyword-map}}}}}
+                  {:name :filtered :parent :filter :args {:coll :choose :pred :predicate}}
+                  {:name :wide :parent :const :lambda-params [:value] :args {:value {:type :any}}}
+                  {:name :example :parent :map :args {:coll :filtered :func :wide}}]
+        definitions (vec (concat natives (map #(shipped-declaration "refinements" %) [:keyword-map :positive-int :non-negative-int])
+                                 (map #(assoc % :namespace ns-id) authored)))]
+    (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+              types/*type-aliases-override* (atom {})]
+      (sync/register-type-aliases! definitions)
+      (let [impls (into {} (for [{:keys [namespace name]} natives
+                                 :let [id (ids/fn-id namespace name) base (get @loaded name)]]
+                             (do (registry/record-rich-types! id name base) [id (:impl base)])))
+            pkg (snapshot/package-index (parse/prepare-module definitions {} {}) definitions)
+            {:keys [context options]} (snapshot/freeze-invocation pkg root (:by-id @registry/*rich-types-override*))
+            checked (analysis/analyze-effective-input context root options)
+            options (assoc options :context context :snapshot-id (:snapshot-id context) :allow-fn? (constantly true)
+                           :implementations (update-vals (:implementations options) #(assoc % :impl (impls (:base-fn-id %)))))]
+        [(browser/export-named checked options) (jvm/compile-named checked options)]))))
+
+
+(deftest browser-checks-the-flat-filter-argument-at-predicate-entry
+  (let [[plan invoke] (filter-entry-graph)
+        wrap (fn [items] {:coll {:coll {:items items}}})
+        row {:name "Ada"}
+        invalid (wrap [{"bad" 0}])
+        [accepted empty-input bad-keys wrong-container unknown]
+        (run-browser plan [(wrap [row]) (wrap nil) invalid (wrap false) {:other true}])
+        [predicate] (filter #(= "checked-entry-closure" (:kind %)) (tree-seq coll? seq plan))]
+    (is (string? (:entryCell predicate)))
+    (is (= (:entryCell predicate) (:fnId bad-keys)))
+    (is (= "Value does not match the required graph input type" (:error bad-keys) (:error wrong-container)))
+    (is (= "Unknown graph input field" (:error unknown)))
+    (is (identical? row (first (invoke (wrap [row]) nil))))
+    (is (= (wire/encode-result [row]) (:value accepted)))
+    (is (= (wire/encode-result (invoke (wrap nil) nil)) (:value empty-input)))
+    (doseq [input [invalid (wrap false)]]
+      (is (= :execution-error/type-mismatch
+             (try (invoke input nil) nil (catch clojure.lang.ExceptionInfo ex (:type (ex-data ex)))))))))

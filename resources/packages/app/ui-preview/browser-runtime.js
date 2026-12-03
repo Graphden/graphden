@@ -541,9 +541,10 @@
     }
     if (Array.isArray(type?.mapOf) && value instanceof Map) {
       const [keyType, valueType] = type.mapOf;
-      for (const [key, item] of value) {
+      for (const key of value.keys()) {
         tick();
-        if (!matchesInput(key, keyType, tick) || !matchesInput(item, valueType, tick)) return false;
+        if (!matchesInput(key, keyType, tick)
+            || (valueType !== 'any' && !matchesInput(value.get(key), valueType, tick))) return false;
       }
       return true;
     }
@@ -607,7 +608,29 @@
       function assertLiveCallback() {
         if (!open) throw new Error('Graph callback is outside its invocation');
       }
+      function callbackEntryCell(value) {
+        if (value.kind !== 'checked-entry-closure') return null;
+        const id = value.entryCell;
+        const cell = functions.get(id);
+        const arg = cell?.args?.[0];
+        if (typeof id !== 'string' || typeof value.fn !== 'string' || !value.slots.includes(id)
+            || cell?.frame !== value.fn || primitives.get(cell.primitive) !== operations.const
+            || cell.env.length || cell.aliases.length || cell.args.length !== 1 || arg?.name !== 'value'
+            || arg.present !== undefined || arg.sourceName !== undefined) {
+          throw new Error('Invalid browser callback entry cell');
+        }
+        let check = arg.expr;
+        while (check?.kind === 'validate') { tick(); check = check.expr; }
+        const type = check?.type;
+        if (check?.kind !== 'supplied' || check.slot !== id || !Array.isArray(type?.mapOf)
+            || Object.keys(type).length !== 1 || type.mapOf.length !== 2
+            || !['keyword', 'text'].includes(type.mapOf[0]) || type.mapOf[1] !== 'any') {
+          throw new Error('Invalid browser callback entry cell');
+        }
+        return id;
+      }
       function checkedClosure(value, parent, records) {
+        const entryCell = callbackEntryCell(value);
         const invoke = (item) => {
           assertLiveCallback();
           const slots = new Map();
@@ -625,6 +648,7 @@
           }
           const frame = {slots, names: new Map(), parent, frame: value.fn,
             present: structuredPresence(value, slots, tick, parent.present)};
+          if (entryCell !== null) call(entryCell, frame);
           return call(value.fn, frame);
         };
         return new GraphClosure(invoke, () => {
@@ -737,7 +761,8 @@
             return new DeferredRecord(fields);
           }
           case 'closure': return closure(value, frame);
-          case 'checked-closure': {
+          case 'checked-closure':
+          case 'checked-entry-closure': {
             if (!structured || frame.parent || !Array.isArray(value.slots)
                 || value.slots.length > operationLimit
                 || new Set(value.slots).size !== value.slots.length

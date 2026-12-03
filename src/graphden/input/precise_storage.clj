@@ -90,18 +90,19 @@
 
 (defn- historical-fields
   [{:keys [definition-by-id records-of]} owner-id]
-  (let [rows (records-of (get definition-by-id owner-id))
-        members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner-id (:fn-id %))) rows))]
-    (into {}
-          (keep (fn [row]
-                  (when (history/token row)
-                    (let [field (:id row)
-                          [member & others] (get members field)]
-                      (when-not (and (= :slot (:kind row)) (= field (ids/slot-id owner-id (:name row)))
-                                     (= (:id member) (ids/fn-slot-id owner-id field)) (empty? others))
-                        (context/reject! :precise-field-membership-required {:field-id field}))
-                      [field {:source-owner owner-id :original-row row :original-membership member
-                              :type (::history/logical-type (meta row))}])))) rows)))
+  (when-let [definition (get definition-by-id owner-id)]
+    (let [rows (records-of definition)
+          members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner-id (:fn-id %))) rows))]
+      (into {}
+            (keep (fn [row]
+                    (when (history/token row)
+                      (let [field (:id row)
+                            [member & others] (get members field)]
+                        (when-not (and (= :slot (:kind row)) (= field (ids/slot-id owner-id (:name row)))
+                                       (= (:id member) (ids/fn-slot-id owner-id field)) (empty? others))
+                          (context/reject! :precise-field-membership-required {:field-id field}))
+                        [field {:source-owner owner-id :original-row row :original-membership member
+                                :type (::history/logical-type (meta row))}])))) rows))))
 
 
 (defn adapt

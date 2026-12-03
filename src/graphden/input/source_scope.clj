@@ -1801,6 +1801,20 @@
                  actual))))
 
 
+(defn- installed-captured-writer?
+  [owner current {:keys [id target-path expression-kind ref-fn-id value value-present resolver-fn-id]}]
+  (let [binding (get current [[owner []] target-path])]
+    (and (uuid? id) (= id (:binding-id binding))
+         (case expression-kind
+           "ref" (and (uuid? ref-fn-id)
+                      (= {:kind :ref :fn-id ref-fn-id} (:expression binding))
+                      (= :value (get-in binding [:reference :mode])))
+           "value" (and (true? value-present) (nil? ref-fn-id) (nil? resolver-fn-id)
+                        (= {:kind :value :value value} (:expression binding))
+                        (= :literal (get-in binding [:reference :mode])))
+           false))))
+
+
 (defn verify-captured-inputs
   "Recheck the complete projected graph after reading the staged declaration."
   [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells]}]
@@ -1824,13 +1838,8 @@
                    (public-cells/retained? after public-cells)
                    (external/preserves-capture-inputs? before after readers (constantly false))
                    (captured-input-checks? before after address root-row readers root-rows)
-                   (= {:kind :ref :fn-id (:ref-fn-id root-row)} (get-in current [address :expression]))
-                   (= (:id root-row) (get-in current [address :binding-id]))
-                   (every? (fn [row]
-                             (let [at [[owner []] (:target-path row)]]
-                               (and (= {:kind :ref :fn-id (:ref-fn-id row)} (get-in current [at :expression]))
-                                    (= (:id row) (get-in current [at :binding-id]))
-                                    (= :value (get-in current [at :reference :mode]))))) root-rows)
+                   (installed-captured-writer? owner current root-row)
+                   (every? #(installed-captured-writer? owner current %) root-rows)
                    (every? (fn [{:keys [field type expression]}]
                              (or expression
                                  (let [route (supplied [field])]

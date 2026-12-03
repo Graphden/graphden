@@ -24,6 +24,44 @@
   (ids/fn-id "demo" name))
 
 
+(deftest captured-writer-replay-preserves-literal-presence-and-reference-mode
+  (let [owner (demo-id :joint-owner)
+        producer (demo-id :producer)
+        rows (mapv (fn [field value]
+                     {:id (ids/binding-id owner (ids/slot-id owner field)) :fn-id owner
+                      :target-path [(ids/slot-id owner field)] :scope-path []
+                      :expression-kind "value" :value-present true :value value})
+                   [:empty :flag :label] [nil false "text"])
+        rows (conj rows {:id (ids/binding-id owner (ids/slot-id owner :producer)) :fn-id owner
+                         :target-path [(ids/slot-id owner :producer)] :scope-path []
+                         :expression-kind "ref" :ref-fn-id producer})
+        at (fn [row] [[owner []] (:target-path row)])
+        bindings (into {} (map (fn [row]
+                                 [(at row) {:binding-id (:id row) :origin-fn-id owner
+                                            :expression (if (= "ref" (:expression-kind row))
+                                                          {:kind :ref :fn-id (:ref-fn-id row)}
+                                                          {:kind :value :value (:value row)})
+                                            :reference {:mode (if (= "ref" (:expression-kind row)) :value :literal)}}])) rows)
+        before {:fn-id owner :status :checked :public-input {:bindings {}}}
+        after (assoc before :scopes {[] {:bindings bindings}} :public-input {:bindings bindings})
+        capture {:initializer {:row (first rows)} :initializers (mapv #(hash-map :row %) rows)}
+        replay (fn [graph proof] (scope/verify-captured-inputs before graph proof))
+        empty-at (at (first rows))
+        ref-at (at (peek rows))]
+    (doseq [row rows]
+      (is (nil? (replay after (assoc capture :initializer {:row row})))))
+    (doseq [[graph proof] [[(assoc-in after [:public-input :bindings empty-at :expression :value] false) capture]
+                           [(assoc-in after [:public-input :bindings ref-at :reference :mode] :graph-callable) capture]
+                           [(update-in after [:public-input :bindings] dissoc ref-at) capture]
+                           [(assoc-in after [:public-input :bindings ref-at :binding-id] (random-uuid)) capture]
+                           [after (assoc-in capture [:initializers 0 :row :value-present] false)]
+                           [after (assoc-in capture [:initializers 0 :row :resolver-fn-id] producer)]
+                           [after (assoc-in capture [:initializers 0 :row :ref-fn-id] producer)]]]
+      (let [code (try (replay graph proof)
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))]
+        (is (= :capture-replay-mismatch code))))))
+
+
 (defn- fixture
   ([remote-value duplicate?] (fixture remote-value duplicate? :text))
   ([remote-value duplicate? result]

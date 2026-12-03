@@ -147,7 +147,10 @@
     (reset! calls 0)
     (is (= [["computed" "local" "computed"] ["computed" "local" "computed"]] (legacy {})))
     (is (= 1 @calls))
-    ;; Physical coverage alone is insufficient here: the ordinary occupancy,
-    ;; capture and surface proof rejects the different per-path ownership.
+    ;; The local writer belongs to :right. Its unresolved scoped binding
+    ;; prevents the enclosing root from certifying all three reader paths.
     (is (not= :authored-source-equivalent (:verification entry)))
-    (is (= :capture-replay-mismatch (get-in result [:blocked root :code])))))
+    (let [right (ids/fn-id "writer-fanout-shadow" :right)]
+      (is (= {:code :unverified-source-declaration :fn-id right :blockers [:ref-scope-required]}
+             (get-in result [:blocked root])))
+      (is (= :scope-replay-mismatch (get-in result [:blocked right :code]))))))

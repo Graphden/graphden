@@ -149,6 +149,15 @@
         owners))
 
 
+(defn- private-input-cell-targets
+  [package owners]
+  (into #{}
+        (mapcat (fn [owner]
+                  (let [proof (get-in package [:closure-baselines owner])]
+                    (when (= :authored-source-equivalent (:verification proof))
+                      (map :helper-id (get-in proof [:legacy-leaf :public-cells])))))) owners))
+
+
 (defn compile-staged-module
   "Offline replay of one staged module against original package preparation.
    Supply the trusted legacy module and package index, the staged bytes and
@@ -187,7 +196,8 @@
             reached-owners (filter executable owners)
             ;; Verified source expansion also introduces anonymous branches.
             ;; Original declarations and all native donors still require visibility.
-            visible-targets (into visible-fn-ids (private-replay-targets package reached-owners))]
+            visible-targets (into (into visible-fn-ids (private-replay-targets package reached-owners))
+                                  (private-input-cell-targets package (filter visible-fn-ids (keys executable))))]
         (when (and generated-source (empty? reached-owners))
           (ir/reject! :generated-source-owner-required {}))
         (doseq [[target-id {:keys [base-fn-id generated-list]}] executable]

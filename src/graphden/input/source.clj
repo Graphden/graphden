@@ -14,6 +14,7 @@
     [graphden.input.source-forward :as forward]
     [graphden.input.source-list :as source-list]
     [graphden.input.source-positional-type :as positional-type]
+    [graphden.input.source-public-cells :as public-cells]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-restored-input :as restored]
     [graphden.input.source-rich-types :as rich]
@@ -794,8 +795,10 @@
 
 
 (defn- lexical-inline-origin
-  [{:keys [row slot-id]} [path child :as entry]]
-  (if (and row (= path (:target-path row)) (= (:fn-id child) (:ref-fn-id row)))
+  [proof [path child :as entry]]
+  (if-let [{:keys [slot-id]} (some (fn [{:keys [row] :as origin}]
+                                     (when (and row (= path (:target-path row)) (= (:fn-id child) (:ref-fn-id row))) origin))
+                                   (cons proof (:other-initializers proof)))]
     [[slot-id] child]
     entry))
 
@@ -803,30 +806,38 @@
 (declare ^:private v2-inline-meanings)
 
 
+(declare original-owner-context)
+
+
 (defn- remove-owner-field
   "Remove exactly the independently proven private writer membership when
    comparing an inline's original authored interface and row identities."
-  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows required] :or {required true}}]
+  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows public-inputs public-receipt generated-input? other-initializers required] :or {required true} :as proof}]
   (let [slot (ids/slot-id fn-id field)
         local (ids/fn-slot-id fn-id slot)
         member (migration/derived-id :membership fn-id local)
         records (:declaration-records parsed)
         [declaration] (filter #(= slot (:id %)) records)
         [raw-field] (filter #(= slot (:id %)) (get-in parsed [:contract :fields]))
-        spec {:type type :required required}
+        required? (if public-receipt (:required proof) required)
+        required (cond-> {:type type :required required?} (contains? proof :default) (assoc :default (:default proof)))
         new-ids (into #{slot local member} (map :id) field-type-rows)]
-    (when-not (and (every? (set records) field-type-rows) (= [slot] (:target-path row)) (= [] (:scope-path row)) (= fn-id (:fn-id row))
-                   (= [slot (name field) required nil] ((juxt :id :name :required :source-slot-id) declaration))
-                   (= [field type spec] ((juxt :name :type :declaration) raw-field))
+    (when-not (and (every? (set records) field-type-rows)
+                   (or public-receipt (and generated-input? (= (:id row) (get-in parsed [:origin-ledger :mapping :binding-origins [[fn-id []] [slot]]]))) (and (= [slot] (:target-path row)) (= [] (:scope-path row)) (= fn-id (:fn-id row))))
+                   (= [slot (name field) required? nil] ((juxt :id :name :required :source-slot-id) declaration))
+                   (= [field type required] ((juxt :name :type :declaration) raw-field))
                    (= #{[:fn-slot member input-type-id slot] [:fn-slot local fn-id slot]}
                       (set (map (juxt :kind :id :fn-id :slot-id) (filter #(contains? #{local member} (:id %)) records))))
                    (= {:fn-id fn-id :id local} (get-in parsed [:origin-ledger :mapping :memberships member])))
       (throw (ex-info "Initializer field membership changed" {:code :owner-value-origin-mismatch})))
-    (-> parsed
-        (update :declaration-records #(filterv (comp (complement new-ids) :id) %))
-        (update-in [:contract :fields] #(filterv (comp (partial not= slot) :id) %))
-        (update-in [:contract :type] dissoc field)
-        (update-in [:origin-ledger :mapping :memberships] dissoc member))))
+    (reduce original-owner-context
+            (-> parsed
+                (update :declaration-records #(filterv (comp (complement new-ids) :id) %))
+                (update-in [:contract :fields] #(filterv (comp (partial not= slot) :id) %))
+                (update-in [:contract :type] dissoc field)
+                (update-in [:origin-ledger :mapping :memberships] dissoc member)
+                (cond-> generated-input? (update-in [:origin-ledger :mapping :binding-origins] dissoc [[fn-id []] [slot]])))
+            (concat other-initializers public-inputs))))
 
 
 (defn- original-owner-context
@@ -848,6 +859,7 @@
 (defn- v2-inline-meanings
   [proofs owner inlines]
   (let [proof (get-in proofs [owner :legacy-leaf])
+        inlines (remove (fn [[_ child]] (some #(= (:helper-id %) (:fn-id child)) (:public-cells proof))) inlines)
         actual (into {} (comp (map (partial lexical-inline-origin proof)) (map (partial v2-inline-meaning proofs))) inlines)]
     (when-not (= (count inlines) (count actual))
       (throw (ex-info "Inline source sites overlap" {:code :inline-declaration-mismatch})))
@@ -885,39 +897,49 @@
 
 
 (defn- legacy-leaf-context
-  [{:keys [binding-id scope fn-id] :as context} {:keys [row slot-id caller]} original-bindings]
-  (if (and row (= fn-id (:fn-id row)))
-    (let [[original & more] (filter #(= (:id row) (:id %)) original-bindings)
-          target (:target-path row)]
-      (when-not (and original (empty? more) (= slot-id (:slot-id original))
-                     (= (:id row) (ids/binding-id fn-id slot-id))
-                     (migration/same-edn? (binding-meaning original)
-                                          (binding-meaning (assoc (migration/legacy-binding row) :slot-id slot-id))))
-        (throw (ex-info "Legacy initializer origin changed" {:code :legacy-leaf-origin-mismatch})))
-      (assoc (cond-> context caller (assoc :verified-initializer {:address [scope target] :slot-id slot-id :row row}))
-             :binding-id (fn [requested-scope path]
-                           (if (= [scope target] [requested-scope path])
-                             (:id row)
-                             (binding-id requested-scope path)))))
-    context))
+  [{:keys [binding-id scope fn-id] :as context} {:keys [row slot-id other-initializers caller]} original-bindings]
+  (let [result (if (and row (= fn-id (:fn-id row)))
+                 (let [[original & more] (filter #(= (:id row) (:id %)) original-bindings)
+                       target (:target-path row)]
+                   (when-not (and original (empty? more) (= slot-id (:slot-id original))
+                                  (= (:id row) (ids/binding-id fn-id slot-id))
+                                  (migration/same-edn? (binding-meaning original)
+                                                       (binding-meaning (assoc (migration/legacy-binding row) :slot-id slot-id))))
+                     (throw (ex-info "Legacy initializer origin changed" {:code :legacy-leaf-origin-mismatch})))
+                   (assoc (cond-> context caller (assoc :verified-initializer {:address [scope target] :slot-id slot-id :row row})) :binding-id (fn [requested-scope path]
+                                                                                                                                                  (if (= [scope target] [requested-scope path])
+                                                                                                                                                    (:id row)
+                                                                                                                                                    (binding-id requested-scope path)))))
+                 context)]
+    (reduce #(legacy-leaf-context %1 %2 original-bindings) result other-initializers)))
 
 
 (defn- verification-context
   [environment owner-id proofs bindings]
   (let [type-names (get-in environment [:context :name->id])]
     (fn [v2]
-      (let [[lowered rows] (source-context/lower-declarations environment v2)
-            id (ids/fn-id (:namespace lowered) (:name lowered))
-            {args :arguments legacy-leaf :legacy-leaf} (get proofs id)
-            origins (if (= owner-id id) bindings (inline-binding-origins environment lowered))
-            anchor (get-in legacy-leaf [:row :target-path])
+      (let [id (ids/fn-id (:namespace v2) (:name v2))
+            {args :arguments legacy-leaf :legacy-leaf generated-cell :generated-cell} (get proofs id)
+            [lowered rows] (if generated-cell
+                             (let [definition (assoc (:helper-source generated-cell) :fn-id id)]
+                               [definition (parse/parse-prepared-module (assoc (:context environment) :fn-defs [definition]))])
+                             (source-context/lower-declarations environment v2))
+            origins (if generated-cell
+                      (conj (filterv #(= :binding (:kind %)) rows)
+                            {:kind :binding :id (ids/binding-id id (ids/slot-id (ids/fn-id "core.collections" :get) :default))
+                             :fn-id id :slot-id (ids/slot-id (ids/fn-id "core.collections" :get) :default)})
+                      (if (= owner-id id)
+                        (into bindings (map #(migration/legacy-binding (:writer-row %))) (:public-cells legacy-leaf))
+                        (inline-binding-origins environment lowered)))
+            anchors (into {} (mapcat (fn [proof]
+                                       (cond-> [[(get-in proof [:row :target-path]) (:slot-id proof)]]
+                                         (get-in proof [:caller :public-identity])
+                                         (conj [[(ids/slot-id id (:source-field proof))] (:slot-id proof)]))))
+                          (cons legacy-leaf (:other-initializers legacy-leaf)))
             rows (if (:owner-value? legacy-leaf)
                    (mapv (fn [{:keys [kind source-slot-id] :as record}]
-                           (if (and (= :slot kind) source-slot-id
-                                    (or (= anchor [(:id record)])
-                                        (and (get-in legacy-leaf [:caller :public-identity])
-                                             (= (:id record) (ids/slot-id id (:source-field legacy-leaf))))))
-                             (do (when-not (= (:slot-id legacy-leaf) source-slot-id)
+                           (if (and (= :slot kind) (contains? anchors [(:id record)]) source-slot-id)
+                             (do (when-not (= (anchors [(:id record)]) source-slot-id)
                                    (throw (ex-info "Initializer field origin changed" {:code :owner-value-origin-mismatch})))
                                  (assoc record :source-slot-id nil))
                              record)) rows)
@@ -1028,36 +1050,79 @@
 (defn captured-input-proposal
   "Write one local input per original environment name and route all of its
    checked readers to the same cell."
-  [proposed anchors readers]
-  (when (some #(or (contains? (:bind proposed) (:public-path %)) (contains? (:configure proposed) (:public-path %))) readers)
-    (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
-  (reduce
-    (fn [draft {:keys [field type expression required] :or {required true}}]
-      (when (or (contains? (:input draft) field) (contains? (:bind draft) field) (contains? (:configure draft) [field]))
-        (throw (ex-info "Existing capture field" {:code :capture-field-already-declared})))
-      (cond-> (assoc-in draft [:input field] {:type type :required required})
-        expression (assoc-in [:bind field] expression)))
-    (reduce (fn [form {:keys [public-path source-names configuration]}]
-              (if configuration
-                (assoc-in form [:configure public-path] configuration)
-                (assoc-in form [:bind public-path] [:project source-names])))
-            proposed readers)
-    anchors))
+  ([proposed anchors readers] (captured-input-proposal proposed anchors readers []))
+  ([proposed anchors readers public-cells]
+   (when (some #(or (contains? (:bind proposed) (:public-path %)) (contains? (:configure proposed) (:public-path %))) readers)
+     (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
+   (public-cells/proposal
+     (reduce
+       (fn [draft {:keys [field type expression required] :as anchor}]
+         (when (or (contains? (:input draft) field) (contains? (:bind draft) field) (contains? (:configure draft) [field]))
+           (throw (ex-info "Existing capture field" {:code :capture-field-already-declared})))
+         (cond-> (assoc-in draft [:input field] (cond-> {:type type :required (if (contains? anchor :required) required true)}
+                                                  (contains? anchor :default) (assoc :default (:default anchor))))
+           expression (assoc-in [:bind field] expression)))
+       (reduce (fn [form {:keys [public-path source-names configuration]}]
+                 (if configuration
+                   (assoc-in form [:configure public-path] configuration)
+                   (assoc-in form [:bind public-path] [:project source-names])))
+               proposed readers)
+       anchors) readers public-cells)))
+
+
+(defn- public-input-projections?
+  [owner anchors readers]
+  (let [public (filterv :public-receipt anchors)
+        routed (filterv :public-input? readers)]
+    (and (= (set (map :field public)) (set (map (comp first :source-names) routed)))
+         (every? (fn [{:keys [field public-receipt]}]
+                   (let [selected (filterv #(= [field] (:source-names %)) routed)
+                         addresses (mapv :address selected)
+                         expected (into #{} (map (fn [{:keys [uses slot-id]}] [[owner uses] [slot-id]])) (:readers public-receipt))]
+                     (and (= (count selected) (count expected)) (= expected (set addresses))
+                          (every? (fn [{:keys [address row]}]
+                                    (and (= owner (:fn-id row)) (= address [[owner (:scope-path row)] (:target-path row)])
+                                         (= "projection" (:expression-kind row)) (= [] (:projection-scope-path row))
+                                         (= [(ids/slot-id owner field)] (:projection-path row)))) selected)))) public))))
 
 
 (defn- verify-captured-inputs
   [environment {owner :identity :keys [source proposed legacy captured-inputs] :as definition}]
-  (let [{:keys [baseline anchors readers initializer owner-value?]} captured-inputs
+  (let [{:keys [baseline anchors readers initializer initializers owner-value? public-cells]} captured-inputs
+        cell-plans public-cells
+        public-cells (mapv (partial public-cells/resolved-plan (get-in environment [:context :name->id]) source owner) cell-plans)
+        initializers (or initializers [initializer])
+        leaf (assoc initializer :other-initializers (vec (rest initializers)) :public-cells public-cells)
         original (get-in environment [:definition-by-id owner])
         records ((:records-of environment) original)
         origins (filterv #(= :binding (:kind %)) records)
         root-bindings (get-in baseline [:v2 :bindings])
-        expected (into (set root-bindings) (concat (map :row readers) [(:row initializer)]))
-        draft (captured-input-proposal (:proposed baseline) anchors readers)]
+        materialized (public-cells/materialized-readers owner readers public-cells)
+        generated (mapv #(merge (select-keys (first readers) [:snapshot-id :owner-parents]) (public-cells/certificate owner %)) public-cells)
+        expected (into (set root-bindings) (concat (map :row materialized) (map :row initializers)
+                                                   (map :writer-row public-cells) (map (comp :row :raw-projection) public-cells)))
+        draft (captured-input-proposal (:proposed baseline) anchors readers public-cells)
+        public-defaults (into {} (keep (fn [{:keys [field public-receipt] :as anchor}]
+                                         (when (and public-receipt (contains? public-receipt :default))
+                                           [field (select-keys anchor [:type :required :default])]))) anchors)
+        environment (reduce (fn [environment {:keys [helper-id helper-source]}]
+                              (when (contains? (:definition-by-id environment) helper-id)
+                                (throw (ex-info "Existing declaration at a new public cell" {:code :public-cell-declaration-conflict})))
+                              (let [definition (assoc helper-source :fn-id helper-id)
+                                    name (keyword (:namespace definition) (clojure.core/name (:name definition)))]
+                                (-> environment
+                                    (assoc-in [:definition-by-id helper-id] definition)
+                                    (assoc-in [:context :name->id name] helper-id)
+                                    (assoc-in [:context :defs-by-name name] definition))))
+                            (assoc-in environment [:context :graphden.input.source-context/proven-public-defaults owner] public-defaults)
+                            public-cells)]
     (when-not (and (= :authored-source-equivalent (:verification baseline))
-                   (= owner (:identity baseline)) (= owner (get-in initializer [:row :fn-id]))
+                   (= owner (:identity baseline)) (every? #(= owner (get-in % [:row :fn-id])) initializers)
                    (= records (:records legacy))
-                   (restored/source-anchors? owner source initializer anchors readers
+                   (public-input-projections? owner anchors readers)
+                   (or (empty? cell-plans) (= cell-plans (into [] (keep (fn [{:keys [public-receipt]}]
+                                                                          (when public-receipt (public-cells/plan source owner public-receipt)))) anchors)))
+                   (restored/source-anchors? owner source initializer (filterv (complement :public-receipt) anchors) (filterv (complement :public-input?) readers)
                                              (when (get-in initializer [:caller :public-identity])
                                                (let [ctx (:context environment)
                                                      roots (:graphden.input.source-legacy-readers/frozen-roots ctx)
@@ -1065,17 +1130,26 @@
                                                      binding (some #(when (= (get-in initializer [:row :id]) (:id %)) %) origins)]
                                                  (:public-identity ((requiring-resolve 'graphden.input.source-legacy-readers/restored-public-input)
                                                                     ctx graph owner roots (:source-field initializer) binding)))))
-                   (every? #(= (get-in source [:args (or (:source-field %) (:field %))]) (:authored %)) anchors)
+                   (every? (fn [{:keys [field authored public-receipt] :as anchor}]
+                             (and (= (get-in source [:args (or (:source-field anchor) field)]) authored)
+                                  (or (nil? public-receipt)
+                                      (and (not (contains? (:args source) field))
+                                           (= (select-keys anchor [:field :type :required :default]) (select-keys public-receipt [:field :type :required :default]))
+                                           (= public-receipt
+                                              ((requiring-resolve 'graphden.input.source-legacy-readers/public-input-receipt)
+                                               (:context environment) owner
+                                               (:graphden.input.source-legacy-readers/frozen-roots (:context environment)) field)))))) anchors)
                    (migration/same-edn? draft proposed))
       (throw (ex-info "Captured input source changed" {:code :captured-input-source-mismatch})))
     (let [environment (if (get-in initializer [:caller :public-identity])
                         (update-in environment [:context ::rename/proven-captured-owners] (fnil conj #{}) owner) environment)
           args (mapv (fn [argument]
-                       (if (and owner-value? (= [:args (or (:source-field initializer) (:field initializer))] (:source-path argument)))
-                         (assoc argument :forwarded-certificates readers)
+                       (if (and owner-value? (some #(= [:args (or (:source-field %) (:field %))] (:source-path argument)) initializers))
+                         (assoc argument :forwarded-certificates (into materialized generated))
                          argument))
                      (:arguments legacy))
-          proofs (inline-proof-index owner args initializer)
+          proofs (into (inline-proof-index owner args leaf)
+                       (map (fn [cell] [(:helper-id cell) {:arguments [] :generated-cell cell}])) public-cells)
           options (if-not owner-value?
                     (let [scoped (into {} (map (juxt :public-path identity)) readers)
                           lexical (into #{} (comp (mapcat (comp rest :edges)) (filter :source-legacy-slot)) readers)
@@ -1090,10 +1164,21 @@
           reread (module/parse-module-v2 (read-emitted (module/emit-module-v2 parsed options)) options)
           v2 (first (:definitions reread))
           proof (when owner-value?
-                  (assoc initializer :field-type-rows
-                         (into [] (remove (set (get-in baseline [:v2 :declaration-records])))
-                               (parse/inline-record-rows-for-return-type (:type initializer)
-                                                                         (get-in environment [:context :name->id])))))
+                  (let [seen (volatile! (set (get-in baseline [:v2 :declaration-records])))
+                        with-type-rows (fn [origin]
+                                         (let [rows (into [] (remove @seen)
+                                                          (concat (parse/inline-record-rows-for-return-type (:type origin)
+                                                                                                            (get-in environment [:context :name->id]))
+                                                                  (types/inline-fn-type-rows-from-form (:type origin))))]
+                                           (vswap! seen into rows)
+                                           (assoc origin :field-type-rows rows)))
+                        primary (with-type-rows initializer)
+                        others (mapv with-type-rows (rest initializers))
+                        public (into (mapv with-type-rows (filter :public-receipt anchors))
+                                     (map (fn [cell]
+                                            {:field (:field cell) :type :any :required true :generated-input? true
+                                             :row (:writer-row cell)})) public-cells)]
+                    (assoc primary :public-inputs public :other-initializers others :public-cells public-cells)))
           context-fields [:contract :declaration-records :origin-ledger]]
       (when-not (and (or (not owner-value?)
                          (migration/same-edn? (select-keys (original-owner-context v2 proof) context-fields)
@@ -1101,20 +1186,17 @@
                      (migration/same-edn? parsed reread)
                      (= expected (set (:bindings v2)))
                      (= (count expected) (count (:bindings v2)))
-                     (= (into (set (keys (get-in baseline [:v2 :scoped-inputs])))
-                              (comp (remove :configuration) (map :public-path)) readers)
-                        (set (keys (:scoped-inputs v2))))
-                     (= (set (map :field anchors))
+                     (= (into (set (keys (get-in baseline [:v2 :scoped-inputs]))) (comp (remove :configuration) (map :public-path)) (into materialized generated)) (set (keys (:scoped-inputs v2))))
+                     (= (into (set (map :field anchors)) (map :field) public-cells)
                         (into #{} (keep (fn [{:keys [id name]}]
                                           (when (= id (ids/slot-id owner name)) name)))
                               (remove (set (get-in baseline [:v2 :contract :fields])) (:fields (:contract v2))))))
         (throw (ex-info "Captured input records changed" {:code :captured-input-record-mismatch})))
       (cond-> (assoc definition :verification :authored-source-equivalent
-                     :v2 (if (:caller initializer)
-                           (precise/with-proven-inputs v2 [(assoc (select-keys initializer [:field :type]) :required true)
-                                                           (:caller initializer)]
-                                                       (get-in environment [:context :name->id]) (:namespace source))
-                           v2))
+                     :v2 (-> (precise/with-proven-public-inputs (if (:caller initializer) (precise/with-proven-inputs v2 [(assoc (select-keys initializer [:field :type]) :required true) (:caller initializer)] (get-in environment [:context :name->id]) (:namespace source)) v2) anchors (get-in environment [:context :name->id]) (:namespace source))
+                             (assoc-in [:origin-ledger :public-inputs]
+                                       (into {} (keep (fn [{:keys [field public-receipt]}]
+                                                        (when public-receipt [(ids/slot-id owner field) public-receipt]))) anchors))))
         owner-value?
         (assoc :legacy-leaf proof :legacy (assoc legacy :arguments args))))))
 

@@ -13,6 +13,7 @@
     [graphden.input.source :as semantic-source]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-list :as source-list]
+    [graphden.input.source-public-cells :as public-cells]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.source-surface :as surface]
     [graphden.packages.records.ids :as ids]
@@ -1080,9 +1081,30 @@
     (into {} (map (fn [{:keys [public-path]}] [public-path expression])) scoped-copies)))
 
 
+(defn- public-cell-source
+  [plan]
+  (assoc (select-keys plan [:field :type :present-type :expression])
+         :raw-projection (select-keys (:raw-projection plan) [:public-path :source-names])))
+
+
+(defn- checked-public-cells
+  [{owner :identity :keys [source captured-inputs]}]
+  (let [{:keys [anchors public-cells]} captured-inputs
+        receipts (into {} (keep (fn [{:keys [public-receipt]}]
+                                  (when public-receipt [(:field public-receipt) public-receipt]))) anchors)]
+    (when-not (and (= (count public-cells) (count (set (map :field public-cells))))
+                   (every? (fn [cell]
+                             (let [field (first (get-in cell [:raw-projection :source-names]))
+                                   receipt (get receipts field)]
+                               (and receipt (migration/same-edn? (public-cell-source cell) (public-cell-source (public-cells/plan source owner receipt)))))) public-cells))
+      (refuse :planner-ledger-mismatch {}))
+    public-cells))
+
+
 (defn- captured-entry-operations
-  [{owner :identity :keys [source proposed legacy captured-inputs verification]}]
+  [{owner :identity :keys [source proposed legacy captured-inputs verification] :as entry}]
   (let [{:keys [anchors readers initializer baseline]} captured-inputs
+        public-cells (checked-public-cells entry)
         arguments (:arguments legacy)
         renamed (filter :rename arguments)
         alias-inputs (into {} (map (comp (juxt :alias :declaration) :rename)) renamed)
@@ -1099,8 +1121,10 @@
                    (cond-> (dissoc source :args)
                      (seq alias-inputs) (assoc :input alias-inputs)
                      (seq baseline-bindings) (assoc :bind baseline-bindings))
-                   anchors readers)
-        projections (into alias-copies (map (juxt :public-path #(vector :project (:source-names %)))) readers)]
+                   anchors readers public-cells)
+        generated-keys (mapcat #(vector (:field %) (get-in % [:raw-projection :public-path])) public-cells)
+        projections (into (merge alias-copies (select-keys (:bind expected) generated-keys))
+                          (map (fn [{:keys [public-path]}] [public-path (get-in expected [:bind public-path])])) readers)]
     (when-not (and (= :authored-source-equivalent verification (:verification baseline))
                    (every? #(and (= :binding (:kind %)) (not (:annotation %))) arguments)
                    (every? (fn [{:keys [source-path rename]}]
@@ -1209,7 +1233,8 @@
 
       :composed
       (cond
-        (get-in entry [:captured-inputs :initializer :caller]) (captured-entry-operations entry)
+        (or (get-in entry [:captured-inputs :initializer :caller]) (seq (get-in entry [:captured-inputs :public-cells])))
+        (captured-entry-operations entry)
 
         (some #(get-in % [:rename :lexical-certificate :public-input-receipt]) (:arguments legacy))
         (public-alias-entry-operations entry)

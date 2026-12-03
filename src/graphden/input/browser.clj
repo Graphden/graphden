@@ -226,7 +226,7 @@
             node (descriptor/node-at (:configured-contract node-scope) path)
             fallback (:default expression)]
         (when-not (and (= :supplied (:op expression)) (contains? parameters address)
-                       (= field-default/nullable-text-id (:type-id node))
+                       (or (nil? fallback) (= field-default/nullable-text-id (:type-id node)))
                        (field-default/supported? (:required node) (:type node) fallback)
                        (or (= 1 (count path))
                            (and (= 2 (count path)) (= root-scope scope)

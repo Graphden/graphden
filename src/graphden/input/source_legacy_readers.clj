@@ -9,6 +9,7 @@
     [graphden.input.persisted-type :as persisted]
     [graphden.input.source-env-routes :as env-routes]
     [graphden.input.source-forward :as forward]
+    [graphden.input.source-public-domains :as public-domains]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-surface :as shared]
     [graphden.packages.records.ids :as ids]
@@ -80,20 +81,30 @@
   (let [names (:name->id prepared)
         closed? #(binding [types/*type-aliases-override* (atom {})]
                    (and (types/well-formed? %) (not (types/type-any? types/type-var? %))))]
-    (if (closed? type) type
-        (let [remaining (volatile! 8192)
-              consume! #(when (neg? (vswap! remaining dec))
-                          (throw (ex-info "Public type expansion exceeds its budget" {:type :input/source-surface :code :public-input-type-budget})))
-              functions (into (into {} (map (fn [[name id]] [id {:id id :name (clojure.core/name name)}])) (ids/primitive-fn-ids))
-                              (map (fn [row] [(:id row) (first (persisted/encode-rows [row] names (:namespace-id row)))]))
-                              (vals (:fn-map graph)))
-              resolve-type #(stored-types/stored-type-ref % {:fn-by-id functions :slot-by-id (:slot-map graph)
-                                                             :slots-by-fn (:fn-slots-by-fn graph)})
-              encoded (if (keyword? type)
-                        [nominal/tag (str (stored-types/resolve-type-ref (parse/normalize-ref type names module-name) names))]
-                        (:constraint (first (persisted/encode-rows [{:constraint type}] names module-name))))
-              decoded (nominal/decode encoded resolve-type consume!)]
-          (when (closed? decoded) decoded)))))
+    (if (closed? type)
+      (binding [types/*type-aliases-override* (atom {})] (types/resolve-alias type))
+      (let [remaining (volatile! 8192)
+            consume! #(when (neg? (vswap! remaining dec))
+                        (throw (ex-info "Public type expansion exceeds its budget" {:type :input/source-surface :code :public-input-type-budget})))
+            functions (into (into {} (map (fn [[name id]] [id {:id id :name (clojure.core/name name)}])) (ids/primitive-fn-ids))
+                            (map (fn [row] [(:id row) (first (persisted/encode-rows [row] names (:namespace-id row)))]))
+                            (vals (:fn-map graph)))
+            resolve-type #(stored-types/stored-type-ref % {:fn-by-id functions :slot-by-id (:slot-map graph)
+                                                           :slots-by-fn (:fn-slots-by-fn graph)})
+            encoded (if (keyword? type)
+                      [nominal/tag (str (stored-types/resolve-type-ref (parse/normalize-ref type names module-name) names))]
+                      (:constraint (first (persisted/encode-rows [{:constraint type}] names module-name))))
+            decoded (nominal/decode encoded resolve-type consume!)]
+        (when (closed? decoded)
+          (binding [types/*type-aliases-override* (atom {})] (types/resolve-alias decoded)))))))
+
+
+(defn public-input-names
+  "Original accepted caller names; no candidate names or process registry."
+  [prepared owner roots]
+  (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (:accepted (surface/surface-names owner (owner-index prepared owner)))))
 
 
 (defn public-input-receipt
@@ -112,14 +123,22 @@
                              (when (and type
                                         (= (:type-fn-id slot) (stored-types/resolve-type-ref type (:name->id prepared))))
                                (closed-public-type graph prepared module-name type)))) readers)
+              uniform? (and (= 1 (count (set types))) (every? some? types))
+              joined (when-not uniform? (public-domains/join graph definitions roots readers))
               readers (into #{} (map #(assoc % :required (boolean (:required (get-in graph [:slot-map (:slot-id %)]))))) readers)]
-          (when (and (seq readers) (= 1 (count (set types))) (every? some? types))
-            (let [type (first types)
+          (when (and (seq readers) (or uniform? joined))
+            (let [type (or (:type joined) (first types))
                   absent (:readers (env-routes/absent-reader-ownership graph owner))
                   omitted-nil? (every? #(contains? absent (dissoc % :required)) readers)
-                  nil-default? (and (some :required readers) omitted-nil?
+                  nil-default? (and (or (some :required readers) (some :required (vals (:reader-domains joined)))
+                                        (some (fn [{:keys [fn-id slot-id]}]
+                                                (some #(and (= :free (:kind %)) (:required %)
+                                                            (= slot-id (lookups/effective-reader-slot-id fn-id (:slot-id %) graph)))
+                                                      (bindings/collect-bindings fn-id graph))) readers))
+                                    omitted-nil?
                                     (binding [types/*type-aliases-override* (atom {})] (types/subtype? :null type)))]
               (cond-> {:field field :type type :required false :readers readers :omitted-nil? omitted-nil?}
+                joined (merge joined)
                 nil-default? (assoc :default nil)))))))))
 
 

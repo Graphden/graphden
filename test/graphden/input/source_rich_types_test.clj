@@ -183,3 +183,20 @@
     (is (not (rich/callable-field? rows id type (dissoc names :response))))
     (is (not (rich/callable-field? rows (random-uuid) type names)))
     (is (= (:anonymous-hash original) (:anonymous-hash (first (get rows id)))))))
+
+
+(deftest record-fields-retain-the-exact-checked-callable-contract
+  (let [callable [:fn {:arg :any} :any :any :unknown]
+        type {:recur callable}
+        record-rows (parse/inline-record-rows-for-return-type type {})
+        callable-rows (records/inline-fn-type-rows-from-form callable)
+        id (:id (first record-rows))
+        callable-id (:id (first callable-rows))
+        rows (into (vec record-rows) callable-rows)
+        prove #(rich/inline-record-return? (group-by :id %) id type {})]
+    (is (prove rows))
+    (is (not (prove record-rows)))
+    (doseq [changed [(mapv #(if (= callable-id (:id %)) (assoc % :constraint [:fn {:arg :any} :any #{} :unknown]) %) rows)
+                     (mapv #(if (= callable-id (:id %)) (assoc % :constraint [:fn {:arg :any} :any :any #{:jvm-server}]) %) rows)
+                     (mapv #(if (= :slot (:kind %)) (assoc % :type-fn-id (ids/primitive-fn-id :fn)) %) rows)]]
+      (is (not (prove changed))))))

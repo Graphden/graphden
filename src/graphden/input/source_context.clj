@@ -317,6 +317,11 @@
                                         (let [aliases (keep (fn [[k v]] (rename/origin (:context source-environment) definition owner records k v)) (:args definition))
                                               default-ids (into #{} (keep (fn [{:keys [alias-id declaration]}]
                                                                             (when (contains? declaration :default) alias-id))) aliases)
+                                              default-ids (into default-ids
+                                                                (keep (fn [[field-name expected]]
+                                                                        (when (= expected (get-in definition [:args field-name]))
+                                                                          (ids/slot-id (:id owner) field-name))))
+                                                                (get-in source-environment [:context ::proven-public-defaults (:id owner)]))
                                               anchors (positions/inputs (:id owner) records (get-in source-environment [:context :name->id]))
                                               specs (into (merge (field-specs definition) (update-vals anchors :declaration))
                                                           (map (juxt :alias :declaration)) aliases)
@@ -696,6 +701,7 @@
                                   (or (not (or (:parent source) (:parents source)))
                                       (every? (fn [[field-name spec]]
                                                 (or (own-field-declaration? spec)
+                                                    (= spec (get-in context [::proven-public-defaults id field-name]))
                                                     (and (some #{field-name} (vals projections))
                                                          (= #{:type :required :default} (set (keys spec)))
                                                          (false? (:required spec)) (nil? (:default spec))

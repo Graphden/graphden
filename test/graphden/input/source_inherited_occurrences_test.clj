@@ -4,6 +4,7 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as exec]
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.interface :as interface]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as rt]
     [graphden.input.compile :as input]
@@ -20,13 +21,13 @@
 
 
 (defn- programs
-  [{:keys [package graph legacy signatures implementations]} id]
+  [{:keys [package raw legacy signatures implementations]} id]
   (let [entry (get-in package [:closure-baselines id])
         module {:namespace "inherit" :fns [(dissoc (:source entry) :namespace)]}
         staged (pr-str (assoc module :input-format 2 :fns [(dissoc (:proposed entry) :namespace)]))
         stored (select-keys (:context (snapshot/freeze-invocation package id signatures)) [:fns :fields :members :bindings])
         trusted (into {} (map (fn [[key f]] [key {:signature (get signatures key) :impl f}])) implementations)]
-    (into [#(exec/execute {:compiled-registry (atom legacy) :graph-cache (atom graph)} id %)]
+    (into [#(interface/execute-with-named-args {:compiled-registry (atom legacy) :graph-cache (atom raw)} id %)]
           (map (fn [{:keys [invoke]}] #(invoke % {})))
           [(execution/compile-package package id signatures implementations)
            (execution/compile-staged-module package id signatures implementations
@@ -51,8 +52,9 @@
           prepared (parse/prepare-module forms {} {})
           rows (parse/parse-prepared-module prepared)
           grouped (group-by :kind rows)
-          graph (lookups/build-lookups {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
-                                        :bindings (:binding grouped) :list-items (:binding-list-item grouped)})
+          raw {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
+               :bindings (:binding grouped) :list-items (:binding-list-item grouped)}
+          graph (lookups/build-lookups raw)
           implementations {(id :read) (fn [args _] (rt/resolve-arg args :data))
                            (id :mark) (fn [_ _] (swap! calls inc) false)
                            (id :both) (fn [args _] (when @read? [(rt/resolve-arg args :left) (rt/resolve-arg args :right)]))}
@@ -63,7 +65,7 @@
           legacy (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
           result (cert/verify-plan prepared forms {:legacy-graph graph} signatures)
           package (:package result)
-          run {:package package :legacy legacy :graph graph :signatures signatures :implementations implementations}
+          run {:package package :legacy legacy :raw raw :signatures signatures :implementations implementations}
           slot (ids/slot-id (id :base) :data)
           reader (ids/slot-id (id :read) :data)
           occurrences (get-in package [:prepared ::source-context/transparent-forwarding (id :base) :occurrences slot])]

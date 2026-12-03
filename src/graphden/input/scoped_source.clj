@@ -65,7 +65,7 @@
 
 
 (defn- root-link?
-  [{:keys [contract scope inherited-scoped-refs verified-initializer]} state {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot]}]
+  [{:keys [contract scope inherited-scoped-refs verified-initializer] binding-origin :binding-id} state {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot]}]
   (let [[owner] scope
         slot (:path (input/resolve-address contract scope [name]))
         local (get state from)
@@ -75,7 +75,7 @@
                                       (= source-legacy-slot (:slot-id verified-initializer))
                                       (= binding-id (get-in verified-initializer [:row :id]) (ids/binding-id origin-fn-id source-legacy-slot))
                                       (= target-fn-id (get-in verified-initializer [:row :ref-fn-id])))
-                                 (= binding-id (ids/binding-id origin-fn-id (first slot))))
+                                 (= binding-id (if (and (= owner origin-fn-id) binding-origin) (binding-origin scope slot) (ids/binding-id origin-fn-id (first slot)))))
          (if (= owner origin-fn-id)
            (and (= binding-id (:binding-id local)) (= {:kind :ref :fn-id target-fn-id} (:expression local)))
            (and (nil? local) (= origin-fn-id (:fn-id inherited)) (= target-fn-id (:ref-fn-id inherited))
@@ -83,7 +83,7 @@
 
 
 (defn- edge-path?
-  [owner edges lexical]
+  [owner edges lexical binding-origin]
   (let [uses (mapv :binding-id edges)]
     (every? true?
             (map-indexed
@@ -96,7 +96,9 @@
                          source-list-fragment (list-signature/source-link? edge)
                          (:source-legacy-slot edge) (and (or (zero? index) (contains? lexical edge))
                                                          (= binding-id (ids/binding-id origin-fn-id (:source-legacy-slot edge))))
-                         :else (= binding-id (ids/binding-id origin-fn-id slot))))))
+                         :else (or (= binding-id (ids/binding-id origin-fn-id slot))
+                                   (and (zero? index) (= owner origin-fn-id) binding-origin
+                                        (= binding-id (binding-origin [owner []] path))))))))
               edges))))
 
 
@@ -108,7 +110,7 @@
     (when-not (and certificate (uuid? snapshot-id) (= (:public-path certificate) public-path)
                    (seq edges) (= (count public-path) (inc (count edges))) (every? simple-keyword? public-path)
                    (= (pop public-path) (mapv :name edges)) (uuid? field-owner)
-                   (= owner-parents parents) (edge-path? owner edges (:verified-lexical-edges ctx)) (root-link? ctx local-state (first edges)))
+                   (= owner-parents parents) (edge-path? owner edges (:verified-lexical-edges ctx) (:binding-id ctx)) (root-link? ctx local-state (first edges)))
       (reject! :unverified-scoped-input public-path))
     (let [use-path (mapv :binding-id edges)
           field-id (ids/slot-id field-owner (peek public-path))]

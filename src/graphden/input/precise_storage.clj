@@ -199,7 +199,7 @@
         rows (:declaration-records declaration)
         by-id (into {} (map (juxt :id identity)) rows)
         plans (into {}
-                    (keep (fn [{:keys [field type required]}]
+                    (keep (fn [{:keys [field type required omitted-nil?] :as proof}]
                             (let [id (ids/slot-id owner field)
                                   row (by-id id)
                                   membership (by-id (ids/fn-slot-id owner id))]
@@ -209,8 +209,10 @@
                                                (= (:type-fn-id row) (records/resolve-type-ref type names))
                                                (= [owner id] ((juxt :fn-id :slot-id) membership)))
                                   (context/reject! :public-input-domain-mismatch {:field-id id}))
-                                [id {:source-owner owner :module-name module-name :type type
-                                     :original-row row :original-membership membership}])))) proved-fields)
+                                [id (cond-> {:source-owner owner :module-name module-name :type type
+                                             :original-row row :original-membership membership}
+                                      (and omitted-nil? (contains? proof :default) (nil? (:default proof)))
+                                      (assoc :omitted-nil? true))])))) proved-fields)
         target (:input-type-id declaration)
         existing (:constraint (by-id target))]
     (if (empty? plans) declaration
@@ -227,3 +229,10 @@
           (-> declaration
               (assoc :declaration-records adapted)
               (update-in [:origin-ledger :precise-fields] merge plans))))))
+
+
+(defn with-proven-public-inputs
+  "The public source verifier has independently recomputed each full receipt.
+   Use its authenticated schema, never an annotation from the candidate."
+  [declaration anchors names module-name]
+  (with-proven-inputs declaration (mapv :public-receipt (filter :public-receipt anchors)) names module-name))

@@ -312,5 +312,14 @@
     (is (nil? (local/select-binding (assoc-in raw [:children-by-fn owner] #{(random-uuid)}) owner)))))
 
 
-(deftest the-owner-cannot-duplicate-an-existing-physical-public-input
-  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Missing owner writer proof" (runtimes :any :shared-seed))))
+(deftest the-owner-reuses-an-existing-physical-public-input-through-one-anchor
+  (let [{:keys [legacy source stored calls proposed]} (runtimes :any :shared-seed)]
+    (is (= {:type :any :required false :default nil} (get-in proposed [:input :seed])))
+    (doseq [invoke [legacy source stored]]
+      (reset! calls 0)
+      (is (= :skipped (invoke {:mode :skip})))
+      (is (zero? @calls))
+      (doseq [value [nil false "value"]]
+        (reset! calls 0)
+        (is (= value (invoke {:mode :left :seed value})))
+        (is (= 1 @calls))))))

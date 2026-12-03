@@ -31,6 +31,7 @@
     [graphden.input.source-origins :as origins]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-primitive :as primitive]
+    [graphden.input.source-public-cells :as public-cells]
     [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-reference-alias :as reference-alias]
@@ -193,7 +194,13 @@
         ;; A certified lexical initializer keeps the binding UUID derived from
         ;; its stored slot while its V2 path addresses the actual reader.
         proof (get-in package [:closure-baselines fn-id])
-        {:keys [slot-id row]} (:legacy-leaf proof)
+        {:keys [slot-id row]} (some #(when (and (= path (get-in % [:row :target-path]))
+                                                (= (:fn-id child) (get-in % [:row :ref-fn-id]))) %)
+                                    (cons (:legacy-leaf proof) (get-in proof [:legacy-leaf :other-initializers])))
+        public-cell (some #(when (= id (:helper-id %)) %) (get-in proof [:legacy-leaf :public-cells]))
+        generated? (and (= :authored-source-equivalent (:verification proof)) public-cell
+                        (= path [(ids/slot-id fn-id (:field public-cell))])
+                        (migration/same-edn? (:inline-body child) (second (:expression public-cell))))
         lexical? (and (= :authored-source-equivalent (:verification proof))
                       (uuid? slot-id) (= path (:target-path row)) (= [] (:scope-path row))
                       (= (:fn-id child) (:ref-fn-id row)))
@@ -205,7 +212,10 @@
                      1 (inline-binding? parent field edge child)
                      2 (list-signature/inline-operand? (get fragments (:ref-fn-id edge)) edge position id)
                      false)
-                   (= id (get-in entry [:owner :id]) (get-in package [:declarations id :fn-id]))
+                   (= id (get-in entry [:owner :id]))
+                   (or (= id (get-in package [:declarations id :fn-id]))
+                       (and generated? (migration/same-edn? (:writer-row public-cell) edge)
+                            (= [(ids/fn-id "core.collections" :get)] (get-in entry [:owner :parent-ids]))))
                    (uuid? (:input-type-id child)) (= (:input-type-id child) (get-in entry [:owner :input-type-fn-id]))
                    (= 1 (count (get-in entry [:owner :parent-ids])))
                    (or (and (empty? (:scoped-inputs child)) (not-any? :address (vals (:configurations child))))
@@ -732,6 +742,17 @@
              declaration-records)))
 
 
+(defn- proven-public-field-default?
+  [{:keys [owner source declaration-records origin-ledger input-type-id]} {:keys [id name type declaration]}]
+  (let [proof (get-in origin-ledger [:public-inputs id])
+        expected (select-keys proof [:type :required :default])
+        member (some #(when (= [input-type-id id] ((juxt :fn-id :slot-id) %)) %) declaration-records)]
+    (and proof (contains? proof :default) (nil? (:default proof))
+         (= name (:field proof)) (= type (:type proof)) (= id (ids/slot-id (:id owner) name))
+         (= expected declaration (get-in source [:input name]))
+         (= {:value nil} (:input-default member)))))
+
+
 (defn- check-type-provenance!
   [named-ids type-rows {:keys [source contract owner configurations bindings] :as entry}]
   (let [primitives (ids/primitive-fn-ids)
@@ -766,7 +787,8 @@
                              (and (or (= type declaration)
                                       (and (map? declaration) (= type (:type declaration))
                                            (or (every? #{:type :required :description :value} (keys declaration))
-                                               (optional-alias-field-default? type-rows entry field))))
+                                               (optional-alias-field-default? type-rows entry field)
+                                               (proven-public-field-default? entry field))))
                                   (or (descriptor/stored-source-type? type type-id named-ids)
                                       (precise/corrected-source-field? type-rows named-ids entry field)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
@@ -1158,6 +1180,8 @@
          :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
          :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
+         :source-public-input-names (delay (readers/public-input-names (:prepared package) owner roots))
+         :source-public-input-readers (memoize (partial readers/public-input-receipt (:prepared package) owner roots))
          :source-restored-owner-input (partial readers/restored-owner-input (:legacy-graph package) owner roots)
          :source-restored-public-input (partial readers/restored-public-input (:prepared package) (:legacy-graph package) owner roots)
          :source-routed-value-readers (readers/routed-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
@@ -1211,17 +1235,23 @@
   (let [baseline-entry (plan-entry baseline owner)
         prepared (assoc (:prepared package) :fn-defs [(get-in package [:declarations owner])])
         {:keys [anchors readers before] :as capture}
-        capture
+        (assoc capture :public-cells
+               (when (:needs-public-cells? capture)
+                 (into [] (keep (fn [{:keys [public-receipt]}]
+                                  (when public-receipt (public-cells/plan (:source entry) owner public-receipt)))) (:anchors capture))))
         candidate (assoc entry :status :supported :blockers []
-                         :captured-inputs (assoc (dissoc capture :before :producer-graph) :baseline baseline-entry)
-                         :proposed (source/captured-input-proposal (:proposed baseline-entry) anchors readers))
+                         :captured-inputs (assoc (dissoc capture :before :producer-graph :producer-graphs) :baseline baseline-entry)
+                         :proposed (source/captured-input-proposal (:proposed baseline-entry) anchors readers (:public-cells capture)))
         checked-entry (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
     (when-not (= :authored-source-equivalent (:verification checked-entry))
       (reject! (or (get-in checked-entry [:blockers 0 :code]) :unverified-captured-input) owner))
     (let [replay (assoc-in package [:closure-baselines owner] checked-entry)
           {:keys [context options]} (freeze-source-analysis replay [owner] roots)
           after (analysis/analyze-effective-input context owner options)]
-      (scope/verify-captured-inputs before after capture)
+      (let [plans (get-in checked-entry [:legacy-leaf :public-cells])]
+        (scope/verify-captured-inputs before after
+                                      (assoc capture :public-cells plans
+                                             :readers (public-cells/materialized-readers owner readers plans))))
       checked-entry)))
 
 

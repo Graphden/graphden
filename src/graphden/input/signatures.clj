@@ -10,6 +10,7 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.native-schema :as native]
+    [graphden.input.optional-get :as optional-get]
     [graphden.input.projections :as projections]
     [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
@@ -550,10 +551,11 @@
                         :root-entry inferred-entry :coalesce-primary-read checked-primary
                         :signature-view (frozen-view ctx graph base-fn-id root-entry)
                         :declaration declaration))
-        optional (optional-identity-input graph scope implementation node declaration result)
+        optional (or (optional-identity-input graph scope implementation node declaration result)
+                     (optional-get/input graph scope implementation node declaration))
         signature (-> result
                       (cond-> optional (assoc ::optional-identity optional)
-                              (and optional (optional-writer-scope? graph scope (second (:source optional))))
+                              (and optional (or (:nullable-return? optional) (optional-writer-scope? graph scope (second (:source optional)))))
                               (assoc :return (types/make-union [:null (:type optional)])))
                       (dissoc :substitution :argument-proofs)
                       (assoc :primary-parent (or (:name root-entry) base-fn-id)

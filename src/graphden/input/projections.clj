@@ -3,7 +3,9 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.core :as input]
-    [graphden.input.descriptor :as descriptor]))
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.signatures :as-alias signatures]
+    [graphden.types.core :as types]))
 
 
 (defn- prefix?
@@ -114,7 +116,8 @@
       (when (and input (= (:to edge) (first origin))
                  (= (:type input) (if (= :sequence (:type target)) [:list :any] (:type target)))
                  (false? (:required target)) (not (contains? target :default)) (nil? (:default-source target))
-                 (= actual-type (:return signature) [:union :null (:type input)]))
+                 (= (:return signature) (:nullable-type input (types/make-union [:null (:type input)])))
+                 (or (= actual-type (:return signature)) (and (:nullable-return? input) (= :any actual-type))))
         {:presence-source origin :actual-type (:type input)}))))
 
 
@@ -129,10 +132,15 @@
                              source-contract (contract-at graph (first source))
                              target (descriptor/node-at (contract-at graph (first address)) (second address))
                              alias? (optional-rename? optional-renames entry source
-                                                      (descriptor/node-at source-contract (second source)) target)]
+                                                      (descriptor/node-at source-contract (second source)) target)
+                             node (get-in graph [:scopes (second (first address))])
+                             optional (get-in node [:signature ::signatures/optional-identity])
+                             optional-identity? (and optional (= source (:source optional))
+                                                     (= (second address) (get-in node [:signature-source :argument-paths :value]))
+                                                     (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
                          (cond-> {:from address :source source
                                   :actual-type (descriptor/read-type-at source-contract (second source))
-                                  :required? (and (not alias?)
+                                  :required? (and (not alias?) (not optional-identity?)
                                                   (or (empty? (second address)) (:required target)))}
                            alias? (assoc :nil-when-absent? true))))
                      (sort-by (comp context/address-sort-key key) projections))

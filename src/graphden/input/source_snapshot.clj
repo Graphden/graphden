@@ -1883,29 +1883,63 @@
         (update :prepared source-context/with-scoped-references result))))
 
 
-(defn- joint-writer-retry?
-  [{:keys [type code] :as data}]
-  (or (owner-value-proof-rejection? data)
-      (case type
-        :input/source-scope (contains? #{:scope-replay-mismatch :nonunique-reference-input :missing-reference-input
-                                         :nonunique-reference-use :unproved-reference-binding :invalid-lambda-params} code)
-        :input/source-snapshot (contains? #{:missing-reference-use :unsupported-legacy-leaf
-                                            :legacy-use-binding-mismatch :unsupported-scope-source} code)
-        :input/unresolved-contract (contains? #{:projection-cycle :reference-cycle} code)
-        false)))
+(defn- writer-proof-refusal?
+  [{:keys [code type] :as data}]
+  ;; Dependencies have their own scheduler and cannot be replaced by an
+  ;; owner-local proof. Unknown exceptions still escape.
+  (and (not= :unverified-source-declaration code)
+       (or (and (keyword? code)
+                (#{:input/source-scope :input/source-snapshot :input/unresolved-contract} type))
+           (= :types/check-failed type)
+           (= :compile/ambiguous-lambda-params type)
+           (owner-value-proof-rejection? data))))
+
+
+(defn- joint-writer-result
+  [package owner roots]
+  (when-let [scoped (joint-scoped-analysis package owner roots (plan-entry package owner))]
+    (when-let [capture (scope/joint-owner-value-input (:entry scoped) (:paths scoped) (:context scoped) (:analyze scoped))]
+      (let [result (migrate-captured-inputs package owner roots scoped capture)]
+        (when (and (= :authored-source-equivalent (:verification result))
+                   (::source/joint-capture-verifier result))
+          result)))))
+
+
+(defn- retryable-writer-result?
+  [{:keys [status blockers]}]
+  (and (= :blocked status) (seq blockers)
+       (every? (fn [{:keys [cause-type code]}]
+                 (writer-proof-refusal? {:type cause-type :code code}))
+               blockers)))
+
+
+(defn- wait-on-writer-dependency!
+  [owner primary dependency]
+  (let [failure (or (:failure primary)
+                    (ex-info "Unverified scoped declaration" {:type :input/source-snapshot
+                                                              :code :unverified-scoped-declaration :fn-id owner}))]
+    (throw (ex-info (ex-message failure)
+                    (update (ex-data failure) ::certificate-owners (fnil conj #{}) dependency) failure))))
 
 
 (defn- migrate-all-writers
   [package owner roots]
-  (try
-    (migrate-binding package owner roots)
-    (catch clojure.lang.ExceptionInfo failure
-      (when-not (joint-writer-retry? (ex-data failure)) (throw failure))
-      (or (when-let [scoped (joint-scoped-analysis package owner roots (plan-entry package owner))]
-            (when-let [capture ((requiring-resolve 'graphden.input.source-scope/joint-owner-value-input)
-                                (:entry scoped) (:paths scoped) (:context scoped) (:analyze scoped))]
-              (migrate-captured-inputs package owner roots scoped capture)))
-          (throw failure)))))
+  (let [primary (try {:result (migrate-binding package owner roots)}
+                     (catch clojure.lang.ExceptionInfo failure
+                       (when-not (writer-proof-refusal? (ex-data failure)) (throw failure))
+                       {:failure failure}))
+        result (:result primary)]
+    (if (or (:failure primary) (retryable-writer-result? result))
+      (or (try (joint-writer-result package owner roots)
+               (catch clojure.lang.ExceptionInfo failure
+                 (let [{:keys [code fn-id]} (ex-data failure)]
+                   (cond
+                     (and (= :unverified-source-declaration code) (uuid? fn-id) (not= owner fn-id))
+                     (wait-on-writer-dependency! owner primary fn-id)
+                     (writer-proof-refusal? (ex-data failure)) nil
+                     :else (throw failure)))))
+          (if-let [failure (:failure primary)] (throw failure) result))
+      result)))
 
 
 (defn with-migrated-bindings
@@ -2075,7 +2109,7 @@
 
                            ;; The package queue may independently certify a named
                            ;; declaration whose recursive proof failed here.
-                           :else (throw (ex-info (ex-message failure) (assoc data ::certificate-owners active) failure))))))]
+                           :else (throw (ex-info (ex-message failure) (update data ::certificate-owners (fnil into #{}) active) failure))))))]
     (if-let [dependency (:dependency outcome)]
       (let [updated (certify-owner package dependency roots active)]
         (certify-owner updated owner roots (disj active owner)))

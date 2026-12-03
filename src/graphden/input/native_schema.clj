@@ -67,7 +67,8 @@
   (reduce (fn [ctx {:keys [native-schema]}]
             (if native-schema
               (-> ctx (update ::fields merge (:fields native-schema))
-                  (update ::returns merge (:returns native-schema)))
+                  (update ::returns merge (:returns native-schema))
+                  (update ::input-links merge (:input-links native-schema)))
               ctx)) ctx (vals implementations)))
 
 
@@ -95,3 +96,9 @@
 (defn return-type
   [ctx {:keys [id return-type-fn-id]}]
   (get-in ctx [::returns [id return-type-fn-id]]))
+
+
+(defn hidden-input-fields
+  "Native fields replaced by an identity-checked local port declaration."
+  [ctx owner]
+  (set (vals (get-in ctx [::input-links owner]))))

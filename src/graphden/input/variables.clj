@@ -80,6 +80,16 @@
             {:type witness :substitution candidate}))))))
 
 
+(defn- shared-list-domain
+  [readers]
+  (when-let [narrow (some #(when (types/list-type? %) %) readers)]
+    (let [domain (canonical-value-binders narrow)
+          nullable (types/make-union [:null domain])
+          fits? #(contains? #{domain nullable} (canonical-value-binders %))]
+      (when (and (not (types/type-any? types/fn-type? narrow)) (every? fits? readers))
+        narrow))))
+
+
 (defn shared-value-domain
   "Find one domain for multiple scalar readers of a positional argument.
    Independent generic readers can vary in the identities of their value
@@ -87,9 +97,11 @@
   [types]
   (let [specific (remove #{:any} types)
         domain (first specific)]
-    (when (seq types)
+    (when (and (seq types) (every? some? types))
       (if domain
-        (when (or (apply = specific) (apply = (map canonical-value-binders specific))) domain)
+        (if (or (apply = specific) (apply = (map canonical-value-binders specific)))
+          domain
+          (shared-list-domain specific))
         :any))))
 
 

@@ -535,6 +535,26 @@
       native)))
 
 
+(defn assoc-record-value
+  "Locate the inserted value of an exact native assoc that constructs the
+   requested single-field record. The compiler must check that value separately."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [{:keys [op binding-id target-id] child :scope type :type} (get expressions address)
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        node (get-in analysis [:scopes (second child)])
+        {:keys [argument-paths base-fn-id]} (verified-assoc analysis scopes child)
+        key-expression (get expressions [child (:key argument-paths)])
+        field (:value key-expression)]
+    (when (and (= :invoke op) (= :value (get-in bound [:reference :mode]))
+               (uuid? binding-id) (= binding-id (:binding-id bound)) (= child [(first scope) (conj (second scope) binding-id)])
+               (= target-id (:fn-id node)) (= {:kind :ref :fn-id target-id} (:expression bound))
+               base-fn-id (= argument-paths (into {} (map #(vector % [(ids/slot-id base-fn-id %)])) [:map :key :value]))
+               (= expected type (:expected-type bound) (get-in bound [:reference :actual-type]) (get-in node [:signature :return]))
+               (= :literal (:op key-expression)) (simple-keyword? field) (types/record-type? expected)
+               (= #{field} (set (keys expected))))
+      [child (:value argument-paths)])))
+
+
 (defn- projected-literal
   [expressions address]
   (loop [address address seen #{}]
@@ -721,9 +741,46 @@
                 (recur child (get-in next-abi [:paths :coll]) list-type)))))))))
 
 
+(defn- materialized-first-list
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (types/union-type? expected)
+    (let [{consumer :name paths :paths} (collection-abi analysis scopes scope)
+          child (domain/value-scope analysis expressions address)
+          bound (get-in analysis [:scopes (second scope) :bindings address])
+          actual (get-in bound [:reference :actual-type])]
+      (when (and (= :first consumer) (= path (:coll paths)) child
+                 (= expected (:expected-type bound) (get-in expressions [address :type]))
+                 (types/list-type? actual) (types/primitive? (types/list-elem actual))
+                 (= #{:null actual} (set (types/union-members expected)))
+                 (= actual (get-in analysis [:scopes (second child) :signature :return]))
+                 (#{:reverse :vec} (:name (collection-abi analysis scopes child))))
+        expected))))
+
+
+(defn- reversed-parameter-list
+  [analysis expressions scopes closures [scope path :as address] expected]
+  (when (and (types/list-type? expected) (types/primitive? (types/list-elem expected)))
+    (let [{:keys [name paths]} (collection-abi analysis scopes scope)
+          {:keys [source op type]} (get expressions address)
+          bound (get-in analysis [:scopes (second scope) :bindings address])]
+      (when (and (= :reverse name) (= path (:coll paths))
+                 (= :read op) (= scope (first source)) (= :supplied (get-in expressions [source :op]))
+                 (= expected type (:expected-type bound) (get-in expressions [source :type]))
+                 (= {:mode :projection :actual-type expected :source source} (:reference bound))
+                 (some (fn [{:keys [parameters call-sites type]}]
+                         (let [[parameter] parameters]
+                           (and (= [parameter] parameters) (= expected (get (types/fn-args type) parameter))
+                                (some #(= [parameter source] ((juxt :name :address) %)) call-sites))))
+                       (vals closures)))
+        expected))))
+
+
 (defn lookup-item-list-type
   [analysis expressions scopes closures address expected]
   (or (domain/read-type (get expressions address) expected)
+      (domain/checked-list-operands analysis expressions scopes address expected)
+      (materialized-first-list analysis expressions scopes address expected)
+      (reversed-parameter-list analysis expressions scopes closures address expected)
       (retained-item-list-type analysis expressions scopes closures address expected)))
 
 

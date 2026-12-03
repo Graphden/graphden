@@ -112,3 +112,29 @@
                                 :args {:keys [{:value :second}] :vals [false]}})
           {:keys [graph incoming]} (prepare extended)]
       (is (nil? (ends/authored-terminals graph incoming owner))))))
+
+
+(deftest positional-inputs-retain-their-identity-and-the-verified-list-end
+  (let [marker {:as :reading :type :text :required false :description "Optional observed value"}
+        table (assoc table-definition :args {:keys [{:value :item} {:value :literal}]
+                                             :vals [marker {:value 123}]})
+        forms (assoc definitions 1 table)
+        {:keys [graph incoming plan]} (prepare forms)
+        owner (ids/fn-id "example" :table)
+        slot (ids/slot-id (ids/fn-id "core.collections" :zipmap) :vals)
+        binding (ids/binding-id owner slot)
+        [reader literal] (:items (get (ends/authored-terminals graph incoming owner) slot))
+        entry (first (filter #(= table (:source %)) (:definitions plan)))]
+    (is (= :authored-source-equivalent (:verification entry)) (pr-str (:blockers entry)))
+    (is (= [:list-builder {:tail :closed :items [[:project [:reading] (select-keys marker [:required :description])] [:value 123]]}]
+           (get-in entry [:proposed :bind :vals])))
+    (is (= {:id (ids/binding-list-item-id binding 0) :position 0 :kind :projection :source-id (ids/slot-id owner :reading)
+            :required false :description "Optional observed value"}
+           reader))
+    (is (= {:id (ids/binding-list-item-id binding 1) :position 1 :kind :value :value 123} literal))
+    (let [flagged (assoc-in graph [:items-by-binding binding 0 :literal] true)]
+      (is (= {:id (:id reader) :position 0 :kind :value :value marker}
+             (get-in (ends/authored-terminals flagged incoming owner) [slot :items 0]))))
+    (let [derived {:namespace "example" :name :more :parent :table :args {:vals ["more"]}}
+          {:keys [graph incoming]} (prepare (conj forms derived))]
+      (is (nil? (ends/authored-terminals graph incoming owner))))))

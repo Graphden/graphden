@@ -125,3 +125,48 @@
   (let [{:keys [rows stored]} (fixture)]
     (binding [*print-level* 1 *print-length* 1 *print-namespace-maps* true]
       (is (= [1 nil false] (vec ((:invoke (stored rows)) {} {})))))))
+
+
+(deftest homogeneous-list-operands-and-the-open-tail-are-checked-on-demand
+  (let [calls (atom 0)
+        scope "stored-list-fixture"
+        element [:list :any]
+        base {:namespace scope :name :take-row :args {:rows {:type [:list element]}} :return-type :any}
+        good {:namespace scope :name :good :args {} :return-type element}
+        next-row {:namespace scope :name :next-row :args {} :return-type element}
+        source [base good next-row {:namespace scope :name :page :parent :take-row :args {:rows [:good :next-row]}}]
+        root (ids/fn-id scope :page)
+        prepared (parse/prepare-module source {} {})
+        parsed (group-by :kind (parse/parse-prepared-module prepared))
+        graph (lookups/build-lookups {:fns (:fn parsed) :slots (:slot parsed) :fn-slots (:fn-slot parsed)
+                                      :bindings (:binding parsed) :list-items (:binding-list-item parsed)})
+        index (atom 0)
+        later (atom false)
+        natives {:take-row (fn [args _] (nth (runtime/resolve-arg args :rows) @index))
+                 :good (fn [_ _] [:first])
+                 :next-row (fn [_ _] (swap! calls inc) @later)}
+        _ (doseq [{:keys [name] :as declaration} [base good next-row]]
+            (registry/record-rich-types! (ids/fn-id scope name) name (assoc declaration :impl (natives name))))
+        signatures (:by-id @registry/*rich-types-override*)
+        impls (into {} (map (fn [[name impl]] [(ids/fn-id scope name) impl])) natives)
+        package (assoc (snapshot/package-index prepared source) :legacy-graph graph)
+        rows (select-keys (:context (snapshot/freeze-invocation package root signatures)) [:fns :fields :members :bindings])
+        trusted (into {} (map (fn [[id impl]] [id {:signature (get signatures id) :impl impl}])) impls)]
+    (doseq [{:keys [invoke analysis]} [(execution/compile-package package root signatures impls)
+                                       (input/compile-stored (context/build-context rows) root trusted)]]
+      (reset! calls 0)
+      (reset! index 0)
+      (reset! later false)
+      (let [tail (some (fn [[path field]] (when (= :tail (:name field)) path)) (get-in analysis [:public-input :routes]))
+            args (assoc-in {} tail [false])
+            code (fn [] (try (invoke args {}) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
+        (is (seq tail))
+        (is (= [:first] (invoke args {})))
+        (is (zero? @calls))
+        (reset! index 1)
+        (is (= :execution-error/type-mismatch (code)))
+        (is (= 1 @calls))
+        (reset! index 2)
+        (reset! later [:second])
+        (is (= :execution-error/type-mismatch (code)))
+        (is (= [:third] (invoke (assoc-in {} tail [[:third]]) {})))))))

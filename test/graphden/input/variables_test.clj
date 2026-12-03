@@ -24,6 +24,20 @@
     (is (nil? (variables/shared-value-domain [[:map :keyword :any] [:map :text :any]])))))
 
 
+(deftest nullable-and-required-list-readers-share-the-existing-required-domain
+  (let [required '[:list b]
+        nullable '[:union :null [:list a]]
+        repeated '[:union :null [:list c]]]
+    (doseq [readers [[nullable required repeated] [required nullable :any]]]
+      (is (= required (variables/shared-value-domain readers))))
+    (doseq [readers [[[:list :text] [:union :null [:list :int]]]
+                     [required :null] [nil required] [required [:union :null [:list :any] :text]]
+                     ['[:list [:tuple a a]] '[:union :null [:list [:tuple x y]]]]
+                     ['[:list [:fn {} :bool #{} [:execution-var x]]]
+                      '[:union :null [:list [:fn {} :bool #{} [:execution-var y]]]]]]]
+      (is (nil? (variables/shared-value-domain readers))))))
+
+
 (deftest witnessed-nullable-lookup-domains-retain-the-narrow-reader
   (let [wide '[:union :null [:list :any] [:map k :any]]
         narrow '[:union :null [:map named :any]]]

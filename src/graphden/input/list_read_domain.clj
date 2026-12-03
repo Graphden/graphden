@@ -46,6 +46,40 @@
     [:list :any]))
 
 
+(defn checked-list-operands
+  "Keep a generated List<List<Any>> lazy. Its prefix checks each list at
+   the operand read, and its tail retains the full list-of-lists validator."
+  [analysis expressions scopes [scope [field] :as address] expected]
+  (when (= [:list [:list :any]] expected)
+    (when-let [child (value-scope analysis expressions address)]
+      (let [producer (get scopes child)
+            node (get-in analysis [:scopes (second child)])
+            {:keys [base-fn-id root-entry argument-paths generated-list]} producer
+            {:keys [operands owner-id infer-return?]} generated-list
+            origin (when (uuid? owner-id) (lists/origin owner-id field))
+            child-args (assoc (zipmap operands (repeat [:list :any])) :tail expected)
+            schema [:base-fn-id :argument-paths :root-entry :generated-list]
+            entry (get-in analysis [:scopes (second scope) :bindings address])]
+        (when (and origin (false? infer-return?) (seq operands)
+                   (= owner-id (:origin-fn-id entry)) (= (:binding-id origin) (:binding-id entry))
+                   (= (:builder-id origin) base-fn-id (:fn-id root-entry) (:fn-id node))
+                   (= expected (:expected-type entry) (get-in entry [:reference :actual-type])
+                      (get-in node [:signature :return]) (:return root-entry))
+                   (= operands (mapv #(keyword (str "item-" %)) (range (count operands))))
+                   (= child-args (:args root-entry)) (= #{} (:effects root-entry))
+                   (= (select-keys producer schema) (select-keys (:signature-source node) schema))
+                   (= argument-paths (into {} (map (fn [k] [k [(ids/slot-id base-fn-id k)]])) (keys child-args)))
+                   (= :supplied (get-in expressions [[child (:tail argument-paths)] :op])))
+          (let [reads (into #{} (comp (filter #(and (= :field-read (:trigger %)) (= :value-type (:kind %))))
+                                      (map (juxt :address :expected-type)))
+                            (concat (:obligations node) (:obligations analysis)))]
+            (when (every? (fn [[arg type]]
+                            (let [at [child (argument-paths arg)]]
+                              (and (= type (get-in expressions [at :type])) (contains? reads [at type]))))
+                          child-args)
+              [:list :any])))))))
+
+
 (defn generated-argument-list
   "Match an ordered builder at its physical consumer field, including an
    inherited binding from the original owner. The caller verifies the native ABI."

@@ -20,8 +20,14 @@
                                      (:lexical-boundaries graph)))]
     (some (fn [length]
             (let [parent (subvec use-path 0 length)
-                  contract (get-in graph [:scopes parent :configured-contract])]
-              (when (descriptor/find-node contract field-path) [[owner parent] field-path])))
+                  candidate [[owner parent] field-path]
+                  node (get-in graph [:scopes parent])
+                  dependency (get-in node [:bindings candidate])]
+              ;; This initializer cannot read the value it is still producing.
+              (when (and (descriptor/find-node (:configured-contract node) field-path)
+                         (not (and (= :value (get-in dependency [:reference :mode]))
+                                   (= (nth use-path length) (:binding-id dependency)))))
+                candidate)))
           (range (dec (count use-path)) (dec boundary) -1))))
 
 

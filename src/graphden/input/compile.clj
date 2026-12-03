@@ -14,6 +14,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.memo :as memo]
+    [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
     [graphden.types.check :as check]
     [graphden.types.validator :as validator]))
@@ -44,7 +45,7 @@
                                          :target-names (update-vals (:fns context) :name)
                                          :declarations (:fns context)
                                          :input-bindings (:bindings context)
-                                         :original-projections (:source-original-projections context)
+                                         :original-projections (merge (native-inputs/projection-links context analysis) (:source-original-projections context))
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations
                                          :detached-closures? detached-closures?})

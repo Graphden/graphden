@@ -52,7 +52,7 @@
    entry. Pinned here (mirrored from core fns.edn) so a changed
    declaration shows up as a failing drift guard, not as silently
    different assertions."
-  {:first    {:return [:union :null 'a] :args {:coll [:list 'a]}}
+  {:first    {:return [:union :null 'a] :args {:coll [:union :null [:list 'a]]}}
    :rest     {:return [:list 'a] :args {:coll [:list 'a]}}
    :cons     {:return [:list 'a] :args {:item 'a :coll [:list 'a]}}
    :take     {:return [:list 'a] :args {:count :non-negative-int :coll [:list 'a]}}
@@ -253,11 +253,11 @@
                                 :any)))))
 
 
-(deftest get-with-default-on-missing-field-returns-default-type
-  (testing "missing field BUT :default supplied — intentional, not a typo"
+(deftest get-with-default-on-a-literal-missing-field-returns-default-type
+  (testing "The exact literal map proves that the default is selected"
     (is (= :text
            (compute-return-type :get
-                                {:coll    {:type {:name :text}}
+                                {:coll    {:type {:name :text} :value {:name "given"} :value-present true}
                                  :key     {:type :text :value "missing"}
                                  :default {:type :text :value "fallback"}}
                                 :any)))))
@@ -279,7 +279,7 @@
 (deftest get-with-explicit-nil-default-accepts-an-absent-field
   (is (= :null
          (compute-return-type :get
-                              {:coll {:type {:name :text}}
+                              {:coll {:type {:name :text} :value {:name "given"} :value-present true}
                                :key {:type :keyword :value :optional}
                                :default {:type :null :value nil :value-present true}}
                               :any))))
@@ -949,3 +949,51 @@
              :coalesce
              {:value {:type :null} :default {:type :text}}
              :any)))))
+
+
+(deftest get-cannot-infer-absence-from-an-open-record-schema
+  (doseq [default [{:type :int :value 0} {:type :bool :value false} {:type :null :value nil :value-present true}]]
+    (is (= :any (compute-return-type :get {:coll {:type {:recur :bool}}
+                                           :key {:type :keyword :value :depth}
+                                           :default default} :any))))
+  (is (= :any (compute-return-type :get {:coll {:type [:union :null {:name :text}]}
+                                         :key {:type :keyword :value :extra}} :any)))
+  (is (= :bool (compute-return-type :get {:coll {:type :null}
+                                          :key {:type :keyword :value :extra}
+                                          :default {:type :bool :value false}} :any)))
+  (is (= :bool (compute-return-type :get {:coll {:type {} :value {} :value-present true}
+                                          :key {:type :keyword :value :extra}
+                                          :default {:type :bool :value false}} :any))))
+
+
+(deftest get-literal-map-witness-honors-presence-and-exact-key-identity
+  (let [lookup (fn [coll key]
+                 (compute-return-type :get {:coll coll :key {:type :text :value key}
+                                            :default {:type :bool :value false}} :any))]
+    (is (= :any (lookup {:type {:foo :int} :value {} :value-present false} "extra")))
+    (is (= :bool (lookup {:type {:foo :int} :value {:foo 3} :value-present true} "foo")))
+    (is (= :bool (lookup {:type {:foo :int} :value {:foo 3}} "foo")))
+    (is (= :text (lookup {:type {:foo :int} :value {"foo" "actual"} :value-present true} "foo")))
+    (is (= :int (lookup {:type {:foo :int} :value {:foo 3} :value-present true} :foo)))
+    (is (= false (get {:foo 3} "foo" false)))))
+
+
+(deftest get-exact-literal-map-keeps-the-no-default-typo-policy
+  (doseq [key [:missing "foo"]]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not found in record"
+          (compute-return-type :get {:coll {:type {:foo :int} :value {:foo 3} :value-present true}
+                                     :key {:type :any :value key :value-present true}} :any)))))
+
+
+(deftest get-empty-literal-retains-the-public-formal-default-domain
+  (doseq [type [[:union :null {:counts [:map :text :int]}] [:union :null :text] [:union :null :bool]]]
+    (is (= type (compute-return-type :get {:coll {:type :empty-map :value {} :value-present true}
+                                           :key {:type :keyword :value :diff}
+                                           :default {:type type :value nil}}
+                                     :any))))
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not found in record"
+        (compute-return-type :get {:coll {:type {:known :int} :value {:known 1}}
+                                   :key {:type :keyword :value :missing}
+                                   :default {:type :any :value nil}} :any)))
+  (is (= false (get {} :diff false)))
+  (is (= {:counts {}} (get {} :diff {:counts {}}))))

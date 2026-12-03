@@ -7,6 +7,7 @@
     [graphden.input.format :as format]
     [graphden.input.list-records :as list-records]
     [graphden.input.persisted-type :as persisted]
+    [graphden.input.public-cell-form :as cell-form]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
     [graphden.input.source-annotations :as annotations]
@@ -275,6 +276,9 @@
             host (cond-> [(:name source) legacy-field] (some? position) (conj position))
             named (parse/inline-declaration normalized host module-namespace)
             child (merge (dissoc named :args) (select-keys body [:bind :input :configure]))]
+        (doseq [[helper field] (format/inline-public-cells body)]
+          (when-not (= helper (cell-form/field-name (ids/fn-id module-namespace (:name named)) field))
+            (reject! :scoped-inline-origin-mismatch)))
         (when (and target-id (not= target-id (ids/fn-id module-namespace (:name named))))
           (reject! :scoped-inline-origin-mismatch))
         [(cond-> path (some? position) (conj position))

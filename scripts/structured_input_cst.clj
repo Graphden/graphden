@@ -177,8 +177,8 @@
 
 
 (defn- append-bindings-edit
-  [source starts args bindings valid?]
-  (when-not (and (= :map (z/tag args)) (seq bindings) (valid? bindings)
+  [source starts args bindings]
+  (when-not (and (= :map (z/tag args)) (seq bindings)
                  (not-any? #(key-loc args %) (keys bindings)))
     (refuse :invalid-scoped-copies {}))
   (let [{:keys [end]} (node-edit source starts args identity)
@@ -223,7 +223,7 @@
                      (partition 2 (children args)))
         chunks (into {} (field-chunks source span fields))
         binding-text (str (str/join (map (comp chunks :field) (filter :binding? fields)))
-                          (binding-insertions (select-keys bind (keys legacy-scope-copies))))
+                          (binding-insertions (select-keys bind (concat (keys legacy-scope-copies) (format/inline-generated-keys body)))))
         configs (concat (map (comp chunks :field) (remove :binding? fields))
                         (keep :configuration fields)
                         (inline-default-configurations body))]
@@ -232,7 +232,7 @@
      :after (str (inline-ledger-text body)
                  (when (seq input) (str ":input " (migration/stable-edn input) " "))
                  ":bind" (subs source (:end key) (:start span)) "{" binding-text "}"
-                 " :configure {" (str/join " " configs) "}")}))
+                 (when (contains? body :configure) (str " :configure {" (str/join " " configs) "}")))}))
 
 
 (defn- inline-field-edits
@@ -253,13 +253,13 @@
                                           (node-edit source starts (key-loc args field)
                                                      (constantly (migration/stable-edn target))))]
                            [field edit key-edit]))
-                       (apply dissoc bind (keys legacy-scope-copies)))
+                       (apply dissoc bind (concat (keys legacy-scope-copies) (format/inline-generated-keys body))))
           configurations (into (vec (keep (fn [[field edit]]
                                             (when-let [spec (:configuration edit)]
                                               (str (migration/stable-edn [field]) " " spec)))
                                           fields))
                                (inline-default-configurations body))
-          copies (select-keys bind (keys legacy-scope-copies))
+          copies (select-keys bind (concat (keys legacy-scope-copies) (format/inline-generated-keys body)))
           key (rename-edit source starts loc nil [:args] :bind)]
       (cons (assoc key :after (str (when (seq input) (str ":input " (migration/stable-edn input) " "))
                                    (when (seq configurations) (str ":configure {" (str/join " " configurations) "} "))
@@ -270,7 +270,7 @@
                                    ":bind"))
             (cond-> (into [] (comp (mapcat rest) (remove nil?)) fields)
               (seq copies)
-              (conj (append-bindings-edit source starts args copies copied-bindings?)))))))
+              (conj (append-bindings-edit source starts args copies)))))))
 
 
 (defn- inline-type-edit
@@ -784,13 +784,15 @@
       (inline-edit source starts (argument-loc loc path) (:body operation) path)
 
       :scoped-copies
-      (append-bindings-edit source starts (value-at loc path) (:bindings operation) copied-bindings?)
+      (do (when-not (copied-bindings? (:bindings operation)) (refuse :invalid-scoped-copies {}))
+          (append-bindings-edit source starts (value-at loc path) (:bindings operation)))
 
       :existing-input-projections
-      (append-bindings-edit source starts (value-at loc path) (:bindings operation)
-                            #(and (map? %)
-                                  (every? (fn [[path expression]]
-                                            (and (scoped-path? path) (= [:project [(peek path)]] expression))) %)))
+      (let [bindings (:bindings operation)]
+        (when-not (and (map? bindings)
+                       (every? (fn [[path expression]] (and (scoped-path? path) (= [:project [(peek path)]] expression))) bindings))
+          (refuse :invalid-scoped-copies {}))
+        (append-bindings-edit source starts (value-at loc path) bindings))
 
       :captured-arguments
       (captured-arguments-edit source starts loc operation)

@@ -54,11 +54,13 @@
                   (let [name (get spec :as field)
                         id (ids/slot-id owner-id name)
                         row (get slots id)]
-                    ;; An annotation on an existing field creates no owned
-                    ;; slot. A local pin with a source FK already participates
-                    ;; in a different forwarding proof; leave its ABI intact.
+                    ;; The independent forwarding baseline omits the source
+                    ;; link. Emit the owned pin only after its complete checked
+                    ;; projection proof restores the original immutable row.
                     (when (and row (members id) (= (clojure.core/name name) (:name row))
-                               (or (:as spec) (nil? (:source-slot-id row)))
+                               (or (:as spec) (nil? (:source-slot-id row))
+                                   (= (:source-slot-id row)
+                                      (get-in context [:graphden.input.source-context/composed-owner owner-id :links id])))
                                (= (:type-fn-id row) (records/resolve-type-ref (:type spec) (:name->id context)))
                                (erased-primitive? (:type spec) (:type-fn-id row)))
                       [id {:source-owner owner-id :module-name (:namespace original)
@@ -71,16 +73,22 @@
 
 
 (defn- attach
-  [rows owner plans names]
+  [rows owner plans names inherited-members]
   (let [[callable & other-callables] (filter #(and (= :fn (:kind %)) (= owner (:input-type-fn-id %))) rows)
         _ (when (seq other-callables) (context/reject! :precise-field-owner-required {:fn-id owner}))
         members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner (:fn-id %))) rows))
-        entries (mapv (fn [[field {:keys [original-row original-membership type module-name omitted-nil?]}]]
+        entries (mapv (fn [[field {:keys [source-owner original-row original-membership type module-name omitted-nil?]}]]
                         (let [[member & more] (get members field)
                               expected (if callable (migration/input-membership-record callable original-membership) original-membership)
                               derived-default? (and callable omitted-nil? (not (contains? expected :input-default))
                                                     (= {:value nil} (:input-default member))
-                                                    (some #(migration/same-edn? original-membership %) rows))
+                                                    (or (some #(migration/same-edn? original-membership %) rows)
+                                                        ;; A descendant keeps the declaring membership in
+                                                        ;; the parent's module, not its own local rows.
+                                                        (and (not= (:id callable) source-owner)
+                                                             (= source-owner (:fn-id original-membership))
+                                                             (migration/same-edn? original-membership
+                                                                                  (get inherited-members (:id original-membership))))))
                               expected (cond-> expected derived-default? (assoc :input-default {:value nil}))]
                           (when-not (and member (empty? more) (migration/same-edn? expected member))
                             (context/reject! :precise-field-membership-required {:field-id field}))
@@ -119,6 +127,11 @@
    original slot and membership rows, IDs, FKs and hashes remain unchanged."
   [environment ordered declaration]
   (let [names (get-in environment [:context :name->id])
+        inherited-members (into {}
+                                (mapcat (fn [{:keys [owner records]}]
+                                          (when (not= (:fn-id declaration) (:id owner))
+                                            (into [] (comp (filter #(= (:id owner) (:fn-id %)))
+                                                           (map (juxt :id identity))) (:fn-slot records))))) ordered)
         declared (into {} (mapcat #(original-fields environment (get-in % [:owner :id]))) ordered)
         originals (merge declared (into {} (mapcat #(historical-fields environment (get-in % [:owner :id]))) ordered))
         plans (into {} (keep (fn [{:keys [id type type-id]}]
@@ -129,7 +142,7 @@
                                  [id proof]))) (get-in declaration [:contract :fields]))]
     (if (empty? plans) declaration
         (-> declaration
-            (update :declaration-records attach (:input-type-id declaration) plans names)
+            (update :declaration-records attach (:input-type-id declaration) plans names inherited-members)
             (assoc-in [:origin-ledger :precise-fields] plans)))))
 
 
@@ -143,7 +156,7 @@
         plans (merge (into {} (original-fields environment owner)) (historical-fields environment owner))
         rows (persisted/encode-rows original-rows names (:namespace definition))]
     {:precise-fields plans
-     :declaration-records (if (seq plans) (attach rows owner plans names) rows)}))
+     :declaration-records (if (seq plans) (attach rows owner plans names nil) rows)}))
 
 
 (defn correction-type-id
@@ -222,7 +235,7 @@
                   (let [entries (receipt/entries existing)]
                     (when (some #(contains? plans (:field-id %)) entries)
                       (context/reject! :public-input-domain-mismatch {:fn-id target}))))
-              adapted (attach (mapv #(if (= target (:id %)) (assoc % :constraint nil) %) rows) target plans names)
+              adapted (attach (mapv #(if (= target (:id %)) (assoc % :constraint nil) %) rows) target plans names nil)
               adapted (if existing
                         (mapv #(if (= target (:id %))
                                  (update-in % [:constraint 1] (partial into (second existing))) %) adapted)

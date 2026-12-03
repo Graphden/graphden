@@ -186,3 +186,23 @@
         (let [wrong (assoc-in prepared [:name->id :keyword-map] (ids/fn-id "precise-alias-lifecycle" :another-type))]
           (is (rename/nil-default-supported? prepared domain))
           (is (not (rename/nil-default-supported? wrong domain))))))))
+
+
+(deftest an-inherited-nil-default-retains-the-declaring-membership
+  (let [domain [:union :null [:list :text]]
+        {:keys [source stored prepared records cold]}
+        (fixture/fixture [{:name :pass :args {:value {:type :any}} :return-type :any}
+                          {:name :typed :parent :pass :args {:value {:as :items :type domain}}}
+                          {:name :child :parent :typed :args {}}]
+                         :child {:pass (fn [args _] (runtime/resolve-arg args :value))})
+        originals (parse/parse-prepared-module prepared)
+        declaring (ids/fn-id "empty-record-fixture" :typed)
+        field (ids/slot-id declaring :items)
+        member-id (ids/fn-slot-id declaring field)
+        original (first (filter #(= member-id (:id %)) originals))]
+    (is (= original (first (filter #(= member-id (:id %)) records))))
+    (is (= original (first (filter #(= member-id (:id %)) (get-in cold [:members declaring])))))
+    (doseq [args [{} {:items nil} {:items ["x"]} {:items [false]}]]
+      (is (= (fixture/observe source args) (fixture/observe stored args))))
+    (is (= {:value nil} (fixture/observe stored {})))
+    (is (= :execution-error/type-mismatch (:type (fixture/observe stored {:items [false]}))))))

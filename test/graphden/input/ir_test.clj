@@ -914,3 +914,34 @@
     (is (= #{root callback} (layouts expressions false)))
     (is (= :cross-frame-expression (layouts expressions true)))
     (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) false)))))
+
+
+(deftest assoc-materialization-retains-the-inserted-callable-contract
+  (let [root (random-uuid) target (random-uuid) writer (random-uuid)
+        scope [root []] child [root [writer]]
+        at [scope [(random-uuid)]]
+        base (ids/fn-id "core.collections" :assoc)
+        paths (into {} (map #(vector % [(ids/slot-id base %)])) [:map :key :value])
+        value [child (:value paths)]
+        k [child (:key paths)]
+        abi {:base-fn-id base :argument-paths paths
+             :root-entry {:fn-id base :name :assoc :namespace "core.collections" :effects #{}
+                          :args '{:map [:union :null [:map a :any]] :key :any :value :any} :return :any}}
+        t [:fn {:item :int} :text #{} :unknown]
+        record {:callback t}
+        analysis {:scopes {[] {:bindings {at {:binding-id writer :expression {:kind :ref :fn-id target}
+                                              :reference {:mode :value :actual-type record} :expected-type record}}}
+                           [writer] {:fn-id target :signature-source abi :signature {:return record}}}}
+        expressions {at {:op :invoke :type record :scope child :target-id target :binding-id writer}
+                     k {:op :literal :value :callback}}
+        check {:address at :expected-type record :trigger :container-materialization}
+        call (fn [expr impl closure obligation]
+               (#'ir/assoc-callable-record-source analysis expr {child impl} closure obligation))
+        closures {value {:type t}}]
+    (is (= at (call expressions abi closures check)))
+    (is (nil? (call expressions abi {} check)))
+    (is (nil? (call expressions abi (assoc-in closures [value :type 3] :any) check)))
+    (is (nil? (call expressions (assoc-in abi [:root-entry :effects] :any) closures check)))
+    (is (nil? (call expressions (assoc-in abi [:argument-paths :value] (:key paths)) closures check)))
+    (is (nil? (call (assoc-in expressions [k :value] :different) abi closures check)))
+    (is (nil? (call expressions abi closures (assoc check :additional-types [[:map :keyword :any]]))))))

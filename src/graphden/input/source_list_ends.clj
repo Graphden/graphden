@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.list-builder :as builder]
+    [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]))
 
@@ -62,6 +63,16 @@
   (into {} (map (juxt :slot-id identity)) (get-in graph [:bindings-by-fn owner])))
 
 
+(defn- original-item
+  [owner {:keys [id position value ref-fn-id literal]}]
+  (let [item {:id id :position position}]
+    (cond
+      ref-fn-id (assoc item :kind :ref :fn-id ref-fn-id)
+      (and (not literal) (positions/marker? value))
+      (merge item {:kind :projection :source-id (ids/slot-id owner (:as value))} (positions/occurrence-policy value))
+      :else (assoc item :kind :value :value value))))
+
+
 (defn- original-fragment
   [graph owner target {:keys [id] :as row}]
   (let [items (get-in graph [:items-by-binding id])]
@@ -72,10 +83,7 @@
                                          :override-kind :required :terminal :description]))
                (seq items))
       (assoc (builder/origin owner target) :scope-path [] :target-path [target] :tail :open
-             :items (mapv (fn [{:keys [id position value ref-fn-id]}]
-                            (if ref-fn-id
-                              {:id id :position position :kind :ref :fn-id ref-fn-id}
-                              {:id id :position position :kind :value :value value})) items)))))
+             :items (mapv (partial original-item owner) items)))))
 
 
 (defn- checked-use?

@@ -80,6 +80,20 @@
                                                         (lazy-seq (swap! tail inc) nil)))))
                 row {:value 7}]
             (is (= 1 (count (:entries plans))))
+            ;; The same projected primary can have its exact alias type in
+            ;; a prepared call even when coalesce's inferred return is Any.
+            (let [p [chooser (get-in scopes [chooser :argument-paths :value])]
+                  origin (get-in e [p :source])
+                  type (get-in e [origin :type])
+                  graph (-> a (assoc-in [:scopes (second chooser) :signature :return] :any)
+                            (assoc-in [:scopes (second chooser) :bindings p :expected-type] type)
+                            (assoc-in [:scopes (second scope) :bindings collection :reference :actual-type] :any))
+                  cells (assoc-in e [p :type] type)
+                  prove (fn [an expr] (:reads (stock an expr scopes closures)))]
+              (is (= type (get (prove graph cells) p) (get (prove graph cells) origin)))
+              (is (empty? (prove (update graph :obligations #(remove (comp #{origin} :address) %)) cells)))
+              (is (empty? (prove (assoc-in graph [:scopes (second chooser) :bindings p :reference :source] extra) cells)))
+              (is (empty? (prove graph (assoc cells extra {:op :read :source origin})))))
             (is (= picker (second callback)))
             (is (empty? (:reads (stock a (assoc-in e [callback :op] :supplied) scopes closures))))
             (is (empty? (:reads (stock a e (assoc-in scopes [scope :root-entry :effects] #{:io}) closures))))

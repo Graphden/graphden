@@ -14,6 +14,7 @@
 
 
 (require '[graphden.input.format :as format]
+         '[graphden.input.public-cell-form :as cell-form]
          '[graphden.input.source :as source]
          '[graphden.input.syntax :as syntax]
          '[graphden.packages.records.ids :as ids]
@@ -102,6 +103,29 @@
     (is (str/includes? edited "[:left :word] ;; shared initializer\r\n [:ref :producer]"))
     (is (= :already-applied (:status (cst/apply-text plan edited))))
     (is (nil? (format/inline-origin (assoc-in body [:bind read-path] [:project [:other :word]]))))))
+
+
+(deftest an-inline-public-value-cell-preserves-original-arguments-and-comments
+  (let [raw "{:namespace \"demo.main\" :fns [{:name :host :parent :base :args {:value {:parent :reader :args {:word ; original initializer\r\n :producer}}}}]}"
+        original (get-in (edn/read-string raw) [:fns 0 :args :value])
+        child (parse/inline-declaration original [:host :value] "demo.main")
+        helper (cell-form/field-name (ids/fn-id "demo.main" (:name child)) :item)
+        route [:word :item]
+        proposal {:input {:item {:type :text :required false}
+                          helper {:type :any :required true}}
+                  :bind {:word [:ref :producer] helper cell-form/expression
+                         [helper :raw] [:project [:item]] route [:project [helper]]}
+                  :legacy-scope-copies {route [:item]}}
+        body (format/migrate-inline original proposal)
+        plan (cst/plan raw (request {:op :rename-bind :definition :host :path [:args]}
+                                    {:op :inline-ref :definition :host :path [:args :value] :body body}))
+        edited (:text (cst/apply-text plan raw))]
+    (is (= original (format/inline-origin body)))
+    (is (= body (get-in (edn/read-string edited) [:fns 0 :bind :value 1])))
+    (is (str/includes? edited "; original initializer\r\n"))
+    (is (= :already-applied (:status (cst/apply-text plan edited))))
+    (is (nil? (format/inline-origin (assoc-in body [:bind [helper :raw]] [:project [:word]]))))
+    (is (nil? (format/inline-origin (assoc-in body [:bind helper 1 :bind :key] [:value :unknown]))))))
 
 
 (deftest computed-inline-default-keeps-the-writer-and-its-comment

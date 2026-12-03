@@ -5,6 +5,7 @@
     [graphden.input.format :as format]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.migration :as migration]
+    [graphden.input.public-cell-form :as cell-form]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -17,11 +18,8 @@
   [_source owner {:keys [field type required omitted-nil?] :as receipt}]
   (when (and (false? required) omitted-nil? (not (contains? receipt :default))
              (not (types/subtype? :null type)))
-    (let [name (keyword (str "_public_value_" (ids/slot-id owner field)))
-          body {:parent :core.collections/get
-                :input {:raw {:type :any :required false}}
-                :bind {:coll [:value {}] :key [:value nil] :default [:project [:raw]]}}]
-      {:field name :type :any :present-type type :expression [:ref body]
+    (let [name (cell-form/field-name owner field)]
+      {:field name :type :any :present-type type :expression cell-form/expression
        :raw-projection {:public-path [name :raw] :source-names [field]}})))
 
 

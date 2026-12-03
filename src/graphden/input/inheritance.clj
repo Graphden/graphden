@@ -148,7 +148,7 @@
     (fn []
       (let [order (declaration-order ctx fn-id)
             contracts (mapv #(declaration ctx %) order)
-            hidden (set (vals (get-in ctx [:source-native-field-links fn-id])))
+            hidden (into (native/hidden-input-fields ctx fn-id) (vals (get-in ctx [:source-native-field-links fn-id])))
             fields (:fields (reduce add-field {:by-id {} :by-name {} :fields []}
                                     (remove (comp hidden :id) (mapcat :fields contracts))))
             structural (into {} (map (juxt :name :type)) fields)

@@ -136,3 +136,46 @@
       (is (nil? (domain evidence matches))))
     (is (nil? (domain params (assoc-in matches [1 :whole-bindable?] false))))
     (is (nil? (domain params (assoc-in matches [1 :fields] [{:name :extra}]))))))
+
+
+(deftest a-partial-parameter-route-cannot-use-the-nullable-list-reader-proof
+  (let [[owner slot edge] (repeatedly 3 random-uuid)
+        first-read {:type '[:union :null [:list a]] :address [[owner []] [slot]] :whole-bindable? true}
+        second-read {:type '[:list b] :address [[owner [edge]] [slot]] :whole-bindable? true}]
+    (is (#'captures/matching-scalar-readers? [first-read second-read]))
+    (is (not (#'captures/matching-scalar-readers? [first-read (assoc second-read :whole-bindable? false)])))
+    (is (not (#'captures/matching-scalar-readers? [first-read (update-in second-read [:address 1] conj slot)])))))
+
+
+(deftest a-value-initializer-cannot-implicitly-capture-its-own-output
+  (let [[owner parent child owner-input parent-input text-field edge nested-edge field-id]
+        (repeatedly 9 random-uuid)
+        text (:text (ids/primitive-fn-ids))
+        value-field {:id field-id :name "result" :type-fn-id text :required false}
+        ctx (context/build-context
+              {:fns {owner {:input-type-fn-id owner-input} parent {:input-type-fn-id parent-input}
+                     child {:input-type-fn-id owner-input}}
+               :members {owner-input [{:slot-id field-id :position 0}]
+                         parent-input [{:slot-id field-id :position 0} {:slot-id text-field :position 1}]}
+               :fields {field-id value-field text-field {:id text-field :name "nested" :type-fn-id text :required true}}
+               :bindings {edge {:id edge :fn-id owner :scope-path [] :target-path [field-id] :expression-kind "ref" :ref-fn-id parent}
+                          nested-edge {:id nested-edge :fn-id parent :scope-path [] :target-path [text-field]
+                                       :expression-kind "ref" :ref-fn-id child}}
+               :signatures {parent {:args {:result :text :nested :text} :return :text :effects #{}}
+                            child {:args {:result :text} :return :text :effects #{}}}})
+        graph (analysis/analyze-effective-input ctx owner)
+        reads (into {} (map (juxt :from :source)) (:input-routes graph))]
+    (is (nil? (reads [[owner [edge]] [field-id]])))
+    (is (= [[owner [edge]] [field-id]] (reads [[owner [edge nested-edge]] [field-id]])))
+    (is (= :text (get-in graph [:public-input :root :type :result :result])))
+    (let [[outer call value] (repeatedly 3 random-uuid)
+          nested (-> ctx
+                     (assoc-in [:fns outer] {:input-type-fn-id parent-input})
+                     (assoc-in [:signatures owner] {:args {:result :text} :return :text :effects #{}})
+                     (assoc-in [:bindings call] {:id call :fn-id outer :scope-path [] :target-path [text-field]
+                                                 :expression-kind "ref" :ref-fn-id owner})
+                     (assoc-in [:bindings value] {:id value :fn-id outer :scope-path [] :target-path [field-id]
+                                                  :expression-kind "value" :value-present true :value "other"}))
+          routes (:input-routes (analysis/analyze-effective-input nested outer))]
+      (is (some #(and (= [[outer [call edge]] [field-id]] (:from %))
+                      (= [[outer []] [field-id]] (:source %))) routes)))))

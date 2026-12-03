@@ -200,6 +200,68 @@
                (and (= expected-type (:expected-type old)) (types/subtype? actual-type expected-type)))))))
 
 
+(defn- scalar-read-domain?
+  [type]
+  (every? #{:null :text :keyword :bool :int :numeric :float :uuid :timestamptz :bytes}
+          (or (types/union-members type) [type])))
+
+
+(defn added-native-read?
+  "Retain a concrete native argument validator when the same producer
+   becomes opaque. This admits an added guard, never discharges a prior one."
+  [before after {:keys [address expected-type additional-types] :as check}]
+  (let [[scope path] address
+        node (get-in before [:scopes (second scope)])
+        next-node (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as source} (:signature-source node)
+        field (descriptor/find-node (:declared-contract node) path)
+        argument (:name field)
+        old (binding-at before address)
+        current (binding-at after address)]
+    (and (field-read? check) (empty? additional-types) (scalar-read-domain? expected-type)
+         (= (:fn-id node) (:fn-id next-node)) (= (:declaration-order node) (:declaration-order next-node))
+         (some #{base-fn-id} (:declaration-order node)) (= base-fn-id (:fn-id root-entry))
+         (= source (:signature-source next-node))
+         (= path [(ids/slot-id base-fn-id argument)] (get argument-paths argument))
+         (= field (descriptor/find-node (:declared-contract next-node) path))
+         (= expected-type (:type field) (get-in root-entry [:args argument]) (:expected-type old) (:expected-type current))
+         (= (:dispatch-type old) (:dispatch-type current))
+         (= :any (get-in current [:reference :actual-type]))
+         (validated-subtype? (get-in old [:reference :actual-type]) expected-type)
+         (= :checked (get-in before [:proofs address :status]))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in after [:proofs address])))
+         (some? (value-use before after address)))))
+
+
+(defn generated-operand-check?
+  "Admit an added universal read of the same generated-list value operand.
+   This only certifies a new check; the caller must retain all original checks."
+  [before after {:keys [address expected-type additional-types] :as check}]
+  (let [[scope [slot :as path]] address
+        node (get-in before [:scopes (second scope)])
+        next-node (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths generated-list] :as source} (:signature-source node)
+        field (descriptor/find-node (:declared-contract node) path)
+        declared (:type field)
+        argument (:name field)
+        old (binding-at before address)
+        current (binding-at after address)
+        scoped (variables/type-in-scope scope declared)]
+    (and (field-read? check) (empty? additional-types) (= :any expected-type)
+         (uuid? (:owner-id generated-list)) (vector? (:operands generated-list))
+         (some #{argument} (:operands generated-list))
+         (= base-fn-id (:fn-id node) (:fn-id next-node) (:fn-id root-entry))
+         (= source (:signature-source next-node)) (= path [slot] [(ids/slot-id base-fn-id argument)] (get argument-paths argument))
+         (= field (descriptor/find-node (:declared-contract next-node) path))
+         (= declared (get-in root-entry [:args argument])) (or (= :any declared) (types/type-var? declared))
+         (= (:dispatch-type old) (:dispatch-type current))
+         (= (:expected-type old) (types/resolve (:substitution before) scoped))
+         (= :any (:expected-type current) (get-in current [:reference :actual-type]) (types/resolve (:substitution after) scoped))
+         (= :checked (get-in before [:proofs address :status]))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in after [:proofs address])))
+         (some? (value-use before after address)))))
+
+
 (defn- record-projection-source?
   [after {:keys [source-names] :as certificate} {:keys [source type]}]
   (if-let [{:keys [fn-id id ref-fn-id target-path scope-path]} (::owner-writer certificate)]

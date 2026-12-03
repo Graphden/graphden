@@ -375,6 +375,13 @@
 (declare get-return-rule)
 
 
+(defn- missing-record-field!
+  [coll-type key]
+  (throw (ex-info (str ":get — field " (pr-str key) " not found in record. Available: "
+                       (pr-str (sort (keys coll-type))))
+                  {:type :types/check-failed :rule :get :reason :missing-field :field key :record coll-type})))
+
+
 (defn- get-return-for-coll-type
   "Per-branch `:get` typing — given ONE non-union `coll-type`, compute
    the result-type for `(get coll key default)`. Pulled out so the
@@ -383,9 +390,8 @@
 
    Union-branch context (`:in-union? true`) suppresses the
    missing-field-on-known-record throw — inside a union, the absent
-   field is legitimately covered by another branch, so the lookup is
-   structurally valid; the result for THIS branch is the default's
-   type (or `:null` when no default is bound)."
+   field may be covered by another branch. Open record schemas do not
+   prove value absence; only a known literal map can select the default."
   [coll-type default-ret default-bound? dflt field-kw in-union?]
   (cond
     ;; `:null` coll → returns the default's type (or `:null`). This
@@ -408,28 +414,19 @@
     (and (types/record-type? coll-type) (contains? coll-type field-kw))
     (get coll-type field-kw)
 
-    ;; Field missing from a KNOWN record BUT `:default` is bound —
-    ;; absence is explicitly handled, so the lookup is intentional,
-    ;; not a typo. The result is unconditionally the default's type.
+    ;; Record types admit extra fields. A missing schema key does not prove
+    ;; that the value lacks it; only an exact literal map proves absence.
     (and (types/record-type? coll-type) default-bound?)
-    (or (:type dflt) default-ret)
+    :any
 
     ;; Field missing from a KNOWN record, no `:default`. Top-level:
     ;; that's a typo, throw with the field list. Union-branch:
-    ;; another union member presumably covers this, so fall back to
-    ;; `:null` (the implicit no-default semantics).
+    ;; another union member may cover this; retain the unknown extra-key
+    ;; domain unless an exact literal map proves absence.
     (types/record-type? coll-type)
     (if in-union?
-      :null
-      (throw (ex-info (str ":get — field "
-                           (pr-str field-kw)
-                           " not found in record. Available: "
-                           (pr-str (sort (keys coll-type))))
-                      {:type :types/check-failed
-                       :rule :get
-                       :reason :missing-field
-                       :field field-kw
-                       :record coll-type})))
+      :any
+      (missing-record-field! coll-type field-kw))
 
     :else default-ret))
 
@@ -439,6 +436,9 @@
   (let [coll-type (get-in bindings-info [:coll :type])
         k-value   (get-in bindings-info [:key :value])
         field-kw  (field-keyword-from-literal k-value)
+        literal   (get-in bindings-info [:coll :value])
+        known-map? (and (map? literal) (not (false? (get-in bindings-info [:coll :value-present])))
+                        (or (true? (get-in bindings-info [:key :value-present])) (some? k-value)))
         dflt      (get bindings-info :default)
         ;; A bound nil carries explicit presence in structured input facts.
         ;; Parent-arg fallback injects a bare
@@ -450,7 +450,17 @@
                                      (or (true? (:value-present dflt))
                                          (some? (:value dflt))
                                          (some? (:ref dflt)))))]
-    (if (types/union-type? coll-type)
+    (cond
+      known-map?
+      (if (contains? literal k-value)
+        (if (and (types/record-type? coll-type) (contains? coll-type k-value))
+          (get coll-type k-value)
+          (lit/classify-literal (get literal k-value)))
+        (cond default-bound? (or (:type dflt) default-ret)
+              (types/record-type? coll-type) (missing-record-field! coll-type k-value)
+              :else (or (:type dflt) default-ret)))
+
+      (types/union-type? coll-type)
       ;; Union — narrow each member individually and union the
       ;; results. E.g. `:coll [:union :null record]` with a literal
       ;; key looking up a record field, `:default nil` →
@@ -463,8 +473,8 @@
                                              default-bound? dflt field-kw
                                              true)))
            types/make-union)
-      (get-return-for-coll-type coll-type default-ret
-                                default-bound? dflt field-kw false))))
+      :else (get-return-for-coll-type coll-type default-ret
+                                      default-bound? dflt field-kw false))))
 
 
 ;; --- :merge -----------------------------------------------------------------

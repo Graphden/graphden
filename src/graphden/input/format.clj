@@ -1,5 +1,7 @@
 (ns graphden.input.format
-  "Version boundary shared by the offline reader and the legacy loader.")
+  "Version boundary shared by the offline reader and the legacy loader."
+  (:require
+    [graphden.input.public-cell-form :as cell-form]))
 
 
 (defn local-projection?
@@ -345,12 +347,38 @@
     arguments))
 
 
+(defn inline-public-cells
+  "Identify generated bindings only when the helper, its raw projection and
+   an actual copied reader all describe the same public field."
+  [{:keys [bind input legacy-scope-copies]}]
+  (into {}
+        (keep (fn [[path origin]]
+                (let [field (when (vector? origin) (first origin))
+                      target (get bind path)
+                      helper (when (local-projection? target) (first (second target)))]
+                  (when (and (vector? path) (vector? origin) (= [field] origin) (simple-keyword? field)
+                             (= field (peek path)) (local-projection? target)
+                             (not= field helper)
+                             (= cell-form/expression (get bind helper))
+                             (= {:type :any :required true} (get input helper))
+                             (= [:project origin] (get bind [helper :raw]))
+                             (false? (:required (get input field))))
+                    [helper field])))) legacy-scope-copies))
+
+
+(defn inline-generated-keys
+  [body]
+  (mapcat #(vector % [% :raw]) (keys (inline-public-cells body))))
+
+
 (defn inline-source-fields
   "Map each inline binding and scoped annotation to its original name. Scoped keys
    need an explicit spelling. Extra reads must point to the original binding."
   [{:keys [bind configure legacy-scope-names legacy-scope-copies] :as body}]
   (when (and (map? bind) (or (nil? configure) (map? configure)))
-    (let [local (filter simple-keyword? (keys bind))
+    (let [cells (inline-public-cells body)
+          bind (apply dissoc bind (inline-generated-keys body))
+          local (filter simple-keyword? (keys bind))
           scoped-binds (remove simple-keyword? (keys bind))
           scoped-configs (filter #(and (vector? %) (< 1 (count %))) (keys configure))
           both (filter #(contains? bind %) scoped-configs)
@@ -366,14 +394,21 @@
                  (every? (fn [[copy origin]]
                            (let [local? (and (vector? origin) (= 1 (count origin)) (contains? (:input body) (first origin)))
                                  form (get bind (if local? (first origin) origin))]
-                             (and (or (contains? names origin) (and local? (= (peek copy) (first origin)) (= :ref (first form))))
-                                  (if (contains? configure copy)
-                                    (inline-default-copy? bind copy origin (get configure copy))
-                                    (and (vector? form) (= 2 (count form))
-                                         (case (first form)
-                                           :value (= form (get bind copy))
-                                           :ref (= [:project origin] (get bind copy))
-                                           false)))))) copies)
+                             (or (and local? (nil? form) (= (peek copy) (first origin))
+                                      (false? (get-in body [:input (first origin) :required]))
+                                      (not (contains? configure copy))
+                                      (let [reader (get bind copy)]
+                                        (and (local-projection? reader)
+                                             (or (= origin (second reader))
+                                                 (= (first origin) (cells (first (second reader))))))))
+                                 (and (or (contains? names origin) (and local? (= (peek copy) (first origin)) (= :ref (first form))))
+                                      (if (contains? configure copy)
+                                        (inline-default-copy? bind copy origin (get configure copy))
+                                        (and (vector? form) (= 2 (count form))
+                                             (case (first form)
+                                               :value (= form (get bind copy))
+                                               :ref (= [:project origin] (get bind copy))
+                                               false))))))) copies)
                  (every? #(and (vector? %) (> (count %) 1) (every? simple-keyword? %)) scoped)
                  (every? (fn [path]
                            (let [form (get bind path)]
@@ -410,7 +445,7 @@
           body))
       (let [{:keys [bind input legacy-forms configure legacy-scope-copies]} body
             source-fields (inline-source-fields body)
-            bind (apply dissoc bind (keys legacy-scope-copies))
+            bind (apply dissoc bind (concat (keys legacy-scope-copies) (inline-generated-keys body)))
             source-names (into #{} (map #(get source-fields %)) (keys (when source-fields bind)))]
         (when (and source-fields (valid-inline-configuration? body) (valid-inline-input? body)
                    (or (not (contains? body :legacy-forms))
@@ -526,7 +561,7 @@
                        (:args body))]
       (when (and source-fields (every? some? leaves))
         (let [fields (into (empty (:args body)) (keep (fn [[_ target form _]] (when (not= ::annotation form) [target form]))) leaves)
-              fields (into fields (select-keys bind (keys legacy-scope-copies)))
+              fields (into fields (select-keys bind (concat (keys legacy-scope-copies) (inline-generated-keys proposed))))
               spellings (into (array-map) (keep (fn [[k _ _ spelling]] (when spelling [k spelling]))) leaves)
               migrated (cond-> (into (replace-inline-fields body :args :bind fields)
                                      (select-keys proposed [:input :configure]))

@@ -200,19 +200,21 @@
         input (get-in node [:bindings primary])
         origin-type (:type (get expressions source))]
     (when (= type (:expected-type input))
-      (if (= :any type)
-        ;; A stored native operand may be broad although its owned alias has
-        ;; an exact retained check. It reaches the native only by this read.
-        (when (and (= :read op) (= (first primary) (first source))
-                   (exclusive? index primary #{})
-                   (= {:kind :projection :scope (first source) :path (second source)} (:expression input))
-                   (= :projection (get-in input [:reference :mode]))
-                   (= source (get-in input [:reference :source]))
-                   (= origin-type (get-in input [:reference :actual-type]) (get-in node [:bindings source :expected-type]))
-                   (some #(and (= source (:address %)) (= origin-type (:expected-type %))
-                               (= :field-read (:trigger %))) (:obligations analysis)))
-          source)
-        primary))))
+      ;; Normal and cold native inputs can expose the same checked alias at
+      ;; its exact domain or at Any. Both must reach it by the same sole read.
+      (cond
+        (and (or (= :any type) (and (= :any (get-in node [:signature :return])) (= type origin-type)))
+             (= :read op) (= (first primary) (first source))
+             (exclusive? index primary #{})
+             (= {:kind :projection :scope (first source) :path (second source)} (:expression input))
+             (= :projection (get-in input [:reference :mode]))
+             (= source (get-in input [:reference :source]))
+             (= origin-type (get-in input [:reference :actual-type]) (get-in node [:bindings source :expected-type]))
+             (some #(and (= source (:address %)) (= origin-type (:expected-type %))
+                         (= :field-read (:trigger %))) (:obligations analysis)))
+        source
+
+        (not= :any type) primary))))
 
 
 (defn filter-primary-checks
@@ -243,7 +245,8 @@
                      (domain/native? analysis scopes scope coalesce-id '{:value [:union :null a] :default b} '[:union a b] #{})
                      (every? #(= scope (domain/value-scope analysis expressions %)) sinks))
               (let [entries (mapv #(filter-entry-cell analysis expressions scopes closures @index % element producer-type) sinks)
-                    reads (nullable-primary-reads expressions @index primary origin type)]
+                    start (if (= type (get-in expressions [primary :type])) primary origin)
+                    reads (nullable-primary-reads expressions @index primary start type)]
                 (if (and (every? some? entries) (contains? reads origin))
                   (-> result (update :entries into entries) (update :reads merge reads)
                       (update :reads into (map #(vector % list-type) sinks)))

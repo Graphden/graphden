@@ -423,24 +423,24 @@
 
 
 (defn- projected-coalesce-signature
-  [root-entry node scope implementation-scope renaming facts]
+  [implementation root-entry node scope implementation-scope renaming facts]
   (let [value-var (variables/type-in-scope implementation-scope 'a)
-        fallback-var (types/resolve renaming (variables/type-in-scope implementation-scope 'b))
+        value (types/resolve renaming value-var)
+        fallback (types/resolve renaming (variables/type-in-scope implementation-scope 'b))
         domain (projected-coalesce-type node scope facts :value)
-        arms (types/union-members domain)
+        arm (types/strip-null domain)
         address [scope [(ids/slot-id coalesce-id :value)]]]
-    ;; A value from a dynamic producer still goes through the configured
-    ;; projection's field-read check. Instantiate only the matching native
-    ;; operand, so its independent check uses the same concrete contract.
-    (if (and (= coalesce-id (:fn-id root-entry))
-             (= ["core.logic" :coalesce #{}] ((juxt :namespace :name :effects) root-entry))
-             (= {:value [:union :null value-var] :default fallback-var} (:args root-entry))
-             (= (types/make-union [value-var fallback-var]) (:return root-entry))
-             (not (contains? renaming value-var)) (not= value-var fallback-var)
-             (some #{:null} arms) (not (types/type-any? types/type-var? domain))
-             (= domain (:type (descriptor/find-node (:configured-contract node) (second address)))))
-      (variables/resolve-signature {value-var (types/strip-null domain)} root-entry)
-      root-entry)))
+    ;; A TYPE pin can already have instantiated the native value binder.
+    ;; The return rule uses the same checked projection in either case.
+    (when (and (= coalesce-id (:fn-id root-entry))
+               (= ["core.logic" :coalesce #{} '{:value [:union :null a] :default b} '[:union a b]]
+                  ((juxt :namespace :name :effects :args :return) (:root-entry implementation)))
+               (= {:value (types/make-union [:null value]) :default fallback} (:args root-entry))
+               (= (types/make-union [value fallback]) (:return root-entry))
+               (not= value fallback) (or (= value value-var) (= value arm))
+               (some #{:null} (types/union-members domain)) (not (types/type-any? types/type-var? domain))
+               (= domain (:type (descriptor/find-node (:configured-contract node) (second address)))))
+      (variables/resolve-signature {value-var arm} root-entry))))
 
 
 (defn- projected-lookup-signature
@@ -538,13 +538,12 @@
         facts (reduce-kv (fn [facts argument {:keys [type]}]
                            (assoc-in facts [:bindings-info argument :type] type))
                          facts operand-reads)
-        inferred-entry (if (= coalesce-id base-fn-id)
-                         (projected-coalesce-signature root-entry node scope implementation-scope renaming facts)
-                         (projected-lookup-signature root-entry graph node scope implementation-scope renaming facts))
+        projected (when (= coalesce-id base-fn-id)
+                    (projected-coalesce-signature implementation root-entry node scope implementation-scope renaming facts))
+        inferred-entry (or projected (projected-lookup-signature root-entry graph node scope implementation-scope renaming facts))
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)
-        checked-primary (when (and (= coalesce-id base-fn-id) (not= (get-in root-entry [:args :value]) (get-in inferred-entry [:args :value])))
-                          (get-in facts [:bindings-info :value :address]))
+        checked-primary (when projected [scope [(ids/slot-id coalesce-id :value)]])
         _ (check-rule-type! root-entry (:bindings-info facts))
         result (infer-signature
                  (assoc facts :fn-id (:fn-id node)

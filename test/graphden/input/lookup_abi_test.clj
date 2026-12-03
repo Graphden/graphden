@@ -179,3 +179,41 @@
     (is (thrown? clojure.lang.ExceptionInfo (check [{"bad-key" false}])))
     (is (thrown? clojure.lang.ExceptionInfo (check [false])))
     (is (nil? (#'ir/field-read-type (assoc-in graph [:scopes [] :bindings address :reference :actual-type] [:list :any]) address expected :invoke)))))
+
+
+(deftest a-concrete-parameter-keeps-the-checked-runtime-domain-of-each-native-reader
+  (let [scope [(random-uuid) []]
+        abi (native-source "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
+        analysis {:scopes {[] {:signature-source abi}}}
+        scopes {scope abi}
+        first-read {:address [scope (get-in abi [:argument-paths :coll])]
+                    :type (variables/type-in-scope scope '[:union :null [:list a]])}
+        site {:address [scope [(random-uuid)]] :type [:list :text]}
+        check #(boolean (#'ir/checked-native-parameter? analysis %1 [:list :text] %2))]
+    (is (check scopes [site first-read]))
+    (is (not (check scopes [first-read])))
+    (is (not (check {} [site first-read])))
+    (is (not (check scopes [site (assoc first-read :type [:union :null [:list :int]])])))
+    (is (not (check scopes [site (assoc first-read :type [:union :null [:list 'another]])])))))
+
+
+(deftest first-checks-its-closed-list-arm-after-an-eager-list-operation
+  (let [owner (random-uuid) edge (random-uuid) target (random-uuid) scope [owner []] child [owner [edge]]
+        list-type [:list :text] expected [:union :null list-type]
+        read-abi (native-source "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
+        make-abi (native-source "core.collections" :reverse '{:coll [:list a]} '[:list a])
+        address [scope (get-in read-abi [:argument-paths :coll])]
+        expr {address {:op :invoke :scope child :target-id target :binding-id edge :type expected}}
+        bound {:expected-type expected :expression {:kind :ref :fn-id target} :binding-id edge
+               :reference {:mode :value :actual-type list-type}}
+        graph {:scopes {[] {:signature-source read-abi :bindings {address bound}}
+                        [edge] {:fn-id target :signature-source make-abi :signature {:return list-type}}}}
+        scopes {scope read-abi child make-abi}
+        proof #(lookup/lookup-item-list-type %1 %2 %3 {} address expected)
+        checked (validator/build (proof graph expr scopes))]
+    (is (= expected (proof graph expr scopes)))
+    (is (= [nil ["a"]] (mapv checked [nil ["a"]])))
+    (is (thrown? clojure.lang.ExceptionInfo (checked [7])))
+    (is (nil? (proof graph (assoc-in expr [address :binding-id] (random-uuid)) scopes)))
+    (is (nil? (proof graph expr (assoc-in scopes [child :root-entry :effects] #{:db-read}))))
+    (is (nil? (proof (assoc-in graph [:scopes [edge] :signature :return] [:list :int]) expr scopes)))))

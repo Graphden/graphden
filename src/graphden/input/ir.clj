@@ -737,6 +737,25 @@
       (looked-up-record analysis expressions scopes origin expected-type))))
 
 
+(defn- assoc-callable-record-source
+  [analysis expressions scopes closures {:keys [address trigger expected-type additional-types]}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (types/record-type? expected-type) (= 1 (count expected-type)))
+    (let [field-type (first (vals expected-type))
+          source (expression-origin expressions address)]
+      (when (types/fn-type? field-type)
+        (when-let [[value-scope :as value] (lookup-abi/assoc-record-value analysis expressions scopes source expected-type)]
+          (let [closure (compiled-closure-origin expressions closures value)
+                node (get-in analysis [:scopes (second value-scope)])
+                checked? (fn [check]
+                           (and (= [value :value-type :field-read field-type]
+                                   ((juxt :address :kind :trigger :expected-type) check))
+                                (= field-type (read-validator analysis expressions scopes closures check))))]
+            (when (or (= (:type closure) field-type)
+                      (and (host/read-type field-type) (some checked? (:obligations node))))
+              source)))))))
+
+
 (defn- container-validator
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (let [[scope path] address
@@ -814,7 +833,8 @@
                          (lookup-native-record? analysis expressions scopes entry)))
                 (assoc-in plan [:value-obligations address] [expected-type])
                 (= :container-type kind)
-                (let [{:keys [source key-type] :as proof} (if-let [record (whole-record-lookup-source analysis expressions scopes entry)]
+                (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)
+                                                                              (assoc-callable-record-source analysis expressions scopes closures entry))]
                                                             {:source record :required (vec (sort (keys expected-type))) :key-type :any}
                                                             (container-validator analysis expressions scopes entry))]
                   (cond-> (assoc-in plan [:container-obligations address] (dissoc proof :source))
@@ -1200,8 +1220,22 @@
          (= {:parameters parameters :positional positional} original-parameters))))
 
 
+(defn- checked-native-parameter?
+  [analysis scopes parameter readers]
+  (when (and (or (types/primitive? parameter) (types/list-type? parameter))
+             (not= :any parameter) (validatable-type? parameter)
+             (some #(= parameter (:type %)) readers))
+    (every?
+      (fn [{:keys [address type]}]
+        (or (= parameter type)
+            (when-let [domain (generic/read-type analysis scopes address type)]
+              (and (contains? #{:any [:list :any] [:union :null [:list :any]]} domain)
+                   (types/subtype? parameter domain)))))
+      readers)))
+
+
 (defn- callback-parameters!
-  [analysis contract scope expressions parameters call-sites callable-type original-unary? recursive?]
+  [analysis contract scope expressions parameters call-sites callable-type original-unary? recursive? scopes]
   (let [by-name (into {} (map (juxt :name identity)) (:fields contract))
         nodes (into [] (mapcat (fn [name]
                                  (if-let [field (get by-name name)]
@@ -1228,6 +1262,7 @@
                                         (every? #(recursion/reader? analysis (:address %) name (:type %)) readers))
                                    (and (next readers) (not-any? :fields readers)
                                         (or (= type (variables/shared-value-domain (cons type reader-types)))
+                                            (checked-native-parameter? analysis scopes type readers)
                                             (and original-unary? (= type (variables/nullable-lookup-domain reader-types))))))))
                            (group-by :name nodes)))
       (reject! :callback-parameter-type-mismatch {:scope scope}))
@@ -1452,7 +1487,7 @@
                                        (select-keys (get routes from) route-keys)))
                        (reject! :closure-capture-route-mismatch {:address address})))
                    (let [plan (callback-parameters! analysis contract scope expressions parameters call-sites
-                                                    callable-type original-unary? recursive?)
+                                                    callable-type original-unary? recursive? scopes)
                          ;; A caller-owned initializer can sit below this
                          ;; callback while consuming an enclosing parameter.
                          ;; Its exact reader already belongs to that frame.

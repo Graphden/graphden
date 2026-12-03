@@ -1103,6 +1103,8 @@
                                                 (shared-projection-retains-declared-read? before after by-address check)
                                                 (and nullable? (nullable-readers/shared-collection-check? before after by-address check))
                                                 (reads/unchanged-field-read? before after check)
+                                                (reads/generated-operand-check? before after check)
+                                                (reads/added-native-read? before after check)
                                                 (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
 
 

@@ -23,7 +23,7 @@
 
 
 (defn- candidate
-  [{id :identity :keys [blockers kind source status]}]
+  [{id :identity :keys [blockers kind source status legacy]}]
   (when (uuid? id)
     (cond
       (and (= :supported status) (= :composed kind) (empty? blockers)
@@ -37,16 +37,22 @@
            (every? #(= :field-projection-required (:code %)) blockers))
       [id (mapv argument-field blockers)]
       :else
-      (let [paths (into (origins/list-forwarding-paths blockers) (mapcat origins/inline-list-paths) blockers)]
-        (when (every? (fn [{:keys [code source-path] :as blocker}]
-                        (or (origins/inline-binding-path blocker)
-                            (case code
-                              :inherited-projection-required (= [:args] source-path)
-                              (:list-builder-required :list-projection-required) (contains? paths source-path)
-                              (:ref-scope-required :field-projection-required) (argument-field blocker)
-                              false)))
-                      blockers)
-          [id :joint])))))
+      (or (when (and (= :blocked status) (map? source) (seq (:records legacy))
+                     (some #(and (= :fn (:kind %)) (= id (:id %))) (:records legacy)))
+            ;; Capability belongs to the existing independently checked owner
+            ;; dispatcher, not this queue's blocker labels. A valid original
+            ;; owner may become supported after its dependencies are certified.
+            [id :joint])
+          (let [paths (into (origins/list-forwarding-paths blockers) (mapcat origins/inline-list-paths) blockers)]
+            (when (every? (fn [{:keys [code source-path] :as blocker}]
+                            (or (origins/inline-binding-path blocker)
+                                (case code
+                                  :inherited-projection-required (= [:args] source-path)
+                                  (:list-builder-required :list-projection-required) (contains? paths source-path)
+                                  (:ref-scope-required :field-projection-required) (argument-field blocker)
+                                  false)))
+                          blockers)
+              [id :joint]))))))
 
 
 (defn- attempt

@@ -11,6 +11,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
+    [graphden.input.source-certification :as certification]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-snapshot :as snapshot]
@@ -41,10 +42,12 @@
           original (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
           signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) records)
           impls {(id :read) impl (id :pass) impl}
-          result (snapshot/with-public-alias-projections (snapshot/package-index prepared forms) owner :state signatures)
+          verified (certification/verify-plan prepared forms {:definitions [] :legacy-graph graph} signatures)
+          result (:package verified)
           entry (get-in result [:closure-baselines owner])
           frozen (select-keys (:context (snapshot/freeze-invocation result owner signatures)) [:fns :fields :members :bindings])
           trusted (into {} (map (fn [[id f]] [id {:signature (get signatures id) :impl f}])) impls)]
+      (is (contains? (:certified verified) owner))
       (is (= :authored-source-equivalent (:verification entry)))
       (is (= records (parse/parse-prepared-module (:prepared result))))
       (doseq [program [{:invoke (fn [args _] (exec/execute {:compiled-registry (atom original) :graph-cache (atom graph)} owner args))}

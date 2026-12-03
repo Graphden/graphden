@@ -107,3 +107,28 @@
     (is (thrown? clojure.lang.ExceptionInfo (import-entry (assoc with-data :verification nil))))
     (is (thrown? clojure.lang.ExceptionInfo
           (import-entry (assoc-in with-data [:v2 :scoped-inputs [:body :data] :row :fn-id] (random-uuid)))))))
+
+
+(deftest remaining-valid-owners-use-the-existing-proof-dispatcher
+  (let [owner (ids/fn-id "fixture" :remaining)
+        entry {:identity owner :status :blocked :source {:name :remaining :namespace "fixture"}
+               :legacy {:records [{:kind :fn :id owner}]}
+               :blockers [{:code :unclassified-source-form :source-path [:args :value]}]}
+        calls (atom [])
+        run #(with-redefs [snapshot/with-certified-owner
+                           (fn [_ id _]
+                             (swap! calls conj id)
+                             (throw (ex-info "No independently verified constructor" {:type :input/source-snapshot :code :unsupported-owner-certificate})))]
+               (#'certification/certify {} % {}))
+        result (run [entry])]
+    (is (= [owner] @calls))
+    (is (empty? (:certified result)))
+    (is (= :unsupported-owner-certificate (get-in result [:blocked owner :code])))
+    (reset! calls [])
+    (run [(dissoc entry :legacy) (assoc entry :identity "not-an-original-id")
+          (assoc entry :source nil)
+          (assoc-in entry [:legacy :records 0 :id] (random-uuid))])
+    (is (empty? @calls))
+    (is (thrown-with-msg? IllegalStateException #"unexpected proof failure"
+          (with-redefs [snapshot/with-certified-owner (fn [& _] (throw (IllegalStateException. "unexpected proof failure")))]
+            (#'certification/certify {} [entry] {}))))))

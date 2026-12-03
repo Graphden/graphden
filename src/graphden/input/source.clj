@@ -815,7 +815,7 @@
 (defn- remove-owner-field
   "Remove exactly the independently proven private writer membership when
    comparing an inline's original authored interface and row identities."
-  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows public-inputs public-receipt generated-input? other-initializers required] :or {required true} :as proof}]
+  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows public-inputs public-receipt ignored-formal generated-input? other-initializers required] :or {required true} :as proof}]
   (let [slot (ids/slot-id fn-id field)
         local (ids/fn-slot-id fn-id slot)
         member (migration/derived-id :membership fn-id local)
@@ -826,7 +826,11 @@
         required (cond-> {:type type :required required?} (contains? proof :default) (assoc :default (:default proof)))
         new-ids (into #{slot local member} (map :id) field-type-rows)]
     (when-not (and (every? (set records) field-type-rows)
-                   (or public-receipt (and generated-input? (= (:id row) (get-in parsed [:origin-ledger :mapping :binding-origins [[fn-id []] [slot]]]))) (and (= [slot] (:target-path row)) (= [] (:scope-path row)) (= fn-id (:fn-id row))))
+                   (or public-receipt
+                       (and (= :any type) (false? required?)
+                            (= 1 (:version ignored-formal)) (= fn-id (:owner ignored-formal))
+                            (= field (:field ignored-formal)) (= #{} (:named-readers ignored-formal)))
+                       (and generated-input? (= (:id row) (get-in parsed [:origin-ledger :mapping :binding-origins [[fn-id []] [slot]]]))) (and (= [slot] (:target-path row)) (= [] (:scope-path row)) (= fn-id (:fn-id row))))
                    (= [slot (name field) required? nil] ((juxt :id :name :required :source-slot-id) declaration))
                    (= [field type required] ((juxt :name :type :declaration) raw-field))
                    (= #{[:fn-slot member input-type-id slot] [:fn-slot local fn-id slot]}
@@ -1226,7 +1230,7 @@
                                            (assoc origin :field-type-rows rows)))
                         primary (with-type-rows initializer)
                         others (mapv with-type-rows (rest initializers))
-                        public (into (mapv with-type-rows (filter :public-receipt anchors))
+                        public (into (mapv with-type-rows (filter (some-fn :public-receipt :ignored-formal) anchors))
                                      (map (fn [cell]
                                             {:field (:field cell) :type :any :required true :generated-input? true
                                              :row (:writer-row cell)})) public-cells)]

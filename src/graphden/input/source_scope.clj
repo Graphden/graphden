@@ -1218,6 +1218,22 @@
         id))))
 
 
+(defn- original-omission-default?
+  [snapshot graph field {:keys [address completion-type]} node]
+  (when (and (contains? node :default) (nil? (:default node)) (false? (:required node))
+             (nil? (:default-source node)))
+    (when-let [witness (:source-local-public-input-readers snapshot)]
+      (let [[scope [slot]] address
+            owner (get-in graph [:scopes (second scope) :fn-id])
+            receipt (witness owner field)
+            [reader & more] (:readers receipt)]
+        (and (= field (:field receipt)) (:omitted-nil? receipt) (false? (:required receipt))
+             (= completion-type (:type receipt) (:type node))
+             (context/call-with-types snapshot #(types/subtype? :null completion-type))
+             reader (empty? more) (= owner (:fn-id reader)) (= slot (:slot-id reader))
+             (= [] (:uses reader)) (empty? (:callbacks reader)))))))
+
+
 (defn- overridable-defaults
   [snapshot seed reader-index [arg binding] [primary & copies]]
   (let [witness (:source-overridable-value-readers snapshot)
@@ -1230,8 +1246,10 @@
         returned (when (and edge (empty? copies) (empty? (:policy arg)) (uuid? (:ref-fn-id binding)))
                    (when-let [w (:source-owner-value-readers snapshot)]
                      (w field binding edge)))
-        proof (or returned repeated (when (and witness (uuid? (:ref-fn-id binding)) (empty? copies) (seq routes)
-                                               (empty? (:policy arg)))
+        literal-defaults? (and (true? (:value-present binding)) (string? (:value binding))
+                               (empty? copies) (seq routes) (empty? (:policy arg)))
+        proof (or returned repeated (when (and witness (or (uuid? (:ref-fn-id binding)) literal-defaults?)
+                                               (empty? copies) (seq routes) (empty? (:policy arg)))
                                       (witness field binding)))
         defaults (when-let [{:keys [overridable]} proof]
                    (let [matches (into [] (keep (fn [route]
@@ -1246,7 +1264,9 @@
                                                           (types/record-type? (:type node))
                                                           (= (:type node) (:completion-type route))
                                                           (not-any? :fields (:fields node))))
-                                                 (not (contains? node :default)) (not (:default-source node)))))
+                                                 (or (not (contains? node :default))
+                                                     (original-omission-default? snapshot seed field route node))
+                                                 (not (:default-source node)))))
                                         matches))
                        (let [defaults (mapv (fn [{:keys [address origin-field-id completion-type]}]
                                               (let [reader (binding-certificate snapshot seed
@@ -1260,7 +1280,7 @@
                    (let [residual (set (map :origin-field-id routes))]
                      (not (and returned (= residual (:overridable returned))
                                (= residual (set (map #(first (second (:address %))) defaults)))))))
-              (and repeated (empty? defaults)))
+              (and (or repeated literal-defaults?) (empty? defaults)))
       (reject! :scope-replay-mismatch))
     defaults))
 

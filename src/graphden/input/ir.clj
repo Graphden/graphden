@@ -1484,7 +1484,7 @@
                                              (and (= 1 (count parameters)) (seq call-sites)
                                                   (or (every? #(= [] (:value-path %)) call-sites)
                                                       (declared-record-parameter? analysis scope parameters call-sites callable-type))
-                                                  (lookup-abi/positional-map-callback? analysis scopes address)))
+                                                  (lookup-abi/positional-collection-callback? analysis scopes address)))
                        recursive? (and recursive-parameters?
                                        (= recursion/parameters parameters)
                                        (recursion/step? (get-in analysis [:scopes (second owner) :signature-source :root-entry])

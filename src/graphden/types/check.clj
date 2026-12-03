@@ -91,6 +91,7 @@
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]
+    [graphden.types.validator :as validator]
     [graphden.types.view :as view]))
 
 
@@ -636,20 +637,34 @@
            (gradual/fits? actual expected [(:value expression)]))))
 
 
+(defn- checked-outer-read?
+  "Keep an independently proved callback binder rigid at a concrete, validatable
+   consumer. check-input-binding retains its deferred field-read obligation."
+  [binder expected actual substitution]
+  (and binder (= binder actual) (types/type-var? binder) (types/type-var? (types/resolve substitution binder))
+       (or (keyword? expected) (and (types/union-type? expected) (every? keyword? (types/union-members expected))))
+       (try (= expected (validator/checked-type expected))
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error))
+              false))))
+
+
 (defn check-input-binding
   "ID-addressed entry to the existing directional binding checker. This does
    not infer a reference mode or publish a signature. The caller supplies the
    actual type after ref/capture classification and scopes the type registry.
    Gradual acceptance and unproved refinements remain explicit deferred
    evidence. Error data omits literal payloads."
-  [{:keys [address expected actual expression substitution]}]
+  [{:keys [address expected actual expression substitution outer-parameter-binder]}]
   (if (nil? actual)
     {:status :deferred :reason :missing-actual-type :substitution substitution}
     (let [expected (or (jsonb-binding-target expected actual) (map-binding-target expected actual))
           b-form (when (= :value (:kind expression)) {:value (:value expression)})]
       (try
-        (let [next-subst (binding [*source-info* {}]
-                           (check-binding! nil address expected actual (or substitution {}) nil b-form))
+        (let [next-subst (if (checked-outer-read? outer-parameter-binder expected actual substitution)
+                           (or substitution {})
+                           (binding [*source-info* {}]
+                             (check-binding! nil address expected actual (or substitution {}) nil b-form)))
               expected (types/resolve next-subst expected)
               actual (types/resolve next-subst actual)
               ;; An exact JSON value type can be forwarded unchanged. Broader
@@ -2537,6 +2552,7 @@
       (let [proof (check-input-binding
                     {:address (:address info) :expected (get-in root-entry [:args argument])
                      :actual (:type info) :substitution substitution
+                     :outer-parameter-binder (:outer-parameter-binder info)
                      :expression (if (:value-present info)
                                    {:kind :value :value (:value info)}
                                    {:kind :type-fact})})]

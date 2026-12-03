@@ -128,3 +128,31 @@
                      (assoc-in graph [:scopes [] :proofs source :status] :deferred)
                      (assoc-in graph [:scopes [] :bindings source :reference :actual-type] :text)]]
       (is (= declared (read-type changed))))))
+
+
+(deftest only-an-outer-unary-callables-free-cell-lends-its-variable-to-a-branch-reader
+  (let [[owner callback call-id branch-id port slot reader] (repeatedly 7 random-uuid)
+        call [[owner []] [port]]
+        source [[owner [call-id]] [slot]]
+        path [call-id branch-id]
+        target [[owner path] [reader]]
+        at [:scopes path :bindings target]
+        field {:name :key :id slot :type 'b :required true}
+        edge {:from call :to (first source) :mode :graph-callable :binding-id call-id :target-fn-id callback}
+        graph {:fn-id owner :dependencies [edge]
+               :scopes {[] {:bindings {call {:binding-id call-id :expression {:kind :ref :fn-id callback}
+                                             :expected-type '[:fn {:key b} b #{} :unknown]}}}
+                        [call-id] {:fn-id callback :configured-contract {:fields [field]}}
+                        path {:configured-contract {:fields [{:id reader :name :word :type :text}]}
+                              :bindings {target {:expression {:kind :projection :scope (first source) :path [slot]}}}}}}
+        proof #(get-in (projections/prepare % {}) (conj at :outer-parameter-binder))]
+    (is (= 'b (proof graph)))
+    (doseq [changed [(assoc-in graph [:dependencies 0 :mode] :value)
+                     (assoc-in graph [:dependencies 0 :target-fn-id] (random-uuid))
+                     (assoc-in graph [:scopes [] :bindings call :expression :fn-id] (random-uuid))
+                     (assoc-in graph [:scopes [] :bindings call :expected-type] '[:fn {:other b} b #{} :unknown])
+                     (assoc-in graph [:scopes [] :bindings call :expected-type] '[:fn {:key b :side :text} b #{} :unknown])
+                     (assoc-in graph [:scopes [call-id] :bindings source] {:expression {:kind :value :value :other}})
+                     (assoc-in graph [:scopes [call-id] :configured-contract :fields 0 :default] false)
+                     (assoc-in graph [:scopes [call-id] :configured-contract :fields 0 :default-source] call)]]
+      (is (nil? (proof changed))))))

@@ -259,12 +259,17 @@
                                 base (if source (fact source pending) (reference-fact graph entry))
                                 base (if-let [present (present-projection graph entry)]
                                        (assoc base :type (:actual-type present)) base)
-                                names (subvec (names-at contract path) (count prefix))]
-                            (project-fact base names))
+                                names (subvec (names-at contract path) (count prefix))
+                                binder (or (:outer-parameter-binder entry)
+                                           (when (and (= scope (first source)) (= 1 (count prefix) (count (second source))))
+                                             (:outer-parameter-binder base)))]
+                            (cond-> (dissoc (project-fact base names) :outer-parameter-binder)
+                              (and binder (empty? names) (:free? base) (= binder (:type base)))
+                              (assoc :outer-parameter-binder binder)))
                           routed
                           (let [[prefix source] routed
                                 names (subvec (names-at contract path) (count prefix))]
-                            (project-fact (fact source pending) names))
+                            (dissoc (project-fact (fact source pending) names) :outer-parameter-binder))
                           (:fields field)
                           (let [children (mapv (fn [child]
                                                  [child (fact [scope (conj path (:id child))] pending)])

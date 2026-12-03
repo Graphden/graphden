@@ -916,7 +916,8 @@
   "Share only original rows, graph and omission dispatch within this frozen
    owner proof. Every invocation creates a new private provenance bundle."
   [prepared owner roots legacy-graph]
-  (let [bundle (owner-provenance prepared owner roots)]
+  (let [bundle (owner-provenance prepared owner roots)
+        local (memoize (fn [id] (if (= id owner) bundle (owner-provenance prepared id roots))))]
     {:source-callback-readers (callback-readers* bundle)
      :source-env-callback-readers (env-callback-readers* bundle)
      :source-value-readers (value-reader-witness* bundle legacy-graph)
@@ -924,5 +925,6 @@
      :source-owner-value-readers (value-reader-policy-witness* bundle legacy-graph true)
      :source-public-input-names (delay (public-input-names* bundle))
      :source-public-input-readers (memoize (partial public-input-receipt* bundle))
+     :source-local-public-input-readers (memoize (fn [id field] (public-input-receipt* (local id) field)))
      :source-routed-value-readers (routed-value-reader-witness* bundle legacy-graph)
      :source-captured-default-witness (captured-default-witness* bundle)}))

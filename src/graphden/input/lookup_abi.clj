@@ -653,11 +653,12 @@
       {:name name :paths argument-paths})))
 
 
-(defn positional-map-callback?
-  "The exact native map invokes its function argument with one positional value."
+(defn positional-collection-callback?
+  "These verified collection functions invoke the checked callback with one positional value."
   [analysis scopes [scope path]]
   (let [{:keys [name paths]} (collection-abi analysis scopes scope)]
-    (and (= :map name) (= path (:func paths)))))
+    (when-let [parameter ({:map :func :filter :pred :group-by :key-fn :sort-by :key-fn} name)]
+      (= path (get paths parameter)))))
 
 
 (defn- fixed-keyword-rows?

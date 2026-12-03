@@ -168,10 +168,13 @@
           previous (:default-source node)]
       (when (or (and (:fields node) (not (and (types/record-type? (:type node))
                                               (not-any? :fields (:fields node)))))
-                (contains? node :default)
+                (and (contains? node :default)
+                     (not (and (nil? (:default node)) (false? (:required node)) (not= :any (:type node))
+                               (not (types/type-any? types/type-var? (:type node)))
+                               (types/subtype? :null (:type node)))))
                 (and previous (not= previous source)))
         (context/reject! :conflicting-field-default {:address [scope (:target-path row)]}))
-      (assoc node :default-source source))
+      (assoc (dissoc node :default) :default-source source))
     node))
 
 

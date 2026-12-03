@@ -959,12 +959,12 @@
   "Collect only positional projection rows owned by one verified source definition or its inline declarations."
   [package entry roots]
   (when (and (= :authored-source-equivalent (:verification entry))
-             (positional/potential-owner? (:prepared package) (:source entry)))
+             (positional/potential-owner? (:prepared package) (:source entry) roots))
     (let [root (:identity entry)
           nodes (tree-seq (comp seq :inline-definitions) (comp vals :inline-definitions) (:v2 entry))
           family (into #{} (map :fn-id) nodes)
           ordinary (dissoc package :staged-proposals :installed-positional-projections)
-          verified (freeze-source-analysis ordinary [root] roots)
+          verified (positional/install-callbacks (freeze-source-analysis ordinary [root] roots) (:prepared package) roots)
           rows (filterv (comp family :fn-id) (:positional-projections verified))]
       (when (seq rows) {:rows (vec (sort-by :id rows)) :source (:source entry) :proposed (:proposed entry)}))))
 
@@ -973,7 +973,7 @@
   "Recheck a known positional owner against its actual original declaration and native signatures."
   [package owner roots]
   (let [[original & duplicates] (get-in package [:originals owner])]
-    (when (and original (empty? duplicates) (positional/potential-owner? (:prepared package) original))
+    (when (and original (empty? duplicates) (positional/potential-owner? (:prepared package) original roots))
       (positional-product package (plan-entry package owner) roots))))
 
 
@@ -1000,6 +1000,9 @@
   "Apply certified ordinary input bindings after declaration and source checking."
   [package root roots]
   (let [frozen (freeze-source-analysis package [root] roots)
+        frozen (if (or (:staged-proposals package) (:installed-positional-projections package))
+                 frozen
+                 (positional/install-callbacks frozen (:prepared package) roots))
         products (:terminal-products package)
         certified (into {} (map (juxt :id identity)) (mapcat :rows (vals products)))
         installed (if (:staged-proposals package) (:installed-terminal-bindings package) certified)]

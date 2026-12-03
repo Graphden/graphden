@@ -349,3 +349,19 @@
     (is (= :ambiguous-reference-mode (get-in (entry (update ctx :bindings dissoc literal-row)) [:reference :reason])))
     (is (= :ambiguous-reference-mode
            (get-in (entry (assoc-in ctx [:type-bodies variable] [:union :int :fn-ref])) [:reference :reason])))))
+
+
+(deftest a-checked-positional-read-refines-the-demanded-field-without-specializing-the-outer-binder
+  (let [domain [:union :null :text]
+        info {:address [[(random-uuid) [(random-uuid)]] [(random-uuid)]]
+              :actual 'outer :expected domain :outer-parameter-binder 'outer :expression {:kind :projection}}
+        check #(check/check-input-binding (merge info %))]
+    (doseq [expected [domain :any]]
+      (is (= {:status :deferred :reason :runtime-type-obligation :substitution {}}
+             (check {:expected expected}))))
+    (is (= domain (get-in (check {:outer-parameter-binder 'foreign}) [:substitution 'outer])))
+    (is (= :any (get-in (check {:expected 'local :actual :any}) [:substitution 'local])))
+    (is (= :types/check-failed (try (check {:substitution {'outer :int}})
+                                    (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
+    (is (= :types/check-failed (try (check {:actual :int})
+                                    (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))

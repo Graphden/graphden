@@ -174,6 +174,27 @@
     (is (identical? second-error (second @calls)))))
 
 
+(deftest a-walk-callback-receives-the-original-map-entry-without-forcing-its-value
+  (let [definitions {:root {:input {:visit [:fn {:node :any} :bool #{}]} :return [:list :bool]
+                            :bindings {[:visit] {:ref :classify :id :walk-node}}}
+                     :classify {:input {:node :any} :return :bool}}
+        forced (atom 0)
+        head [:key 1]
+        entry (first {:key 1})
+        delayed (first {:key (lazy-seq (swap! forced inc) [1])})
+        seen (atom [])
+        functions {:root (fn [args _] (mapv (runtime/resolve-arg args :visit) [head entry delayed]))
+                   :classify (fn [args _]
+                               (let [node (runtime/resolve-arg args :node)]
+                                 (swap! seen conj node)
+                                 (map-entry? node)))}
+        {:keys [closure]} (compiled definitions functions)]
+    (is (= head entry))
+    (is (= [false true true] (invoke closure)))
+    (is (every? true? (map identical? [head entry delayed] @seen)))
+    (is (zero? @forced))))
+
+
 (deftest native-callback-continuations-keep-their-opaque-identity
   (let [definitions {:root {:input {:handler [:fn {:next :any} :text #{}]} :return :text
                             :bindings {[:handler] {:ref :route :id :handler-use}}}

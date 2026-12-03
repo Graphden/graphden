@@ -136,6 +136,32 @@
       declared)))
 
 
+(defn- outer-parameter-read
+  "A subcall can validate its own view of a callback argument when demanded.
+   Its successful local read cannot constrain the enclosing callable's binder."
+  [graph by-scope {:keys [source from actual-type]}]
+  (when (types/type-var? actual-type)
+    (let [[[owner prefix :as scope] [slot :as fields]] source
+          [[root path] target] from
+          node (get-in graph [:scopes prefix])
+          field (descriptor/find-node (:configured-contract node) fields)
+          edge (get by-scope scope)
+          call (get-in graph [:scopes (second (first (:from edge))) :bindings (:from edge)])
+          parameter (:name field)
+          schema (:expected-type call)]
+      (when (and (uuid? owner) (= root owner (:fn-id graph))
+                 (= [slot] fields) (= 1 (count target)) (seq prefix)
+                 (< (count prefix) (count path)) (prefix? prefix path)
+                 (= :graph-callable (:mode edge)) (= (peek prefix) (:binding-id edge) (:binding-id call))
+                 (= (:fn-id node) (:target-fn-id edge) (get-in call [:expression :fn-id]))
+                 (= :ref (get-in call [:expression :kind])) (types/fn-type? schema)
+                 (= #{parameter} (set (keys (types/fn-args schema))))
+                 (= slot (:id field)) (not (:fields field)) (= actual-type (:type field))
+                 (nil? (get-in node [:bindings source])) (nil? (:default-source field))
+                 (or (not (contains? field :default)) (nil? (:default field))))
+        actual-type))))
+
+
 (defn prepare
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
@@ -173,12 +199,17 @@
                            (:input-routes graph))
         graph (assoc graph :input-routes input-routes)]
     (value-order (value-dependencies graph (concat routes input-routes)))
-    (reduce (fn [result {:keys [from source actual-type presence-source nil-when-absent? callback-only?]}]
-              (assoc-in result [:scopes (second (first from)) :bindings from :reference]
-                        (cond-> {:mode :projection :actual-type actual-type :source source}
-                          presence-source (assoc :presence-source presence-source)
-                          nil-when-absent? (assoc :nil-when-absent? true)
-                          callback-only? (assoc :callback-only? true))))
+    (reduce (fn [result {:keys [from source actual-type presence-source nil-when-absent? callback-only?] :as route}]
+              (let [at [:scopes (second (first from)) :bindings from]
+                    binder (outer-parameter-read graph by-scope route)
+                    reference (cond-> {:mode :projection :actual-type actual-type :source source}
+                                presence-source (assoc :presence-source presence-source)
+                                nil-when-absent? (assoc :nil-when-absent? true)
+                                callback-only? (assoc :callback-only? true))]
+                (update-in result at (fn [entry]
+                                       (cond-> (assoc entry :reference reference)
+                                         binder (assoc :outer-parameter-binder binder)
+                                         (not binder) (dissoc :outer-parameter-binder))))))
             (assoc graph :projections routes) routes)))
 
 

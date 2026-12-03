@@ -19,17 +19,21 @@
   (lookups/env-binding-route-ids owner writer native (lookups/fn-owned-slot-ids owner graph) graph))
 
 
-(defn- callback-environment
-  [graph owner env {:keys [ref-id slot-id] :as binding}]
+(defn- callback-invocation
+  [graph owner env {:keys [ref-id slot-id] :as binding} value]
   (let [row (or (lookups/closest-binding-for-slot owner slot-id graph) binding)
         parameters (renames/hof-lambda-params ref-id slot-id row owner graph)
         positional (renames/hof-lambda-slot-routes ref-id parameters graph)
-        captured (renames/build-hof-translation ref-id parameters graph)
-        supplied (zipmap parameters (repeat ::parameter))]
-    ;; Use the actual compiler's presence/thunk and positional precedence rules.
-    (#'eager/with-hof-lambda-args
-     (#'eager/apply-hof-translation (apply dissoc env (keys positional)) captured)
-     supplied positional)))
+        captured (renames/build-hof-translation ref-id parameters graph)]
+    {:parameters parameters :positional positional
+     :arguments (#'eager/with-hof-lambda-args
+                 (#'eager/apply-hof-translation (apply dissoc env (keys positional)) captured)
+                 (zipmap parameters (repeat value)) positional)}))
+
+
+(defn- callback-environment
+  [graph owner env binding]
+  (:arguments (callback-invocation graph owner env binding ::parameter)))
 
 
 (defn- reference-environment
@@ -158,6 +162,20 @@
     {:positional (:readers (reader-ownership* graph (:ref-id binding) nil ::parameter env))
      :ambient (when (seq values)
                 (:readers (reader-ownership* graph (:ref-id binding) nil (val (first values)) env)))}))
+
+
+(defn unary-positional-readers
+  "Follow one invocation marker through the original unary callback. Nested
+   invocations install their own marker. Each retained read has an explicit
+   overwritten positional UUID, so an ambient name alone cannot authorize it."
+  [graph owner binding]
+  (let [marker (Object.)
+        {:keys [parameters positional arguments]} (callback-invocation graph owner {} binding marker)]
+    (when (= 1 (count parameters))
+      (let [parameter (first parameters)
+            observed (:readers (reader-ownership* graph (:ref-id binding) nil marker arguments))]
+        (when (and (seq observed) (every? #(= parameter (:name %) (get positional (:slot-id %))) observed))
+          {:parameter parameter :readers observed})))))
 
 
 (defn absent-reader-ownership

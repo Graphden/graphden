@@ -5,6 +5,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.input.source-callback-cells :as callback-cells]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -102,28 +103,36 @@
   (reduce #(install-use %1 prepared roots %2) frozen (keep (partial conditional-map frozen) (vals (get-in frozen [:context :bindings])))))
 
 
+(defn install-callbacks
+  "Supplement a completed source freeze, never an omitted proof baseline."
+  [frozen prepared roots]
+  (callback-cells/install frozen prepared roots))
+
+
 (defn potential-owner?
-  [prepared source]
-  (boolean
-    (some (fn [form]
-            (when (map? form)
-              (let [function (get-in form [:args :func])
-                    callback (get-in prepared [:defs-by-name function])]
-                (and (keyword? function) (= map-id (get-in prepared [:name->id (:parent form)]))
-                     (= if-id (get-in prepared [:name->id (:parent callback)]))
-                     (= {:as :item} (get-in callback [:args :else]))
-                     (every? (fn [branch]
-                               (let [reader (get-in callback [:args branch])
-                                     child (get-in prepared [:defs-by-name reader])
-                                     native (get-in prepared [:defs-by-name (:parent child)])]
-                                 (some (fn [[field spec]]
-                                         (and (= {:as :item} spec)
-                                              (contains? #{:text :nullable-text [:union :null :text]}
-                                                         (get-in native [:args field :type]))))
-                                       (:args child))))
-                             [:test :then])))))
-          (tree-seq #(or (vector? %) (and (map? %) (map? (:args %))))
-                    #(if (vector? %) % (vals (:args %))) source))))
+  ([prepared source] (potential-owner? prepared source {}))
+  ([prepared source roots]
+   (or (callback-cells/potential-owner? prepared source roots)
+       (boolean
+         (some (fn [form]
+                 (when (map? form)
+                   (let [function (get-in form [:args :func])
+                         callback (get-in prepared [:defs-by-name function])]
+                     (and (keyword? function) (= map-id (get-in prepared [:name->id (:parent form)]))
+                          (= if-id (get-in prepared [:name->id (:parent callback)]))
+                          (= {:as :item} (get-in callback [:args :else]))
+                          (every? (fn [branch]
+                                    (let [reader (get-in callback [:args branch])
+                                          child (get-in prepared [:defs-by-name reader])
+                                          native (get-in prepared [:defs-by-name (:parent child)])]
+                                      (some (fn [[field spec]]
+                                              (and (= {:as :item} spec)
+                                                   (contains? #{:text :nullable-text [:union :null :text]}
+                                                              (get-in native [:args field :type]))))
+                                            (:args child))))
+                                  [:test :then])))))
+               (tree-seq #(or (vector? %) (and (map? %) (map? (:args %))))
+                         #(if (vector? %) % (vals (:args %))) source))))))
 
 
 (defn replay

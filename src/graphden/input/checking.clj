@@ -13,7 +13,7 @@
 
 
 (defn check-entry
-  [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type]}]
+  [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type outer-parameter-binder]}]
   (cond
     (= :unresolved (:mode reference))
     {:status :deferred :reason (:reason reference) :substitution substitution}
@@ -34,6 +34,7 @@
     (check-expression {:address address :expected (if (#{:graph-callable :callable-producer} (:mode reference))
                                                     (or (types/set-predicate-signature expected-type) expected-type)
                                                     expected-type)
+                       :outer-parameter-binder outer-parameter-binder
                        :actual (if (and (= :never guarded-read-type) (= :value (:mode reference)) (= :null (:actual-type reference)))
                                  :never
                                  (or (:callable-type reference) (:actual-type reference)))

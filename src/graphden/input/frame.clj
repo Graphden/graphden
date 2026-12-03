@@ -11,6 +11,8 @@
     [graphden.input.memo :as memo]
     [graphden.input.runtime :as input])
   (:import
+    (clojure.lang
+      MapEntry)
     (java.util
       IdentityHashMap)))
 
@@ -75,7 +77,8 @@
   (let [state (when recursive-parameters?
                 (into #{} (keep #(when (= :input (:name %)) (:address %))) call-sites))
         opaque (filter (fn [[address value]]
-                         (or (contains? state address) (fn? value) (instance? Exception value)))
+                         (or (contains? state address) (fn? value) (instance? Exception value)
+                             (instance? MapEntry value)))
                        supplied)]
     (when-let [entries (seq opaque)]
       (let [cells (IdentityHashMap.)]

@@ -785,19 +785,27 @@
     (is (not (fits? actual (assoc expected 4 #{:browser-main}))))))
 
 
-(deftest only-the-exact-native-map-function-field-is-positional
-  (let [native (ids/fn-id "core.hof" :map)
-        scope [(random-uuid) []]
-        paths (into {} (map (fn [k] [k [(ids/slot-id native k)]])) [:func :coll])
-        abi {:base-fn-id native :argument-paths paths
-             :root-entry {:fn-id native :name :map :namespace "core.hof" :effects #{}
-                          :args '{:coll [:list a] :func [:fn {:item a} b :any :unknown]}
-                          :return '[:list b]}}
-        graph {:scopes {[] {:signature-source abi}}}
-        check #(lookup/positional-map-callback? graph {scope %1} [scope %2])]
-    (is (check abi (:func paths)))
-    (is (not (check abi (:coll paths))))
-    (is (not (check (assoc-in abi [:root-entry :args :func] :any) (:func paths))))))
+(deftest only-verified-unary-collection-callback-fields-are-positional
+  (doseq [[name arg callback ret] '[[:map :func [:fn {:item a} b :any :unknown] [:list b]]
+                                    [:filter :pred [:fn {:item a} :bool #{} :unknown] [:list a]]
+                                    [:sort-by :key-fn [:fn {:item a} b #{} :unknown] [:list a]]
+                                    [:group-by :key-fn [:fn {:item a} b #{} :unknown] [:map b [:list a]]]]]
+    (let [native (ids/fn-id "core.hof" name)
+          scope [(random-uuid) []]
+          paths (into {} (map (fn [k] [k [(ids/slot-id native k)]])) [arg :coll])
+          abi {:base-fn-id native :argument-paths paths
+               :root-entry {:fn-id native :name name :namespace "core.hof" :effects #{}
+                            :args {:coll '[:list a] arg callback} :return ret}}
+          verified? (fn [source path]
+                      (lookup/positional-collection-callback? {:scopes {[] {:signature-source source}}}
+                                                              {scope source} [scope path]))]
+      (is (verified? abi (paths arg)))
+      (is (not (verified? abi (paths :coll))))
+      (doseq [changed [(assoc-in abi [:root-entry :args arg] :any)
+                       (assoc-in abi [:root-entry :return] :any)
+                       (assoc-in abi [:root-entry :effects] #{:io})
+                       (assoc-in abi [:argument-paths arg] [(random-uuid)])]]
+        (is (not (verified? changed (get-in changed [:argument-paths arg]))))))))
 
 
 (deftest explicit-zero-parameter-closure-has-only-lexical-captures

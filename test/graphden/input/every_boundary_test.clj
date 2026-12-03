@@ -21,36 +21,44 @@
 
 
 (defn- fixture
-  []
-  (let [every (:every? @fixtures/web-base-definitions)
-        forms (vec (concat (fixtures/declarations "packages/core/hof/fns.edn" #{:every?})
-                           (map #(assoc % :namespace "every-boundary")
-                                [{:name :producer :args {} :return-type [:list :keyword]}
-                                 {:name :predicate :args {:item {:type :keyword}} :return-type :any}
-                                 {:name :callback :parent :predicate :lambda-params [:item]}
-                                 {:name :closed :parent :every? :args {:pred :callback :coll :producer}}
-                                 {:name :open :parent :every? :args {:pred :callback}}])))
-        data (atom [])
-        visited (atom [])
-        custom {:producer (fn [_ _] @data)
-                :predicate (fn [args _]
-                             (let [item (runtime/resolve-arg args :item)]
-                               (swap! visited conj item) (not= :stop item)))}
-        native-definitions (into {:every? every}
-                                 (for [{:keys [name] :as fd} forms :when (custom name)] [name (assoc fd :impl (custom name))]))
-        _ (doseq [[name {module :namespace :as fd}] native-definitions]
-            (registry/record-rich-types! (ids/fn-id module name) name fd))
-        prepared (parse/prepare-module forms {} {})
-        signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) (parse/parse-prepared-module prepared))
-        impls (into {} (map (fn [[name {module :namespace :keys [impl]}]] [(ids/fn-id module name) impl])) native-definitions)
-        trusted (update-vals signatures (fn [s] {:signature s :impl (get impls (:fn-id s))}))
-        package (snapshot/package-index prepared forms)]
-    {:data data :visited visited
-     :programs (fn [name]
-                 (let [owner (ids/fn-id "every-boundary" name)
-                       rows (select-keys (:context (snapshot/freeze-invocation package owner signatures)) [:fns :fields :members :bindings])]
-                   [(execution/compile-package package owner signatures impls)
-                    (input/compile-stored (context/build-context rows) owner trusted)]))}))
+  ([] (fixture false))
+  ([captured?]
+   (let [every (:every? @fixtures/web-base-definitions)
+         capture-type (if (= :record captured?) {:stop :keyword :spare :text} :keyword)
+         forms (vec (concat (fixtures/declarations "packages/core/hof/fns.edn" #{:every?})
+                            (map #(assoc % :namespace "every-boundary")
+                                 [{:name :producer :args {} :return-type [:list :keyword]}
+                                  {:name :predicate
+                                   :args (cond-> {:item {:type :keyword}} captured? (assoc :mark {:type capture-type}))
+                                   :return-type :any}
+                                  {:name :callback :parent :predicate :lambda-params [:item]}
+                                  {:name :closed :parent :every? :args {:pred :callback :coll :producer}}
+                                  {:name :open :parent :every? :args {:pred :callback}}])))
+         data (atom [])
+         visited (atom [])
+         custom {:producer (fn [_ _] @data)
+                 :predicate (fn [args _]
+                              (let [item (runtime/resolve-arg args :item)]
+                                (swap! visited conj item)
+                                (not= (if captured?
+                                        (let [mark (runtime/resolve-arg args :mark)]
+                                          (if (= :record captured?) (:stop mark) mark))
+                                        :stop) item)))}
+         native-definitions (into {:every? every}
+                                  (for [{:keys [name] :as fd} forms :when (custom name)] [name (assoc fd :impl (custom name))]))
+         _ (doseq [[name {module :namespace :as fd}] native-definitions]
+             (registry/record-rich-types! (ids/fn-id module name) name fd))
+         prepared (parse/prepare-module forms {} {})
+         signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) (parse/parse-prepared-module prepared))
+         impls (into {} (map (fn [[name {module :namespace :keys [impl]}]] [(ids/fn-id module name) impl])) native-definitions)
+         trusted (update-vals signatures (fn [s] {:signature s :impl (get impls (:fn-id s))}))
+         package (snapshot/package-index prepared forms)]
+     {:data data :visited visited
+      :programs (fn [name]
+                  (let [owner (ids/fn-id "every-boundary" name)
+                        rows (select-keys (:context (snapshot/freeze-invocation package owner signatures)) [:fns :fields :members :bindings])]
+                    [(execution/compile-package package owner signatures impls)
+                     (input/compile-stored (context/build-context rows) owner trusted)]))})))
 
 
 (defn- error-data
@@ -103,3 +111,72 @@
       (is (nil? (guarded analysis expressions
                          (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]) closures)))
       (is (nil? (callbacks/every-read-type (stock analysis expressions scopes closures) address nil))))))
+
+
+(deftest every-boundaries-allow-checked-ordinary-captured-inputs
+  (let [{:keys [data visited programs]} (fixture true)]
+    (doseq [kind [:closed :open]
+            program (programs kind)]
+      (let [forces (atom 0)
+            tail (fn [] (lazy-seq (swap! forces inc) (throw (ex-info "Unvisited captured tail" {}))))
+            invoke (fn [value mark]
+                     (reset! visited []) (reset! data value)
+                     ((:invoke program)
+                      (cells/record-view
+                        (cond-> {:pred (cells/value-cell {:mark mark})}
+                          (= kind :open) (assoc :coll (cells/value-cell value)))) {}))]
+        (is (false? (invoke (lazy-seq (cons :stop (tail))) :stop)))
+        (is (= [:stop] @visited))
+        (is (zero? @forces))
+        (is (= :execution-error/type-mismatch
+               (:type (error-data #(invoke (lazy-seq (cons "bad-keyword" (tail))) :stop)))))
+        (is (zero? @forces))
+        (is (true? (invoke [:one :two] :stop)))
+        (is (false? (invoke [:one :two] :two)))
+        (is (= :execution-error/type-mismatch (:type (error-data #(invoke [:one] "bad-mark")))))
+        (is (true? (invoke [] :stop)))))))
+
+
+(deftest every-captured-input-boundaries-reject-unproved-cells
+  (let [stock callbacks/with-every-boundaries
+        captured (atom nil)]
+    (with-redefs [callbacks/with-every-boundaries
+                  (fn [& args] (reset! captured (vec args)) (apply stock args))]
+      ((:programs (fixture true)) :closed))
+    (let [[analysis expressions scopes closures] @captured
+          [scope native] (first (filter #(= :every? (get-in % [1 :root-entry :name])) scopes))
+          address [scope (get-in native [:argument-paths :coll])]
+          expected (get-in expressions [address :type])
+          callback [scope (get-in native [:argument-paths :pred])]
+          external (first (get-in closures [callback :external-addresses]))
+          parameter (get-in closures [callback :call-sites 0 :address])
+          guarded (fn [e c] (callbacks/every-read-type (stock analysis e scopes c) address expected))]
+      (is (seq (get-in closures [callback :external-addresses])))
+      (is (empty? (get-in closures [callback :capture-sources])))
+      (is (some? (guarded expressions closures)))
+      (is (nil? (guarded (assoc-in expressions [external :op] :read) closures)))
+      (is (nil? (guarded (assoc-in expressions [external :optional-native-read?] true) closures)))
+      (is (nil? (guarded (dissoc expressions external) closures)))
+      (is (nil? (guarded (assoc-in expressions [external :type] :any) closures)))
+      (is (nil? (guarded expressions (assoc-in closures [callback :external-addresses] #{parameter}))))
+      (is (nil? (guarded expressions (assoc-in closures [callback :external-addresses]
+                                               #{[(first external) [(random-uuid)]]}))))
+      (is (nil? (guarded expressions (assoc-in closures [callback :capture-sources] {parameter external}))))
+      (is (nil? (guarded (assoc-in expressions [parameter :type] :any) closures)))
+      (is (nil? (guarded expressions (assoc-in closures [callback :type] [:fn {:item :keyword} :any #{:db} :unknown]))))
+      (is (nil? (guarded (assoc-in expressions [callback :target-id] (random-uuid)) closures))))))
+
+
+(deftest every-boundaries-retain-lazy-captured-record-fields
+  (let [{:keys [data programs]} (fixture :record)]
+    (doseq [program (programs :closed)]
+      (let [forces (atom 0)
+            spare (cells/field-cell #(do (swap! forces inc) (throw (ex-info "Unused captured field" {}))))
+            mark (cells/record-view {:stop (cells/value-cell :stop) :spare spare})
+            invoke (fn [value]
+                     (reset! data value)
+                     ((:invoke program) (cells/record-view {:pred (cells/value-cell {:mark mark})}) {}))]
+        (is (false? (invoke [:stop])))
+        (is (true? (invoke [:one :two])))
+        (is (= :execution-error/type-mismatch (:type (error-data #(invoke ["bad-keyword"])))))
+        (is (zero? @forces))))))

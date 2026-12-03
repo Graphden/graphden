@@ -51,7 +51,7 @@
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
         checks (merge-with into
                            (into {} (keep (fn [[address {:keys [op type optional-native-read?]}]]
-                                            (when (and (= :supplied op) (not optional-native-read?)) [address [type]])))
+                                            (when (and (= :supplied op) (not optional-native-read?)) [address [(or (callback-input/read-type (::callback-input/primary-reads plan) address type) type)]])))
                                  (:expressions plan))
                            (:value-obligations plan))
         validators (context/call-with-types

@@ -1,6 +1,7 @@
 (ns graphden.input.callback-input
   "Delegate list element checks to exhaustive native HOF callback input cells."
   (:require
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -39,31 +40,58 @@
   (and (= root owner) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
 
 
+(defn- guarded-external-inputs?
+  "IR has routed these ordinary inputs to the enclosing frame. Keep their
+   own checked cells, independently of the callback's element cells."
+  [analysis expressions addresses]
+  (every? (fn [address]
+            (let [[scope path] address
+                  field (descriptor/find-node (get-in analysis [:scopes (second scope) :configured-contract]) path)
+                  {:keys [op type fields required-fields optional-native-read?]} (get expressions address)]
+              (and field (= type (:type field))
+                   (case op
+                     :supplied (and (not optional-native-read?) (validatable? type))
+                     :record (and (types/record-type? type)
+                                  (= (set (keys type)) (set (map first fields)))
+                                  (= (set (map second fields)) (set required-fields))
+                                  (every? (fn [[name child]]
+                                            (and (contains? addresses child)
+                                                 (= (get type name) (get-in expressions [child :type])))) fields))
+                     false)))) addresses))
+
+
 (defn- guarded-callback?
-  [analysis expressions closures address element]
-  (let [{:keys [parameters parameter-surface call-sites external-addresses capture-sources type scope]} (get closures address)
-        parameter (first parameters)
-        nodes (get-in parameter-surface [:root :fields])
-        node (first nodes)
-        leaves (when node (remove :fields (tree-seq :fields :fields node)))
-        expression (get expressions address)]
-    (and (= 1 (count parameters))
-         (= 1 (count (types/fn-args type)))
-         (= [element] (vec (vals (types/fn-args type))))
-         (= :closure (:op expression)) (= scope (:scope expression))
-         (= (:target-id expression) (get-in analysis [:scopes (second scope) :fn-id]))
-         (empty? external-addresses) (empty? capture-sources)
-         (seq call-sites) (every? #(inside-callback? scope (:address %)) call-sites)
-         (if parameter-surface
-           (and (= 1 (count nodes)) (= parameter (:name node))
-                (guarded-node? expressions node element)
-                (= (frequencies (map :address leaves)) (frequencies (map :address call-sites))))
-           (and (not (types/record-type? element)) (validatable? element)
-                (every? #(= parameter (:name %)) call-sites)
-                (every? (fn [{:keys [address]}]
-                          (let [cell (get expressions address)]
-                            (and (= :supplied (:op cell)) (= element (:type cell))
-                                 (not (:optional-native-read? cell))))) call-sites))))))
+  ([analysis expressions closures address element]
+   (guarded-callback? analysis expressions closures address element false))
+  ([analysis expressions closures address element ordinary-inputs?]
+   (let [{:keys [parameters parameter-surface call-sites external-addresses capture-sources type scope]} (get closures address)
+         parameter (first parameters)
+         nodes (get-in parameter-surface [:root :fields])
+         node (first nodes)
+         leaves (when node (remove :fields (tree-seq :fields :fields node)))
+         expression (get expressions address)]
+     (and (= 1 (count parameters))
+          (= 1 (count (types/fn-args type)))
+          (= [element] (vec (vals (types/fn-args type))))
+          (= :closure (:op expression)) (= scope (:scope expression))
+          (= (:target-id expression) (get-in analysis [:scopes (second scope) :fn-id]))
+          (or (empty? external-addresses)
+              (and ordinary-inputs?
+                   (every? #(inside-callback? scope %) external-addresses)
+                   (not-any? (set (map :address call-sites)) external-addresses)
+                   (guarded-external-inputs? analysis expressions (set external-addresses))))
+          (empty? capture-sources)
+          (seq call-sites) (every? #(inside-callback? scope (:address %)) call-sites)
+          (if parameter-surface
+            (and (= 1 (count nodes)) (= parameter (:name node))
+                 (guarded-node? expressions node element)
+                 (= (frequencies (map :address leaves)) (frequencies (map :address call-sites))))
+            (and (not (types/record-type? element)) (validatable? element)
+                 (every? #(= parameter (:name %)) call-sites)
+                 (every? (fn [{:keys [address]}]
+                           (let [cell (get expressions address)]
+                             (and (= :supplied (:op cell)) (= element (:type cell))
+                                  (not (:optional-native-read? cell))))) call-sites)))))))
 
 
 (defn- consumer
@@ -106,6 +134,107 @@
             (recur (concat (next todo) (get-in index [:parents at])) (conj seen at)))))))
 
 
+(def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
+
+
+(defn- exclusive?
+  [index address readers]
+  (and (= readers (get-in index [:reads address] #{}))
+       (not (contains? (:captures index) address))
+       (not (container-escape? index address))))
+
+
+(defn- filter-entry-cell
+  [analysis expressions scopes closures index address element producer-type]
+  (let [[scope] address
+        callback [scope (get-in scopes [scope :argument-paths :pred])]
+        {:keys [call-sites parameters type]} (get closures callback)
+        cell (:address (first call-sites))]
+    ;; A flat map with unconstrained values validates only its keys. Force
+    ;; the original supplied cell for the parameter, never a record view.
+    (when (and (exclusive? index address #{}) (exclusive? index callback #{})
+               (= :filter (consumer analysis expressions scopes closures address element))
+               (= [:list element] (get-in expressions [address :type])
+                  (get-in analysis [:scopes (second scope) :bindings address :expected-type]))
+               (= producer-type (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type]))
+               (= :bool (types/fn-ret type)) (= #{} (types/fn-effects type))
+               (= (first parameters) (:name (first call-sites)))
+               (= {:op :supplied :type element} (select-keys (expressions cell) [:op :type]))
+               (not (:optional-native-read? (expressions cell))))
+      [callback cell])))
+
+
+(defn- nullable-primary-reads
+  [expressions index primary origin type]
+  (loop [address origin readers (if (= primary origin) #{} #{primary}) approved {}]
+    (let [{:keys [op source] :as expression} (get expressions address)]
+      (if (and (= type (:type expression)) (not (contains? approved address))
+               (or (= address primary) (not (contains? (:arguments index) address)))
+               (exclusive? index address readers))
+        (let [approved (assoc approved address type)]
+          (if (= :read op) (recur source #{address} approved) approved))
+        approved))))
+
+
+(defn- primary-origin
+  [analysis expressions index node primary]
+  (let [{:keys [op source type]} (expressions primary)
+        input (get-in node [:bindings primary])
+        origin-type (:type (get expressions source))]
+    (when (= type (:expected-type input))
+      (if (= :any type)
+        ;; A stored native operand may be broad although its owned alias has
+        ;; an exact retained check. It reaches the native only by this read.
+        (when (and (= :read op) (= (first primary) (first source))
+                   (exclusive? index primary #{})
+                   (= {:kind :projection :scope (first source) :path (second source)} (:expression input))
+                   (= :projection (get-in input [:reference :mode]))
+                   (= source (get-in input [:reference :source]))
+                   (= origin-type (get-in input [:reference :actual-type]) (get-in node [:bindings source :expected-type]))
+                   (some #(and (= source (:address %)) (= origin-type (:expected-type %))
+                               (= :field-read (:trigger %))) (:obligations analysis)))
+          source)
+        primary))))
+
+
+(defn filter-primary-checks
+  "A coalesce with a literal empty fallback can deliver a nullable list to
+   filters whose callbacks validate the original flat item at entry. Every
+   consumer must be such a filter, including uses through the primary's cells."
+  [analysis expressions scopes closures]
+  (let [index (delay (indexes expressions scopes closures))]
+    (reduce-kv
+      (fn [result scope {:keys [base-fn-id argument-paths]}]
+        (if (= coalesce-id base-fn-id)
+          (let [primary [scope (:value argument-paths)]
+                fallback [scope (:default argument-paths)]
+                node (get-in analysis [:scopes (second scope)])
+                origin (primary-origin analysis expressions @index node primary)
+                type (get-in expressions [origin :type])
+                list-type (types/strip-null type)
+                element (when (types/list-type? list-type) (types/list-elem list-type))
+                producer-type (get-in node [:signature :return])
+                sinks (get-in @index [:returns scope])]
+            (if (and element (= [:union :null list-type] type)
+                     (types/map-type? element) (= :any (types/map-val element))
+                     (contains? #{:keyword :text} (types/map-key element))
+                     (not= scope (:root-scope analysis)) (seq sinks)
+                     (or (= list-type producer-type) (and (not= primary origin) (= :any producer-type)))
+                     (= {:op :literal :value []} (select-keys (expressions fallback) [:op :value]))
+                     (= {:kind :value :value []} (get-in node [:bindings fallback :expression]))
+                     (domain/native? analysis scopes scope coalesce-id '{:value [:union :null a] :default b} '[:union a b] #{})
+                     (every? #(= scope (domain/value-scope analysis expressions %)) sinks))
+              (let [entries (mapv #(filter-entry-cell analysis expressions scopes closures @index % element producer-type) sinks)
+                    reads (nullable-primary-reads expressions @index primary origin type)]
+                (if (and (every? some? entries) (contains? reads origin))
+                  (-> result (update :entries into entries) (update :reads merge reads)
+                      (update :reads into (map #(vector % list-type) sinks)))
+                  result))
+              result))
+          result))
+      {:entries {} :reads {}} scopes)))
+
+
 (defn domains
   "Only paths exhausted by guarded native map callbacks can delegate checks.
    Filter outputs must reach another proved consumer; escaping filters reject.
@@ -145,7 +274,7 @@
 (defn read-type
   [approved address expected]
   (when (and (contains? approved address) (= expected (get approved address)))
-    [:list :any]))
+    (if (types/union-type? expected) [:union :null [:list :any]] [:list :any])))
 
 
 (defrecord EveryBoundary
@@ -200,7 +329,7 @@
         (if (and element (= #{} (types/fn-effects callable))
                  (or (= :any declared) (= element (collection-element declared)))
                  (domain/native? analysis scopes scope every-id every-args :bool #{})
-                 (guarded-callback? analysis expressions checked-closures callback element))
+                 (guarded-callback? analysis expressions checked-closures callback element true))
           (assoc result scope (assoc native ::every-boundary
                                      (->EveryBoundary declared contract (collection-shape declared))))
           result))) scopes scopes))

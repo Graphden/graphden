@@ -519,7 +519,8 @@
                             (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
-                  (or (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
+                  (or (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
+                      (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
                                  (validatable-type? expected-type))
                         expected-type)
                       recursive
@@ -1619,7 +1620,10 @@
                                          (concat (:external-addresses c) (keys (:capture-sources c))
                                                  (vals (:capture-sources c)) (map :address (:call-sites c))))) closures)))
               (reject! :independent-default-member {}))
-          analysis (assoc analysis ::callback-input/domains (callback-input/domains analysis expressions scopes closures))
+          filter-checks (callback-input/filter-primary-checks analysis expressions scopes closures)
+          closures (reduce-kv #(assoc-in %1 [%2 ::callback-input/entry-cell] %3) closures (:entries filter-checks))
+          analysis (assoc analysis ::callback-input/domains (callback-input/domains analysis expressions scopes closures)
+                          ::callback-input/primary-reads (:reads filter-checks))
           checks (read-obligations analysis expressions scopes closures)
           closures (update-vals closures
                                 (fn [{:keys [record-addresses] :as closure}]
@@ -1630,5 +1634,6 @@
              {:version 1 :root-scope root :snapshot-id snapshot-id
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
+              ::callback-input/primary-reads (:reads filter-checks)
               :required-addresses (get-in layouts [root :required-addresses])
               :parameters (get-in layouts [root :parameters])}))))

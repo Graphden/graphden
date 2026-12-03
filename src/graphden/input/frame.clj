@@ -6,6 +6,7 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.runtime :as runtime]
     [graphden.input.arguments :as arguments]
+    [graphden.input.callback-input :as callback-input]
     [graphden.input.ir :as ir]
     [graphden.input.memo :as memo]
     [graphden.input.runtime :as input])
@@ -111,6 +112,10 @@
               parent (when active? (assoc frame ::callback-group group))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent external ctx)]
+          ;; Filter returns the original item. Its whole flat parameter must
+          ;; pass the existing cell validator even if the predicate ignores it.
+          (when-let [cell (::callback-input/entry-cell plan)]
+            (deref (get-in local [:cells cell])))
           (if parent (invoke-scope local scope ctx) (invoke-frame local scope ctx)))))))
 
 

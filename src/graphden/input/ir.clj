@@ -821,10 +821,13 @@
     (when (and (vector? declaring-path) (<= (count declaring-path) (count path))
                (some #(contains? (::callback-scopes analysis) [root (subvec path 0 %)])
                      (range (inc (count declaring-path)) (inc (count path)))))
-      (let [{:keys [row] original :address} (get (::scoped-references analysis) binding-id)]
+      (let [row (some-> (get (::input-bindings analysis) binding-id) rows/normalize)]
         (when-not (and (= root owner) (= path (into declaring-path (:scope-path row)))
-                       (= original [[origin-fn-id (:scope-path row)] field])
                        (= binding-id (:id row)) (= origin-fn-id (:fn-id row)) (= field (:target-path row))
+                       (contains? (::declarations analysis) origin-fn-id)
+                       (contains? (::declarations analysis) (get-in analysis [::declarations origin-fn-id :input-type-fn-id]))
+                       (contains? (::declarations analysis) (:fn-id expression))
+                       (every? #(contains? (::input-bindings analysis) %) (:scope-path row))
                        (= "ref" (:expression-kind row)) (= (:fn-id expression) (:ref-fn-id row)))
           (reject! :unproved-captured-value-owner {:address address}))
         lexical-value-owner))))

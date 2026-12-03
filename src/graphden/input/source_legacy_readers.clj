@@ -60,6 +60,20 @@
                                            (lookups/fn-owned-slot-ids owner graph) graph)))))
 
 
+(defn- captured-aliases
+  "Follow only original immutable slot rename FKs to a captured physical reader."
+  [graph captured]
+  (into {}
+        (keep (fn [[id slot]]
+                (when-let [reader (loop [at (:source-slot-id slot) seen #{id}]
+                                    (when (and (uuid? at) (not (seen at)))
+                                      (if (contains? captured at) at
+                                          (recur (get-in graph [:slot-map at :source-slot-id]) (conj seen at)))))]
+                  (when (= (:name slot) (name (get captured reader)))
+                    [id reader]))))
+        (:slot-map graph)))
+
+
 (defn- callback-reader
   [graph owner roots slot target binding-id mode]
   (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
@@ -79,10 +93,13 @@
       (when (and (= binding-id (:id row)) (= target (:ref-fn-id row) (:ref-id reader))
                  (empty? others) (= :ref (:kind reader)) (true? (:is-fn reader)) compatible?)
         (let [argument (if (= :environment mode) reader row)
-              parameters (renames/hof-lambda-params target slot argument owner graph)]
+              parameters (renames/hof-lambda-params target slot argument owner graph)
+              captured (renames/build-hof-translation target parameters graph)
+              aliases (captured-aliases graph captured)]
           (cond-> {:parameters (mapv keyword parameters)
                    :positional (renames/hof-lambda-slot-routes target parameters graph)
-                   :captured (renames/build-hof-translation target parameters graph)}
+                   :captured captured}
+            (seq aliases) (assoc :captured-aliases aliases)
             (= :environment mode) (assoc :writes-captured-slot? (partial writes-captured-slot? graph))))))))
 
 

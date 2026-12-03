@@ -140,7 +140,8 @@
                    (every? some? sites) (= (frequencies call-sites) (frequencies (mapcat identity sites)))
                    (or (= {} captured)
                        (when-let [writer (when environment (environment slot target (:id row)))]
-                         (and (= witness (select-keys writer [:parameters :positional :captured]))
+                         (and (= (select-keys witness [:parameters :positional :captured])
+                                 (select-keys writer [:parameters :positional :captured]))
                               (mapped-captures/writers-complete? snapshot original after use-scope writer)))))
           (let [positional-paths (set (map key records))
                 residual (retain-leaves original routes (remove #(positional-paths (pop (key %))) inputs))]
@@ -245,8 +246,8 @@
 
 
 (defn- positional-record-sites
-  [graph from [owner callback-path] call-sites]
-  (when (and (seq call-sites) (= from (:func (mapped-reader/native-map-ports graph (first from))))
+  [graph [owner callback-path] call-sites]
+  (when (and (seq call-sites)
              (every? (fn [{[[root path] fields] :target}]
                        (and (= root owner) (= 2 (count fields)) (<= (count callback-path) (count path))
                             (= callback-path (subvec path 0 (count callback-path))))) call-sites))
@@ -266,19 +267,22 @@
                     (when-let [nested (:source-nested-callback-readers snapshot)]
                       (nested caller))))]
     (when readers
-      (let [{:keys [positional captured] original-parameters :parameters}
+      (let [{:keys [positional captured captured-aliases] original-parameters :parameters}
             (when (= fields [slot])
               (readers slot target-fn-id binding-id))
             [slot-id :as path] (second address)
-            call-sites (or (positional-record-sites graph from to call-sites) call-sites)
+            call-sites (or (positional-record-sites graph to call-sites) call-sites)
             positional-uses (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) call-sites)
             installed-slot (fn [target]
                              (let [[id :as fields] (second target)]
-                               (if (and (= fields [id]) (contains? captured id))
-                                 id
+                               (if (= fields [id])
+                                 (or (when (contains? captured id) id)
+                                     (get captured-aliases id)
+                                     (lexical-capture-slot graph snapshot (first from) to target))
                                  (lexical-capture-slot graph snapshot (first from) to target))))
             field-id (installed-slot address)
             field-name (get captured field-id)
+            field-readers (into #{} (keep (fn [[id spelling]] (when (= field-name spelling) id))) captured)
             named-readers (filter (fn [{[[_ scope] fields :as target] :target}]
                                     (or (= field-id (installed-slot target))
                                         (= field-name (:name (descriptor/find-node (get-in graph [:scopes scope :configured-contract]) fields)))))
@@ -294,13 +298,13 @@
              (some #(= address (:target %)) named-readers)
              (= (count named-readers) (count (set (map :target named-readers))))
              (every? (fn [{:keys [target value-path]}]
-                       (and (= field-id (installed-slot target))
-                            (if (= [field-id] (second target))
+                       (and (contains? field-readers (installed-slot target))
+                            (if (= 1 (count (second target)))
                               (or (= field-name (peek value-path))
                                   (and (= [] value-path) (= to (first target))))
                               (some #{field-name} value-path))))
                      named-readers)
-             (= [field-id] (into [] (keep (fn [[id spelling]] (when (= field-name spelling) id))) captured)))))))
+             (= field-readers (into #{} (map (comp installed-slot :target)) named-readers)))))))
 
 
 (defn- matched-callable?
@@ -351,10 +355,32 @@
           aligned (types/make-fn-type {parameter item-type} (types/fn-ret expected)
                                       (types/fn-effects expected) (types/fn-execution expected))]
       (and (or (not-any? #(types/type-any? types/type-var? %) [expected callable-type])
-               (and (positional-record-sites graph from (:to edge) (:call-sites closure))
+               (and (positional-record-sites graph (:to edge) (:call-sites closure))
                     (= (types/fn-args aligned) (types/fn-args callable-type))
                     (= (types/fn-ret aligned) (types/fn-ret callable-type))))
            (types/subtype? callable-type aligned)))))
+
+
+(defn- checked-positional-record?
+  [graph snapshot {:keys [to] :as edge} address {:keys [callable-type call-sites] :as closure} expected]
+  (when (and (types/fn-type? expected) (types/fn-type? callable-type)
+             (= 1 (count (types/fn-args expected)) (count (types/fn-args callable-type)))
+             (positional-record-sites graph to call-sites)
+             (original-call-site? graph snapshot edge address closure))
+    (let [parameter (ffirst (types/fn-args callable-type))
+          aligned (types/make-fn-type {parameter (first (vals (types/fn-args expected)))}
+                                      (types/fn-ret expected) (types/fn-effects expected) (types/fn-execution expected))]
+      (types/subtype? callable-type aligned))))
+
+
+(defn- checked-declared-callable?
+  [graph snapshot {:keys [target-fn-id] :as edge} address {:keys [parameters callable-type] :as closure} expected]
+  (and (= parameters (some->> (get-in snapshot [:fns target-fn-id :lambda-params]) (mapv keyword)))
+       (original-call-site? graph snapshot edge address closure)
+       (types/fn-type? expected) (types/fn-type? callable-type)
+       (= (types/fn-args expected) (types/fn-args callable-type))
+       (= (types/fn-ret expected) (types/fn-ret callable-type))
+       (types/subtype? callable-type expected)))
 
 
 (defn captured-input?
@@ -375,7 +401,9 @@
            (and (or original-use? (and (vector? declaration) (= parameters (mapv keyword declaration))))
                 (or (matched-callable? (:expected-type bound) callable-type original-use?)
                     (explicit-nullary-signature? declaration closure (:expected-type bound))
-                    (checked-positional-map? graph snapshot edge address closure (:expected-type bound))))))))
+                    (checked-positional-map? graph snapshot edge address closure (:expected-type bound))
+                    (checked-positional-record? graph snapshot edge address closure (:expected-type bound))
+                    (checked-declared-callable? graph snapshot edge address closure (:expected-type bound))))))))
 
 
 (defn direct-record-captures

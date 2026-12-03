@@ -51,14 +51,21 @@
 
 
 (defn- lexical-value-owner
+  "A scoped binding belongs to its declaring invocation. Callback-owned local
+   bindings have an empty scope path and retain their per-call cells."
   [ctx [root use-path] {:keys [id origin-fn-id origin-use-path target-path ref-fn-id]}]
-  (when-let [{:keys [row address]} (get-in ctx [:source-scoped-references id])]
-    (when (and (= row (get-in ctx [:bindings id])) (= id (:id row))
-               (= "ref" (:expression-kind row)) (= ref-fn-id (:ref-fn-id row))
-               (= origin-fn-id (:fn-id row)) (vector? origin-use-path) (seq (:scope-path row))
-               (= address [[origin-fn-id (:scope-path row)] target-path])
-               (= use-path (into origin-use-path (:scope-path row))))
-      [root origin-use-path])))
+  (when-let [stored (get-in ctx [:bindings id])]
+    (let [row (rows/normalize stored)
+          input-type (get-in ctx [:fns origin-fn-id :input-type-fn-id])]
+      (when (and (uuid? input-type)
+                 (or (contains? (:fns ctx) input-type) (contains? (:members ctx) input-type))
+                 (= "ref" (:expression-kind row)) (= ref-fn-id (:ref-fn-id row))
+                 (= origin-fn-id (:fn-id row)) (vector? origin-use-path) (seq (:scope-path row))
+                 (= id (:id row)) (= target-path (:target-path row))
+                 (contains? (:fns ctx) origin-fn-id) (contains? (:fns ctx) ref-fn-id)
+                 (every? #(contains? (:bindings ctx) %) (:scope-path row))
+                 (= use-path (into origin-use-path (:scope-path row))))
+        [root origin-use-path]))))
 
 
 (defn- classify-entry

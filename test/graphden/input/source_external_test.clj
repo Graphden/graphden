@@ -250,3 +250,42 @@
                      (assoc-in graph [:scopes [use-id] :configured-contract :fields 0 :type] {:label :text :missing :bool})
                      (assoc-in graph [:scopes [use-id] :configured-contract :fields 0 :fields 0 :id] (random-uuid))]]
       (is (not (prove changed))))))
+
+
+(deftest original-captured-reader-groups-must-be-complete
+  (let [[owner target use-id slot parameter left right alias-slot] (repeatedly 8 random-uuid)
+        from [[owner []] [slot]] to [owner [use-id]]
+        captured [to [left]] other [to [right]] aliased [to [alias-slot]]
+        callable [:fn {:item :text} :text #{} :unknown]
+        closure {:parameters [:item] :captures [] :callable-type callable
+                 :call-sites [{:target [to [parameter]] :parameter :item :value-path []}]
+                 :external-captures [{:target captured :value-path [:group :shared]}
+                                     {:target other :value-path [:deep :shared]}]}
+        bound {:expected-type (assoc callable 3 :any)
+               :reference {:mode :graph-callable :capture-resolved? true :callable-type callable}}
+        graph {:scopes {(second to) {:fn-id target :configured-contract
+                                     {:fields [{:id left :name :shared} {:id right :name :shared} {:id alias-slot :name :shared}]}}}
+               :public-input {:bindings {from bound}} :closures {from closure}}
+        witness {:parameters [:item] :positional {parameter :item} :captured {left :shared right :shared}}
+        edge {:from from :to to :mode :graph-callable :binding-id use-id :target-fn-id target}
+        prove (fn [g w address]
+                (external/captured-input? g {:source-callback-readers (constantly w)} edge address))]
+    (let [snapshot {:fns {target {:lambda-params ["item"]}} :source-callback-readers (constantly witness)}
+          checked #(external/captured-input? % snapshot edge captured)]
+      (is (checked graph))
+      (let [impure (assoc callable 3 #{:db})]
+        (is (not (checked (-> graph
+                              (assoc-in [:public-input :bindings from :expected-type 3] #{})
+                              (assoc-in [:public-input :bindings from :reference :callable-type] impure)
+                              (assoc-in [:closures from :callable-type] impure))))))
+      (is (not (checked (assoc-in graph [:public-input :bindings from :expected-type 4] #{:browser-main}))))
+      (is (not (checked (assoc-in graph [:public-input :bindings from :expected-type 2] :bool)))))
+    (is (prove graph witness captured))
+    (is (prove graph witness other))
+    (is (not (prove (update-in graph [:closures from :external-captures] subvec 0 1) witness captured)))
+    (is (not (prove graph (assoc witness :captured {left :shared}) captured)))
+    (is (not (prove graph (assoc witness :positional {(random-uuid) :item}) captured)))
+    (let [changed (assoc-in graph [:closures from :external-captures 0 :target] aliased)]
+      (is (not (prove changed witness aliased)))
+      (is (prove changed (assoc witness :captured-aliases {alias-slot left}) aliased))
+      (is (not (prove changed (assoc witness :captured-aliases {alias-slot right}) aliased))))))

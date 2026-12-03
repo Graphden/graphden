@@ -262,6 +262,24 @@
     type))
 
 
+(defn- projected-supplied-read-type
+  [analysis expressions [scope :as address] expected]
+  (let [{:keys [op source type]} (get expressions address)
+        [source-scope path] source
+        node (get-in analysis [:scopes (second scope)])
+        {:keys [expression reference expected-type]} (get-in node [:bindings address])]
+    ;; The port retains its own read check. An ordinary supplied cell is
+    ;; already a data boundary; forwarding it does not turn it into a lazy
+    ;; constructed record or authorize a different declared domain.
+    (when (and (= :read op) (= scope source-scope)
+               (= {:kind :projection :scope scope :path path} expression)
+               (= :projection (:mode reference)) (= source (:source reference))
+               (= expected type expected-type (:actual-type reference)
+                  (:type (descriptor/find-node (:declared-contract node) path)))
+               (= expected (supplied-read-type (get expressions source) expected)))
+      expected)))
+
+
 (defn- jsonb-scalar-union?
   [type]
   (let [arms (set (types/union-members type))]
@@ -580,6 +598,8 @@
                                                          (native-argument? analysis source "core.collections" :zipmap :vals))))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
+                      (when (empty? additional-types)
+                        (projected-supplied-read-type analysis expressions address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (host/read-type expected-type)

@@ -41,6 +41,36 @@
       (is (= 1 @calls)))))
 
 
+(deftest forwarded-supplied-dictionaries-retain-the-precise-port-check
+  (let [[owner field port binding-id] (repeatedly 4 random-uuid)
+        scope [owner []] source [scope [field]] target [scope [port]]
+        domain [:union :null [:map :text :text]]
+        expressions {source {:op :supplied :type domain :default nil}
+                     target {:op :read :type domain :source source}}
+        binding {:binding-id binding-id :expected-type domain
+                 :expression {:kind :projection :scope scope :path [field]}
+                 :reference {:mode :projection :source source :actual-type domain}}
+        analysis {:scopes {[] {:declared-contract {:fields [{:id field :type domain}]}
+                               :bindings {target binding}}}}
+        read-type #(apply #'ir/projected-supplied-read-type %)
+        check (read-type [analysis expressions target domain])]
+    (is (= domain check))
+    (doseq [value [nil {} {"X-Header" "value"}]]
+      (is (= value (validator/validate! check value))))
+    (doseq [value [false {"X-Header" 42} {:X-Header "value"}]]
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check value))))
+    (doseq [changed [(assoc-in expressions [source :op] :record)
+                     (assoc-in expressions [source :type] :any)
+                     (assoc-in expressions [source :optional-native-read?] true)
+                     (assoc-in expressions [target :source] [[owner [binding-id]] [field]])]]
+      (is (nil? (read-type [analysis changed target domain]))))
+    (doseq [changed [(assoc-in analysis [:scopes [] :bindings target :reference :actual-type] :any)
+                     (assoc-in analysis [:scopes [] :bindings target :reference :source] target)
+                     (assoc-in analysis [:scopes [] :bindings target :expression :path] [port])
+                     (assoc-in analysis [:scopes [] :declared-contract :fields 0 :type] :any)]]
+      (is (nil? (read-type [changed expressions target domain]))))))
+
+
 (deftest a-literal-empty-map-can-inhabit-an-open-map-arm-without-binding-its-key-type
   (let [address [[(random-uuid) []] [(random-uuid)]]
         expected '[:union :null [:list :any] [:map k$fixture :any]]

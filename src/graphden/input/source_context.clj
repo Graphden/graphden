@@ -6,6 +6,7 @@
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-legacy-readers :as-alias legacy-readers]
     [graphden.input.source-positional-type :as positional-type]
@@ -448,7 +449,8 @@
                     (map #(if (and (= :fn (:kind %)) (= id (:id %)))
                             (assoc % :input-type-fn-id input-id)
                             %))
-                    (:declaration-records common))))
+                    (:declaration-records common))
+            (as-> declaration (precise/adapt source-environment (parent-order source-environment entry) declaration))))
       common)))
 
 

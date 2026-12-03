@@ -26,7 +26,8 @@
                                 types/*type-aliases-override* (atom {})] (run))))
 
 
-(defn- fixture
+(defn fixture
+  "Shared offline source → normal V2 rows → real read-view → cold fixture."
   ([forms name] (fixture forms name {}))
   ([forms name natives]
    (let [module-name "empty-record-fixture"
@@ -59,13 +60,14 @@
          graph (lookups/build-lookups {:fns (:fn legacy) :slots (:slot legacy) :fn-slots (:fn-slot legacy)
                                        :bindings (:binding legacy) :list-items (:binding-list-item legacy)})
          package (assoc (snapshot/package-index prepared originals) :legacy-graph graph)]
-     {:owner owner :records records :cold cold :module v2 :prepared prepared
+     {:owner owner :records records :cold cold :module v2 :prepared prepared :trusted trusted
       :frozen (:context (snapshot/freeze-invocation package owner signatures))
       :source (execution/compile-package package owner signatures impls)
       :stored (input/compile-stored cold owner trusted)})))
 
 
-(defn- observe
+(defn observe
+  "Compare observable successes and type failures without literal error data."
   [compiled args]
   (try {:value ((:invoke compiled) args {})}
        (catch clojure.lang.ExceptionInfo error {:type (:type (ex-data error)) :code (:code (ex-data error))})))

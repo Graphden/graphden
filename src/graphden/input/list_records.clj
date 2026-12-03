@@ -8,6 +8,7 @@
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]
@@ -162,7 +163,7 @@
 (defn parse-contribution
   "Read the current fragment against frozen list ancestry. Reconstruct the
    complete chain before exporting this contribution's own declarations."
-  [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at]} field form]
+  [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at] :as context} field form]
   (let [target (:id field)
         path [target]
         prior (get list-history path)
@@ -170,7 +171,7 @@
     (when-not (vector? prior) (reject! :list-history-required))
     (when-not (= (:binding-id origin) (binding-id scope path)) (reject! :list-binding-origin-mismatch))
     (let [fragment (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path)))
-          descriptor (select-keys field [:type :type-id])
+          descriptor (select-keys (precise/builder-field context field) [:type :type-id])
           names (or list-type-names name->id)
           fragments (conj prior fragment)
           records (materialize-chain fragments descriptor names)]

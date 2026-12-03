@@ -14,6 +14,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.nullable-operands :as nullable-operands]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
@@ -473,13 +474,16 @@
 
 
 (defn- exact-projection-pin?
-  [type-ids contract row {:keys [target-path type type-override-fn-id]} type-rows]
+  [type-ids contract row {:keys [target-path type type-override-fn-id]} type-rows entry]
   (let [field-by-id (into {} (map (juxt :id identity)) (:fields contract))
         target (get field-by-id (first target-path))
         source (get field-by-id (first (:projection-path row)))]
     (and (= "projection" (:expression-kind row)) (= [] (:scope-path row) (:projection-scope-path row))
          (= [(:id target)] target-path) (= [(:id source)] (:projection-path row))
-         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (:type-id source))
+         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row))
+         (or (= type-override-fn-id (:type-id source))
+             (and entry (precise/proved-field? type-rows type-ids entry source)
+                  (= type-override-fn-id (get-in entry [:origin-ledger :precise-fields (:id source) :original-row :type-fn-id]))))
          (= type (:type source))
          (or (descriptor/stored-source-type? type type-override-fn-id type-ids)
              (rich/inline-record-return? type-rows type-override-fn-id type type-ids)
@@ -520,9 +524,9 @@
 
 
 (defn- original-type-pin
-  [type-ids owner source contract bindings {:keys [target-path] :as config} & [type-rows]]
+  [type-ids owner source contract bindings {:keys [target-path] :as config} & [type-rows entry]]
   (let [binding (some #(when (= target-path (:target-path %)) %) bindings)]
-    (when (and binding (or (exact-projection-pin? type-ids contract binding config type-rows)
+    (when (and binding (or (exact-projection-pin? type-ids contract binding config type-rows entry)
                            (exact-reference-pin? type-ids owner source contract binding config type-rows)
                            (exact-literal-pin? owner source contract binding config)))
       binding)))
@@ -626,7 +630,8 @@
 
 (defn- snapshot
   [entries markers named roots]
-  (let [{fns :fn fields :slot members :fn-slot bindings :input-binding}
+  (let [type-rows (group-by :id (mapcat :declaration-records (vals entries)))
+        {fns :fn fields :slot members :fn-slot bindings :input-binding}
         (reduce merge-record {} (concat (mapcat val (:type-rows named))
                                         (mapcat #(concat (:declaration-records %) (:bindings %)) (vals entries))))
         inputs (into {} (map (fn [{:keys [input-type-id contract]}] [input-type-id (:type contract)])) (vals entries))
@@ -686,8 +691,10 @@
                                                    (exact-scoped-reference-pin? (:alias-ids named)
                                                                                 (get entries (:id owner)) path config))
                                            row)
-                                         (original-type-pin (:alias-ids named) owner source contract bindings config))]
-                         :when binding]
+                                         (original-type-pin (:alias-ids named) owner source contract bindings config
+                                                            type-rows (get entries (:id owner))))]
+                         :when (and binding (not (types/fn-type? type))
+                                    (descriptor/stored-source-type? type type-override-fn-id (:alias-ids named)))]
                      [[(:id binding) type-override-fn-id] type]))
              :markers markers))))
 
@@ -740,7 +747,7 @@
                                      (rich/exact-self-pin? owner field config type-rows)
                                      (exact-scoped-rename-pin? type-ids entry path config)
                                      (exact-scoped-reference-pin? type-ids entry path config))))
-                          (original-type-pin type-ids owner source contract bindings config type-rows)))
+                          (original-type-pin type-ids owner source contract bindings config type-rows entry)))
                       configurations)
       (reject! :configuration-evidence-required (:id owner)))
     (when-not (and (or (and (seq (:parent-ids owner)) (nil? return))
@@ -756,7 +763,8 @@
                                       (and (map? declaration) (= type (:type declaration))
                                            (or (every? #{:type :required :description :value} (keys declaration))
                                                (nullable-string-field-default? entry field))))
-                                  (or (descriptor/stored-source-type? type type-id named-ids)
+                                  (or (precise/proved-field? type-rows named-ids entry field)
+                                      (descriptor/stored-source-type? type type-id named-ids)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
                                       (rich/callable-field? type-rows type-id type named-ids)
                                       (rich/inline-record-return? type-rows type-id type type-ids))))

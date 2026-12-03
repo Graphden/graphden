@@ -5,6 +5,7 @@
     [clojure.string :as str]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.native-schema :as native]
@@ -495,6 +496,10 @@
                       (and stored-return (not (:infer-return? generated-list)))
                       (assoc :return-type (types/resolve renaming (variables/type-in-scope implementation-scope stored-return))))
         facts (binding-facts graph scope argument-paths)
+        operand-reads (operand-reads/checked-operands graph scope implementation facts)
+        facts (reduce-kv (fn [facts argument {:keys [type]}]
+                           (assoc-in facts [:bindings-info argument :type] type))
+                         facts operand-reads)
         inference-facts (if (= coalesce-id base-fn-id) (projected-map-facts root-entry graph node scope facts) facts)
         _ (check-rule-type! root-entry (:bindings-info facts))
         result (infer-signature
@@ -515,6 +520,7 @@
     (when-not (and (:return signature) (set? (:effects signature))
                    (map? (:substitution result)) (map? (:argument-proofs result)))
       (context/reject! :invalid-signature-result {:scope scope}))
-    {:signature signature :signature-source (select-keys implementation [:base-fn-id :root-entry :argument-paths :generated-list])
+    {:operand-reads operand-reads
+     :signature signature :signature-source (select-keys implementation [:base-fn-id :root-entry :argument-paths :generated-list])
      :substitution (:substitution result)
      :argument-proofs (:argument-proofs result)}))

@@ -6,6 +6,7 @@
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
+    [graphden.input.precise-storage :as precise]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -75,6 +76,22 @@
     form))
 
 
+(defn- prepared-record-body
+  [id form row children type-id definition prepared]
+  (let [original-rows (filterv #(contains? #{:fn :slot :fn-slot} (:kind %))
+                               (parse/parse-prepared-module (assoc prepared :fn-defs [definition])))
+        adapted (precise/record-declaration definition original-rows (:name->id prepared))]
+    (if (empty? (:precise-fields adapted))
+      (record-body id form row children type-id)
+      (do
+        ;; The original authored schema and old ABI must first satisfy the
+        ;; same record proof. Candidate rows never supply their own authority.
+        (record-body id form (first original-rows) (rest original-rows) type-id)
+        (when-not (migration/same-edn? (:declaration-records adapted) (into [row] children))
+          (reject! :named-record-evidence-required id))
+        form))))
+
+
 (defn- refinement-body
   [id {:keys [base constraint] :as form} row children]
   (let [base-id (if (= [:list :any] base)
@@ -136,7 +153,7 @@
                   normalized-form (normalize-form kind form name->id (:namespace definition))
                   [row & children :as rows] (:declaration-records v2)
                   body (case kind
-                         :type (record-body id form row children type-id)
+                         :type (prepared-record-body id form row children type-id definition prepared)
                          :refine (refinement-body id form row children)
                          :list (list-body id normalized-form row children type-id)
                          :union (union-body normalized-form id type-id)
@@ -213,7 +230,8 @@
          (if-let [{:keys [id body row rows origin]} (when-not (contains? seen name) (resolve-named name))]
            (recur (into (pop pending) (nested-type-names body)) (conj seen name)
                   (cond-> (-> frozen (assoc-in [:aliases name] body) (assoc-in [:alias-ids name] id)
-                              (assoc-in [:fns id] row) (assoc-in [:type-rows id] rows) (assoc-in [:type-origins id] origin))
+                              (update :fns into (into {} (comp (filter #(= :fn (:kind %))) (map (juxt :id identity))) rows))
+                              (assoc-in [:type-rows id] rows) (assoc-in [:type-origins id] origin))
                     (or (map? body) (and (:refine origin) (nil? (:constraint row))))
                     (assoc-in [:type-bodies id] body)
                     (map? body)

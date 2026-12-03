@@ -13,6 +13,9 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
+    [graphden.schema.graph.schema :as schema]
+    [graphden.storage.postgres.codec :as codec]
+    [graphden.storage.protocol.core :as sp]
     [graphden.types.core :as types]))
 
 
@@ -214,9 +217,17 @@
         package (snapshot/package-index prepared source)
         frozen (:context (snapshot/freeze-invocation package owner roots))
         cold (context/build-context (select-keys frozen [:fns :fields :members :bindings]))
+        value-codec (codec/create-codec)
+        json-cold (fn [fields]
+                    (context/build-context
+                      (update (select-keys frozen [:fns :fields :members :bindings]) :fns
+                              #(update-vals % (fn [row]
+                                                (sp/decode-row value-codec (sp/encode-row value-codec row schema/fn-fields) fields))))))
         trusted (into {} (for [[id impl] impls] [id {:signature (get roots id) :impl impl}]))]
-    (doseq [compiled [(execution/compile-package package owner roots impls) (input/compile-stored cold owner trusted)]
-            value [42 "value" false]]
+    (doseq [compiled [(execution/compile-package package owner roots impls) (input/compile-stored cold owner trusted)
+                      (input/compile-stored (json-cold schema/fn-fields) owner trusted)
+                      (input/compile-stored (json-cold nil) owner trusted)]
+            value [42 "value" false nil]]
       (is (= value ((:invoke compiled) {:item value} {}))))))
 
 
@@ -264,6 +275,9 @@
         alias-id (random-uuid)
         resolve-rows #(implementations/resolve-closure (context/build-context %) owner trusted)]
     (is (map? (resolve-rows rows)))
+    (is (= :implementation-signature-mismatch
+           (code #(resolve-rows (assoc-in rows [:fns type-id :constraint]
+                                          [:fn {:item [:graphden.input/value-variable "other"]} 'b #{}])))))
     (is (= :implementation-signature-mismatch
            (code #(resolve-rows (-> rows
                                     (assoc-in [:fns alias-id] (assoc (get-in rows [:fns type-id]) :id alias-id))

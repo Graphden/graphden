@@ -5,6 +5,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.source :as source]
     [graphden.input.source-named-types :as named-types]
     [graphden.packages.records.ids :as ids]
@@ -137,7 +138,7 @@
                                 (named-types/lookup package entries))))))
 
 
-(deftest shipped-request-retains-its-erased-union-and-field-identities
+(deftest shipped-request-persists-its-exact-union-and-field-identities
   (let [[package entries] (package-entries
                             (into (declarations "packages/core/refinements/fns.edn" #{:http-status :nullable-text :text-map})
                                   (concat (declarations "packages/core/system/fns.edn" #{:ring-response-shape})
@@ -156,10 +157,10 @@
            (set (keys (:aliases frozen)))))
     (is (= (ids/fn-id "core.refinements" :nullable-text) (:type-id query-string)))
     (is (true? (:required query-string)))
-    (is (= (ids/primitive-fn-id :any) (:type-id body)))
+    (is (= (:id (precise/schema-row [:union :null :input-stream :text :jsonb] {} nil)) (:type-id body)))
     (is (= (types/resolve-alias [:union :null :input-stream :text :jsonb]) (:type body)))
     (is (= [:union :null :input-stream :text :jsonb]
-           (get-in frozen [:source-field-types [field-id (ids/primitive-fn-id :any)]])))
+           (get-in frozen [:source-field-types [field-id (:type-id body)]])))
     (is (true? (:required body)))
     (let [changed (update-in entries [id :v2 :declaration-records]
                              (fn [rows]

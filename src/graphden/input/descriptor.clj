@@ -121,11 +121,11 @@
    primitive FK. Check the authored leaves and the actual field identity."
   ([type field-type-id] (stored-source-type? type field-type-id {}))
   ([type field-type-id named-ids]
-   (and (or (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) type)
-            (when-let [predicate (types/set-predicate-signature type)]
-              (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) (get (types/fn-args predicate) :item))))
-        (or (not (keyword? type)) (contains? primitive-ids type) (= :never type) (uuid? (get named-ids type)))
-        (= field-type-id (records/resolve-type-ref type named-ids)))))
+   (boolean (and (or (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) type)
+                     (when-let [predicate (types/set-predicate-signature type)]
+                       (format/collection-with-record-leaves? (partial source-type-leaf? named-ids) (get (types/fn-args predicate) :item))))
+                 (or (not (keyword? type)) (contains? primitive-ids type) (= :never type) (uuid? (get named-ids type)))
+                 (= field-type-id (records/resolve-type-ref type named-ids))))))
 
 
 (defn source-return-shape?

@@ -451,7 +451,7 @@
                             %))
                     (:declaration-records common))
             (as-> declaration (precise/adapt source-environment (parent-order source-environment entry) declaration))))
-      common)))
+      (precise/adapt-record source-environment common))))
 
 
 (defn has-reference-use?

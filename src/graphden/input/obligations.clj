@@ -119,7 +119,10 @@
    callers must implement that boundary or refuse compilation/execution."
   [graph]
   (let [runtime? #(contains? runtime-codes (:code %))
-        obligations (->> (:diagnostics graph) (filter runtime?) (map #(obligation graph %))
+        operand-reads (map (fn [[address type]]
+                             {:code :runtime-type-obligation :address address :expected-type type})
+                           (:list-operand-read-types graph))
+        obligations (->> (concat (:diagnostics graph) operand-reads) (filter runtime?) (map #(obligation graph %))
                          (reduce (partial retain-obligation graph) {}) vals
                          (sort-by (juxt (comp context/address-sort-key :address) :kind :trigger)) vec)
         diagnostics (filterv (complement runtime?) (:diagnostics graph))

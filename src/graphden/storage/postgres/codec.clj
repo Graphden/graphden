@@ -5,7 +5,8 @@
     [cheshire.core :as json]
     [graphden.schema.graph.schema :as gds]
     [graphden.storage.postgres.util :as util]
-    [graphden.storage.protocol.core :as sp])
+    [graphden.storage.protocol.core :as sp]
+    [graphden.types.nominal :as nominal])
   (:import
     (com.fasterxml.jackson.core
       JsonParseException)
@@ -219,6 +220,12 @@
 
 ;; === PostgresValueCodec implementation ===
 
+(defn- type-constraint?
+  [field-spec value]
+  (and (= (:uuid field-spec) (get-in gds/fn-fields [:constraint :uuid]))
+       (nominal/structural-body? {:constraint value})))
+
+
 (defrecord PostgresValueCodec
   []
 
@@ -232,7 +239,7 @@
           (:jsonb :union)
           (if (instance? PGobject value)
             value
-            (value->jsonb value))
+            (value->jsonb (if (type-constraint? field-spec value) (nominal/encode-variables value) value)))
 
           :enum
           (if (keyword? value)
@@ -253,7 +260,8 @@
     (cond
       ;; PGobject (JSONB, custom types)
       (instance? PGobject value)
-      (parse-pgobject value)
+      (let [decoded (parse-pgobject value)]
+        (if (type-constraint? field-spec decoded) (nominal/decode-variables decoded) decoded))
 
       ;; Enum field: PostgreSQL may return enum as plain string
       ;; Convert back to keyword when field-spec indicates enum

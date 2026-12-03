@@ -6,6 +6,17 @@
 
 
 (def tag :graphden.input/nominal)
+(def variable-tag :graphden.input/value-variable)
+
+
+(defn variable-symbol
+  [value]
+  (when (and (vector? value) (= variable-tag (first value)))
+    (let [[_ text :as form] value
+          variable (when (and (string? text) (seq text)) (symbol text))]
+      (when-not (and variable (= form [variable-tag (str variable)]))
+        (throw (ex-info "Invalid stored type variable" {:type :types/nominal-reference :code :invalid-stored-type-variable})))
+      variable)))
 
 
 (defn nominal-id
@@ -25,6 +36,8 @@
   (let [walk #(walk-type % leaf consume! (inc depth))]
     (cond
       (nominal-id value) (leaf value)
+      (variable-symbol value) (leaf value)
+      (shapes/type-var? value) (leaf value)
       (keyword? value) (leaf value)
       (map? value) (update-vals value walk)
       (vector? value)
@@ -46,7 +59,19 @@
 
 (defn decode
   [body resolve-type consume!]
-  (walk-type body #(if-let [id (nominal-id %)] (resolve-type id) %) consume! 0))
+  (walk-type body #(or (variable-symbol %) (if-let [id (nominal-id %)] (resolve-type id) %)) consume! 0))
+
+
+(defn encode-variables
+  "Preserve value-variable sort only at structural type positions. Literal
+   refinement/variant payloads and execution-variable sort stay unchanged."
+  [body]
+  (walk-type body #(if (shapes/type-var? %) [variable-tag (str %)] %) (constantly nil) 0))
+
+
+(defn decode-variables
+  [body]
+  (decode body #(vector tag (str %)) (constantly nil)))
 
 
 (defn references

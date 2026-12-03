@@ -4,9 +4,11 @@
     [cheshire.core :as json]
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
+    [graphden.schema.graph.schema :as schema]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.protocol.core :as sp]
-    [graphden.types.core.shapes :as shapes])
+    [graphden.types.core.shapes :as shapes]
+    [graphden.types.nominal :as nominal])
   (:import
     (org.postgresql.util
       PGobject)))
@@ -25,6 +27,31 @@
 ;; === Codec instance for testing ===
 
 (def ^:private test-codec (codec/create-codec))
+
+
+(deftest value-type-variables-survive-only-the-constraint-column-codec
+  (let [field (get schema/fn-fields :constraint)
+        shape '[:fn {:item a :other [:map :keyword b]} [:set a] :any [:execution-var E]]
+        encoded (sp/encode-value test-codec shape field)
+        decoded (sp/decode-value test-codec encoded field)
+        row (sp/decode-row test-codec (sp/encode-row test-codec {:constraint shape} schema/fn-fields) schema/fn-fields)]
+    (is (= shape decoded (:constraint row)))
+    (is (str/includes? (PGobject/.getValue encoded) "value-variable"))
+    (is (= shape (nominal/decode-variables (sp/decode-value test-codec encoded nil))))
+    (is (= ["a" [nominal/variable-tag "a"]]
+           (sp/decode-value test-codec
+                            (sp/encode-value test-codec ['a [nominal/variable-tag "a"]] {:type :jsonb})
+                            {:type :jsonb})))))
+
+
+(deftest variable-carriers-respect-literal-type-payloads
+  (let [field (get schema/fn-fields :constraint)
+        literal [nominal/variable-tag "a"]
+        shape [:fn {:arg [:refine :text [:in #{literal "a"}]]} :text #{} :unknown]]
+    (is (= shape (sp/decode-value test-codec (sp/encode-value test-codec shape field) field)))
+    (is (= :invalid-stored-type-variable
+           (try (sp/encode-value test-codec [:fn {:arg [nominal/variable-tag 42]} :any] field)
+                (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
 
 
 ;; === encode-value Tests ===

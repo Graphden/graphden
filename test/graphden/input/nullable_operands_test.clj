@@ -54,40 +54,18 @@
       (is (not (operands/evaluates-reference? altered path domain))))))
 
 
-(deftest the-empty-list-fallback-requires-an-independent-untyped-native-lookup
-  (let [owner (random-uuid)
-        binding (random-uuid)
-        target (random-uuid)
-        coalesce (ids/fn-id "core.logic" :coalesce)
-        lookup (ids/fn-id "core.collections" :get)
-        paths (into {} (for [field [:value :default]] [field [(ids/slot-id coalesce field)]]))
-        domain '[:union :null a]
-        scope [owner []]
-        caller {:signature {:return :any}
-                :signature-source {:base-fn-id coalesce :argument-paths paths
-                                   :root-entry {:fn-id coalesce :namespace "core.logic" :name :coalesce
-                                                :args {:value domain :default domain} :return 'a :effects #{}}}}
-        origin {:fn-id target :signature {:return :any}
-                :signature-source {:base-fn-id lookup
-                                   :root-entry {:fn-id lookup :namespace "core.collections" :name :get
-                                                :args '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any}
-                                                :return :any}}}
-        graph {:scopes {[] caller [binding] origin}}
-        initial {'a [:list :never]}
-        value {:address [scope (:value paths)] :binding-id binding :expected-type domain
-               :expression {:kind :ref :fn-id target} :reference {:mode :value :actual-type :any}}
-        fallback {:address [scope (:default paths)] :expected-type domain
-                  :expression {:kind :value :value []} :reference {:mode :literal :actual-type [:list :never]}}
-        result (fn [g v d] (operands/reconcile initial [v d] g))]
-    (is (= {'a :any} (result graph value fallback)))
-    (doseq [other [(assoc-in fallback [:expression :value] [nil])
-                   (assoc-in fallback [:reference :actual-type] [:list :null])
-                   (assoc-in fallback [:reference :actual-type] [:union :null [:list :text]])
-                   (assoc-in fallback [:expression :value] nil)]]
-      (is (= initial (result graph value other))))
-    (is (= initial (result graph (assoc-in value [:reference :actual-type] :null) fallback)))
-    (is (= initial (result (assoc-in graph [:scopes [binding] :signature-source :base-fn-id] (random-uuid)) value fallback)))
-    (is (= initial (result (assoc-in graph [:scopes [] :configured-contract :fields] [{:id (random-uuid) :type 'a}]) value fallback)))))
+(deftest coalesce-evaluates-its-independent-nullable-primary-as-a-value
+  (let [native (ids/fn-id "core.logic" :coalesce)
+        paths (into {} (for [field [:value :default]] [field [(ids/slot-id native field)]]))
+        implementation {:base-fn-id native :argument-paths paths
+                        :root-entry {:fn-id native :namespace "core.logic" :name :coalesce :effects #{}
+                                     :args '{:value [:union :null a] :default b} :return '[:union a b]}}]
+    (is (operands/evaluates-reference? implementation (:value paths) '[:union :null a]))
+    (doseq [altered [(assoc-in implementation [:root-entry :effects] #{:io})
+                     (assoc-in implementation [:root-entry :return] 'a)
+                     (assoc-in implementation [:root-entry :args :default] '[:union :null a])
+                     (assoc implementation :base-fn-id (random-uuid))]]
+      (is (not (operands/evaluates-reference? altered (:value paths) '[:union :null a]))))))
 
 
 (deftest empty-string-default-requires-the-native-nullable-text-rename
@@ -97,7 +75,7 @@
         fallback (ids/slot-id native :default)
         type-id (ids/fn-id "core.refinements" :nullable-text)
         roots {native {:fn-id native :namespace "core.logic" :name :coalesce :effects #{}
-                       :args '{:value [:union :null a] :default [:union :null a]} :return 'a}}
+                       :args '{:value [:union :null a] :default b} :return '[:union a b]}}
         entry {:owner {:id parent :parent-ids [native]}
                :source {:input {:query {:type :nullable-text :required false}}
                         :configure {[:value] {:type :nullable-text}}

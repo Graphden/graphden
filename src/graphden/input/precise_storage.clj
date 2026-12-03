@@ -1,5 +1,5 @@
 (ns graphden.input.precise-storage
-  "V2 storage receipts for closed rich fields owned by composed declarations.
+  "V2 storage receipts for closed rich fields with original source row proof.
    Native ABI rows and the offline legacy parser retain their original FKs."
   (:require
     [graphden.input.context :as context]
@@ -44,8 +44,12 @@
 
 (defn- original-fields
   [{:keys [definition-by-id records-of context]} owner-id]
-  (let [original (get definition-by-id owner-id)]
-    (when (or (:parent original) (:parents original))
+  (let [original (get definition-by-id owner-id)
+        specs (if (or (:parent original) (:parents original))
+                (:args original)
+                (when (and (map? (:type original)) (not (:return-type original)))
+                  (update-vals (:type original) #(if (records/type-spec-map? %) % {:type %}))))]
+    (when specs
       (let [rows (records-of original)
             slots (into {} (map (juxt :id identity)) (filter #(= :slot (:kind %)) rows))
             members (into #{} (map :slot-id) (filter #(and (= :fn-slot (:kind %)) (= owner-id (:fn-id %))) rows))]
@@ -66,7 +70,7 @@
                                (erased-primitive? (:type spec) (:type-fn-id row)))
                       [id {:source-owner owner-id :module-name (:namespace original)
                            :type (:type spec) :original-row row}]))))
-              (:args original))))))
+              specs)))))
 
 
 (defn adapt
@@ -141,3 +145,42 @@
         (context/reject! :precise-list-origin-required {:field-id id}))
       (assoc field :type-id (:type-fn-id original-row)))
     field))
+
+
+(defn record-declaration
+  "Derive persisted record rows only from an independently prepared original.
+   Reused by emission and the separate named-type source proof."
+  [definition original-rows names]
+  (let [owner (ids/fn-id (:namespace definition) (:name definition))
+        environment {:definition-by-id {owner definition} :records-of (constantly original-rows)
+                     :context {:name->id names}}
+        plans (into {} (map (fn [[id proof]] [id (assoc proof :schema (schema-row (:type proof) names (:namespace definition)))]))
+                    (original-fields environment owner))
+        rows (persisted/encode-rows original-rows names (:namespace definition))]
+    {:precise-fields plans
+     :declaration-records
+     (into (mapv (fn [row]
+                   (if-let [proof (when (= :slot (:kind row)) (get plans (:id row)))]
+                     (assoc row :type-fn-id (get-in proof [:schema :id])) row)) rows)
+           (distinct (map :schema (vals plans))))}))
+
+
+(defn adapt-record
+  "Type-only record emission keeps its original owner/field/membership IDs.
+   The candidate must still match every independently parsed original row."
+  [{:keys [definition-by-id records-of context]} {:keys [fn-id declaration-records] :as declaration}]
+  (let [original (get definition-by-id fn-id)]
+    (if (and (map? (:type original)) (not-any? original [:parent :parents :return-type]))
+      (let [names (:name->id context)
+            original-rows (filterv #(contains? #{:fn :slot :fn-slot} (:kind %)) (records-of original))
+            expected (persisted/encode-rows original-rows names (:namespace original))
+            adapted (record-declaration original original-rows names)]
+        (if (empty? (:precise-fields adapted))
+          declaration
+          (do
+            (when-not (migration/same-edn? expected declaration-records)
+              (context/reject! :precise-record-origin-required {:fn-id fn-id}))
+            (-> declaration
+                (assoc :declaration-records (:declaration-records adapted))
+                (assoc-in [:origin-ledger :precise-fields] (:precise-fields adapted))))))
+      declaration)))

@@ -347,6 +347,23 @@
            (every? (set caller) source)))))
 
 
+(defn- returned-lookup-reader?
+  [graph field slot-id {:keys [from origin-fn-id binding-id target-fn-id returned-callable-edge]}]
+  (let [reader-id (first (second from))
+        row (get-in graph [:binding-by-fn-slot [origin-fn-id reader-id]])
+        producer (get-in graph [:fn-map target-fn-id])
+        alias-slot (get-in graph [:slot-map slot-id])
+        native (ids/fn-id "core.collections" :get)]
+    (and returned-callable-edge (= :callable-producer (:mode returned-callable-edge))
+         (uuid? binding-id) (= target-fn-id (:target-fn-id returned-callable-edge) (:ref-fn-id row))
+         (= binding-id (:binding-id returned-callable-edge) (:id row))
+         (= from (:from returned-callable-edge)) (= origin-fn-id (:fn-id row))
+         (= [native] (:parent-ids producer)) (uuid? (:return-type-fn-id producer))
+         (= (:return-type-fn-id producer) (:type-override-fn-id row))
+         (= slot-id (ids/slot-id target-fn-id field) (:id alias-slot))
+         (= (name field) (:name alias-slot)) (= (ids/slot-id native :coll) (:source-slot-id alias-slot)))))
+
+
 (defn value-reader-policy-witness
   "Identify readers that take a text literal or computed initializer when
    the caller supplies no value at their physical UUID."
@@ -354,7 +371,7 @@
   (when legacy-graph
     (let [rows (delay (owner-rows prepared owner))
           indexed (delay (index-rows @rows))]
-      (fn [field {:keys [id slot-id ref-fn-id] :as binding}]
+      (fn [field {:keys [id slot-id ref-fn-id] :as binding} & [edge]]
         (when (and (or (uuid? ref-fn-id) (and (true? (:value-present binding)) (string? (:value binding))))
                    (= binding (get-in legacy-graph [:binding-by-fn-slot [owner slot-id]])))
           (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
@@ -366,13 +383,14 @@
                          (= [writer] (filter #(= field (:env-name %)) (bindings/collect-env-bindings owner full))))
                 (let [free (index-rows (remove #(= id (:id %)) @rows))
                       entries (renames/deep-free-ext-entries owner free)
-                      readers (reader-ids entries field)
+                      returned? (and edge (returned-lookup-reader? full field slot-id edge))
+                      readers (cond-> (reader-ids entries field) returned? (conj slot-id))
                       written (set (lookups/env-binding-route-ids owner writer native (lookups/fn-owned-slot-ids owner full) full))
                       overridable (into #{} (remove written) readers)
                       aliases (into #{} (remove readers) written)
                       public (surface/surface-entries owner full)
                       translated (surface/translate-arguments public {field true})]
-                  (when (and (or include-closed? (seq overridable)) (readers slot-id) (written slot-id)
+                  (when (and (or (nil? edge) returned?) (or include-closed? (seq overridable)) (readers slot-id) (written slot-id)
                              (= overridable (reader-ids public field) (disj (set (keys translated)) field))
                              (not-any? #(or (= field (:source-name %))
                                             (and (readers (:slot-id %)) (not= field (:ext-name %)))) entries)

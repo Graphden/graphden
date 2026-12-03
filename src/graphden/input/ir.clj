@@ -11,6 +11,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-builder :as lists]
+    [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
@@ -73,6 +74,28 @@
       (some (fn [{:keys [from to mode]}]
               (when (and (= :value mode) (= scope to)) from))
             (:dependencies analysis)))))
+
+
+(defn- declared-data-read-type
+  [analysis [[_ path] field :as address] expected op]
+  (let [node (get-in analysis [:scopes path])
+        actual (get-in node [:bindings address :reference :actual-type])]
+    (when (and (= :invoke op) (= :value (get-in node [:bindings address :reference :mode]))
+               (or (= :any actual) (= expected actual))
+               (= expected (:type (descriptor/node-at (:declared-contract node) field)))
+               (operand-reads/data-domain? expected))
+      expected)))
+
+
+(defn- generated-operand-read-type
+  [analysis expressions address expected]
+  (let [{:keys [op type]} (get expressions address)
+        binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+    (when (and (contains? #{[:read :projection] [:invoke :value]} [op (get-in binding [:reference :mode])])
+               (= expected type (:expected-type binding) (get-in binding [:reference :actual-type]))
+               (generated-list-source analysis address :operand)
+               (operand-reads/data-domain? expected))
+      expected)))
 
 
 (defn- hiccup-tail?
@@ -496,7 +519,10 @@
                             (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
-                  (or recursive
+                  (or (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
+                                 (validatable-type? expected-type))
+                        expected-type)
+                      recursive
                       (when (and (#{:invoke :literal} op) (empty? additional-types) (types/record-type? expected-type))
                         (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type))
                       (when (and (= :literal op) (empty? additional-types))
@@ -519,6 +545,8 @@
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
+                      (declared-data-read-type analysis address expected-type op)
+                      (generated-operand-read-type analysis expressions address expected-type)
                       (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)

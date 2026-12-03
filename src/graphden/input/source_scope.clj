@@ -4,7 +4,9 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.host-callable :as host]
     [graphden.input.list-builder :as list-builder]
+    [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.list-records :as list-records]
     [graphden.input.list-signature :as list-signature]
     [graphden.input.literal-lookup :as literal-lookup]
@@ -258,6 +260,31 @@
       local)))
 
 
+(defn- returned-callable-route?
+  "The constructor is an evaluated native lookup returning the exact pinned
+   HostFn. Its invocation contract remains a read obligation at this use."
+  [snapshot graph {:keys [from to mode binding-id target-fn-id]}]
+  (when (= :callable-producer mode)
+    (let [row (get-in snapshot [:bindings binding-id])
+          type-id (:type-override-fn-id row)
+          node (get-in graph [:scopes (second to)])
+          binding (reads/binding-at graph from)
+          {:keys [actual-type callable-type]} (:reference binding)
+          {:keys [base-fn-id root-entry]} (:signature-source node)
+          lookup (ids/fn-id "core.collections" :get)
+          check-id [from :value-type :field-read]
+          obligation (some #(when (= check-id (:id %)) %) (:obligations graph))]
+      (and (uuid? type-id) (= target-fn-id (:fn-id node) (:ref-fn-id row))
+           (= type-id (get-in snapshot [:fns target-fn-id :return-type-fn-id]))
+           (= lookup base-fn-id (:fn-id root-entry) (first (:declaration-order node)))
+           (= #{} (:effects root-entry)) (lookup-abi/collection-argument root-entry 'a)
+           (= check-id [(:address obligation) (:kind obligation) (:trigger obligation)])
+           (empty? (:additional-types obligation))
+           (= (host/read-type actual-type) (:expected-type obligation) actual-type callable-type (:expected-type binding)
+              (get-in node [:signature :return]))
+           (some? actual-type)))))
+
+
 (defn- checked-edge
   [graph snapshot owner prefix scoped-target]
   (let [to [owner prefix]
@@ -278,14 +305,16 @@
         record-fields (when (and (not leaf?) (:source-forward-record? snapshot))
                         (external/direct-record-captures graph snapshot edge scoped-target))
         capture? (or leaf? (seq record-fields))
+        returned? (returned-callable-route? snapshot graph edge)
         certificate (cond-> {:from address :binding-id id :target-fn-id target :origin-fn-id (:fn-id row) :name name}
+                      returned? (assoc :returned-callable-edge edge)
                       legacy-slot (assoc :source-legacy-slot legacy-slot)
                       capture? (assoc :captured-input scoped-target)
                       record-fields (assoc :captured-record-fields record-fields)
                       source-path (assoc :source-scope-path source-path)
                       operand (assoc :source-list-operand operand)
                       fragment (assoc :source-list-fragment fragment))]
-    (when-not (and (or (= :value (:mode edge)) capture?) (= [owner (pop prefix)] parent)
+    (when-not (and (or (= :value (:mode edge)) capture? returned?) (= [owner (pop prefix)] parent)
                    (= id (peek prefix) (:binding-id bound) (:id row))
                    (= "ref" (:expression-kind row)) (= (:fn-id row) (:origin-fn-id bound))
                    (or (empty? (:scope-path row)) source-path) (= path [field] (:target-path row))
@@ -706,8 +735,9 @@
                 (and (= original expected-type) (= :any actual)
                      (= [:deferred :runtime-type-obligation]
                         ((juxt :status :reason) (get-in after [:proofs address])))
-                     (every? #(and (types/primitive? %) (not (#{:any :fn :fn-ref} %)))
-                             (or (types/union-members original) [original]))) :checked-value
+                     (or (operand-reads/uses-checked-read? after address original)
+                         (every? #(and (types/primitive? %) (not (#{:any :fn :fn-ref} %)))
+                                 (or (types/union-members original) [original])))) :checked-value
                 (and (types/list-type? original) (types/type-any? types/type-var? original) (types/list-type? expected-type)
                      (not (types/type-any? types/type-var? expected-type))) :checked-list
                 (and (types/type-var? original) (= original (types/resolve (:substitution before) original))
@@ -1169,9 +1199,13 @@
         routes (filter (fn [{:keys [kind name origin-field-id]}]
                          (and (= :input-field kind) (= field name) (not= (:slot-id binding) origin-field-id)))
                        (vals (get-in seed [:public-input :routes])))
-        proof (or repeated (when (and witness (uuid? (:ref-fn-id binding)) (empty? copies) (seq routes)
-                                      (empty? (:policy arg)))
-                             (witness field binding)))
+        edge (some #(when (:returned-callable-edge %) %) (:edges primary))
+        returned (when (and edge (empty? copies) (empty? (:policy arg)) (uuid? (:ref-fn-id binding)))
+                   (when-let [w (:source-owner-value-readers snapshot)]
+                     (w field binding edge)))
+        proof (or returned repeated (when (and witness (uuid? (:ref-fn-id binding)) (empty? copies) (seq routes)
+                                               (empty? (:policy arg)))
+                                      (witness field binding)))
         defaults (when-let [{:keys [overridable]} proof]
                    (let [matches (into [] (keep (fn [route]
                                                   (when-let [id (default-reader-origin reader-index overridable route)]
@@ -1195,7 +1229,11 @@
                                             matches)]
                          (when-not (some :captured-input (mapcat :edges defaults))
                            defaults)))))]
-    (when (and repeated (empty? defaults))
+    (when (or (and edge
+                   (let [residual (set (map :origin-field-id routes))]
+                     (not (and returned (= residual (:overridable returned))
+                               (= residual (set (map #(first (second (:address %))) defaults)))))))
+              (and repeated (empty? defaults)))
       (reject! :scope-replay-mismatch))
     defaults))
 
@@ -1230,6 +1268,10 @@
                                           (every? (partial verified-addition? before after binding) group)) omitted grouped))
                      (every? true? (map (fn [[_ binding] group]
                                           (every? (partial verified-addition? seed after binding) group)) omitted default-groups))
+                     (every? (fn [edge]
+                               (and (some #{edge} (:dependencies after))
+                                    (returned-callable-route? snapshot after edge)))
+                             (keep :returned-callable-edge (mapcat :edges certificates)))
                      (preserves-projection-readers? after projections)
                      (preserves-occupancy? prior current certificates)
                      (external/preserves-capture-inputs? before after certificates (partial replacement-inputs? snapshot analyze after))

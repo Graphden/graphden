@@ -16,7 +16,8 @@
             (update row :constraint
                     #(nominal/walk-type %
                                         (fn [leaf]
-                                          (if (or (nominal/nominal-id leaf) (types/primitive? leaf) (= :never leaf))
+                                          (if (or (nominal/nominal-id leaf) (nominal/variable-symbol leaf)
+                                                  (types/type-var? leaf) (types/primitive? leaf) (= :never leaf))
                                             leaf
                                             (let [direct (get names leaf)
                                                   ref (when-not (uuid? direct) (parse/normalize-ref leaf names module-name))

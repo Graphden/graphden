@@ -10,7 +10,7 @@
                   ["core.collections" :get-in '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any]
                   ["core.strings" :str-to-keyword {:string [:union :null :text]} [:union :keyword :null]]
                   ["web.crud" :_query-param-raw {:query-string [:union :null :text] :param-name :text} [:union :null :text]]
-                  ["core.logic" :coalesce '{:value [:union :null a] :default [:union :null a]} 'a]
+                  ["core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]]
                   ["core.logic" :const '{:value a} 'a]]
         roots (into {} (for [[module native args return] fixtures
                              :let [id (ids/fn-id module native)]]

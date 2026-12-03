@@ -12,7 +12,7 @@
      ["core.collections" :get-in '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any server]
      ["core.strings" :str-to-keyword {:string [:union :null :text]} [:union :keyword :null] server]
      ["web.crud" :_query-param-raw {:query-string [:union :null :text] :param-name :text} [:union :null :text] server]
-     ["core.logic" :coalesce '{:value [:union :null a] :default [:union :null a]} 'a portable]
+     ["core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b] portable]
      ["core.logic" :const '{:value a} 'a portable]]))
 
 

@@ -9,7 +9,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]))
 
 
 (defn- supported-value-type?
@@ -55,8 +56,9 @@
                       (let [stored (get rows-by-id id)
                             encoded (get canonical index)]
                         (and (seq stored)
-                             (every? #(or (migration/same-edn? row %)
-                                          (and encoded (migration/same-edn? encoded %))) stored))))
+                             (every? #(let [decoded (update % :constraint nominal/decode-variables)]
+                                        (or (migration/same-edn? row decoded)
+                                            (and encoded (migration/same-edn? encoded decoded)))) stored))))
                     (map-indexed vector rows)))))))
 
 

@@ -111,6 +111,8 @@
     (-> graph
         (signatures/install-inferred-signature path (:signature result))
         (assoc-in [:scopes path :signature-source] (:signature-source result))
+        (cond-> (seq (:operand-reads result))
+          (update :list-operand-read-types (fnil into {}) (map (juxt :address :type) (vals (:operand-reads result)))))
         (assoc-in [:scopes path :signature-proofs] (:argument-proofs result))
         (update-in [:scopes path :substitution] checking/merge-solutions (:substitution result))
         (update-in [:scopes path :diagnostics] into diagnostics)

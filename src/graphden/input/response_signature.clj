@@ -70,7 +70,7 @@
 (defn- native-donors
   [roots]
   (let [natives [["core.logic" :const '{:value a} 'a]
-                 ["core.logic" :coalesce '{:value [:union :null a] :default [:union :null a]} 'a]
+                 ["core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]]
                  ["core.logic" :assert-eq '{:actual a :expected a} 'a]
                  ["core.collections" :vec '{:coll [:list a]} '[:list a]]
                  ["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any]

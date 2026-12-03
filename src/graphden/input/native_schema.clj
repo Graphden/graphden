@@ -6,7 +6,8 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]))
 
 
 (defn- body
@@ -25,7 +26,7 @@
         ;; normalizing an untrusted row's arbitrary aliases or nested types.
         (let [candidates (cond-> [(subvec rich 0 4)]
                            (= :any (types/fn-effects rich)) (conj (subvec rich 0 3)))
-              stored (get-in ctx [:fns type-id :constraint])]
+              stored (some-> (get-in ctx [:fns type-id :constraint]) nominal/decode-variables)]
           (some (fn [candidate]
                   (and (= stored candidate)
                        (= type-id (records/resolve-type-ref candidate (:alias-ids ctx)))))

@@ -250,7 +250,7 @@
         fixed (filterv #(= [slot] (get-in % [:row :projection-path])) (vals proofs))
         occurrences (mapv #((juxt :scope-path :target-path) (:row %)) fixed)
         declared (some #(when (= slot (:id %)) %) (get-in parent-proof [:v2 :contract :fields]))]
-    (when (and graph declared (empty? more) (seq fixed)
+    (when (and (map? spec) graph declared (empty? more) (seq fixed)
                (= owner (:identity definition) (ids/fn-id (:namespace original) (:name original)))
                (= parent (get-in package [:prepared :name->id (:parent original)]))
                (every? (fn [{:keys [row]}]

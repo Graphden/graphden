@@ -77,6 +77,9 @@
             getter (ids/fn-id "core.collections" :get)]
         (is (nil? (candidate package (assoc-in child [:source :name] :other) sigs freeze)))
         (is (nil? (candidate package child (assoc-in sigs [getter :return] :bool) freeze)))
+        (doseq [value [nil false "literal" 42 :reference [1 2] #{1 2}]]
+          (is (nil? (candidate package (assoc-in child [:source :args :data] value) sigs
+                               (fn [_] (throw (AssertionError. "A value binding is not an alias")))))))
         (is (= :unproved-inherited-projection
                (denied #(candidate package child sigs
                                    (fn [ids] (assoc-in (freeze ids) [:context :alias-ids :truth] (id :other)))))))

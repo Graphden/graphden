@@ -28,10 +28,18 @@
 
 (defn- union-body
   [members id type-id]
-  (when-not (and (vector? members) (seq members)
-                 (every? (partial format/collection-type? #(or (types/primitive? %) (uuid? (type-id %)))) members))
-    (reject! :named-union-evidence-required id))
-  (into [:union] members))
+  (letfn [(leaf?
+            [type]
+            (or (types/primitive? type) (uuid? (type-id type))
+                (and (types/marker-type? type)
+                     (true? (:monotone? (shapes/marker-flags (types/marker-tag type))))
+                     (member? (types/marker-inner type)))))
+          (member?
+            [type]
+            (format/collection-type? leaf? type))]
+    (when-not (and (vector? members) (seq members) (every? member? members))
+      (reject! :named-union-evidence-required id))
+    (into [:union] members)))
 
 
 (defn- normalize-form

@@ -10,6 +10,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.types.core :as types]
+    [graphden.types.core.shapes :as shapes]
     [graphden.types.field-receipt :as receipt]))
 
 
@@ -204,3 +205,23 @@
     (is (= id (:id (lookup entries))))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"matching source and row evidence"
           (lookup (assoc-in entries [id :v2 :declaration-records 0 :constraint] [:any]))))))
+
+
+(deftest a-marked-union-retains-its-verified-nominal-inner-type
+  (binding [shapes/*marker-registry-override* (atom {:ui-view {:monotone? true :hide-result? false}})]
+    (let [[package entries] (package-entries (declarations "packages/web/html/fns.edn" #{:hiccup-node :ui-view :UiView}))
+          owner (ids/fn-id "web.html" :UiView)
+          node (ids/fn-id "web.html" :hiccup-node)
+          lookup (fn [e] ((named-types/lookup package e) :UiView))
+          body (:body (lookup entries))
+          frozen (named-types/evidence {:root {:source {:return-type :UiView}}} (named-types/lookup package entries))]
+      (is (= :union (first body)))
+      (is (= :ui-view (shapes/marker-tag (second body))))
+      (is (= node (get-in frozen [:alias-ids (shapes/marker-inner (second body))])))
+      (is (= body (get-in frozen [:aliases :UiView])))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"matching source and row evidence"
+            (lookup (assoc-in entries [owner :v2 :declaration-records 0 :constraint] [:union :text]))))
+      (doseq [policy [{} {:ui-view {:monotone? false :hide-result? false}}]]
+        (binding [shapes/*marker-registry-override* (atom policy)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"matching source and row evidence"
+                (lookup entries))))))))

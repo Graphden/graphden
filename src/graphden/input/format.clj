@@ -1,7 +1,8 @@
 (ns graphden.input.format
   "Version boundary shared by the offline reader and the legacy loader."
   (:require
-    [graphden.input.public-cell-form :as cell-form]))
+    [graphden.input.public-cell-form :as cell-form]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (defn local-projection?
@@ -582,6 +583,7 @@
   "A source leaf or a collection of supported arity with accepted leaf forms."
   [leaf? type]
   (or (leaf? type)
+      (and (shapes/text-enum-constraint type) (leaf? :text))
       (and (vector? type) (= 3 (count type)) (= [:refine :int] (subvec type 0 2))
            (let [constraint (nth type 2)]
              (and (vector? constraint) (= 2 (count constraint))

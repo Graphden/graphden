@@ -159,7 +159,7 @@
                   normalized-form (normalize-form kind form name->id (:namespace definition))
                   [row & children :as rows] (:declaration-records v2)
                   body (case kind
-                         :type (prepared-record-body id form row children type-id definition prepared)
+                         :type (prepared-record-body id normalized-form row children type-id definition prepared)
                          :refine (refinement-body id form row children)
                          :list (list-body id normalized-form row children type-id)
                          :union (union-body normalized-form id type-id)

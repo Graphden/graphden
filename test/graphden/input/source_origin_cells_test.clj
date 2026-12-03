@@ -41,7 +41,8 @@
           a-origins (filter #(= a (:fn-id %)) writers)
           b-origins (filter #(= b (:fn-id %)) writers)]
       (is (:complete? index))
-      (is (>= (get-in index [:answers ::routes/origins :states]) (get-in index [:answers nil :states])))
+      (is (= #{::routes/origins} (set (keys (:answers index)))))
+      (is (every? #(= #{::routes/origins} (:queries %)) (:reads index)))
       (is (= 2 (count a-origins)))
       (is (= 1 (count b-origins)))
       (is (= 2 (count (set (map :uses a-origins)))))
@@ -119,7 +120,7 @@
       (is (some? writer))
       (is (false? (:complete? index)))
       (is (= expected (routes/reader-ownership missing root writer index)))
-      (is (= :owner (some-> index :answers (get nil) :error ex-data :reason)))
+      (is (= :owner (some-> index :answers (get ::routes/origins) :error ex-data :reason)))
       (is (thrown? clojure.lang.ExceptionInfo (routes/absent-reader-ownership missing root index)))
       (let [collect bindings/collect-bindings
             closest lookups/closest-binding-for-slot
@@ -129,9 +130,9 @@
                       lookups/closest-binding-for-slot (fn [id sid g] (if (= id produce) {:id edge} (closest id sid g)))]
           (let [cyclic (routes/origin-cell-index graph root)]
             (is (= expected (routes/reader-ownership graph root writer cyclic)))
-            (is (= :budget (some-> cyclic :answers (get nil) :error ex-data :reason)))
-            (is (= 8192 (get-in cyclic [:answers nil :states])))
-            (is (< (get-in cyclic [:answers [root (:slot-id writer)] :states]) 8192))))))))
+            (is (= :budget (some-> cyclic :answers (get ::routes/origins) :error ex-data :reason)))
+            (is (= 8192 (get-in cyclic [:answers ::routes/origins :states])))
+            (is (= #{::routes/origins} (set (keys (:answers cyclic)))))))))))
 
 
 (deftest deferred-reference-capture-retains-the-original-shadow-without-forcing
@@ -158,7 +159,7 @@
     (with-redefs [bindings/collect-env-bindings (fn [& _] [])
                   bindings/collect-bindings (fn [& _] [{:kind :seq :slot-id list-slot :items items}])]
       (let [index (routes/origin-cell-index graph owner)
-            observed (get-in index [:answers nil :readers])]
+            observed (get-in index [:readers-by-origin {:kind :absent}])]
         (is (:complete? index))
         (is (= 2 (count observed)))
         (is (= (set (map :id items)) (set (map :item-id observed))))
@@ -265,3 +266,19 @@
       (is (= (frozen-old-reader-ownership graph root nil nil {}) (routes/absent-reader-ownership graph root index)))
       (is (false? (:complete? index)))
       (is (= :sparse-callback-presence (some-> index :answers (get ::routes/origins) :error ex-data :reason))))))
+
+
+(deftest native-reader-query-is-not-limited-to-environment-writer-roster
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [{:keys [graph root]} (original)
+          selected {:slot-id (ids/slot-id (ids/fn-id "origin-cells" :pair) :free)}
+          index (routes/origin-cell-index graph root)
+          expected (frozen-old-reader-ownership graph root selected (runtime/thunk (constantly ::selected)) {})]
+      (is (not (contains? (:legacy-answers index) [root (:slot-id selected)])))
+      (is (= #{} (:readers expected)))
+      (is (= expected (routes/reader-ownership graph root selected index)))
+      (is (= expected (routes/reader-ownership graph root selected)))
+      (let [query [root (:slot-id selected)]
+            cached ((:legacy-query index) query)]
+        (is (identical? cached ((:legacy-query index) query)))))))

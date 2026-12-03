@@ -168,23 +168,27 @@
 
 (defn origin-cell-index
   "Index lexical origin cells with the original resolver, without native
-   execution. Each legacy writer query retains its own initializer exclusion,
-   visited states, error and 8192-state budget within this shared walk."
+   execution. The raw walk retains one all-origin state set and 8192-state
+   budget. Legacy writer queries keep their separate frozen interpreters."
   ([graph owner] (origin-cell-index graph owner {}))
   ([graph owner supplied] (origin-cell-index graph owner supplied {:mode :named}))
   ([graph owner supplied entry]
    (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
-         queries (into #{nil ::origins} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
+         legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
+         legacy-query (memoize (fn [query]
+                                 (delay (try
+                                          (legacy-reader-ownership* graph owner
+                                                                    (when query {:slot-id (second query)})
+                                                                    (when query (runtime/thunk (constantly ::selected))) {})
+                                          (catch clojure.lang.ExceptionInfo error error)))))
+         queries #{::origins}
          answers (volatile! (zipmap queries (repeat {:readers #{} :all-reader-ids #{} :seen #{}})))
          pending (volatile! [])
          reads (volatile! #{})
          origins (volatile! #{})
          initializers (volatile! {})
          invocations (volatile! {})
-         tokens (volatile! {})
-         other (Object.)
-         callable (Object.)
-         selected (zipmap (disj queries nil) (repeatedly #(Object.)))]
+         tokens (volatile! {})]
      (letfn [(fail!
                [active error]
                (doseq [query active]
@@ -192,23 +196,11 @@
              (attempt
                [active f]
                (try (f) (catch clojure.lang.ExceptionInfo error (fail! active error))))
-             (query-cell
-               [query value]
-               (let [cell (origin-cell value)]
-                 (case (:kind cell)
-                   :writer (if (= query [(:fn-id cell) (:slot-id cell)])
-                             (get selected query)
-                             (cond (= :value (:writer-kind cell)) ::literal
-                                   (= :deferred (:transport cell)) other
-                                   :else callable))
-                   :supplied (:value cell)
-                   :positional ::parameter
-                   nil)))
              (enter!
                [active fid caller callbacks uses]
                (into #{} (filter (fn [query]
                                    (let [{:keys [seen error]} (get @answers query)
-                                         state [fid (if (= ::origins query) caller (update-vals caller #(query-cell query %))) callbacks uses]]
+                                         state [fid caller callbacks uses]]
                                      (when (and (not error) (not (contains? seen state)))
                                        (if (>= (count seen) 8192)
                                          (do (fail! #{query} (ex-info "Unproved original reader routing" {:type ::unsupported :reason :budget})) false)
@@ -335,23 +327,19 @@
              (vswap! pending #(into (subvec % 0 base) (rseq (subvec % base)))))
            (recur)))
        {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
-        :legacy-answers (into {} (map (fn [query]
-                                        [query (delay (try
-                                                        (legacy-reader-ownership* graph owner
-                                                                                  (when query {:slot-id (second query)})
-                                                                                  (when query (runtime/thunk (constantly ::selected))) {})
-                                                        (catch clojure.lang.ExceptionInfo error error)))])
-                                      (disj queries ::origins)))
+        :legacy-query legacy-query
+        :legacy-answers (into {} (map #(vector % (legacy-query %))) legacy-queries)
         :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))
         :readers-by-origin (reduce (fn [result {:keys [origin reader]}]
                                      (update result origin (fnil conj #{}) reader)) {} @reads)}))))
 
 
 (defn indexed-reader-ownership
-  "Project one writer query without repeating the original graph walk."
+  "Replay a cached original writer query independently of raw origin analysis."
   [index owner selected]
   (when-not (= owner (:owner index)) (reject! :index-owner))
-  (let [answer @(get-in index [:legacy-answers [owner (:slot-id selected)]])]
+  (let [query [owner (:slot-id selected)]
+        answer @(or (get-in index [:legacy-answers query]) ((:legacy-query index) query))]
     (if (instance? clojure.lang.ExceptionInfo answer) (throw answer) answer)))
 
 

@@ -384,9 +384,24 @@
   (when (refine-type? t) (nth t 1)))
 
 
+(defn text-enum-constraint
+  "Recognize the direct and authored options-map spellings of a text enum.
+   Keep the literal members opaque to type-name resolution."
+  [type]
+  (when (and (refine-type? type) (= :text (refine-base type)))
+    (let [form (nth type 2)
+          constraint (if (and (map? form) (= #{:constraint} (set (keys form)))) (:constraint form) form)]
+      (when (and (vector? constraint) (= 2 (count constraint)) (= :in (first constraint)))
+        (let [members (second constraint)]
+          (when (and (or (set? members) (vector? members)) (seq members) (every? string? members))
+            constraint))))))
+
+
 (defn refine-constraint
   [t]
-  (when (refine-type? t) (nth t 2)))
+  (when (refine-type? t)
+    (let [form (nth t 2)]
+      (if (map? form) (or (text-enum-constraint t) form) form))))
 
 
 (defn union-members

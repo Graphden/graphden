@@ -4,6 +4,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.format :as format]
     [graphden.input.source :as source]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-named-types :as named]
@@ -135,3 +136,32 @@
     (is (= {:value {:items ["x" "y"]}}
            (observe source {:items ["x" "y"]}) (observe stored {:items ["x" "y"]})))
     (is (= :execution-error/type-mismatch (:type (observe stored {:items ["x" false]}))))))
+
+
+(deftest a-record-field-keeps-its-authored-text-enum-through-storage
+  (let [domain [:refine :text {:constraint [:in #{"on" "off"}]}]
+        {:keys [source stored owner cold]} (fixture/fixture [{:name :choice :type {:label domain}}] :choice)
+        field (ids/slot-id owner :label)]
+    (is (= (ids/primitive-fn-id :text) (get-in cold [:fields field :type-fn-id])))
+    (is (= domain (:type (first (receipt/entries (get-in cold [:fns owner :constraint]))))))
+    (doseq [program [source stored]]
+      (is (= {:value {:label "off"}} (observe program {:label "off"})))
+      (is (= :execution-error/type-mismatch (:type (observe program {:label "other"})))))
+    (doseq [bad [[:refine :text {:constraint [:in #{"on"}] :unknown true}]
+                 [:refine :text {:constraint [:in ["on" false]]}]
+                 [:refine :text {:constraint [:in "on"]}]]]
+      (is (false? (boolean (format/collection-type? keyword? bad)))))))
+
+
+(deftest a-record-field-proves-an-ambiguous-nominal-leaf-in-its-declaring-namespace
+  (let [originals [{:namespace "alpha" :name :item :type {:label :text}}
+                   {:namespace "beta" :name :item :type {:label :int}}
+                   {:namespace "alpha" :name :box :type {:rows [:list :item]}}]
+        prepared (parse/prepare-module originals {} {})
+        result (source/verify-module (source/plan-module originals prepared) prepared)
+        entries (into {} (map (juxt :identity identity)) (:definitions result))
+        package (snapshot/package-index prepared originals)
+        owner (ids/fn-id "alpha" :box)
+        other (assoc-in entries [owner :v2 :source :type :rows] [:list :beta/item])]
+    (is (= {:rows [:list :alpha/item]} (:body ((named/lookup package entries) :alpha/box))))
+    (is (= :named-record-evidence-required (failure-code #((named/lookup package other) :alpha/box))))))

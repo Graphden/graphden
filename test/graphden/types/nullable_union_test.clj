@@ -1,0 +1,34 @@
+(ns graphden.types.nullable-union-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.types.core :as types]))
+
+
+(deftest a-constructor-binds-its-nested-variable-through-a-nullable-input
+  (doseq [[pattern concrete] [['[:list a] [:list :text]]
+                              ['[:set a] [:set :text]]
+                              ['[:map :keyword a] [:map :keyword :text]]
+                              ['[:tuple a :bool] [:tuple :text :bool]]]
+          [left right] [[[:union :null pattern] concrete] [concrete [:union :null pattern]]]]
+    (let [s (types/unify left right)]
+      (is (types/unified? s))
+      (is (= :text (types/resolve s 'a))))))
+
+
+(deftest a-nullable-list-element-keeps-its-null-through-the-result
+  (let [element '[:union :null [:list :any] [:map k :any]]
+        input [:list element]
+        s (types/unify '[:union :null [:list a]] input)
+        result (types/unify '[:union :null a] element s)]
+    (is (types/unified? s))
+    (is (= element (types/resolve s 'a)))
+    (is (types/unified? result))
+    (is (= element (types/resolve result '[:union :null a])))))
+
+
+(deftest nullable-inference-retains-existing-bounds-and-occurs-checks
+  (is (types/fail? (types/unify '[:union :null [:list a]] [:list :text] {'a :int})))
+  (is (types/fail? (types/unify '[:union :null [:list a]] '[:list [:list a]] {})))
+  (is (= {} (types/unify '[:union :null [:list a]] :null)))
+  (is (= {} (types/unify '[:union :any [:list a]] [:list :text])))
+  (is (= {} (types/unify '[:union b [:list a]] [:list :text]))))

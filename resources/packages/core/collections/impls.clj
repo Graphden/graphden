@@ -862,16 +862,27 @@
       d)))
 
 
+(defn- non-sequential-flatten-leaf?
+  [type]
+  (let [type (types/resolve-alias type)]
+    (cond
+      (types/union-type? type) (every? non-sequential-flatten-leaf? (types/union-members type))
+      (types/refine-type? type) (non-sequential-flatten-leaf? (types/refine-base type))
+      (types/marker-type? type) (non-sequential-flatten-leaf? (types/marker-inner type))
+      (or (types/record-type? type) (types/map-type? type) (types/set-type? type)) true
+      :else (contains? #{:null :bool :int :float :numeric :decimal :text :keyword :uuid :timestamptz :bytes :never} type))))
+
+
 (defn flatten-return-rule
-  "One-level unnesting at the type level: `[:list [:list T]]` →
-   `[:list T]`. `flatten` recurses deeper at runtime but we only
-   model the common (and statically-trackable) one-level case;
-   deeper nesting falls back to the declared `[:list :any]`."
+  "Retain the one-level element domain only when flatten cannot recurse
+   through its values. Unknown or nested sequence leaves use the declared domain."
   [bindings-info default-ret]
-  (let [coll-type (get-in bindings-info [:coll :type])]
-    (if (and (types/list-type? coll-type)
-             (types/list-type? (types/list-elem coll-type)))
-      (types/list-elem coll-type)
+  (let [coll-type (get-in bindings-info [:coll :type])
+        nested (when (types/list-type? coll-type) (types/list-elem coll-type))]
+    (if (and (types/list-type? nested)
+             (or (#{:any :jsonb} (types/list-elem nested))
+                 (non-sequential-flatten-leaf? (types/list-elem nested))))
+      nested
       default-ret)))
 
 
@@ -941,46 +952,38 @@
 
 ;; --- :assoc-in --------------------------------------------------------------
 ;; Walk a literal key-path through nested records and replace the
-;; deepest field's type with `:v`'s. Falls back to default if the path
-;; can't be statically resolved (non-literal path or segments not
-;; present in a known record).
+;; deepest field's type with `:v`'s. Homogeneous maps widen their key
+;; and value domains. Unsupported or dynamic paths keep the declared result.
 
 (defn assoc-in-return-rule
   [bindings-info default-ret]
-  (let [m-type   (get-in bindings-info [:m :type])
-        path-val (get-in bindings-info [:path :value])
-        v-type   (get-in bindings-info [:v :type])]
-    (if (and (sequential? path-val)
-             (every? #(or (keyword? %) (string? %)) path-val)
-             (seq path-val))
-      ;; `[:map K V]` intermediates / leaves preserve their shape:
-      ;; `(assoc-in [:map K V] [k] v)` is still `[:map K V]` (homogeneous
-      ;; map, we don't track per-key widening). A missing intermediate
-      ;; in a map is nil-safe at runtime (`(assoc-in nil [k] v)` builds
-      ;; a fresh `{k v}`), so the result is non-null either way.
+  (let [m-type (get-in bindings-info [:m :type])
+        path-info (:path bindings-info)
+        path-val (:value path-info)
+        v-type (or (get-in bindings-info [:v :type]) :any)]
+    (if (and (not (false? (:value-present path-info))) (sequential? path-val)
+             ;; Bound synthesized type depth, without restricting runtime paths.
+             (<= 1 (bounded-count 65 path-val) 64) (every? #(or (keyword? %) (string? %)) path-val))
       (letfn [(set-deep
-                [t segs]
-                (let [k (field-keyword-from-literal (first segs))
-                      rest-segs (rest segs)]
+                [type [key & tail]]
+                (let [type (types/resolve-alias type)
+                      key-type (if (keyword? key) :keyword :text)
+                      child #(if (seq tail) (or (set-deep % tail) :any) v-type)]
                   (cond
-                    (nil? k) nil
-                    (empty? rest-segs)
-                    (cond
-                      (types/record-type? t) (assoc t k (or v-type :any))
-                      (types/map-type? t)    t
-                      (or (= t :any) (= t :jsonb) (nil? t))
-                      {k (or v-type :any)}
-                      :else nil)
-                    :else
-                    (let [child (cond (types/record-type? t) (get t k :any)
-                                      (types/map-type? t)    (types/map-val t)
-                                      :else                  :any)
-                          updated-child (set-deep child rest-segs)]
-                      (when updated-child
-                        (cond
-                          (types/record-type? t) (assoc t k updated-child)
-                          (types/map-type? t)    t
-                          :else                  {k updated-child}))))))]
+                    (types/union-type? type)
+                    (let [branches (mapv #(set-deep % (cons key tail)) (types/union-members type))]
+                      (when (every? some? branches) (types/make-union branches)))
+                    (types/record-type? type)
+                    ;; Record fields are exact keywords. A string key cannot
+                    ;; replace its similarly spelled keyword field.
+                    (when (keyword? key) (assoc type key (child (get type key :any))))
+                    (types/map-type? type)
+                    [:map (types/make-union [(types/map-key type) key-type])
+                     (types/make-union [(types/map-val type) (if (seq tail) :any v-type)])]
+                    (#{:null :empty-map} type)
+                    (let [value-type (child :null)]
+                      (if (keyword? key) {key value-type} [:map :text value-type]))
+                    :else nil)))]
         (or (set-deep m-type path-val) default-ret))
       default-ret)))
 
@@ -1027,7 +1030,8 @@
            :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :into {:impl into-fn :return-type-rule into-return-rule
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :assoc-in {:impl assoc-in-fn :return-type-rule assoc-in-return-rule :taint-propagate? true}
+   :assoc-in {:impl assoc-in-fn :return-type-rule assoc-in-return-rule
+              :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :range {:impl range-fn :taint-propagate? true}
    :repeat {:impl repeat-fn :taint-propagate? true}
    :take {:impl take-fn :taint-propagate? true}
@@ -1036,7 +1040,8 @@
    :sort {:impl sort-fn :taint-propagate? true}
    :concat {:impl concat-fn :return-type-rule concat-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
-   :flatten {:impl flatten-fn :return-type-rule flatten-return-rule :taint-propagate? true}
+   :flatten {:impl flatten-fn :return-type-rule flatten-return-rule
+             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :distinct {:impl distinct-fn :taint-propagate? true}
    :select-keys {:impl select-keys-fn :return-type-rule select-keys-return-rule
                  :local-type-rules #{:return-type-rule} :taint-propagate? true}

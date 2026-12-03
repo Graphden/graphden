@@ -571,7 +571,8 @@
                       (host/read-type expected-type)
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
                       (callback-input/every-read-type scopes address expected-type))))]
-    (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op) (not (host/host-contract? expected-type)))
+    (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op)
+               (or (not (host/host-contract? expected-type)) (nil? check)))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))
     (when-not closure check)))

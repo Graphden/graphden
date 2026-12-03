@@ -80,6 +80,36 @@
     {:base declared :type-id type-id}))
 
 
+(defn- inherited-policy-compatible?
+  "The declaring field's Any does not erase intervening physical pins.
+   Match every source pin to its exact binding and FK before comparing policy."
+  [context own-ref slot-id type]
+  (let [{:keys [defs-by-name name->id]} context
+        policy (if (::rename/source-pin? context) context (rename/prepare-context context))]
+    (every?
+      (fn [ancestor]
+        (when-let [definition (get defs-by-name ancestor)]
+          (let [owner (:fn-id definition)
+                forms (for [[field spec] (:args definition)
+                            :when (and (map? spec) (contains? spec :type) (not (records/own-slot-declaration? spec)))
+                            :let [[declaring key] (slots/resolve-slot-owner ancestor field defs-by-name spec)
+                                  declaring-id (get name->id declaring)]
+                            :when (and (uuid? declaring-id) (= slot-id (ids/slot-id declaring-id key)))]
+                        (:type spec))]
+            (if (seq forms)
+              (let [rows (parse/parse-prepared-module (assoc context :fn-defs [definition]))
+                    pins (filter #(and (= :binding (:kind %)) (= owner (:fn-id %))
+                                       (= slot-id (:slot-id %)) (:type-override-fn-id %)) rows)
+                    [inherited & more] forms
+                    [row & others] pins]
+                (and (uuid? owner) (empty? more) (some? row) (empty? others)
+                     (= (:id row) (ids/binding-id owner slot-id))
+                     (= (:type-override-fn-id row) (records/resolve-type-ref inherited name->id))
+                     (rename/compatible-pin? policy inherited type)))
+              true))))
+      (rest (slots/chain-of own-ref defs-by-name)))))
+
+
 (defn- inherited-type-pin
   [{:keys [defs-by-name] resolve-named ::rename/named-type-id} declaring field declared type type-id]
   (let [id (get-in defs-by-name [declaring :fn-id])
@@ -118,8 +148,9 @@
                       (generic-parent-alias context prepared declaring key slot-id authored-type))
             refinement (when (and inherited? (uuid? type-id) (= authored-type (:type value)))
                          (named-refinement-pin context declared-type authored-type type-id))
-            inherited-pin (when (and inherited? (= authored-type (:type value)))
-                            (inherited-type-pin context declaring key declared-type authored-type type-id))
+            inherited-pin (when (and inherited? (uuid? slot-id) (= authored-type (:type value)))
+                            (when-let [pin (inherited-type-pin context declaring key declared-type authored-type type-id)]
+                              (when (inherited-policy-compatible? context own-ref slot-id authored-type) pin)))
             id (when slot-id (ids/binding-id owner-id slot-id))
             matches (filter #(and (= :binding (:kind %)) (= id (:id %))) rows)
             expected (cond-> {:kind :binding :id id :fn-id owner-id :slot-id slot-id :value-present false}

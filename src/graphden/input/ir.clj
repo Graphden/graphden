@@ -568,7 +568,8 @@
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (host/read-type expected-type)
-                      (callback-input/read-type (::callback-input/domains analysis) address expected-type))))]
+                      (callback-input/read-type (::callback-input/domains analysis) address expected-type)
+                      (callback-input/every-read-type scopes address expected-type))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op) (not (host/host-contract? expected-type)))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))
@@ -1606,6 +1607,7 @@
           closures (closure-plans analysis expressions scopes routes detached-closures?)
           expressions (lookup-abi/single-list-inputs analysis expressions scopes closures)
           expressions (collection-results/filter-parameters analysis expressions scopes closures)
+          scopes (callback-input/with-every-boundaries analysis expressions scopes closures)
           record-inputs (into (public-record-inputs analysis expressions)
                               (mapcat :record-addresses) (vals closures))
           program (presence-program {:expressions expressions :root-scope root :record-inputs record-inputs})

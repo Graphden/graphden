@@ -6,6 +6,7 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.input.analysis :as analysis]
     [graphden.input.arguments :as arguments]
+    [graphden.input.callback-input :as callback-input]
     [graphden.input.context :as context]
     [graphden.input.frame :as frame]
     [graphden.input.generic-runtime :as generic]
@@ -31,7 +32,8 @@
   [analysis scopes address types]
   (let [checks (mapv #(or (mapped-records/build-check %)
                           (host/build-check %)
-                          (validator/build (or (generic/read-type analysis scopes address %) %))) (distinct types))]
+                          (validator/build (or (callback-input/every-read-type scopes address %)
+                                               (generic/read-type analysis scopes address %) %))) (distinct types))]
     (fn [value]
       (reduce (fn [checked check] (check checked)) value checks))))
 

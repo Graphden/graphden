@@ -144,5 +144,72 @@
 
 (defn read-type
   [approved address expected]
-  (when (= expected (get approved address))
+  (when (and (contains? approved address) (= expected (get approved address)))
     [:list :any]))
+
+
+(defrecord EveryBoundary
+  [declared contract runtime])
+
+
+(def ^:private every-id (ids/fn-id "core.hof" :every?))
+
+
+(def ^:private every-args
+  '{:pred [:union [:fn {:item a} :any #{} :unknown] [:set :any]]
+    :coll [:union [:list a] [:set a]]})
+
+
+(defn- collection-element
+  [type]
+  (cond
+    (types/list-type? type) (types/list-elem type)
+    (types/set-type? type) (second type)
+    (types/union-type? type)
+    (let [arms (types/union-members type)
+          list-arm (some #(when (types/list-type? %) %) arms)
+          set-arm (some #(when (types/set-type? %) %) arms)]
+      (when (and (= 2 (count arms)) list-arm set-arm (= (types/list-elem list-arm) (second set-arm)))
+        (types/list-elem list-arm)))))
+
+
+(defn- collection-shape
+  [type]
+  (cond (types/list-type? type) [:list :any]
+        (types/set-type? type) [:set :any]
+        :else [:union [:list :any] [:set :any]]))
+
+
+(defn with-every-boundaries
+  "The exact every? ABI returns only bool. Its checked callback input cells
+   retain element checks at demand; the collection keeps its original class,
+   declaration and memo type. No collection traversal is added."
+  [analysis expressions scopes closures]
+  (reduce-kv
+    (fn [result scope {:keys [argument-paths] :as native}]
+      (let [address [scope (:coll argument-paths)]
+            declared (get-in expressions [address :type])
+            contract (or (get-in analysis [:scopes (second scope) :bindings address :expected-type]) declared)
+            element (collection-element contract)
+            callback [scope (:pred argument-paths)]
+            closure (get closures callback)
+            ;; A compiled graph takes the Fn arm of the native Fn-or-set
+            ;; predicate contract; data sets are not graph closures.
+            callable (or (types/set-predicate-signature (:type closure)) (:type closure))
+            checked-closures (assoc-in closures [callback :type] callable)]
+        (if (and element (= #{} (types/fn-effects callable))
+                 (or (= :any declared) (= element (collection-element declared)))
+                 (domain/native? analysis scopes scope every-id every-args :bool #{})
+                 (guarded-callback? analysis expressions checked-closures callback element))
+          (assoc result scope (assoc native ::every-boundary
+                                     (->EveryBoundary declared contract (collection-shape declared))))
+          result))) scopes scopes))
+
+
+(defn every-read-type
+  [scopes [scope path] type]
+  (let [native (get scopes scope)
+        receipt (::every-boundary native)]
+    (when (and (some? type) (instance? EveryBoundary receipt) (= path (get-in native [:argument-paths :coll]))
+               (some #{type} [(:declared receipt) (:contract receipt)]))
+      (:runtime receipt))))

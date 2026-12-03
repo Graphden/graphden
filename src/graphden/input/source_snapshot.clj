@@ -761,9 +761,30 @@
          (= {:value nil} (:input-default member)))))
 
 
+(defn- exact-named-callable-pin?
+  [entries named rows-by-id owner field path {:keys [row type type-override-fn-id named-callable-parent-binding]}]
+  (when named-callable-parent-binding
+    (let [[parent & other] (:parent-ids owner)
+          entry (get entries parent)
+          pin (get-in entry [:configurations path])
+          prior (:row pin)
+          slot (:id field)]
+      (and (empty? other) (= path [(:name field)]) (uuid? slot)
+           (= :any (:type field)) (= (:type-id field) (ids/primitive-fn-id :any))
+           (= parent (:fn-id prior)) (= named-callable-parent-binding (:id prior))
+           (some #{prior} (:bindings entry))
+           (rich/exact-self-pin? (:owner entry) field pin rows-by-id)
+           (= (get-in named [:alias-ids type]) type-override-fn-id)
+           (get-in named [:type-origins type-override-fn-id :fn-type])
+           (types/subtype? (types/resolve-alias type) (:type pin))
+           (= row (assoc prior :id (ids/binding-id (:id owner) slot) :fn-id (:id owner)
+                         :type-override-fn-id type-override-fn-id))))))
+
+
 (defn- check-type-provenance!
-  [named-ids type-rows {:keys [source contract owner configurations bindings] :as entry}]
-  (let [primitives (ids/primitive-fn-ids)
+  [entries named type-rows {:keys [source contract owner configurations bindings] :as entry}]
+  (let [named-ids (:alias-ids named)
+        primitives (ids/primitive-fn-ids)
         type-ids (merge primitives named-ids)
         return (:return-type source)]
     ;; A v1 storage primitive may erase an authored rich field or return.
@@ -777,6 +798,7 @@
                                      (= (:type-override-fn-id config) (get named-ids (:type config))))
                                  (or (exact-scoped-default? entry path config)
                                      (exact-annotation? owner contract config)
+                                     (exact-named-callable-pin? entries named type-rows owner field path config)
                                      (rich/exact-self-pin? owner field config type-rows)
                                      (exact-scoped-rename-pin? type-ids entry path config)
                                      (exact-scoped-reference-pin? type-ids entry path config))))
@@ -848,7 +870,7 @@
       (assoc named :markers (:markers package))
       (fn []
         (doseq [entry (vals entries) :when (not (or (:list-implementation entry) (:record-constructor? entry)))]
-          (check-type-provenance! (:alias-ids named) rows-by-id entry))))
+          (check-type-provenance! entries named rows-by-id entry))))
     (let [frozen (snapshot entries (:markers package) named roots)
           graph (:legacy-graph package)
           incoming (or (::writers/incoming graph) (delay (writers/incoming-uses graph)))

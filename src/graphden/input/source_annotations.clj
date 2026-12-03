@@ -41,7 +41,7 @@
           {:parent-id parent-id :alias-id slot-id :source-id (:field-id origin) :variable variable})))))
 
 
-(defn- named-callable-override?
+(defn- named-callable-parent-binding
   "A child of a verified callable self-pin can preserve an authored named
    callable on the same storage slot. This proves the declaration only."
   [{:keys [defs-by-name name->id] :as context} definition declaring field slot type type-id]
@@ -63,12 +63,13 @@
             named-rows (parse/parse-prepared-module (assoc context :fn-defs [named]))
             [named-row & extra] (filter #(= type-id (:id %)) named-rows)
             body (into [:fn] form)]
-        (and (empty? others) (= slot (:slot-id binding))
-             (rich/self-pin parent field rows binding :any)
-             (empty? extra) (= :fn (:kind named-row)) (= [] (:parent-ids named-row))
-             (= (:namespace named) (:namespace-id named-row)) (= (name (:name named)) (:name named-row))
-             (= (pop (records/fn-type-declaration form)) (:constraint named-row))
-             (rich/authored-callable-field? (group-by :id named-rows) (records/resolve-type-ref body name->id) body))))))
+        (when (and (empty? others) (= slot (:slot-id binding))
+                   (rich/self-pin parent field rows binding :any)
+                   (empty? extra) (= :fn (:kind named-row)) (= [] (:parent-ids named-row))
+                   (= (:namespace named) (:namespace-id named-row)) (= (name (:name named)) (:name named-row))
+                   (= (pop (records/fn-type-declaration form)) (:constraint named-row))
+                   (rich/authored-callable-field? (group-by :id named-rows) (records/resolve-type-ref body name->id) body))
+          (:id binding))))))
 
 
 (defn- named-refinement-pin
@@ -148,6 +149,8 @@
                       (generic-parent-alias context prepared declaring key slot-id authored-type))
             refinement (when (and inherited? (uuid? type-id) (= authored-type (:type value)))
                          (named-refinement-pin context declared-type authored-type type-id))
+            callable-parent (when (and inherited? (= :any declared-type) (= authored-type (:type value)) (keyword? authored-type))
+                              (named-callable-parent-binding context prepared declaring key slot-id authored-type type-id))
             inherited-pin (when (and inherited? (uuid? slot-id) (= authored-type (:type value)))
                             (when-let [pin (inherited-type-pin context declaring key declared-type authored-type type-id)]
                               (when (inherited-policy-compatible? context own-ref slot-id authored-type) pin)))
@@ -159,9 +162,7 @@
         (when (and (uuid? slot-id) (= field key) (= 1 (count matches))
                    (or (not (contains? spec :type))
                        (and (uuid? type-id)
-                            (or positional generic refinement inherited-pin (= authored-type (:type value) declared-type)
-                                (and (= :any declared-type) (= authored-type (:type value))
-                                     (named-callable-override? context prepared declaring key slot-id authored-type type-id)))))
+                            (or positional generic refinement inherited-pin callable-parent (= authored-type (:type value) declared-type))))
                    (= expected (into {} (remove (comp nil? val)) (first matches))))
           (cond-> {:declaring-id declaring-id
                    :inherited? inherited?
@@ -173,6 +174,7 @@
             generic (assoc :generic-parent-alias generic)
             refinement (assoc :named-refinement-pin refinement)
             inherited-pin (assoc :inherited-type-pin inherited-pin)
+            callable-parent (assoc :named-callable-parent-binding callable-parent)
             type-id (assoc :type (:type spec) :type-override-fn-id type-id)
             (contains? spec :description) (assoc :description (:description spec))))))))
 

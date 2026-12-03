@@ -69,3 +69,40 @@
                                             :call (fn [args _] ((:run (runtime/resolve-arg args :config)) "checked"))})]
       (doseq [program ((juxt :source :stored) ds)]
         (is (= "checked" ((:invoke program) {} {})))))))
+
+
+(deftest named-callable-annotation-preserves-the-inherited-target-and-named-contract
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})
+            types/*type-aliases-override* (atom {})]
+    (let [forms '[{:name :callback :fn-type [{} :text]}
+                  {:name :result :args {} :return-type :text :lambda-params []}
+                  {:name :apply-callback :args {:value :any} :return-type :text}
+                  {:name :callable :parent :apply-callback :args {:value {:as :value :type [:fn {:arg b} c]}}}
+                  {:name :nullary :parent :callable :args {:value {:as :value :type :callback}}}
+                  {:name :root :parent :nullary :args {:value {:ref :result}}}]
+          {:keys [source stored frozen prepared]} (fixtures/fixture forms :root
+                                                                    {:result (fn [_ _] "named")
+                                                                     :apply-callback (fn [args _] ((runtime/resolve-arg args :value)))})
+          module "empty-record-fixture"
+          slot (ids/slot-id (ids/fn-id module :apply-callback) :value)
+          parent (ids/binding-id (ids/fn-id module :callable) slot)
+          child (ids/binding-id (ids/fn-id module :nullary) slot)]
+      (is (= [slot] (get-in frozen [:bindings parent :target-path]) (get-in frozen [:bindings child :target-path])))
+      (is (= (ids/fn-id module :callback) (get-in frozen [:bindings child :type-override-fn-id])))
+      (doseq [p [source stored]]
+        (is (= "named" ((:invoke p) {} {}))))
+      (let [originals (mapv #(assoc % :namespace module) forms)
+            package (snapshot/package-index prepared originals)
+            child-id (ids/fn-id module :nullary)
+            entry (some #(when (= child-id (:identity %)) %)
+                        (:definitions (source/verify-module (source/plan-module originals prepared) prepared)))
+            config [:v2 :configurations [:value]]
+            signatures (:by-id @registry/*rich-types-override*)]
+        (doseq [tampered [(update-in entry config dissoc :named-callable-parent-binding)
+                          (assoc-in entry (conj config :named-callable-parent-binding) child)
+                          (assoc-in entry (conj config :type-override-fn-id) (ids/primitive-fn-id :any))]]
+          (is (= :configuration-evidence-required
+                 (try (snapshot/freeze-invocation (assoc-in package [:closure-baselines child-id] tampered) child-id signatures)
+                      nil
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))))

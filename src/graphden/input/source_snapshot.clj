@@ -1153,6 +1153,7 @@
          :source-overridable-value-readers (readers/overridable-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-owner-producer-inputs? (partial readers/independent-owner-inputs? (:legacy-graph package) owner)
          :source-owner-value-readers (readers/value-reader-policy-witness (:prepared package) owner roots (:legacy-graph package) true)
+         :source-restored-owner-input (partial readers/restored-owner-input (:legacy-graph package) owner roots)
          :source-routed-value-readers (readers/routed-value-reader-witness (:prepared package) owner roots (:legacy-graph package))
          :source-captured-default-witness (readers/captured-default-witness (:prepared package) owner roots)
          :source-query-parameters (query-parameters/boundaries (:query-lookups package))))
@@ -1310,13 +1311,15 @@
             (reject! :incomplete-routed-writer owner))
         (migrate-existing-readers package owner roots scoped))
       (catch clojure.lang.ExceptionInfo failure
-        (when-not (and (= :input/source-scope (:type (ex-data failure)))
-                       (#{:scope-replay-mismatch :nonunique-reference-input} (:code (ex-data failure))))
-          (throw failure))
-        (or (try (migrate-owner-value package owner roots scoped)
-                 (catch clojure.lang.ExceptionInfo alternative
-                   (when-not (owner-value-proof-rejection? (ex-data alternative)) (throw alternative))))
-            (throw failure))))))
+        (let [{:keys [code type] :as data} (ex-data failure)
+              cycle? (and (= :input/unresolved-contract type) (= :reference-cycle code))]
+          (when-not (or cycle? (and (= :input/source-scope type) (#{:scope-replay-mismatch :nonunique-reference-input} code)))
+            (throw failure))
+          (or (try (migrate-owner-value package owner roots
+                                        (cond-> scoped cycle? (assoc-in [:context ::scope/restored-cycle] data)))
+                   (catch clojure.lang.ExceptionInfo alternative
+                     (when-not (owner-value-proof-rejection? (ex-data alternative)) (throw alternative))))
+              (throw failure)))))))
 
 
 (defn migrate-binding

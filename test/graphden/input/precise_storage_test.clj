@@ -65,6 +65,29 @@
       (doseq [value bad] (is (= :execution-error/type-mismatch (:type (fixture/observe stored {:items value}))))))))
 
 
+(deftest a-proved-nil-default-enriches-only-the-new-input-membership
+  (let [domain [:union :null :bool [:list :text]]
+        {:keys [source stored records cold prepared owner]} (typed-fixture domain)
+        original (parse/parse-prepared-module prepared)
+        emitted (into {} (map (juxt (juxt :kind :id) identity)) records)
+        field (ids/slot-id owner :items)
+        input-id (get-in cold [:fns owner :input-type-fn-id])
+        member (first (filter #(= field (:slot-id %)) (get-in cold [:members input-id])))]
+    (doseq [row original :when (#{:slot :fn-slot} (:kind row))]
+      (is (= row (get emitted [(:kind row) (:id row)]))))
+    (is (= {:value nil} (:input-default member)))
+    (is (= {:value nil} (fixture/observe source {})))
+    (is (= {:value nil} (fixture/observe stored {})))
+    (let [plan (source/plan-module (mapv #(assoc % :namespace "empty-record-fixture") (forms domain)) prepared)
+          changed (update plan :definitions
+                          (fn [entries]
+                            (mapv #(if (= owner (:identity %))
+                                     (assoc-in % [:proposed :input :items :default] false) %) entries)))
+          checked (source/verify-module changed prepared)
+          entry (first (filter #(= owner (:identity %)) (:definitions checked)))]
+      (is (not= :authored-source-equivalent (:verification entry))))))
+
+
 (deftest local-guards-remain-lazy
   (let [{:keys [source stored]}
         (fixture/fixture [{:name :choose :args {:gate {:type :bool} :value {:type :any}} :return-type :any}

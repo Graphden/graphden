@@ -327,6 +327,40 @@
                                                         {} readers)})))))))))))
 
 
+(defn restored-owner-input
+  "Match a caller-supplied initializer input separately from the downstream
+   callback readers of that initializer. They may share a stored slot UUID."
+  [graph owner roots field {:keys [slot-id ref-fn-id] :as row}]
+  (when (and graph (uuid? ref-fn-id) (= row (get-in graph [:binding-by-fn-slot [owner slot-id]]))
+             (= [field] (mapv keyword (get-in graph [:fn-map owner :lambda-params])))
+             (empty? (get-in graph [:children-by-fn owner])))
+    (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+              registry/*per-org-rich-override* (atom {})]
+      (let [writer (env-reader field row)
+            writers (bindings/collect-env-bindings owner graph)]
+        (when (= [writer] writers)
+          (let [target {:fn-id ref-fn-id :name field :slot-id slot-id}
+                producer (surface/surface-entries ref-fn-id graph)
+                readers (fn [f argument]
+                          (try (:readers (f graph owner argument))
+                               (catch clojure.lang.ExceptionInfo error
+                                 (when-not (#{::env-routes/unsupported :compile/ambiguous-lambda-params} (:type (ex-data error)))
+                                   (throw error)))))
+                aliases (into #{} (comp (filter #(= slot-id (:slot-id %))) (mapcat (juxt :ext-name :source-name))
+                                        (filter (:accepted (surface/surface-names owner graph)))) (surface/surface-entries owner graph))
+                supplied (readers env-routes/supplied-reader-ownership field)
+                current (readers env-routes/reader-ownership writer)]
+            (when (and (= #{field} aliases) (= #{(assoc target :callbacks [])} (set (map #(select-keys % [:fn-id :name :slot-id :callbacks]) supplied))) (seq current)
+                       (= #{target} (set (map #(select-keys % [:fn-id :name :slot-id]) current)))
+                       (every? (comp seq :callbacks) current)
+                       (= #{field} (:accepted (surface/surface-names ref-fn-id graph)))
+                       (= #{slot-id} (set (map :slot-id producer))))
+              {:owner owner :readers #{slot-id} :overridable #{} :closed-owner? true :restored? true
+               :callback-readers (reduce (fn [m {:keys [callbacks]}]
+                                           (reduce #(update %1 %2 (fnil assoc {}) slot-id field) m callbacks))
+                                         {} current)})))))))
+
+
 (defn with-routed-callback-readers
   "Extend only an existing exact legacy callback witness with the physical
    reads independently observed in this writer's original callback frame."

@@ -882,7 +882,7 @@
                   spec (get-in child [:args :value])
                   [row] (get-in entry [:v2 :bindings])]]
       (is (= :authored-source-equivalent (:verification entry)))
-      (is (= {:type (:type spec) :required false} (get-in entry [:proposed :input (:as spec)])))
+      (is (= {:type (:type spec) :required false :default nil} (get-in entry [:proposed :input (:as spec)])))
       (is (= {:type (:type spec)} (get-in entry [:proposed :configure [:value]])))
       (is (= [(ids/binding-id owner target) [target] [(ids/slot-id owner (:as spec))]]
              ((juxt :id :target-path :projection-path) row))))

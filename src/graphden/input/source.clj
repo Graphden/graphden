@@ -8,12 +8,14 @@
     [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-list :as source-list]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-rename :as rename]
+    [graphden.input.source-restored-input :as restored]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.source-surface :as surface]
     [graphden.packages.rebase :as rebase]
@@ -798,21 +800,21 @@
 (declare ^:private v2-inline-meanings)
 
 
-(defn- original-owner-context
+(defn- remove-owner-field
   "Remove exactly the independently proven private writer membership when
    comparing an inline's original authored interface and row identities."
-  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows]}]
+  [{:keys [fn-id input-type-id] :as parsed} {:keys [field type row field-type-rows required] :or {required true}}]
   (let [slot (ids/slot-id fn-id field)
         local (ids/fn-slot-id fn-id slot)
         member (migration/derived-id :membership fn-id local)
         records (:declaration-records parsed)
         [declaration] (filter #(= slot (:id %)) records)
         [raw-field] (filter #(= slot (:id %)) (get-in parsed [:contract :fields]))
-        required {:type type :required true}
+        spec {:type type :required required}
         new-ids (into #{slot local member} (map :id) field-type-rows)]
     (when-not (and (every? (set records) field-type-rows) (= [slot] (:target-path row)) (= [] (:scope-path row)) (= fn-id (:fn-id row))
-                   (= [slot (name field) true nil] ((juxt :id :name :required :source-slot-id) declaration))
-                   (= [field type required] ((juxt :name :type :declaration) raw-field))
+                   (= [slot (name field) required nil] ((juxt :id :name :required :source-slot-id) declaration))
+                   (= [field type spec] ((juxt :name :type :declaration) raw-field))
                    (= #{[:fn-slot member input-type-id slot] [:fn-slot local fn-id slot]}
                       (set (map (juxt :kind :id :fn-id :slot-id) (filter #(contains? #{local member} (:id %)) records))))
                    (= {:fn-id fn-id :id local} (get-in parsed [:origin-ledger :mapping :memberships member])))
@@ -822,6 +824,13 @@
         (update-in [:contract :fields] #(filterv (comp (partial not= slot) :id) %))
         (update-in [:contract :type] dissoc field)
         (update-in [:origin-ledger :mapping :memberships] dissoc member))))
+
+
+(defn- original-owner-context
+  [parsed {:keys [caller] :as proof}]
+  (cond-> (remove-owner-field parsed proof)
+    (seq caller) (remove-owner-field (assoc caller :row {:fn-id (:fn-id parsed) :scope-path []
+                                                         :target-path [(ids/slot-id (:fn-id parsed) (:field caller))]}))))
 
 
 (defn- v2-inline-meaning
@@ -873,7 +882,7 @@
 
 
 (defn- legacy-leaf-context
-  [{:keys [binding-id scope fn-id] :as context} {:keys [row slot-id]} original-bindings]
+  [{:keys [binding-id scope fn-id] :as context} {:keys [row slot-id caller]} original-bindings]
   (if (and row (= fn-id (:fn-id row)))
     (let [[original & more] (filter #(= (:id row) (:id %)) original-bindings)
           target (:target-path row)]
@@ -882,10 +891,11 @@
                      (migration/same-edn? (binding-meaning original)
                                           (binding-meaning (assoc (migration/legacy-binding row) :slot-id slot-id))))
         (throw (ex-info "Legacy initializer origin changed" {:code :legacy-leaf-origin-mismatch})))
-      (assoc context :binding-id (fn [requested-scope path]
-                                   (if (= [scope target] [requested-scope path])
-                                     (:id row)
-                                     (binding-id requested-scope path)))))
+      (assoc (cond-> context caller (assoc :verified-initializer {:address [scope target] :slot-id slot-id :row row}))
+             :binding-id (fn [requested-scope path]
+                           (if (= [scope target] [requested-scope path])
+                             (:id row)
+                             (binding-id requested-scope path)))))
     context))
 
 
@@ -998,10 +1008,10 @@
   (when (some #(or (contains? (:bind proposed) (:public-path %)) (contains? (:configure proposed) (:public-path %))) readers)
     (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
   (reduce
-    (fn [draft {:keys [field type expression]}]
+    (fn [draft {:keys [field type expression required] :or {required true}}]
       (when (or (contains? (:input draft) field) (contains? (:bind draft) field) (contains? (:configure draft) [field]))
         (throw (ex-info "Existing capture field" {:code :capture-field-already-declared})))
-      (cond-> (assoc-in draft [:input field] {:type type :required true})
+      (cond-> (assoc-in draft [:input field] {:type type :required required})
         expression (assoc-in [:bind field] expression)))
     (reduce (fn [form {:keys [public-path source-names configuration]}]
               (if configuration
@@ -1023,11 +1033,12 @@
     (when-not (and (= :authored-source-equivalent (:verification baseline))
                    (= owner (:identity baseline)) (= owner (get-in initializer [:row :fn-id]))
                    (= records (:records legacy))
-                   (every? #(= (get-in source [:args (:field %)]) (:authored %)) anchors)
+                   (restored/source-anchors? owner source initializer anchors readers)
+                   (every? #(= (get-in source [:args (or (:source-field %) (:field %))]) (:authored %)) anchors)
                    (migration/same-edn? draft proposed))
       (throw (ex-info "Captured input source changed" {:code :captured-input-source-mismatch})))
     (let [args (mapv (fn [argument]
-                       (if (and owner-value? (= [:args (:field initializer)] (:source-path argument)))
+                       (if (and owner-value? (= [:args (or (:source-field initializer) (:field initializer))] (:source-path argument)))
                          (assoc argument :forwarded-certificates readers)
                          argument))
                      (:arguments legacy))
@@ -1063,7 +1074,12 @@
                                           (when (= id (ids/slot-id owner name)) name)))
                               (remove (set (get-in baseline [:v2 :contract :fields])) (:fields (:contract v2))))))
         (throw (ex-info "Captured input records changed" {:code :captured-input-record-mismatch})))
-      (cond-> (assoc definition :verification :authored-source-equivalent :v2 v2)
+      (cond-> (assoc definition :verification :authored-source-equivalent
+                     :v2 (if (:caller initializer)
+                           (precise/with-proven-inputs v2 [(assoc (select-keys initializer [:field :type]) :required true)
+                                                           (:caller initializer)]
+                                                       (get-in environment [:context :name->id]) (:namespace source))
+                           v2))
         owner-value?
         (assoc :legacy-leaf proof :legacy (assoc legacy :arguments args))))))
 

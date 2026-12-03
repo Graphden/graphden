@@ -91,7 +91,7 @@
                                        (= membership-id (:id member)) (= (:id row) (:fn-id member))
                                        (= field-id (:slot-id member)) (= position (:position member))
                                        (if-let [revision (history/resolve-token type)]
-                                         (and (= (:id revision) (history/revision-id field)) (= type-id (erasure (:before revision))))
+                                         (and (= (:id revision) (history/revision-id field)) (= type-id (or (:before-id revision) (erasure (:before revision)))))
                                          (= type-id (erasure type))))
                           (reject! :field-type-receipt-mismatch))
                         [field-id type]))) parsed))))

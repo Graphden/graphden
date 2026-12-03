@@ -9,7 +9,7 @@
  :fns
  [{:name :first
    :description "First item of a list (Clojure's `first`). Returns nil for an empty or nil list, hence the `[:union :null a]` return — narrow via `:coalesce` before use where non-null is required."
-   :args {:coll {:type [:list a] :description "List to take the first of."}}
+   :args {:coll {:type [:union :null [:list a]] :description "List to take the first of."}}
    :return-type [:union :null a]}
 
   {:name :rest

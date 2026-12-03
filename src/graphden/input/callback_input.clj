@@ -90,7 +90,9 @@
                  (every? #(= parameter (:name %)) call-sites)
                  (every? (fn [{:keys [address]}]
                            (let [cell (get expressions address)]
-                             (and (= :supplied (:op cell)) (= element (:type cell))
+                             (and (= :supplied (:op cell))
+                                  (or (= element (:type cell))
+                                      (and (= element [:list :any]) (= :sequence (:type cell))))
                                   (not (:optional-native-read? cell))))) call-sites)))))))
 
 

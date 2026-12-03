@@ -14,6 +14,7 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.input.signatures :as-alias signatures]
     [graphden.input.source-collection-checks :as collections]
     [graphden.input.source-external :as external]
     [graphden.input.source-forward-generic :as generic]
@@ -26,6 +27,7 @@
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-read-checks :as reads]
     [graphden.input.source-rename :as rename]
+    [graphden.input.source-restored-input :as restored]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -1428,15 +1430,22 @@
       (when (and (= :ref (first expression)) (uuid? ref-fn-id) (empty? policy)
                  (seq routes) (contains? fields slot-id) (= (:id binding) (ids/binding-id owner slot-id)))
         (let [producer (checked-graph analyze snapshot ref-fn-id true)
-              type (get-in producer [:scopes [] :signature :return])
+              inferred (get-in producer [:scopes [] :signature])
               open? (some #(= :input-field (:kind %)) (vals (get-in producer [:public-input :routes])))
               source-inputs? (:source-owner-producer-inputs? snapshot)
-              routed (when-let [w (:source-routed-value-readers snapshot)] (w field binding))
-              {:keys [readers overridable closed-owner?]} (or (when-let [w (:source-owner-value-readers snapshot)] (w field binding)) routed)
+              cycle-proof (::restored-cycle snapshot)
+              restored-input (when (and cycle-proof (= ref-fn-id (:target-fn-id cycle-proof)) (some #(= (:address cycle-proof) (:address %)) routes)
+                                        (= ref-fn-id (get-in before [:scopes (second (first (:address cycle-proof))) :fn-id])))
+                               (when-let [w (:source-restored-owner-input snapshot)] (w field binding)))
+              type (if (and restored-input (::signatures/optional-identity inferred))
+                     (types/make-union [:null (:return inferred)]) (:return inferred))
+              anchor (if restored-input (restored/initializer-field (:id binding)) field)
+              routed (or restored-input (when-let [w (:source-routed-value-readers snapshot)] (w field binding)))
+              {:keys [readers overridable closed-owner?]} (or restored-input (when-let [w (:source-owner-value-readers snapshot)] (w field binding)) routed)
               snapshot (if routed (legacy-readers/with-routed-callback-readers snapshot routed) snapshot)
               closed (:source-value-readers snapshot)]
-          (when (and type (not (types/type-any? types/type-var? type))
-                     (or (not open?) (and source-inputs? (source-inputs? field binding) (independent-producer-fields? before producer)))
+          (when (and type (not (types/type-any? types/type-var? type)) (or (nil? cycle-proof) restored-input)
+                     (or (not open?) restored-input (and source-inputs? (source-inputs? field binding) (independent-producer-fields? before producer)))
                      (= fields readers) (or (seq overridable) closed-owner? (and closed (= fields (closed field binding))))
                      (every? (fn [{:keys [address origin-field-id whole-bindable?]}]
                                (let [[[_ path] fields] address
@@ -1445,19 +1454,23 @@
                                      (and whole-bindable? declaration (not (contains? declaration :default))
                                           (nil? (:default-source declaration))))))
                              routes)
-                     (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
+                     (not-any? #(= anchor (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
             (let [certificates (mapv (fn [{:keys [address origin-field-id completion-type]}]
                                        (binding-certificate snapshot before
                                                             [(assoc-in arg [:target :type] completion-type)
                                                              (assoc binding :slot-id origin-field-id)] address))
                                      routes)
-                  row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner field)]] nil)
-                        (:reference-configuration arg) (assoc :type-override-fn-id (:type-override-fn-id binding)))]
-              (when (or routed (not (some :captured-input (mapcat :edges certificates))))
+                  row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner anchor)]] nil)
+                        (:reference-configuration arg) (assoc :type-override-fn-id (:type-override-fn-id binding)))
+                  caller (when restored-input (restored/caller-input owner field anchor binding row producer (first certificates)))]
+              (when (and (or (not restored-input) caller) (or routed (not (some :captured-input (mapcat :edges certificates)))))
                 {:before before :owner-value? true :producer-graph (when open? producer)
-                 :initializer {:owner-value? true :field field :type type :slot-id slot-id :row row}
-                 :anchors [{:field field :type type :authored (get-in source source-path) :expression expression}]
-                 :readers (mapv (partial owner-reader owner field row overridable) certificates)}))))))))
+                 :initializer (cond-> {:owner-value? true :field anchor :type type :slot-id slot-id :row row}
+                                caller (assoc :source-field field :caller (select-keys caller [:field :type :required])))
+                 :anchors (cond-> [(cond-> {:field anchor :type type :authored (get-in source source-path) :expression expression}
+                                     caller (assoc :source-field field))]
+                            caller (conj (merge (select-keys caller [:field :type :required]) {:authored (get-in source source-path)})))
+                 :readers (cond-> (mapv (partial owner-reader owner anchor row overridable) certificates) caller (conj (:reader caller)))}))))))))
 
 
 (defn- captured-input-checks?
@@ -1619,7 +1632,12 @@
         root-row (:row initializer)
         address [[owner []] (:target-path root-row)]
         root-cert {:address address :row root-row}
-        producer-paths (when producer-graph (producer-input-paths producer-graph after initializer))
+        caller (not-empty (:caller initializer))
+        producer-paths (when producer-graph
+                         (if caller
+                           (restored/verified-paths producer-graph after initializer
+                                                    (nested-field-checks producer-graph after [owner [(:id root-row)]]))
+                           (producer-input-paths producer-graph after initializer)))
         prior (get-in before [:public-input :bindings])
         current (get-in after [:public-input :bindings])
         supplied (get-in after [:public-input :routes])]

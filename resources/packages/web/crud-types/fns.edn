@@ -54,7 +54,7 @@
   {:name :subtype?
    :description "True iff `candidate` is a subtype of `expected` under graphden's type hierarchy (refinement / list / union / record / fn-shape recursion in `types/core`)."
    :args {:expected {:type :type-expression :description "The expected (slot-side) type expression — atomic (`:int`, `\"int\"`), vector (`[:list :text]`), or record (`{...}`)."}
-          :candidate {:type :type-expression :description "The candidate (binding-side) type expression."}}
+          :candidate {:type [:union :null :type-expression] :description "The candidate (binding-side) type expression."}}
    :return-type :bool}
 
   {:name :fn-type?

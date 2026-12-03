@@ -4,6 +4,7 @@
    to the owning branch's record or input contract."
   (:require
     [graphden.packages.records.ids :as ids]
+    [graphden.types.core.shapes :as shapes]
     [graphden.types.nominal :as nominal]))
 
 
@@ -12,13 +13,18 @@
   (ids/slot-id (ids/fn-id module owner) field-name))
 
 
+(def ^:private subtype-candidate (field "web.crud" :subtype? :candidate))
+(def ^:private first-collection (field "core.collections" :first :coll))
 (def ^:private contains-collection (field "core.collections" :contains? :coll))
 (def ^:private every-predicate (field "core.hof" :every? :pred))
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
 
 
 (def ^:private revisions
-  {contains-collection
+  {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
+                      :after [:union :null :type-expression]}
+   first-collection {:before '[:list a] :after '[:union :null [:list a]]}
+   contains-collection
    {:before '[:union :null [:map a :any] [:list :any]]
     :after '[:union :null [:map a :any] [:list :any] [:set :any]]
     :descriptions ["Collection to test. Nil treated as empty."
@@ -35,6 +41,16 @@
    {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}})
 
 
+(defn vector-binding-type
+  "Keep the original append semantics when the slot now also admits nil."
+  [slot type]
+  (or (shapes/vector-binding-type type)
+      (let [{:keys [before after]} (revisions slot)]
+        (when (and (= after type) (shapes/list-type? before)
+                   (= [:union :null before] after))
+          before))))
+
+
 (def tag :graphden.input/field-abi-revision-v1)
 
 
@@ -42,7 +58,7 @@
   [{:keys [id source-slot-id]}]
   (if-let [own (revisions id)]
     (when (= source-slot-id (:source own)) id)
-    (when (#{contains-collection every-predicate} source-slot-id) source-slot-id)))
+    (when (#{subtype-candidate first-collection contains-collection every-predicate} source-slot-id) source-slot-id)))
 
 
 (defn token
@@ -68,8 +84,9 @@
 
 (defn logical-body
   [revision]
-  (if (= present-names (:id revision))
-    [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
+  (condp = (:id revision)
+    subtype-candidate [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :type-expression))]]
+    present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
     (:after revision)))
 
 

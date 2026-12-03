@@ -8,6 +8,7 @@
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.input.source-query-parameters :as query-parameters]
+    [graphden.input.source-restored-input :as restored]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
@@ -276,7 +277,8 @@
               (readers slot target-fn-id binding-id))
             [slot-id :as path] (second address)
             call-sites (or (positional-record-sites graph to call-sites) call-sites)
-            positional-uses (into {} (map (fn [{:keys [target parameter]}] [(first (second target)) parameter])) call-sites)
+            positional-slot (partial restored/original-slot graph snapshot to positional)
+            positional-uses (into {} (map (fn [{:keys [parameter] :as site}] [(positional-slot site) parameter])) call-sites)
             installed-slot (fn [target]
                              (let [[id :as fields] (second target)]
                                (if (= fields [id])
@@ -294,9 +296,9 @@
         (and (= parameters original-parameters) (= path [slot-id]) (uuid? slot-id)
              (= positional positional-uses)
              (= (count call-sites) (count (set (map :target call-sites))))
-             (every? (fn [{[scope path] :target :keys [parameter value-path]}]
+             (every? (fn [{[scope path] :target :keys [parameter value-path] :as site}]
                        (and (= 1 (count path)) (uuid? (first path)) (vector? (second scope)) (= [] value-path)
-                            (= parameter (get positional (first path)))))
+                            (= parameter (get positional (positional-slot site)))))
                      call-sites)
              (simple-keyword? field-name)
              (some #(= address (:target %)) named-readers)

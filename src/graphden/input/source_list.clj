@@ -13,8 +13,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
-    [graphden.packages.records.types :as types]
-    [graphden.types.core.shapes :as shapes]))
+    [graphden.packages.records.types :as types]))
 
 
 (defn- reject!
@@ -206,7 +205,7 @@
           slot-definition (get defs-by-name slot-owner)]
       (when-not (and (uuid? binding-id) (= slot-name field)
                      (= target (ids/slot-id (get name->id slot-owner) field))
-                     (shapes/vector-binding-type type)
+                     (history/vector-binding-type target type)
                      (some #(= (get name->id slot-owner) (:fn-id %)) chain))
         (reject! :list-target-origin-required))
       (let [contributions (into [] (keep #(contribution context % (records-of %) original-for target field)) chain)

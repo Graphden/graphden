@@ -3,12 +3,14 @@
    argument paths are explicit ABI provenance, never inferred from field names."
   (:require
     [clojure.string :as str]
+    [graphden.input.checking :as checking]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.native-schema :as native]
+    [graphden.input.projections :as projections]
     [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -199,6 +201,13 @@
       (context/reject! :reference-mode-required {:address address :mode mode}))))
 
 
+(defn- present-projection
+  [graph {:keys [address reference]}]
+  (when (= :projection (:mode reference))
+    (when-let [index (get (::surface/dependency-indices graph) (:source reference))]
+      (projections/identity-presence graph (get (:dependencies graph) index) address (:actual-type reference)))))
+
+
 (defn binding-facts
   "Resolve rule facts for explicit ABI paths from canonical bindings and cell
    routes. Literal maps remain data. Whole-record reads retain content markers;
@@ -247,6 +256,8 @@
                           (let [[prefix entry] bound
                                 source (get-in entry [:reference :source])
                                 base (if source (fact source pending) (reference-fact graph entry))
+                                base (if-let [present (present-projection graph entry)]
+                                       (assoc base :type (:actual-type present)) base)
                                 names (subvec (names-at contract path) (count prefix))]
                             (project-fact base names))
                           routed
@@ -447,6 +458,58 @@
       root-entry)))
 
 
+(defn- nullable-list-substitution
+  [root-entry input]
+  (let [[null-branch list-branch] (types/union-members (get-in root-entry [:args :coll]))
+        binder (when (types/list-type? list-branch) (second list-branch))
+        present (types/strip-null input)]
+    (if (and (= :null null-branch) (types/type-var? binder)
+             (= {:coll [:union :null [:list binder]]} (:args root-entry))
+             (= [:union :null binder] (:return root-entry))
+             (types/list-type? present) (not (types/type-any? types/type-var? present)))
+      {binder (second present)}
+      {})))
+
+
+(defn- optional-writer-scope?
+  [graph scope field]
+  (let [[root use-path] scope
+        forwarded (get-in graph [:scopes use-path :bindings [scope field] :reference :source])]
+    (some (fn [{:keys [from to mode binding-id]}]
+            (let [[_ path] to
+                  owner (get-in graph [:scopes (pop path) :fn-id])
+                  reads (get-in graph [:scopes path :bindings [to field]])]
+              (and (= :value mode) (= binding-id (ids/binding-id owner (first field)))
+                   (= :projection (get-in reads [:reference :mode]))
+                   (= [root (pop path)] (first (get-in reads [:reference :source])))
+                   (or (= scope to) (= forwarded from)))))
+          (:dependencies graph))))
+
+
+(defn- optional-identity-input
+  [graph scope implementation node declaration result]
+  (let [{:keys [base-fn-id root-entry argument-paths]} implementation
+        constant (ids/fn-id "core.logic" :const)
+        address [scope (:value argument-paths)]
+        bound (get-in node [:bindings address])
+        [from path :as source] (get-in bound [:reference :source])
+        field (when (= from scope) (descriptor/find-node (:configured-contract node) path))
+        forwarded (get-in node [:bindings source])
+        supplied (or (:presence-source (present-projection graph forwarded)) (get-in forwarded [:reference :source]) source)
+        [parent outer] supplied
+        input (when supplied (descriptor/find-node (get-in graph [:scopes (second parent) :configured-contract]) outer))]
+    (when (and (nil? (:return-type-fn-id declaration)) (= [constant] (:parent-ids declaration))
+               (= constant base-fn-id (:fn-id root-entry)) (= "core.logic" (:namespace root-entry)) (= :const (:name root-entry))
+               (= {:value 'a} (:args root-entry)) (= 'a (:return root-entry)) (= #{} (:effects root-entry))
+               (= {:value [(ids/slot-id constant :value)]} argument-paths) (= :projection (get-in bound [:reference :mode]))
+               (= scope from) (= 1 (count path)) (false? (:required field))
+               (not (contains? field :default)) (nil? (:default-source field))
+               (or (nil? forwarded) (= :projection (get-in forwarded [:reference :mode])))
+               (false? (:required input)) (not (contains? input :default)) (nil? (:default-source input))
+               (apply = (map #(if (= % :sequence) [:list :any] %) [(:return result) (:type input) (:type field)])))
+      {:source source :type (:return result)})))
+
+
 (defn infer-use
   "Infer one use from resolved dependency signatures through the supplied
    existing-engine callback. The implementation descriptor is shared with the
@@ -477,6 +540,8 @@
         inferred-entry (if (= coalesce-id base-fn-id)
                          (projected-coalesce-signature root-entry node scope implementation-scope renaming facts)
                          (projected-lookup-signature root-entry graph node scope implementation-scope renaming facts))
+        nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
+        inferred-entry (variables/resolve-signature nullable-list inferred-entry)
         checked-primary (when (and (= coalesce-id base-fn-id) (not= (get-in root-entry [:args :value]) (get-in inferred-entry [:args :value])))
                           (get-in facts [:bindings-info :value :address]))
         _ (check-rule-type! root-entry (:bindings-info facts))
@@ -485,7 +550,11 @@
                         :root-entry inferred-entry :coalesce-primary-read checked-primary
                         :signature-view (frozen-view ctx graph base-fn-id root-entry)
                         :declaration declaration))
+        optional (optional-identity-input graph scope implementation node declaration result)
         signature (-> result
+                      (cond-> optional (assoc ::optional-identity optional)
+                              (and optional (optional-writer-scope? graph scope (second (:source optional))))
+                              (assoc :return (types/make-union [:null (:type optional)])))
                       (dissoc :substitution :argument-proofs)
                       (assoc :primary-parent (or (:name root-entry) base-fn-id)
                              :resolved-bindings (:bindings-info facts)
@@ -498,5 +567,5 @@
       (context/reject! :invalid-signature-result {:scope scope}))
     {:operand-reads operand-reads
      :signature signature :signature-source (select-keys implementation [:base-fn-id :root-entry :argument-paths :generated-list])
-     :substitution (:substitution result)
+     :substitution (checking/merge-solutions (:substitution result) nullable-list)
      :argument-proofs (:argument-proofs result)}))

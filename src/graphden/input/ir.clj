@@ -880,6 +880,7 @@
     :literal {:op :literal :value (:value expression)}
     :identity {:op :literal :value (:fn-id expression)}
     :projection (cond-> {:op :read :source (:source reference)}
+                  (:presence-source reference) (assoc :presence-source (:presence-source reference))
                   (enclosing-projection-scope (::callback-scopes analysis) address binding) (assoc :enclosing-projection (first (:source reference)))
                   (:nil-when-absent? reference) (assoc :nil-when-absent? true))
     (:value :callable-producer :graph-callable :resolved-value)
@@ -1051,7 +1052,7 @@
   [expression]
   (case (:op expression)
     :supplied (if-let [source (:default-source expression)] [source] [])
-    :read [(:source expression)]
+    :read [(or (:presence-source expression) (:source expression))]
     :record (mapv second (:fields expression))
     []))
 

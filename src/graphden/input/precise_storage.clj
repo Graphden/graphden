@@ -2,6 +2,7 @@
   "Emit versioned local field domains without changing immutable slot FKs."
   (:require
     [graphden.input.context :as context]
+    [graphden.input.field-default :as field-default]
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
     [graphden.packages.records.field-history :as history]
@@ -61,7 +62,10 @@
                                (= (:type-fn-id row) (records/resolve-type-ref (:type spec) (:name->id context)))
                                (erased-primitive? (:type spec) (:type-fn-id row)))
                       [id {:source-owner owner-id :module-name (:namespace original)
-                           :type (:type spec) :original-row row :original-membership (members id)}]))))
+                           :type (:type spec) :original-row row :original-membership (members id)
+                           :omitted-nil? (and (= #{:as :type} (set (keys spec)))
+                                              (uuid? (:source-slot-id row))
+                                              (field-default/supported? (:required row) (:type spec) nil))}]))))
               specs)))))
 
 
@@ -70,9 +74,13 @@
   (let [[callable & other-callables] (filter #(and (= :fn (:kind %)) (= owner (:input-type-fn-id %))) rows)
         _ (when (seq other-callables) (context/reject! :precise-field-owner-required {:fn-id owner}))
         members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner (:fn-id %))) rows))
-        entries (mapv (fn [[field {:keys [original-row original-membership type module-name]}]]
+        entries (mapv (fn [[field {:keys [original-row original-membership type module-name omitted-nil?]}]]
                         (let [[member & more] (get members field)
-                              expected (if callable (migration/input-membership-record callable original-membership) original-membership)]
+                              expected (if callable (migration/input-membership-record callable original-membership) original-membership)
+                              derived-default? (and callable omitted-nil? (not (contains? expected :input-default))
+                                                    (= {:value nil} (:input-default member))
+                                                    (some #(migration/same-edn? original-membership %) rows))
+                              expected (cond-> expected derived-default? (assoc :input-default {:value nil}))]
                           (when-not (and member (empty? more) (migration/same-edn? expected member))
                             (context/reject! :precise-field-membership-required {:field-id field}))
                           [(str field) (str (:type-fn-id original-row)) (str (:id member)) (:position member)
@@ -179,3 +187,43 @@
                   (assoc :declaration-records (:declaration-records adapted))
                   (assoc-in [:origin-ledger :precise-fields] (:precise-fields adapted))))))
       declaration)))
+
+
+(defn with-proven-inputs
+  "Retain closed rich domains of independently authenticated new input fields.
+   The caller derives proved-fields from original source and native ABI.
+   New anchor slots keep their parser FK; only their input-type Fn gets the
+   existing local field-domain receipt."
+  [declaration proved-fields names module-name]
+  (let [owner (:fn-id declaration)
+        rows (:declaration-records declaration)
+        by-id (into {} (map (juxt :id identity)) rows)
+        plans (into {}
+                    (keep (fn [{:keys [field type required]}]
+                            (let [id (ids/slot-id owner field)
+                                  row (by-id id)
+                                  membership (by-id (ids/fn-slot-id owner id))]
+                              (when (and (precise-type? type) (erased-primitive? type (:type-fn-id row)))
+                                (when-not (and (= :slot (:kind row)) (= (name field) (:name row))
+                                               (= required (:required row)) (nil? (:source-slot-id row))
+                                               (= (:type-fn-id row) (records/resolve-type-ref type names))
+                                               (= [owner id] ((juxt :fn-id :slot-id) membership)))
+                                  (context/reject! :public-input-domain-mismatch {:field-id id}))
+                                [id {:source-owner owner :module-name module-name :type type
+                                     :original-row row :original-membership membership}])))) proved-fields)
+        target (:input-type-id declaration)
+        existing (:constraint (by-id target))]
+    (if (empty? plans) declaration
+        (let [_ (when existing
+                  (when-not (receipt/receipt? existing) (context/reject! :precise-field-owner-required {:fn-id target}))
+                  (let [entries (receipt/entries existing)]
+                    (when (some #(contains? plans (:field-id %)) entries)
+                      (context/reject! :public-input-domain-mismatch {:fn-id target}))))
+              adapted (attach (mapv #(if (= target (:id %)) (assoc % :constraint nil) %) rows) target plans names)
+              adapted (if existing
+                        (mapv #(if (= target (:id %))
+                                 (update-in % [:constraint 1] (partial into (second existing))) %) adapted)
+                        adapted)]
+          (-> declaration
+              (assoc :declaration-records adapted)
+              (update-in [:origin-ledger :precise-fields] merge plans))))))

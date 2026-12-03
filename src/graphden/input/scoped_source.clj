@@ -65,12 +65,17 @@
 
 
 (defn- root-link?
-  [{:keys [contract scope inherited-scoped-refs]} state {:keys [from name binding-id target-fn-id origin-fn-id]}]
+  [{:keys [contract scope inherited-scoped-refs verified-initializer]} state {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot]}]
   (let [[owner] scope
         slot (:path (input/resolve-address contract scope [name]))
         local (get state from)
         inherited (get inherited-scoped-refs binding-id)]
-    (and (= from [scope slot]) (= binding-id (ids/binding-id origin-fn-id (first slot)))
+    (and (= from [scope slot]) (if source-legacy-slot
+                                 (and (= owner origin-fn-id) (= from (:address verified-initializer))
+                                      (= source-legacy-slot (:slot-id verified-initializer))
+                                      (= binding-id (get-in verified-initializer [:row :id]) (ids/binding-id origin-fn-id source-legacy-slot))
+                                      (= target-fn-id (get-in verified-initializer [:row :ref-fn-id])))
+                                 (= binding-id (ids/binding-id origin-fn-id (first slot))))
          (if (= owner origin-fn-id)
            (and (= binding-id (:binding-id local)) (= {:kind :ref :fn-id target-fn-id} (:expression local)))
            (and (nil? local) (= origin-fn-id (:fn-id inherited)) (= target-fn-id (:ref-fn-id inherited))
@@ -89,7 +94,7 @@
                        (cond
                          source-list-operand (list-signature/source-operand? (get edges (dec index)) edge)
                          source-list-fragment (list-signature/source-link? edge)
-                         (:source-legacy-slot edge) (and (contains? lexical edge)
+                         (:source-legacy-slot edge) (and (or (zero? index) (contains? lexical edge))
                                                          (= binding-id (ids/binding-id origin-fn-id (:source-legacy-slot edge))))
                          :else (= binding-id (ids/binding-id origin-fn-id slot))))))
               edges))))

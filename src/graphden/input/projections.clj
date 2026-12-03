@@ -74,6 +74,50 @@
             (dissoc witness :type)))))
 
 
+(defn- callback-only-source?
+  "An optional field forwarded into a private initializer stays absent when
+   omitted. Propagate its reader's requiredness only when an ordinary use can
+   consume it outside a callback. Its checked field read stays in place."
+  [graph by-source by-scope {:keys [source from]}]
+  (let [[parent source-path] source
+        [root prefix] parent
+        [child ids] from
+        edge (get by-scope child)
+        writer (:from edge)
+        reads (get by-source writer)]
+    (when (and (= :value (:mode edge)) (= parent (first writer)) (seq reads)
+               (= 1 (count source-path) (count ids) (count (get by-source source))))
+      (let [field (descriptor/find-node (contract-at graph parent) source-path)
+            target (descriptor/find-node (contract-at graph child) ids)
+            computed (descriptor/find-node (contract-at graph parent) (second writer))
+            arguments (get-in graph [:scopes prefix :signature-source :argument-paths])]
+        (and (false? (:required field)) (false? (:required target)) (some? (:type target))
+             (= (:type field) (:type target))
+             (not-any? :fields [field target computed]) (seq arguments)
+             (not-any? #{source-path (second writer)} (vals arguments))
+             (every? (fn [{[[other path] fields] :from}]
+                       (and (= ids fields) (= root other) (prefix? prefix path)
+                            (some (fn [n] (= :graph-callable (:mode (get by-scope [root (subvec path 0 n)]))))
+                                  (range (inc (count prefix)) (inc (count path)))))) reads)
+             (not-any? #(contains? #{source writer} (:source %)) (:input-routes graph)))))))
+
+
+(defn identity-presence
+  "An optional field keeps the original presence of a proved identity return.
+   The producer's value is still read through its own checked cell."
+  [graph edge [scope field] actual-type]
+  (when (= :value (:mode edge))
+    (let [target (descriptor/find-node (contract-at graph scope) field)
+          signature (get-in graph [:scopes (second (:to edge)) :signature])
+          input (:graphden.input.signatures/optional-identity signature)
+          origin (:source input)]
+      (when (and input (= (:to edge) (first origin))
+                 (= (:type input) (if (= :sequence (:type target)) [:list :any] (:type target)))
+                 (false? (:required target)) (not (contains? target :default)) (nil? (:default-source target))
+                 (= actual-type (:return signature) [:union :null (:type input)]))
+        {:presence-source origin :actual-type (:type input)}))))
+
+
 (defn prepare
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
@@ -92,16 +136,26 @@
                                                   (or (empty? (second address)) (:required target)))}
                            alias? (assoc :nil-when-absent? true))))
                      (sort-by (comp context/address-sort-key key) projections))
+        by-writer (group-by :from (:dependencies graph))
+        routes (mapv (fn [{:keys [from source actual-type] :as route}]
+                       (let [[edge & others] (get by-writer source)]
+                         (if (seq others) route (merge route (identity-presence graph edge from actual-type))))) routes)
+        by-source (group-by :source routes)
+        by-scope (into {} (map (juxt :to identity)) (:dependencies graph))
+        routes (mapv #(if (callback-only-source? graph by-source by-scope %)
+                        (assoc % :callback-only? true) %) routes)
         input-routes (mapv (fn [{:keys [source] :as route}]
                              (assoc route :actual-type
                                     (descriptor/read-type-at (contract-at graph (first source)) (second source))))
                            (:input-routes graph))
         graph (assoc graph :input-routes input-routes)]
     (value-order (value-dependencies graph (concat routes input-routes)))
-    (reduce (fn [result {:keys [from source actual-type nil-when-absent?]}]
+    (reduce (fn [result {:keys [from source actual-type presence-source nil-when-absent? callback-only?]}]
               (assoc-in result [:scopes (second (first from)) :bindings from :reference]
                         (cond-> {:mode :projection :actual-type actual-type :source source}
-                          nil-when-absent? (assoc :nil-when-absent? true))))
+                          presence-source (assoc :presence-source presence-source)
+                          nil-when-absent? (assoc :nil-when-absent? true)
+                          callback-only? (assoc :callback-only? true))))
             (assoc graph :projections routes) routes)))
 
 
@@ -111,8 +165,8 @@
     (if-let [[scope path :as address] (peek pending)]
       (if (contains? seen address)
         (recur (pop pending) seen)
-        (let [next-sources (keep (fn [{[target-scope target-path] :from :keys [source]}]
-                                   (when (and (= scope target-scope)
+        (let [next-sources (keep (fn [{[target-scope target-path] :from :keys [source callback-only?]}]
+                                   (when (and (not callback-only?) (= scope target-scope)
                                               (or (prefix? path target-path) (prefix? target-path path)))
                                      source)) routes)]
           (recur (into (pop pending) next-sources) (conj seen address))))

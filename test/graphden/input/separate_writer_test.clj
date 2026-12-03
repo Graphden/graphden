@@ -43,8 +43,8 @@
               :choose (fn [a _] (runtime/resolve-arg a :used))}
         natives (into (select-keys @packages/web-base-definitions [:map])
                       (for [{:keys [name] :as d} defs :when (impl name)] [name (assoc d :impl (impl name))]))
-        _ (doseq [[name {:keys [namespace] :as b}] natives]
-            (registry/record-rich-types! (ids/fn-id namespace name) name b))
+        _ (doseq [[name {module-ns :namespace :as b}] natives]
+            (registry/record-rich-types! (ids/fn-id module-ns name) name b))
         prepared (parse/prepare-module defs {} {})
         rows (parse/parse-prepared-module prepared)
         by (group-by :kind rows)
@@ -56,7 +56,7 @@
         legacy (eager/compile-all (assoc raw :base-fns (registry/compute-base-fns-map natives)))]
     {:result result :root (id :owner) :skip (id :skip) :nested (id :nested) :raw raw :calls calls :signatures sigs
      :legacy (fn [owner] (executor/execute {:compiled-registry (atom legacy) :graph-cache (atom {})} owner {}))
-     :impls (into {} (map (fn [[name {:keys [namespace impl]}]] [(ids/fn-id namespace name) impl])) natives)}))
+     :impls (into {} (map (fn [[name {module-ns :namespace :keys [impl]}]] [(ids/fn-id module-ns name) impl])) natives)}))
 
 
 (deftest a-separate-writer-keeps-its-one-local-reader-in-the-presence-of-a-callback

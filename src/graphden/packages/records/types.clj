@@ -5,6 +5,7 @@
   (:require
     [graphden.packages.records.ids :as ids]
     [graphden.types.core.shapes :as shapes]
+    [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]))
 
 
@@ -339,7 +340,8 @@
               (when (> (count seen) 64) (reject! :type-expansion-budget id))
               (let [row (get fn-by-id id)
                     c (:constraint row)
-                    own (get slots-by-fn id)]
+                    own (get slots-by-fn id)
+                    precise (field-receipt/checked row own slot-by-id #(resolve-type-ref % {}))]
                 (cond
                   (and exact? (get primitives id)) (get primitives id)
                   (nil? row) (if exact? (reject! :missing-nominal-type-reference id) :jsonb)
@@ -370,7 +372,10 @@
                       (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (seq own))
                       (into {} (keep (fn [fs]
                                        (if-let [slot (get slot-by-id (:slot-id fs))]
-                                         [(keyword (:name slot)) (walk (:type-fn-id slot) seen false exact?)]
+                                         [(keyword (:name slot))
+                                          (if-let [body (get precise (:id slot))]
+                                            (field-receipt/decode body #(walk % seen false true) consume!)
+                                            (walk (:type-fn-id slot) seen false exact?))]
                                          (when exact? (reject! :missing-field (:slot-id fs))))))
                             (sort-by :position own))
                       (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (:name row)) (keyword (:name row))

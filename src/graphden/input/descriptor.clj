@@ -10,6 +10,7 @@
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
     [graphden.types.expansion :as expansion]
+    [graphden.types.field-receipt :as receipt]
     [graphden.types.nominal :as nominal]))
 
 
@@ -48,6 +49,12 @@
        (not-any? row [:base-fn-id :element-fn-id :input-type-fn-id :return-type-fn-id])))
 
 
+(defn- field-types
+  [{:keys [fns members fields] :as ctx} owner seen]
+  (update-vals (receipt/checked (get fns owner) (get members owner) fields #(records/resolve-type-ref % {}))
+               #(receipt/decode % (fn [id] (type-body ctx id seen)) consume-node!)))
+
+
 (defn- stored-body
   [{:keys [fns members] :as ctx} type-id seen]
   (let [row (get fns type-id)
@@ -59,6 +66,10 @@
       (:base-fn-id row) (let [base (resolve-type (:base-fn-id row))]
                           (if-some [constraint (:constraint row)] [:refine base constraint] base))
       (:element-fn-id row) [:list (resolve-type (:element-fn-id row))]
+      (receipt/receipt? (:constraint row))
+      (let [precise (field-types ctx type-id seen)]
+        (into {} (map (fn [field] [(keyword (:name field)) (get precise (:id field) (resolve-type (:type-fn-id field)))]))
+              (field-rows ctx type-id)))
       (vector? (:constraint row)) (nominal/decode (:constraint row) resolve-type consume-node!)
       (empty-record-row? row)
       (if (seq (get members type-id))
@@ -154,9 +165,14 @@
 
 
 (defn- declared-field-node
-  [ctx type-id field source seen]
+  [ctx type-id field source seen precise]
   (let [field-type-id (:type-fn-id field)
-        node (resolve-node ctx field-type-id seen)
+        node (if (contains? precise (:id field))
+               (let [rich (types/resolve-alias (get precise (:id field)))]
+                 (when-not (types/well-formed? rich) (context/reject! :invalid-type-body {:type-id type-id}))
+                 (cond-> {:type-id field-type-id :type rich}
+                   (types/union-type? rich) (assoc :alternatives (vec (types/union-members rich)))))
+               (resolve-node ctx field-type-id seen))
         witnessed (get (:source-field-types ctx) [(:id field) field-type-id])]
     (if (and (some? witnessed) (not= source (:type node)) (contains? (:type-bodies ctx) type-id)
              (= source (types/resolve-alias witnessed)) (stored-source-return-type? witnessed field-type-id (:alias-ids ctx)))
@@ -170,6 +186,7 @@
   (let [owner (or (membership-owner ctx type-id #{})
                   (context/reject! :missing-field-identities {:type-id type-id}))
         fields (field-rows ctx owner)
+        precise (field-types ctx owner seen)
         names (mapv #(keyword (:name %)) fields)
         ids (mapv :id fields)]
     (when-not (and (= (set names) (set (keys rich)))
@@ -178,7 +195,7 @@
       (context/reject! :field-identity-mismatch {:type-id type-id}))
     (mapv (fn [field]
             (let [name (keyword (:name field))
-                  child (declared-field-node ctx type-id field (get rich name) seen)]
+                  child (declared-field-node ctx type-id field (get rich name) seen precise)]
               (when-not (= (get rich name) (:type child))
                 (context/reject! :field-type-mismatch {:type-id type-id :field-id (:id field)}))
               (merge (if-some [envelope (:input-default field)]

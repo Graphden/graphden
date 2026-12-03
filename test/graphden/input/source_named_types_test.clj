@@ -5,12 +5,12 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.source :as source]
     [graphden.input.source-named-types :as named-types]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (defn- declarations
@@ -157,7 +157,8 @@
            (set (keys (:aliases frozen)))))
     (is (= (ids/fn-id "core.refinements" :nullable-text) (:type-id query-string)))
     (is (true? (:required query-string)))
-    (is (= (:id (precise/schema-row [:union :null :input-stream :text :jsonb] {} nil)) (:type-id body)))
+    (is (= (ids/primitive-fn-id :any) (:type-id body)))
+    (is (receipt/receipt? (get-in frozen [:fns id :constraint])))
     (is (= (types/resolve-alias [:union :null :input-stream :text :jsonb]) (:type body)))
     (is (= [:union :null :input-stream :text :jsonb]
            (get-in frozen [:source-field-types [field-id (:type-id body)]])))

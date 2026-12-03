@@ -14,7 +14,6 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.nullable-operands :as nullable-operands]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.record-constructor :as constructor]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped-source]
@@ -474,16 +473,13 @@
 
 
 (defn- exact-projection-pin?
-  [type-ids contract row {:keys [target-path type type-override-fn-id]} type-rows entry]
+  [type-ids contract row {:keys [target-path type type-override-fn-id]} type-rows]
   (let [field-by-id (into {} (map (juxt :id identity)) (:fields contract))
         target (get field-by-id (first target-path))
         source (get field-by-id (first (:projection-path row)))]
     (and (= "projection" (:expression-kind row)) (= [] (:scope-path row) (:projection-scope-path row))
          (= [(:id target)] target-path) (= [(:id source)] (:projection-path row))
-         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row))
-         (or (= type-override-fn-id (:type-id source))
-             (and entry (precise/proved-field? type-rows type-ids entry source)
-                  (= type-override-fn-id (get-in entry [:origin-ledger :precise-fields (:id source) :original-row :type-fn-id]))))
+         (uuid? type-override-fn-id) (= type-override-fn-id (:type-override-fn-id row) (:type-id source))
          (= type (:type source))
          (or (descriptor/stored-source-type? type type-override-fn-id type-ids)
              (rich/inline-record-return? type-rows type-override-fn-id type type-ids)
@@ -524,9 +520,9 @@
 
 
 (defn- original-type-pin
-  [type-ids owner source contract bindings {:keys [target-path] :as config} & [type-rows entry]]
+  [type-ids owner source contract bindings {:keys [target-path] :as config} & [type-rows]]
   (let [binding (some #(when (= target-path (:target-path %)) %) bindings)]
-    (when (and binding (or (exact-projection-pin? type-ids contract binding config type-rows entry)
+    (when (and binding (or (exact-projection-pin? type-ids contract binding config type-rows)
                            (exact-reference-pin? type-ids owner source contract binding config type-rows)
                            (exact-literal-pin? owner source contract binding config)))
       binding)))
@@ -692,7 +688,7 @@
                                                                                 (get entries (:id owner)) path config))
                                            row)
                                          (original-type-pin (:alias-ids named) owner source contract bindings config
-                                                            type-rows (get entries (:id owner))))]
+                                                            type-rows))]
                          :when (and binding (not (types/fn-type? type))
                                     (descriptor/stored-source-type? type type-override-fn-id (:alias-ids named)))]
                      [[(:id binding) type-override-fn-id] type]))
@@ -747,7 +743,7 @@
                                      (rich/exact-self-pin? owner field config type-rows)
                                      (exact-scoped-rename-pin? type-ids entry path config)
                                      (exact-scoped-reference-pin? type-ids entry path config))))
-                          (original-type-pin type-ids owner source contract bindings config type-rows entry)))
+                          (original-type-pin type-ids owner source contract bindings config type-rows)))
                       configurations)
       (reject! :configuration-evidence-required (:id owner)))
     (when-not (and (or (and (seq (:parent-ids owner)) (nil? return))
@@ -763,8 +759,7 @@
                                       (and (map? declaration) (= type (:type declaration))
                                            (or (every? #{:type :required :description :value} (keys declaration))
                                                (nullable-string-field-default? entry field))))
-                                  (or (precise/proved-field? type-rows named-ids entry field)
-                                      (descriptor/stored-source-type? type type-id named-ids)
+                                  (or (descriptor/stored-source-type? type type-id named-ids)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))
                                       (rich/callable-field? type-rows type-id type named-ids)
                                       (rich/inline-record-return? type-rows type-id type type-ids))))

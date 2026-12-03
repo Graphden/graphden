@@ -4,7 +4,6 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.descriptor :as descriptor]
-    [graphden.input.precise-storage :as precise]
     [graphden.input.source :as source]
     [graphden.input.source-context :as source-context]
     [graphden.input.source-named-types :as named]
@@ -13,7 +12,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (use-fixtures :each (fn [run]
@@ -44,14 +44,14 @@
         originals (parse/parse-prepared-module prepared)
         emitted (into {} (map (juxt (juxt :kind :id) identity)) records)
         type-id (get-in cold [:fields field :type-fn-id])
-        expected (precise/schema-row [:list :text] {} nil)]
+        expected (:constraint (get-in cold [:fns owner]))]
     (is (= {} (:aliases cold)))
-    (is (= (:id expected) type-id))
-    (is (= expected (get emitted [:fn type-id])))
+    (is (= (ids/primitive-fn-id :sequence) type-id))
+    (is (receipt/receipt? expected))
     (doseq [row originals :when (contains? #{:fn :slot :fn-slot} (:kind row))]
       (is (= row (cond-> (get emitted [(:kind row) (:id row)])
-                   (= field (:id row)) (assoc :type-fn-id (:type-fn-id row))))))
-    (is (= (get-in frozen [:fns type-id :constraint]) (get-in cold [:fns type-id :constraint])))
+                   (= owner (:id row)) (assoc :constraint (:constraint row))))))
+    (is (= (get-in frozen [:fns owner :constraint]) expected))
     (is (= {:items [:list :text]} (:type (descriptor/resolve-descriptor cold owner))))
     (is (= {:items [:list :text]}
            (records/stored-type-ref owner {:fn-by-id (:fns cold) :slot-by-id (:fields cold) :slots-by-fn (:members cold)})))
@@ -68,7 +68,8 @@
         owner (ids/fn-id "empty-record-fixture" :box)
         field (ids/slot-id owner :items)
         schema (get-in cold [:fields field :type-fn-id])]
-    (is (= [:list :text] (get-in cold [:fns schema :constraint])))
+    (is (= (ids/primitive-fn-id :sequence) schema))
+    (is (receipt/receipt? (get-in cold [:fns owner :constraint])))
     (is (= {:value {:left {:items ["a"]} :right {:items ["b"]}}}
            (observe source {:left {:items ["a"]} :right {:items ["b"]}})
            (observe stored {:left {:items ["a"]} :right {:items ["b"]}})))
@@ -110,9 +111,8 @@
         environment (source-context/environment prepared)
         checked (source/verify-module (source/plan-module originals prepared) prepared)
         entry (first (:definitions checked))
-        type-id (:id (precise/schema-row [:list :text] {} nil))
         altered (update-in entry [:v2 :declaration-records]
-                           #(mapv (fn [row] (if (= type-id (:id row)) (assoc row :constraint [:list :any]) row)) %))
+                           #(mapv (fn [row] (if (= owner (:id row)) (assoc-in row [:constraint 1 0 4] [:list :any]) row)) %))
         package (snapshot/package-index prepared originals)]
     (is (= :precise-record-origin-required
            (failure-code #(source-context/declaration-context environment original changed []))))

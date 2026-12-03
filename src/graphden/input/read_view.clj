@@ -7,6 +7,7 @@
     [graphden.input.context :as context]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.storage.protocol.core :as sp]
+    [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]
     [graphden.versioning.storage.core :as vs]))
 
@@ -60,6 +61,7 @@
         (remove nil?)
         (concat (mapcat #(receipt/dependency-ids (:constraint %)) fns)
                 (mapcat nominal/references fns)
+                (mapcat field-receipt/references fns)
                 (mapcat :parent-ids fns)
                 (mapcat (juxt :input-type-fn-id :return-type-fn-id :base-fn-id :element-fn-id) fns)
                 (map :type-fn-id slots)

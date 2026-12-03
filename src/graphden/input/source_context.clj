@@ -683,7 +683,9 @@
                                       (every? (fn [[field-name spec]]
                                                 (or (own-field-declaration? spec)
                                                     (and (some #{field-name} (vals projections))
-                                                         (= {:type :nullable-text :required false :default nil} spec))))
+                                                         (= #{:type :required :default} (set (keys spec)))
+                                                         (false? (:required spec)) (nil? (:default spec))
+                                                         (format/projection-input-type? (:type spec)))))
                                               declaration)))
                      (reject! :unsupported-input-declaration [:input]))
                    (assoc source :args (into (apply dissoc declaration (vals projections))

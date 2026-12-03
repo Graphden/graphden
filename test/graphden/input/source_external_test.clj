@@ -289,3 +289,39 @@
       (is (not (prove changed witness aliased)))
       (is (prove changed (assoc witness :captured-aliases {alias-slot left}) aliased))
       (is (not (prove changed (assoc witness :captured-aliases {alias-slot right}) aliased))))))
+
+
+(deftest filter-label-alignment-requires-the-complete-original-call-site
+  (let [[owner target use-id parameter ambient] (repeatedly 5 random-uuid)
+        native (ids/fn-id "core.hof" :filter)
+        fields (into {} (for [name [:pred :coll]] [name [(ids/slot-id native name)]]))
+        from [[owner []] (:pred fields)] to [owner [use-id]] capture [to [ambient]]
+        actual [:fn {:choice :int} :bool #{} :unknown]
+        expected [:fn {:item :int} :bool #{} :unknown]
+        closure {:parameters [:choice] :captures [] :callable-type actual
+                 :call-sites [{:target [to [parameter]] :parameter :choice :value-path []}]
+                 :external-captures [{:target capture :value-path [:ambient]}]}
+        source {:base-fn-id native :argument-paths fields
+                :root-entry {:fn-id native :namespace "core.hof" :name :filter :effects #{}
+                             :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} :return '[:list a]}}
+        graph {:scopes {[] {:signature-source source}
+                        [use-id] {:fn-id target :configured-contract {:fields [{:id ambient :name :ambient}]}}}
+               :public-input {:bindings {from {:expected-type expected
+                                               :reference {:mode :graph-callable :capture-resolved? true :callable-type actual}}}}
+               :closures {from closure}}
+        witness {:parameters [:choice] :positional {parameter :choice} :captured {ambient :ambient}}
+        edge {:from from :to to :mode :graph-callable :binding-id use-id :target-fn-id target}
+        prove (fn [g w]
+                (external/captured-input? g {:fns {target {:lambda-params ["choice"]}}
+                                             :source-callback-readers (constantly w)} edge capture))]
+    (is (prove graph witness))
+    (doseq [changed [(assoc witness :positional {}) (assoc witness :positional {(random-uuid) :choice})
+                     (dissoc witness :captured)]]
+      (is (not (prove graph changed))))
+    (doseq [changed [(assoc-in graph [:scopes [] :signature-source :argument-paths :pred] [(random-uuid)])
+                     (assoc-in graph [:public-input :bindings from :expected-type 2] :int)
+                     (assoc-in graph [:public-input :bindings from :expected-type 4] #{:browser-main})
+                     (assoc-in graph [:public-input :bindings from :expected-type 1 :other] :int)
+                     (-> graph (assoc-in [:closures from :callable-type 3] #{:db})
+                         (assoc-in [:public-input :bindings from :reference :callable-type 3] #{:db}))]]
+      (is (not (prove changed witness))))))

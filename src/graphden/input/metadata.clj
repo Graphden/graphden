@@ -60,6 +60,38 @@
       expected-type)))
 
 
+(defn native-pin-instance
+  "Prove a physical data pin's closed TYPE instance at one native argument.
+   References retain their read assertion; supplied/projected inputs retain
+   their own schema guards. Neither source mode nor value inference changes."
+  [node scope path target]
+  (let [address [scope path]
+        field (descriptor/find-node (:configured-contract node) path)
+        [proof & more] (filter #(= address (:address %)) (vals (:metadata-proofs node)))
+        entry (get-in node [:bindings address])
+        type (:type field)
+        policy-row (:policy-row proof)
+        reference (:reference entry)
+        expression (:expression entry)]
+    (when (and (empty? more) (= :accepted (:type-policy proof)) (uuid? (:binding-id proof))
+               (= (:binding-id proof) (:id policy-row)) (= (:fn-id node) (:fn-id policy-row))
+               (= path (:target-path policy-row)) (= [] (:scope-path policy-row))
+               (= (:type-override-fn-id proof) (:type-override-fn-id policy-row))
+               (or (nil? entry) (= (:binding-id entry) (:binding-id proof)))
+               (or (= :checked (:status proof))
+                   (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))))
+               (uuid? (:type-override-fn-id proof)) (= (:type-override-fn-id proof) (:type-id field))
+               (= type (:asserted-type proof)) (data-domain? type)
+               (or (nil? entry)
+                   (= type (asserted-read-type node entry (:actual-type reference)))
+                   (and (= :projection (:kind expression) (:mode reference))
+                        (= scope (:scope expression) (first (:source reference)))
+                        (= (:path expression) (second (:source reference)))
+                        (= type (:actual-type reference)
+                           (:type (descriptor/find-node (:configured-contract node) (:path expression)))))))
+      (variables/explicit-type-instance target type))))
+
+
 (defn- prefix?
   [a b]
   (and (<= (count a) (count b)) (= a (subvec b 0 (count a)))))
@@ -173,7 +205,8 @@
                      :substitution (:substitution proof))
               (cond-> (:type-override-fn-id row) (assoc-in [:proofs (:id row)] (cond-> (assoc proof :address [scope path] :binding-id (:id row)
                                                                                               :type-override-fn-id (:type-override-fn-id row)
-                                                                                              :asserted-type (:type node))
+                                                                                              :asserted-type (:type node)
+                                                                                              :policy-row (select-keys row [:id :fn-id :origin-fn-id :scope-path :target-path :type-override-fn-id]))
                                                                                  (or (= :checked (:status proof))
                                                                                      (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))))
                                                                                  (assoc :type-policy :accepted)))))))

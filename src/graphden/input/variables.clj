@@ -62,6 +62,24 @@
           variable)))))
 
 
+(defn explicit-type-instance
+  "Prove a closed instance for an explicit TYPE annotation. The returned
+   witness must not be installed as a value-inference substitution."
+  [target actual]
+  (when-not (types/type-any? types/type-var? actual)
+    (let [substitution (types/unify target actual)]
+      (when (map? substitution)
+        (let [instantiated (types/resolve substitution target)
+              variables (into #{} (filter types/type-var?)
+                              (tree-seq #(seq (types/child-types %)) types/child-types instantiated))
+              candidate (if (= 1 (count variables))
+                          (assoc substitution (first variables) actual)
+                          substitution)
+              witness (types/resolve candidate target)]
+          (when (and (not (types/type-any? types/type-var? witness)) (types/subtype? actual witness))
+            {:type witness :substitution candidate}))))))
+
+
 (defn shared-value-domain
   "Find one domain for multiple scalar readers of a positional argument.
    Independent generic readers can vary in the identities of their value

@@ -1,8 +1,10 @@
 (ns graphden.input.field-default
-  "Stored defaults for optional scalar inputs admitted by the pinned package reader."
+  "Validated scalar defaults for optional input fields."
   (:require
     [graphden.input.context :as context]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (def nullable-text [:union :null :text])
@@ -13,13 +15,20 @@
 
 (defn supported?
   [required type value]
-  (and (false? required) (= nullable-text type) (or (nil? value) (string? value))))
+  (and (false? required)
+       (or (and (= nullable-text type) (or (nil? value) (string? value)))
+           (and (nil? value) (types/subtype? :null type)
+                (try (validator/validate! type nil) true
+                     (catch clojure.lang.ExceptionInfo _ false))))))
 
 
 (defn read-envelope
   [field type envelope]
   (when-not (and (map? envelope) (= #{:value} (set (keys envelope)))
-                 (= nullable-text-id (:type-fn-id field))
+                 (uuid? (:type-fn-id field))
+                 (if (= nullable-text-id (:type-fn-id field))
+                   (= nullable-text type)
+                   (nil? (:value envelope)))
                  (supported? (:required field) type (:value envelope)))
     (context/reject! :invalid-field-default {:field-id (:id field)}))
   (:value envelope))
@@ -62,7 +71,11 @@
           fields (:fields node)
           targets (filterv #(contains? values (str (:id %))) fields)]
       (when-not (and own-input? (map? (:type node)) values (= (count values) (count targets))
-                     (every? #(and (= nullable-text-id (:type-id %)) (not (contains? % :default))
+                     (every? #(and (uuid? (:type-id %))
+                                   (if (= nullable-text-id (:type-id %))
+                                     (= nullable-text (:type %))
+                                     (nil? (get values (str (:id %)))))
+                                   (not (contains? % :default))
                                    (supported? (:required %) (:type %) (get values (str (:id %))))) targets))
         (context/reject! :invalid-field-default {:field-id (:id field)}))
       (assoc node :fields (mapv (fn [child]

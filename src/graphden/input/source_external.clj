@@ -4,10 +4,12 @@
     [graphden.input.callback-input :as callbacks]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.hof-contracts :as hof]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
 
@@ -363,6 +365,22 @@
            (types/subtype? callable-type aligned)))))
 
 
+(defn- checked-unary-list-callback?
+  [graph snapshot {[scope path] :from :as edge} address {:keys [callable-type] :as closure} expected]
+  (let [source (get-in graph [:scopes (second scope) :signature-source])
+        name (get-in source [:root-entry :name])
+        [arg args returned] (callbacks/unary-list-abis name)
+        params (types/fn-args callable-type)]
+    (and arg (= path (get-in source [:argument-paths arg]))
+         (domain/native-source? source (ids/fn-id "core.hof" name) args returned #{})
+         (types/fn-type? expected) (types/fn-type? callable-type)
+         (= 1 (count params)) (= (:parameters closure) (vec (keys params)))
+         (= [:item] (vec (keys (types/fn-args expected))))
+         (= (first (vals params)) (get (types/fn-args expected) :item))
+         (original-call-site? graph snapshot edge address closure)
+         (types/subtype? callable-type (assoc expected 1 params)))))
+
+
 (defn- checked-positional-record?
   [graph snapshot {:keys [to] :as edge} address {:keys [callable-type call-sites] :as closure} expected]
   (when (and (types/fn-type? expected) (types/fn-type? callable-type)
@@ -411,6 +429,7 @@
                     (and (callbacks/every-graph-predicate? graph from)
                          (original-call-site? graph snapshot edge address closure)
                          (matched-callable? (types/set-predicate-signature (:expected-type bound)) callable-type true))
+                    (checked-unary-list-callback? graph snapshot edge address closure (:expected-type bound))
                     (checked-positional-map? graph snapshot edge address closure (:expected-type bound))
                     (checked-positional-record? graph snapshot edge address closure (:expected-type bound))
                     (checked-declared-callable? graph snapshot edge address closure (:expected-type bound))))))))

@@ -2,12 +2,14 @@
   "Source identities and directional type checks for inherited field renames."
   (:require
     [graphden.input.context :as context]
+    [graphden.input.field-default :as field-default]
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.nullable-operands :as nullable]
     [graphden.input.source-lexical-rename :as lexical]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-rich-types :as rich]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -27,20 +29,23 @@
 
 (defn with-type-declaration-index
   "Keep the candidate type declarations for repeated source replay in one package."
-  [{:keys [defs-by-name] :as context}]
+  [{:keys [defs-by-name fn-defs] :as context}]
   (let [[source] (::type-declaration-index context)]
     (if (identical? defs-by-name source)
       context
-      (assoc context ::type-declaration-index [defs-by-name (delay (type-declarations defs-by-name))]))))
+      (assoc context ::type-declaration-index
+             [defs-by-name (delay (type-declarations defs-by-name)) (frequencies (map :fn-id fn-defs))]))))
 
 
 (defn- visible-aliases
   [{:keys [defs-by-name name->id fn-defs ::ambiguous-type-ids ::type-declaration-index]}]
-  (let [[source declarations] type-declaration-index
+  (let [[source declarations original-occurrences] type-declaration-index
         candidates (if (and declarations (identical? defs-by-name source))
                      @declarations
                      (type-declarations defs-by-name))
-        occurrences (frequencies (map :fn-id fn-defs))]
+        occurrences (if (and original-occurrences (identical? defs-by-name source))
+                      original-occurrences
+                      (frequencies (map :fn-id fn-defs)))]
     (into {} (keep (fn [[ref d]]
                      ;; Variants normalize their alternatives at declaration time.
                      ;; Only retain bodies that can be frozen before expansion.
@@ -64,11 +69,7 @@
 
 (defn- closed-instance?
   [target actual]
-  (let [substitution (types/unify target actual)]
-    (when (map? substitution)
-      (let [instantiated (types/resolve substitution target)]
-        (and (not (types/type-any? types/type-var? instantiated))
-             (types/subtype? actual instantiated))))))
+  (some? (variables/explicit-type-instance target actual)))
 
 
 (defn- source-pin?
@@ -106,6 +107,16 @@
   [context target alias-type]
   (or (= target alias-type) (= :any target) (types/type-var? target)
       ((::source-pin? context) target alias-type)))
+
+
+(defn- nil-pin?
+  [context type]
+  (let [aliases (visible-aliases context)]
+    (context/call-with-types
+      {:aliases aliases :markers (shapes/markers-snapshot)}
+      #(try (expansion/assert-finite! type)
+            (and (known-type? aliases type) (field-default/supported? false (types/resolve-alias type) nil))
+            (catch clojure.lang.ExceptionInfo _ false)))))
 
 
 (defn- inherited-callable-pin?
@@ -174,9 +185,7 @@
                              (= (ids/fn-slot-id (:id owner) alias-id) (:id %))) (:fn-slot records)))
         (cond-> {:alias exposed :alias-id alias-id :field-id field-id
                  :declaration {:type (if pin? (:type spec) alias-type) :required false}}
-          (and (= #{:as :type} (set (keys spec))) (= [target-id] (:parent-ids owner)) (= (ids/fn-id "core.strings" :to-str) target-id)
-               (= :value key) (= (ids/fn-id "core.refinements" :nullable-text) (:type-fn-id slot))
-               (= :nullable-text (:type spec)))
+          (and pin? (= #{:as :type} (set (keys spec))) (nil-pin? context alias-type))
           (assoc-in [:declaration :default] nil)
           lexical (assoc :lexical-certificate lexical :declaration {:type (:type spec) :required false :default nil})
           pin? (assoc :pin-id logical-id)

@@ -352,6 +352,25 @@
     {} declarations))
 
 
+(defn- explicit-native-pin-renaming
+  [node scope implementation-scope root-entry argument-paths declarations]
+  (let [instances
+        (mapcat (fn [[argument {:keys [id type]}]]
+                  (let [path (get argument-paths argument)
+                        rich (types/resolve-alias type)]
+                    (when (and (= [id] path) (= rich (get-in root-entry [:args argument]))
+                               (= id (:id (descriptor/node-at (:declared-contract node) path))))
+                      (when-let [instance (metadata/native-pin-instance node scope path rich)]
+                        (map (fn [[variable type]] [(variables/type-in-scope implementation-scope variable) type])
+                             (:substitution instance)))))) declarations)]
+    ;; Distinct explicit domains for one binder need a separate joint proof.
+    ;; Do not pick a declaration order or erase either constraint.
+    (into {} (keep (fn [[variable pairs]]
+                     (let [domains (set (map second pairs))]
+                       (when (= 1 (count domains)) [variable (first domains)]))))
+          (group-by first instances))))
+
+
 (defn- projected-key-type
   [bound {:keys [type value value-present]}]
   (let [expected (:expected-type bound)
@@ -434,7 +453,8 @@
     (context/reject! :signature-provider-required {:scope scope}))
   (let [node (get-in graph [:scopes (second scope)])
         implementation-scope (variables/implementation-scope base-fn-id scope)
-        renaming (declared-binder-renaming node scope implementation-scope root-entry argument-paths argument-declarations)
+        renaming (merge (declared-binder-renaming node scope implementation-scope root-entry argument-paths argument-declarations)
+                        (explicit-native-pin-renaming node scope implementation-scope root-entry argument-paths argument-declarations))
         root-entry (->> (assoc root-entry :fn-id base-fn-id)
                         (variables/signature-in-scope implementation-scope)
                         (variables/resolve-signature renaming))

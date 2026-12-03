@@ -714,11 +714,13 @@
       (keyword module-ns (name type)))))
 
 
-(defn- nullable-string-field-default?
+(defn- optional-alias-field-default?
   [{:keys [owner input-type-id declaration-records]} {:keys [id type-id declaration required] :as field}]
-  (and (= {:type :nullable-text :required false :default nil} declaration)
-       (= type-id (ids/fn-id "core.refinements" :nullable-text))
+  (and (= {:type (:type field) :required false :default nil} declaration)
+       (types/subtype? :null (types/resolve-alias (:type field)))
        (false? required) (contains? field :default) (nil? (:default field))
+       (some #(and (= :slot (:kind %)) (= id (:id %)) (= type-id (:type-fn-id %))
+                   (false? (:required %)) (uuid? (:source-slot-id %))) declaration-records)
        (let [membership (migration/derived-id :membership (:id owner) (ids/fn-slot-id (:id owner) id))]
          (some #(= [:fn-slot membership input-type-id id {:value nil}]
                    ((juxt :kind :id :fn-id :slot-id :input-default) %))
@@ -759,7 +761,7 @@
                              (and (or (= type declaration)
                                       (and (map? declaration) (= type (:type declaration))
                                            (or (every? #{:type :required :description :value} (keys declaration))
-                                               (nullable-string-field-default? entry field))))
+                                               (optional-alias-field-default? entry field))))
                                   (or (descriptor/stored-source-type? type type-id named-ids)
                                       (precise/corrected-source-field? type-rows named-ids entry field)
                                       (and (uuid? type-id) (= type-id (get named-ids type)))

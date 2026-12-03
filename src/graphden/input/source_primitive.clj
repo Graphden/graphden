@@ -28,7 +28,8 @@
   (if (map? spec)
     (and (every? #{:type :description :required :default} (keys spec))
          (if (contains? spec :default)
-           (field-default/supported? (:required spec) (:type spec) (:default spec))
+           (and (= field-default/nullable-text (:type spec))
+                (field-default/supported? (:required spec) (:type spec) (:default spec)))
            (leaf-type? (:type spec)))
          (or (nil? (:description spec)) (string? (:description spec)))
          (or (not (contains? spec :required)) (boolean? (:required spec))))
@@ -69,6 +70,7 @@
                    (every? (fn [child]
                              (or (leaf-type? child)
                                  (and (member-spec? child) (every? #{:type :required :default} (keys child))
+                                      (= field-default/nullable-text (:type child))
                                       (field-default/supported? (:required child) (:type child) (:default child)))))
                            (vals shape)))
       (reject! :staged-record-member-default-unsupported))

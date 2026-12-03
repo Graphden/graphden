@@ -436,6 +436,7 @@
             (let [arm (cond
                         (= :null actual-type) :null
                         (= [:map :keyword :any] actual-type) actual-type
+                        (= [:list [:map :keyword :any]] actual-type) actual-type
                         (types/list-type? actual-type) [:list :any]
                         (types/set-type? actual-type) [:set :any])]
               (or (when (some #{arm} (types/union-members expected)) arm)

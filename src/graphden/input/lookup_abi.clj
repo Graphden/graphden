@@ -687,18 +687,24 @@
    predicate callback. Reuse the runtime domain proved for its
    native lookup readers, retaining the list and per-element checks."
   [analysis expressions scopes closures [scope path] expected]
-  (when (types/list-type? expected)
-    (loop [scope scope
-           path path]
-      (let [{:keys [name paths]} (collection-abi analysis scopes scope)
-            address [scope path]
-            item (types/list-elem expected)
-            edge (get expressions address)]
-        (when (and name (= path (:coll paths))
-                   (or (= :invoke (:op edge))
-                       (and (#{:filter :map :group-by :sort-by} name) (= :read (:op edge))
-                            (= scope (first (:source edge))) (= :supplied (get-in expressions [(:source edge) :op]))))
-                   (= expected (get-in analysis [:scopes (second scope) :bindings address :expected-type])))
+  (loop [scope scope path path expected expected]
+    (let [{:keys [name paths]} (collection-abi analysis scopes scope)
+          ;; Only first has the checked nullable-list ABI. Its producer must
+          ;; still return the exact list arm before we follow that producer.
+          list-type (or (when (types/list-type? expected) expected)
+                        (when (and (= :first name) (types/union-type? expected)
+                                   (= 2 (count (types/union-members expected))))
+                          (let [arms (set (types/union-members expected))
+                                list-arm (first (filter types/list-type? arms))]
+                            (when (= #{:null list-arm} arms) list-arm))))
+          address [scope path]
+          edge (get expressions address)]
+      (when (and list-type name (= path (:coll paths))
+                 (or (= :invoke (:op edge))
+                     (and (#{:filter :map :group-by :sort-by} name) (= :read (:op edge))
+                          (= scope (first (:source edge))) (= :supplied (get-in expressions [(:source edge) :op]))))
+                 (= expected (get-in analysis [:scopes (second scope) :bindings address :expected-type])))
+        (let [item (types/list-elem list-type)]
           (if-let [domain (when-let [callback-path (or (:key-fn paths) (:pred paths) (:func paths))]
                             (let [callback (get closures [scope callback-path])]
                               (or (callback-list-type expressions callback item)
@@ -706,13 +712,13 @@
                                              (= {:item item} (types/fn-args (:type callback)))
                                              (= [:item] (:parameters callback))
                                              (fixed-keyword-rows? analysis expressions scopes closures address))
-                                    expected))))]
+                                    list-type))))]
             domain
             (let [child (:scope edge)
                   next-abi (collection-abi analysis scopes child)]
               (when (and (#{:reverse :sort-by :filter :vec} (:name next-abi))
-                         (= expected (get-in analysis [:scopes (second child) :signature :return])))
-                (recur child (get-in next-abi [:paths :coll]))))))))))
+                         (= list-type (get-in analysis [:scopes (second child) :signature :return])))
+                (recur child (get-in next-abi [:paths :coll]) list-type)))))))))
 
 
 (defn lookup-item-list-type

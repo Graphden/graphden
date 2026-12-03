@@ -135,3 +135,47 @@
       (is (nil? (prove drift))))
     (is (nil? (lookup/projected-dictionary-result (assoc-in analysis [:scopes (second producer) :signature :return] {:paths :text})
                                                   expressions scopes address type)))))
+
+
+(deftest nullable-first-retains-a-producer-list-and-its-item-check
+  (let [owner (random-uuid) edge (random-uuid) scope [owner []] child [owner [edge]]
+        item 'element expected [:union :null [:list item]]
+        first-abi (native-source "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
+        filter-abi (native-source "core.hof" :filter '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:list a]} '[:list a])
+        address [scope (get-in first-abi [:argument-paths :coll])]
+        filtered [child (get-in filter-abi [:argument-paths :coll])]
+        source [child [(random-uuid)]] reader [child [(random-uuid)]]
+        callback [child (get-in filter-abi [:argument-paths :pred])]
+        expressions {address {:op :invoke :scope child} filtered {:op :read :source source}
+                     source {:op :supplied} reader {:op :supplied :type :text :declared-collection-type item}}
+        scopes {scope first-abi child filter-abi}
+        analysis {:scopes {[] {:signature-source first-abi :bindings {address {:expected-type expected}}}
+                           [edge] {:signature-source filter-abi :signature {:return [:list item]}
+                                   :bindings {filtered {:expected-type [:list item]}}}}}
+        closures {callback {:parameters [:item] :type [:fn {:item item} :bool #{}]
+                            :call-sites [{:address reader :name :item}]}}
+        check #(lookup/lookup-item-list-type %1 %2 scopes closures address %3)
+        domain (check analysis expressions expected)
+        validate (validator/build domain)]
+    (is (= [:list :text] domain))
+    (is (= ["a"] (vec (validate ["a"]))))
+    (is (thrown? clojure.lang.ExceptionInfo (doall (validate [false]))))
+    (is (nil? (check (assoc-in analysis [:scopes [edge] :signature :return] [:list :any]) expressions expected)))
+    (is (nil? (check (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid)) expressions expected)))
+    (is (nil? (check analysis expressions [:union :null :bool [:list item]])))
+    (is (nil? (check analysis (assoc-in expressions [address :op] :supplied) expected)))))
+
+
+(deftest a-nullable-list-arm-keeps-the-original-keyword-map-list-check
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        list-type [:list [:map :keyword :any]]
+        expected [:union :null list-type]
+        graph {:scopes {[] {:bindings {address {:reference {:mode :value :actual-type list-type}}}}}}
+        domain (#'ir/field-read-type graph address expected :invoke)
+        check (validator/build domain)]
+    (is (= list-type domain))
+    (let [opaque (Object.) value [{:name false :opaque opaque}]]
+      (is (identical? value (check value))))
+    (is (thrown? clojure.lang.ExceptionInfo (check [{"bad-key" false}])))
+    (is (thrown? clojure.lang.ExceptionInfo (check [false])))
+    (is (nil? (#'ir/field-read-type (assoc-in graph [:scopes [] :bindings address :reference :actual-type] [:list :any]) address expected :invoke)))))

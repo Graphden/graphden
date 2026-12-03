@@ -55,7 +55,7 @@
 (deftest an-optional-identity-preserves-primitive-and-union-presence
   (doseq [domain [:keyword [:union :bool :keyword]]]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
-      (let [{:keys [calls package entry root graph signatures impls natives original]} (fixture domain)
+      (let [{:keys [calls package entry root graph signatures impls natives original prepared forms]} (fixture domain)
             legacy (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
             built (execution/compile-package package root signatures impls)
             rows (select-keys (:context (snapshot/freeze-invocation package root signatures)) [:fns :fields :members :bindings])
@@ -67,6 +67,10 @@
                                                     {:legacy-module legacy-module :bytes (.getBytes ^String text "UTF-8")
                                                      :sha256 (ids/digest-hex "SHA-256" text)
                                                      :visible-fn-ids (set (keys (:declarations package)))})]
+        (let [replayed (cert/verify-plan prepared forms {:definitions [] :baselines (:closure-baselines package) :legacy-graph graph} signatures)
+              restored (first (filter #(= root (:identity %)) (get-in replayed [:plan :definitions])))]
+          (is (= :authored-source-equivalent (:verification restored)))
+          (is (= (:proposed entry) (:proposed restored))))
         (is (= :authored-source-equivalent (:verification entry)))
         (is (nil? (get-in entry [:source :lambda-params])))
         (is (= original (parse/parse-prepared-module (:prepared package))))

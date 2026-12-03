@@ -696,7 +696,7 @@
                     graph (obligations/separate
                             (assoc analysis :diagnostics [{:address address :code :runtime-type-obligation :expected-type type}]))
                     closure (compile/compile-checked graph {:context context
-                                                           :implementations (fixture/implementations definitions {:root echo})})]
+                                                            :implementations (fixture/implementations definitions {:root echo})})]
                 (invoke closure)))]
     (is (= "outerHTML" (run "outerHTML")))
     (is (= :execution-error/type-mismatch
@@ -924,3 +924,53 @@
     (is (= [:selected] @calls))
     (is (= 2 (count actual)))
     (is (every? #(identical? value %) actual))))
+
+
+(deftest a-callback-default-is-evaluated-in-its-own-invocation
+  (let [domain [:union :null :bool]
+        definitions {:root {:input {:callback [:fn {:item domain} :any #{}]} :return :any
+                            :bindings {[:callback] {:ref :child :id :callback-use}}}
+                     :child {:input {:item domain :mark domain :fallback domain} :return :any :lambda-params [:item]
+                             :bindings {[:fallback] {:ref :source :id :source-use}}}
+                     :source {:input {:value domain} :return domain}}
+        observed (atom [])
+        requested (atom [true false])
+        functions {:root (fn [args _] (mapv (runtime/resolve-arg args :callback) @requested))
+                   :child (fn [args _] [(runtime/resolve-arg args :mark) (runtime/resolve-arg args :mark)])
+                   :source (fn [args _] (let [v (runtime/resolve-arg args :value)] (swap! observed conj v) v))}
+        context (:context (fixture/model definitions :root))
+        field (fn [name] (fixture/field-path :child [name] nil))
+        default-id (fixture/id :mark-default)
+        projection-id (fixture/id :callback-item)
+        ctx (-> context
+                (assoc-in [:bindings default-id] {:id default-id :fn-id (fixture/id :child) :scope-path [] :target-path (field :mark)
+                                                  :expression-kind nil :value-present false :projection-scope-path [] :projection-path (field :fallback)})
+                (assoc-in [:bindings projection-id] {:id projection-id :fn-id (fixture/id :child) :scope-path [(fixture/id :source-use)]
+                                                     :target-path (fixture/field-path :source [:value] nil) :expression-kind "projection"
+                                                     :projection-scope-path [] :projection-path (field :item)}))
+        checked (analysis/analyze-effective-input ctx (fixture/id :root) {:check-expression (requiring-resolve 'graphden.types.check/check-input-binding)})
+        opts {:context ctx :implementations (fixture/implementations definitions functions)}
+        callable (compile/compile-named checked opts)]
+    (is (= :unsupported-browser-callback-default
+           (rejection-code #(browser/export-named checked (assoc opts :snapshot-id (:snapshot-id ctx) :allow-fn? (constantly true))))))
+    (is (= [[true true] [false false]] (invoke callable {} {})))
+    (is (= [true false] @observed))
+    (reset! observed [])
+    (doseq [value [nil false true]]
+      (is (= (repeat 2 [value value]) (invoke callable {:callback {:mark value}} {}))))
+    (is (empty? @observed))
+    (let [reads (atom 0)
+          argument {:callback (input/record-view {:mark (input/field-cell #(do (swap! reads inc) false))})}]
+      (reset! requested [])
+      (is (= [] (invoke callable argument {})))
+      (is (zero? @reads))
+      (reset! requested [true false])
+      (is (= [[false false] [false false]] (invoke callable argument {})))
+      (is (= 1 @reads)))
+    (reset! requested [])
+    (is (= [] (invoke callable {:callback {:mark "wrong"}} {})))
+    (reset! requested [false])
+    (is (= :execution-error/type-mismatch
+           (try (invoke callable {:callback {:mark "wrong"}} {}) nil
+                (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+    (is (empty? @observed))))

@@ -1493,8 +1493,20 @@
                                    :else (get result parent root)))))
                       {} (sort-by (comp count second) (keys scopes)))
         lexical-addresses (into {} (map (fn [[_ [address declared-at]]] [address (owner declared-at)])) initializers)
+        ;; The root accepts the raw input. Only the callback has the
+        ;; parameter cells that a local computed default may read.
+        local-defaults (into #{} (filter (fn [[scope path :as address]]
+                                           (let [{:keys [op default-source]} (get expressions address)
+                                                 frame (owner scope)
+                                                 callback (callbacks frame)]
+                                             (and (= :supplied op) (= 1 (count path)) callback
+                                                  (not (:detachable? callback))
+                                                  (contains? (:external-addresses callback) address)
+                                                  (= frame (get lexical-addresses default-source (owner (first default-source))))))))
+                             external)
         address-owner (fn [address]
                         (condp contains? address
+                          local-defaults (owner (first address))
                           external root
                           lexical-addresses (get lexical-addresses address)
                           (owner (first address))))
@@ -1513,14 +1525,16 @@
     (doseq [[address {:keys [op source scope default-source enclosing-projection]}] expressions]
       (let [local (address-owner address)]
         (when (case op
-                :read (and (not= local (if (external source) (owner (first source)) (address-owner source)))
-                           (or (:detachable? (get callbacks local))
-                               (and (not= root (first source))
-                                    (not (and (= enclosing-projection (first source)) (= root (address-owner source))))
-                                    (not (and (contains? lexical-addresses source)
-                                              (or (= (first address) (first source))
-                                                  (direct-list-operand? scopes address source))))
-                                    (not= source (get-in callbacks [local :capture-sources address])))))
+                :read (if (local-defaults source)
+                        (not= local (address-owner source))
+                        (and (not= local (if (external source) (owner (first source)) (address-owner source)))
+                             (or (:detachable? (get callbacks local))
+                                 (and (not= root (first source))
+                                      (not (and (= enclosing-projection (first source)) (= root (address-owner source))))
+                                      (not (and (contains? lexical-addresses source)
+                                                (or (= (first address) (first source))
+                                                    (direct-list-operand? scopes address source))))
+                                      (not= source (get-in callbacks [local :capture-sources address]))))))
                 :invoke (not= local (owner scope))
                 (:supplied :record) (and default-source (not= local (address-owner default-source)))
                 false)
@@ -1528,16 +1542,19 @@
     (into {} (map (fn [[frame scopes]]
                     (let [rules (get by-frame frame)
                           inputs-by-kind (group-by :kind rules)
-                          parameters (into #{} (comp (map :address) (remove #(contains? resolver-fields %))) (:supplied inputs-by-kind))
+                          parameters (into (if (= frame root) local-defaults #{})
+                                           (comp (map :address) (remove #(or (contains? resolver-fields %) (local-defaults %))))
+                                           (:supplied inputs-by-kind))
                           records (into #{} (comp (map :address) (remove #(contains? resolver-fields %))) (:supplied-record inputs-by-kind))
                           callback (get callbacks frame)]
                       (when (and callback (or (not= parameters (into #{} (map :address) (:call-sites callback)))
                                               (not= records (:record-addresses callback))))
                         (reject! :unrouted-callback-input {:scope frame}))
-                      [frame {:scopes scopes :presence-program rules :parameters parameters
-                              :record-inputs records :resolver-records (get resolver-records frame)
-                              :required-addresses (into (set (get required frame))
-                                                        (:required-parameters callback))}])))
+                      [frame (cond-> {:scopes scopes :presence-program rules :parameters parameters
+                                      :record-inputs records :resolver-records (get resolver-records frame)
+                                      :required-addresses (into (set (get required frame))
+                                                                (:required-parameters callback))}
+                               (and (= frame root) (seq local-defaults)) (assoc :local-default-inputs local-defaults))])))
           (group-by owner (keys scopes)))))
 
 

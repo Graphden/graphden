@@ -13,6 +13,7 @@
     [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-reader-writers :as writers]
+    [graphden.input.source-scope :as scope]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
@@ -23,7 +24,8 @@
 (defn fixture
   ([] (fixture :any))
   ([seed-type] (fixture seed-type false))
-  ([seed-type multiple?]
+  ([seed-type multiple?] (fixture seed-type multiple? :produce))
+  ([seed-type multiple? cache-expression]
    (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
      (let [module (if multiple? "writer-open-multiple" "writer-open")
            uuid (partial ids/fn-id module)
@@ -43,7 +45,7 @@
                                               {:name name :parent :read :args {:value {:as :state}}})
                                             (when multiple? [{:name :other :parent :read :args {:value {:as :cache}}}])
                                             [{:name :callback :parent :pair :args (cond-> {:left :left :right :right :extra :extra} multiple? (assoc :other :other)) :lambda-params [:item]}
-                                             {:name :root :parent :map :args (cond-> {:func :callback :coll :produce :state :produce} multiple? (assoc :cache :produce))}
+                                             {:name :root :parent :map :args (cond-> {:func :callback :coll :produce :state :produce} multiple? (assoc :cache cache-expression))}
                                              {:name :skip :parent :select :args {:used "skipped" :ignored :root}}]))))
            custom {:items (fn [_ _] @items)
                    :produce (fn [args _] (swap! calls inc) (let [seed (runtime/resolve-arg args :seed)] (reset! value seed) (if (sequential? seed) seed [seed])))
@@ -170,3 +172,23 @@
     (is (= [:fn {:arg :any} :any :any :unknown] (:type receipt)))
     (is (not= :authored-source-equivalent (:verification entry)))
     (is (= :capture-replay-mismatch (get-in result [:blocked root :code])))))
+
+
+(deftest mixed-literal-and-reference-owners-decline-before-producer-analysis
+  (let [analyzed (atom [])
+        captures (atom [])
+        owner-value-input scope/owner-value-input
+        sample (with-redefs [scope/owner-value-input
+                             (fn [entry paths snapshot analyze]
+                               (let [result (owner-value-input entry paths snapshot
+                                                               (fn [context target]
+                                                                 (swap! analyzed conj target)
+                                                                 (analyze context target)))]
+                                 (when (> (count paths) 1)
+                                   (swap! captures conj {:paths paths :result result}))
+                                 result))]
+                 (fixture :any true "literal"))]
+    (is (= [[[nil] [nil] [nil] "literal"]] ((:legacy sample) {})))
+    (is (= [{:paths [[:args :state] [:args :cache]] :result nil}] @captures))
+    (is (not-any? nil? @analyzed))
+    (is (= :scope-replay-mismatch (get-in sample [:result :blocked (:root sample) :code])))))

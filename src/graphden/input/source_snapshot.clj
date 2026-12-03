@@ -40,6 +40,7 @@
     [graphden.input.source-scope :as scope]
     [graphden.input.source-surface :as surface]
     [graphden.input.source-terminal-bindings :as terminals]
+    [graphden.input.source-use-paths :as use-paths]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check :as check]
     [graphden.types.check.literals :as literals]
@@ -70,6 +71,7 @@
     {:prepared (-> (assoc prepared ::rename/ambiguous-type-ids ambiguous
                           ::source-context/reference-alias-witness reference-alias/witness)
                    (source-context/with-declaration-index declarations)
+                   rename/with-original-definitions
                    (source/with-reference-index))
      :markers (shapes/markers-snapshot)
      :declarations declarations
@@ -1566,10 +1568,11 @@
           before (analyze context owner)
           routes (get-in before [:public-input :routes])
           [root-route] (keep (fn [[path route]] (when (= [exposed] path) route)) routes)
-          proofs (mapv (fn [{:keys [uses slot-id]}]
-                         (let [address [[owner uses] [slot-id]]
+          proofs (mapv (fn [{:keys [slot-id] :as reader}]
+                         (let [[address & extra-addresses] (use-paths/reader-addresses context before owner [reader])
+                               uses (second (first address))
                                [route & extra] (keep (fn [[path r]] (when (= address (:address r)) [path r])) routes)]
-                           (when (or (nil? route) (seq extra)) (reject! :unproved-public-alias owner))
+                           (when (or (nil? address) (seq extra-addresses) (nil? route) (seq extra)) (reject! :unproved-public-alias owner))
                            {:owner-id owner :source-address (:address root-route) :field-id (ids/slot-id owner exposed)
                             :target-address address :target-field-id slot-id :source-type type
                             :target-type (:completion-type (second route))
@@ -1600,7 +1603,13 @@
                       (assoc captured-field (get-in captured [:initializer :row :id])))
           witness {:definition definition :definitions (:defs-by-name prepared) :original-records grouped
                    :origin origin :omittable omittable :receipt receipt :roots roots}
-          package (assoc-in package [:prepared ::rename/public-aliases owner field] witness)
+          package (-> package
+                      (assoc-in [:prepared ::rename/public-aliases owner field] witness)
+                      (assoc-in [:prepared ::rename/public-alias-address-provers [owner exposed]]
+                                (let [addresses (use-paths/reader-addresses context before owner (:readers receipt))
+                                      definitions (:defs-by-name prepared)]
+                                  (fn [current actual]
+                                    (when (and (rename/original-definition-view? prepared definitions current) (= receipt actual)) addresses)))))
           full-entry (plan-entry package owner)
           alias-baseline (when captured
                            (let [partial-definition (update definition :args dissoc captured-field)

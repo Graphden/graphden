@@ -92,7 +92,7 @@
                                     {:kind :binding :source-path [:args :journal]}]
                         :records [original]}
                :v2 {:scoped-inputs reads :bindings (mapv :row (vals reads))}}
-        import-entry #(#'certification/shared-forwarding {} {owner %})
+        import-entry #(:prepared (#'certification/shared-forwarding {:prepared {} :closure-baselines {owner %}} {}))
         imported (import-entry entry)
         with-data (-> entry
                       (update-in [:legacy :arguments] conj {:kind :declaration :source-path [:args :data] :source-slot-id target})

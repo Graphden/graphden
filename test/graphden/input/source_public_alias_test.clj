@@ -83,6 +83,17 @@
         (is (= (get-in raw [:slot-map id]) (get-in frozen [:fields id]))))
       (is (= rows (parse/parse-prepared-module (:prepared result))))
       (is (= forms (vec (mapcat #(get-in result [:originals (uuid (:name %))]) forms))))
+      (testing "Checked helper associations preserve the original source authority"
+        (let [helper {:namespace "alias.probe" :name :checked-helper :fn-id (uuid :checked-helper) :args {}}
+              context (assoc-in (:prepared result) [:defs-by-name ["alias.probe" :checked-helper]] helper)
+              checked (first (:definitions (source/verify-module {:definitions [entry]} context)))
+              tampered (update context :defs-by-name
+                               #(update-vals % (fn [d]
+                                                 (if (= (uuid :take) (:fn-id d))
+                                                   (assoc d :args {:value {:type [:union :null :bool]}}) d))))
+              rejected (first (:definitions (source/verify-module {:definitions [entry]} tampered)))]
+          (is (= :authored-source-equivalent (:verification checked)))
+          (is (= :blocked (:status rejected)))))
       (testing "An inherited authored override keeps every reader and its original membership role"
         (let [child (uuid :child)
               old #(exec/with-fresh-call-cache (fn [] (exec/execute {:compiled-registry (atom legacy) :graph-cache (atom raw)} child %)))

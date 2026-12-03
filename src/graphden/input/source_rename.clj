@@ -93,6 +93,27 @@
         (catch clojure.lang.ExceptionInfo _ false)))))
 
 
+(defn with-original-definitions
+  "Anchor authored declarations once. Checked helper additions may extend a
+   later context, but no original name may acquire another declaration."
+  [prepared]
+  (if (::original-definitions prepared)
+    prepared
+    (let [original (:defs-by-name prepared)
+          compatible? (memoize (fn [current]
+                                 (reduce-kv (fn [ok name definition]
+                                              (if (= definition (get current name)) ok (reduced false)))
+                                            true original)))]
+      (assoc prepared ::original-definitions original ::original-definitions? compatible?))))
+
+
+(defn original-definition-view?
+  [context original current]
+  (or (identical? original current)
+      (when-let [compatible? (::original-definitions? context)]
+        (and (compatible? original) (compatible? current)))))
+
+
 (defn prepare-context
   "Cache directional pin checks within one immutable prepared package."
   [prepared]
@@ -148,7 +169,9 @@
   (let [{exposed :alias :keys [alias-id field-id declaration lexical-certificate public-copies]} origin
         actual (when-let [readers (::public-alias-receipt context)] (readers owner exposed roots))
         certificates (into [lexical-certificate] public-copies)
-        addresses (into #{} (map #(vector [owner (:uses %)] [(:slot-id %)])) (:readers actual))]
+        addresses (if-let [prove (get-in context [::public-alias-address-provers [owner exposed]])]
+                    (prove (:defs-by-name context) actual)
+                    (into #{} (map #(vector [owner (:uses %)] [(:slot-id %)])) (:readers actual)))]
     (and actual (= receipt actual) (:omitted-nil? actual)
          (= declaration {:type (:type actual) :required false :default nil})
          (field-default/supported? false (:type actual) nil)
@@ -176,7 +199,7 @@
           ids (into #{} (keep omittable) missing)
           expected (update definition :args #(apply dissoc % missing))
           expected-records (update original-records :binding #(vec (remove (comp ids :id) %)))]
-      (when (and (identical? definitions (:defs-by-name context)) (public-alias-readers? context (:id owner) witness)
+      (when (and (original-definition-view? context definitions (:defs-by-name context)) (public-alias-readers? context (:id owner) witness)
                  (every? omittable missing)
                  (= (dissoc candidate :fn-id) (dissoc expected :fn-id))
                  (= definition (get-in context [:defs-by-name (slots/own-ref definition (:defs-by-name context))]))

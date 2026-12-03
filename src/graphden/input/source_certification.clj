@@ -12,6 +12,7 @@
     [graphden.input.source-list-ends :as list-ends]
     [graphden.input.source-origins :as origins]
     [graphden.input.source-reader-writers :as writers]
+    [graphden.input.source-rename :as rename]
     [graphden.input.source-snapshot :as snapshot]))
 
 
@@ -123,21 +124,54 @@
                                      rename [(:alias rename)]
                                      :else [])))
                      (get-in entry [:legacy :arguments]))
-        projections (into {} (filter (fn [[_ {:keys [source-names]}]]
-                                       (and (= 1 (count source-names)) (fields (first source-names)))))
+        alias-paths (into #{} (mapcat (fn [{:keys [rename]}]
+                                        (when (contains? rename :public-copies)
+                                          (map :public-path (into [(:lexical-certificate rename)] (:public-copies rename))))))
+                          (get-in entry [:legacy :arguments]))
+        projections (into {} (filter (fn [[path {:keys [source-names]}]]
+                                       (or (contains? alias-paths path)
+                                           (and (= 1 (count source-names)) (fields (first source-names))))))
                           (get-in entry [:v2 :scoped-inputs]))]
     (when (seq projections) (assoc-in entry [:v2 :scoped-inputs] projections))))
 
 
+(defn- alias-replay-meaning
+  [entry]
+  {:source (:source entry) :proposed (:proposed entry)
+   :original-records (set (get-in entry [:legacy :records]))
+   :declarations (set (get-in entry [:v2 :declaration-records]))
+   :bindings (set (get-in entry [:v2 :bindings]))})
+
+
+(defn- restore-public-alias-witness
+  [package roots entry]
+  (let [owner (:identity entry)
+        fields (keep #(when (contains? (:rename %) :public-copies) (second (:source-path %))) (get-in entry [:legacy :arguments]))
+        missing (remove #(get-in package [:prepared ::rename/public-aliases owner %]) fields)]
+    (if (empty? missing)
+      package
+      (let [replayed (reduce #(snapshot/with-public-alias-projections %1 owner %2 roots)
+                             (update package :closure-baselines dissoc owner) missing)
+            restored (get-in replayed [:closure-baselines owner])]
+        (when-not (and (= :authored-source-equivalent (:verification restored))
+                       (= (alias-replay-meaning entry) (alias-replay-meaning restored)))
+          (throw (ex-info "Public alias baseline changed during original-source replay"
+                          {:type :input/source-snapshot :code :public-alias-baseline-replay-mismatch :fn-id owner})))
+        replayed))))
+
+
 (defn- shared-forwarding
-  [prepared baselines]
-  (reduce (fn [context entry]
-            (let [context (source-context/with-scoped-references context entry)]
-              (if-let [forwarding (declared-forwarding-entry entry)]
-                (source/with-forwarded-parent context forwarding)
-                context)))
-          prepared
-          (vals baselines)))
+  [package roots]
+  (reduce (fn [package saved]
+            (let [package (restore-public-alias-witness package roots saved)
+                  entry (get-in package [:closure-baselines (:identity saved)])
+                  context (source-context/with-scoped-references (:prepared package) entry)]
+              (assoc package :prepared
+                     (if-let [forwarding (declared-forwarding-entry entry)]
+                       (source/with-forwarded-parent context forwarding)
+                       context))))
+          (update package :prepared #(reduce source-context/with-scoped-references % (vals (:closure-baselines package))))
+          (vals (:closure-baselines package))))
 
 
 (defn- binding-product
@@ -158,7 +192,7 @@
   [prepared originals {:keys [definitions baselines legacy-graph query-lookups positional-products terminal-products]} roots]
   (let [visible (into originals definitions)
         legacy-graph (when legacy-graph (assoc legacy-graph ::writers/incoming (delay (writers/incoming-uses legacy-graph))))
-        prepared (cond-> (shared-forwarding prepared baselines)
+        prepared (cond-> prepared
                    legacy-graph (assoc ::source-list/authored-terminals (memoize (partial list-ends/authored-terminals legacy-graph (::writers/incoming legacy-graph)))
                                        ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)
                                        ::source-context/parent-alias? (memoize (partial writers/inherited-alias? legacy-graph roots))))
@@ -168,6 +202,8 @@
                     (cond-> legacy-graph (assoc :legacy-graph legacy-graph
                                                 :incoming-legacy-targets (delay (legacy-readers/incoming-targets legacy-graph))))
                     (update :prepared assoc ::source/originals-by-id (:originals package) ::legacy-readers/frozen-roots roots))
+        package (shared-forwarding package roots)
+        baselines (:closure-baselines package)
         initial-context (:prepared package)
         preliminary (source/plan-module originals initial-context)
         {:keys [package certified blocked]} (certify package (:definitions preliminary) roots)

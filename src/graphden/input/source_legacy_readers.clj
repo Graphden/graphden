@@ -445,13 +445,16 @@
                                       (when-not (#{::env-routes/unsupported :compile/ambiguous-lambda-params} (:type (ex-data error)))
                                         (throw error))
                                       nil))
-                               physical (into #{} (map :slot-id) readers)]
+                               physical (into #{} (map :slot-id) readers)
+                               separate (when-not (contains? physical slot-id)
+                                          (when (= readers (writers/separate-writer-occurrences legacy-graph owner writer)) readers))]
                            (when (and (seq readers) (every? #(= field (:name %)) readers)
-                                      (writers/closed-routed-writer? legacy-graph owner field writer physical all-reader-ids))
-                             {:owner owner :readers physical :overridable #{} :closed-owner? true :routed? true
-                              :callback-readers (reduce (fn [result {:keys [callbacks slot-id]}]
-                                                          (reduce #(update %1 %2 (fnil assoc {}) slot-id field) result callbacks))
-                                                        {} readers)})))))))))))
+                                      (or separate (writers/closed-routed-writer? legacy-graph owner field writer physical all-reader-ids)))
+                             (cond-> {:owner owner :readers physical :overridable #{} :closed-owner? true :routed? true
+                                      :callback-readers (reduce (fn [result {:keys [callbacks slot-id]}]
+                                                                  (reduce #(update %1 %2 (fnil assoc {}) slot-id field) result callbacks))
+                                                                {} readers)}
+                               separate (assoc :writer-occurrences separate)))))))))))))
 
 
 (defn routed-value-reader-witness

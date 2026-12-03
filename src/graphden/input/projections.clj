@@ -121,6 +121,21 @@
         {:presence-source origin :actual-type (:type input)}))))
 
 
+(defn- source-read-type
+  [graph [scope :as source] declared]
+  (let [node (get-in graph [:scopes (second scope)])
+        entry (get-in node [:bindings source])
+        expression (:expression entry)
+        actual (get-in entry [:reference :actual-type])]
+    (if (and (= source (:address entry)) (uuid? (:binding-id entry))
+             (= :value (:kind expression)) (contains? expression :value)
+             (= :literal (get-in entry [:reference :mode]))
+             (= :checked (get-in node [:proofs source :status]))
+             actual (types/subtype? actual declared))
+      actual
+      declared)))
+
+
 (defn prepare
   "Resolve every projection to an existing typed source address. Dependency
    cycles include paths that cross evaluated reference uses. No source value
@@ -139,7 +154,7 @@
                                                      (= (second address) (get-in node [:signature-source :argument-paths :value]))
                                                      (= (:type optional) (:type (descriptor/node-at source-contract (second source)))))]
                          (cond-> {:from address :source source
-                                  :actual-type (descriptor/read-type-at source-contract (second source))
+                                  :actual-type (source-read-type graph source (descriptor/read-type-at source-contract (second source)))
                                   :required? (and (not alias?) (not optional-identity?)
                                                   (or (empty? (second address)) (:required target)))}
                            alias? (assoc :nil-when-absent? true))))
@@ -154,7 +169,7 @@
                         (assoc % :callback-only? true) %) routes)
         input-routes (mapv (fn [{:keys [source] :as route}]
                              (assoc route :actual-type
-                                    (descriptor/read-type-at (contract-at graph (first source)) (second source))))
+                                    (source-read-type graph source (descriptor/read-type-at (contract-at graph (first source)) (second source)))))
                            (:input-routes graph))
         graph (assoc graph :input-routes input-routes)]
     (value-order (value-dependencies graph (concat routes input-routes)))

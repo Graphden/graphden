@@ -135,3 +135,14 @@
                      (assoc-in ctx [:fns nullable :constraint] [:union :null :int])]]
       (is (= :invalid-field-default
              (try (read-field changed) nil (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest sequence-read-type-keeps-the-physical-descriptor-and-markers
+  (let [field (random-uuid)
+        node {:type {:items :sequence} :fields [{:id field :name :items :type :sequence}]}]
+    (is (= [:list :any] (descriptor/read-type-at node [field])))
+    (is (= :sequence (:type (descriptor/node-at node [field]))))
+    (is (= [:list :any] (descriptor/read-type-at {:type :sequence} [])))
+    (is (= :bool (descriptor/read-type-at {:type :bool} [])))
+    (is (= [:secret [:list :any]]
+           (descriptor/read-type-at (assoc node :type [:secret {:items :sequence}]) [field])))))

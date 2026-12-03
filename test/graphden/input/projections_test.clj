@@ -4,6 +4,7 @@
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.projections :as projections]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -105,3 +106,25 @@
     (is (= [:secret :text] (descriptor/read-type-at record [token])))
     (is (= shape (descriptor/read-type-at record [])))
     (is (= [:secret :text] (descriptor/read-type-at (assoc record :type [:secret shape]) [method])))))
+
+
+(deftest only-an-exact-checked-sealed-literal-refines-its-projection-read
+  (let [owner (random-uuid)
+        slot (random-uuid)
+        source [[owner []] [slot]]
+        declared [:union :null [:map :keyword :any]]
+        entry {:address source :binding-id (random-uuid)
+               :expression {:kind :value :value nil}
+               :reference {:mode :literal :actual-type :null}}
+        graph {:scopes {[] {:bindings {source entry} :proofs {source {:status :checked}}}}}
+        read-type (fn [model] (#'projections/source-read-type model source declared))]
+    (is (= :null (read-type graph)))
+    (doseq [changed [(update-in graph [:scopes [] :bindings] dissoc source)
+                     (assoc-in graph [:scopes [] :bindings source :address] [[owner [(random-uuid)]] [slot]])
+                     (update-in graph [:scopes [] :bindings source] dissoc :binding-id)
+                     (assoc-in graph [:scopes [] :bindings source :expression] {:kind :projection :path [slot]})
+                     (update-in graph [:scopes [] :bindings source :expression] dissoc :value)
+                     (assoc-in graph [:scopes [] :bindings source :reference :mode] :resolved-value)
+                     (assoc-in graph [:scopes [] :proofs source :status] :deferred)
+                     (assoc-in graph [:scopes [] :bindings source :reference :actual-type] :text)]]
+      (is (= declared (read-type changed))))))

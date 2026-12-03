@@ -747,6 +747,10 @@
         proof (cond
                 lookup :checked-lookup
                 (collections/same-declared-map? snapshot address target original expected-type actual) :checked-map
+                (and (= original expected-type [:map :keyword :any])
+                     (nil? (reads/binding-at before address))
+                     (= (:id row) (:binding-id (reads/binding-at after address)))
+                     (collections/keyword-zipmap-result? after use-scope actual)) :checked-map
                 (and (= original expected-type)
                      (nil? (reads/binding-at before address))
                      (= (:id row) (:binding-id (reads/binding-at after address)))
@@ -766,13 +770,13 @@
                (= :value (:mode reference)) (some #{edge} (:dependencies after))
                (= (types/resolve (:substitution after) original) expected-type)
                (= actual (get-in node [:signature :return]))
-               (or lookup (#{:checked-value :checked-declared} proof) (= expected-type actual)))
+               (or lookup (#{:checked-value :checked-declared :checked-map} proof) (= expected-type actual)))
       (let [graph (checked-graph analyze snapshot target true)
             returned (get-in graph [:scopes [] :signature :return])]
         (when (cond
                 zipmap-lookup (= actual (types/resolve (:substitution after)
                                                        (type-at-use (nested-binders graph after use-scope) returned)))
-                (or lookup (= :checked-declared proof)) (= actual (type-at-use (nested-binders graph after use-scope) returned))
+                (or lookup (#{:checked-declared :checked-map} proof)) (= actual (type-at-use (nested-binders graph after use-scope) returned))
                 (= :checked-value proof) (= :any returned)
                 :else (= expected-type returned))
           [proof (cond-> {:type expected-type :original original :graph graph}
@@ -1077,6 +1081,7 @@
                                   (or (current check) (seq (:additional-types check))
                                       (seq (:additional-types (get by-id (:id check))))) check
                                   (or (reads/discharged? snapshot before after certificates check)
+                                      (reads/specialized-literal-read? snapshot before after certificates check)
                                       (checked-shared-reference-read? snapshot analyze after by-address check)
                                       (and nullable? (nullable-readers/discharged? before after by-address check))
                                       (and (not (contains? by-id (:id check)))
@@ -1421,7 +1426,7 @@
                           {:receipt receipt :routes routes})) omissions)]
       (and (= (count omissions) (count paths))
            (every? (fn [{:keys [receipt routes]}]
-                     (and receipt (seq routes) (= (:readers receipt) (set (map :origin-field-id routes))))) facts)
+                     (and receipt (not (:writer-occurrences receipt)) (seq routes) (= (:readers receipt) (set (map :origin-field-id routes))))) facts)
            (some (fn [{:keys [receipt routes]}]
                    (and (seq (:callback-readers receipt)) (or (< 1 (count paths)) (< 1 (count routes))))) facts)))))
 
@@ -1528,9 +1533,15 @@
           field (peek source-path)
           routes (filter #(and (= field (:name %)) (= :input-field (:kind %)))
                          (vals (get-in before [:public-input :routes])))
-          fields (set (map :origin-field-id routes))]
+          fields (set (map :origin-field-id routes))
+          separate (when (and (seq routes) (not (contains? fields slot-id)))
+                     (when-let [w (:source-routed-value-readers snapshot)]
+                       (let [receipt (w field binding)
+                             addresses (use-paths/reader-addresses snapshot before owner (:writer-occurrences receipt))]
+                         (when (= (set (map :address routes)) addresses) receipt))))]
       (when (and (owner-initializer? [arg binding])
-                 (seq routes) (contains? fields slot-id) (= (:id binding) (ids/binding-id owner slot-id)))
+                 (seq routes) (or separate (and (not (::separate-writer-only snapshot)) (contains? fields slot-id)))
+                 (= (:id binding) (ids/binding-id owner slot-id)))
         (let [producer (checked-graph analyze snapshot ref-fn-id true)
               inferred (get-in producer [:scopes [] :signature])
               open? (some #(= :input-field (:kind %)) (vals (get-in producer [:public-input :routes])))
@@ -1543,8 +1554,8 @@
               type (if (and restored-input (::signatures/optional-identity inferred))
                      (types/make-union [:null (:return inferred)]) (:return inferred))
               anchor (if restored-input (restored/initializer-field (:id binding)) field)
-              routed (or restored-input (when-let [w (:source-routed-value-readers snapshot)] (w field binding)))
-              {:keys [readers overridable closed-owner?]} (or restored-input (when-let [w (:source-owner-value-readers snapshot)] (w field binding)) routed)
+              routed (or restored-input separate (when-let [w (:source-routed-value-readers snapshot)] (w field binding)))
+              {:keys [readers overridable closed-owner?]} (or restored-input separate (when-let [w (:source-owner-value-readers snapshot)] (w field binding)) routed)
               snapshot (if routed (legacy-readers/with-routed-callback-readers snapshot routed) snapshot)
               closed (:source-value-readers snapshot)
               row (cond-> (scoped-row binding [[owner []] [(ids/slot-id owner anchor)]] nil)

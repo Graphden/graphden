@@ -279,10 +279,12 @@
 (defn read-type-at
   "Type of an addressed field. A marker on a whole record follows its field
    reads. Fields in an unmarked record keep their own independently declared
-   types. Whole-record constraints remain checks on the container."
+   types. The Sequence storage carrier reads as its equivalent List<Any>;
+   physical descriptor nodes remain unchanged. Whole-record constraints remain
+   checks on the container."
   [descriptor path]
   (if (empty? path)
-    (:type descriptor)
+    (let [type (:type descriptor)] (if (= :sequence type) [:list :any] type))
     (let [container (:type descriptor)
           selected (read-type-at (node-at descriptor [(first path)]) (subvec path 1))]
       (if (types/record-type? container)

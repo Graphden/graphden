@@ -6,6 +6,7 @@
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.rows :as rows]
+    [graphden.input.source-reader-writers :as writers]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -140,13 +141,15 @@
            (not (contains? accepted field))
            (every? accepted source-names) (every? (set caller) source)
            (independent-ref? writer)
-           (every? (fn [{:keys [kind ext-name slot-id] :as sibling}]
-                     (case kind
-                       :value true
-                       :free (not-any? writes [ext-name (lookups/effective-reader-slot-id owner slot-id graph)])
-                       :ref (independent-ref? sibling)
-                       false))
-                   (remove #{reader} arguments))))))
+           (or (every? (fn [{:keys [kind ext-name slot-id] :as sibling}]
+                         (case kind
+                           :value true
+                           :free (not-any? writes [ext-name (lookups/effective-reader-slot-id owner slot-id graph)])
+                           :ref (independent-ref? sibling)
+                           false))
+                       (remove #{reader} arguments))
+               (= #{{:fn-id owner :slot-id (:slot-id reader) :name field :uses [] :callbacks []}}
+                  (writers/separate-writer-occurrences graph owner writer)))))))
 
 
 (defn select-binding

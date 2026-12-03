@@ -1385,6 +1385,14 @@
                                (throw alternative))))]
             (if (= :authored-source-equivalent (:verification entry)) entry (throw failure)))
 
+          (and legacy-graph (= :missing-reference-input code))
+          (let [scoped (scoped-analysis package owner roots (plan-entry package owner))
+                located (assoc-in scoped [:context ::scope/separate-writer-only] true)]
+            (or (try (migrate-owner-value package owner roots located)
+                     (catch clojure.lang.ExceptionInfo alternative
+                       (when-not (owner-value-proof-rejection? (ex-data alternative)) (throw alternative))))
+                (throw failure)))
+
           :else (throw failure))))))
 
 

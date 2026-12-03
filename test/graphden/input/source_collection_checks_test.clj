@@ -1,7 +1,39 @@
 (ns graphden.input.source-collection-checks-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.source-collection-checks :as checks]))
+    [graphden.input.source-collection-checks :as checks]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest zipmap-key-evidence-does-not-inspect-polymorphic-values
+  (let [scope [(random-uuid) []]
+        native (ids/fn-id "core.collections" :zipmap)
+        address [scope [(ids/slot-id native :keys)]]
+        returned '{:payload a :error :any}
+        entry {:fn-id native :namespace "core.collections" :name :zipmap :effects #{}
+               :args '{:keys [:list k] :vals [:list v]} :return '[:map k v]}
+        node {:signature-source {:base-fn-id native :root-entry entry
+                                 :argument-paths {:keys [(ids/slot-id native :keys)] :vals [(ids/slot-id native :vals)]}}
+              :signature {:return returned :resolved-bindings {:keys {:type [:list :keyword]}}}
+              :bindings {address {:expected-type [:list :keyword]}}}
+        graph {:scopes {[] node} :proofs {address {:status :checked}}}
+        prove #(checks/keyword-zipmap-result? % scope returned)
+        guard {:address address :kind :value-type :trigger :field-read :expected-type [:list :keyword]}
+        deferred (-> graph (assoc-in [:proofs address] {:status :deferred :reason :runtime-type-obligation})
+                     (assoc :obligations [guard]))]
+    (is (prove graph))
+    (is (prove deferred))
+    (doseq [changed [(assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid))
+                     (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io})
+                     (assoc-in graph [:scopes [] :signature-source :root-entry :args :vals] [:list :any])
+                     (assoc-in graph [:scopes [] :signature :resolved-bindings :keys :type] [:list :any])
+                     (assoc-in graph [:scopes [] :bindings address :expected-type] [:list :any])
+                     (assoc-in graph [:scopes [] :metadata-proofs] [:unproved])
+                     (update graph :proofs dissoc address)
+                     (assoc deferred :obligations [])]]
+      (is (not (prove changed))))
+    (is (not (checks/keyword-zipmap-result? graph scope {"payload" :any})))
+    (is (not (checks/keyword-zipmap-result? graph scope [:map :keyword :any])))))
 
 
 (deftest a-refined-element-must-come-from-the-same-reference-and-literal-inputs

@@ -183,6 +183,62 @@
         false))))
 
 
+(defn- installed-literal-use?
+  [before after owner prefix certificates]
+  (some (fn [{[[root uses] :as literal] :address :as certificate}]
+          (and (= owner root) (installed-literal? after certificate)
+               (or (and (<= (count prefix) (count uses)) (= prefix (subvec uses 0 (count prefix))))
+                   (some (fn [[address entry]]
+                           (let [old (binding-at before address)]
+                             (and (uuid? (:binding-id old))
+                                  (= (select-keys old [:binding-id :origin-fn-id :expression])
+                                     (select-keys entry [:binding-id :origin-fn-id :expression]))
+                                  (= :projection (get-in old [:reference :mode]) (get-in entry [:reference :mode]))
+                                  (= literal (get-in old [:reference :source]) (get-in entry [:reference :source]))
+                                  (= {:kind :projection :scope (first literal) :path (second literal)} (:expression entry)))))
+                         (get-in after [:scopes prefix :bindings]))))) certificates))
+
+
+(defn specialized-literal-read?
+  "Discharge a generic read only when the same native field and value use
+   become statically checked after an authenticated descendant literal."
+  [snapshot before after certificates {:keys [address expected-type additional-types] :as check}]
+  (let [[scope path] address
+        old-node (get-in before [:scopes (second scope)])
+        new-node (get-in after [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths] :as source} (:signature-source old-node)
+        field (descriptor/find-node (:declared-contract old-node) path)
+        declared (:type field)
+        old (binding-at before address)
+        new (binding-at after address)
+        dispatch (:dispatch-type old)
+        actual (get-in new [:reference :actual-type])
+        [owner prefix] (value-use before after address)]
+    (and (field-read? check) (empty? additional-types)
+         (= :checked (get-in after [:proofs address :status]))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
+         (= (:fn-id old-node) (:fn-id new-node))
+         (= (:declaration-order old-node) (:declaration-order new-node))
+         (= source (:signature-source new-node)) (uuid? base-fn-id) (= base-fn-id (:fn-id root-entry))
+         (= path [(ids/slot-id base-fn-id (:name field))] (get argument-paths (:name field)))
+         (= field (descriptor/find-node (:declared-contract new-node) path))
+         (= declared (get-in root-entry [:args (:name field)]))
+         (types/type-any? types/type-var? declared) (some? actual) (not (types/type-any? types/type-var? actual))
+         (= dispatch (:dispatch-type new) (variables/type-in-scope scope declared))
+         (= expected-type (:expected-type old) (types/resolve (:substitution before) dispatch))
+         (= actual (:expected-type new) (types/resolve (:substitution after) dispatch))
+         (vector? prefix) (= actual (get-in after [:scopes prefix :signature :return]))
+         (installed-literal-use? before after owner prefix certificates)
+         (context/call-with-types
+           snapshot
+           #(and (types/subtype? actual expected-type)
+                 (try
+                   (= [actual expected-type] (mapv validator/checked-type [actual expected-type]))
+                   (catch clojure.lang.ExceptionInfo failure
+                     (when-not (= :types/unsupported-validator (:type (ex-data failure))) (throw failure))
+                     false)))))))
+
+
 (defn unchanged-field-read?
   "Recognize a redundant check on an unchanged typed reference or projection."
   [before after {:keys [address expected-type additional-types] :as check}]

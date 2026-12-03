@@ -22,6 +22,31 @@
          (= expected (:type (descriptor/resolve-descriptor snapshot type-id))))))
 
 
+(defn keyword-zipmap-result?
+  "An authenticated zipmap's checked keyword keys imply a keyword dictionary.
+   Value types may stay polymorphic; this proof never reads their contents."
+  [graph scope actual]
+  (let [node (get-in graph [:scopes (second scope)])
+        {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
+        zip (ids/fn-id "core.collections" :zipmap)
+        address [scope [(ids/slot-id zip :keys)]]
+        proof (get-in graph [:proofs address])]
+    (and (types/record-type? actual) (every? keyword? (keys actual))
+         (= actual (get-in node [:signature :return]))
+         (= zip base-fn-id (:fn-id root-entry))
+         (= '["core.collections" :zipmap #{} {:keys [:list k] :vals [:list v]} [:map k v]]
+            ((juxt :namespace :name :effects :args :return) root-entry))
+         (= {:keys [(ids/slot-id zip :keys)] :vals [(ids/slot-id zip :vals)]} argument-paths)
+         (empty? (:metadata-proofs node))
+         (= [:list :keyword] (get-in node [:signature :resolved-bindings :keys :type]))
+         (= [:list :keyword] (get-in node [:bindings address :expected-type]))
+         (or (= :checked (:status proof))
+             (and (= [:deferred :runtime-type-obligation] ((juxt :status :reason) proof))
+                  (some #(= [address :value-type :field-read [:list :keyword]]
+                            ((juxt :address :kind :trigger :expected-type) %))
+                        (:obligations graph)))))))
+
+
 (defn- inside-use?
   [[owner prefix] [root path]]
   (and (= owner root) (<= (count prefix) (count path))

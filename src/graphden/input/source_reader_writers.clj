@@ -406,6 +406,32 @@
                                 companion nil)))
 
 
+(defn separate-writer-occurrences
+  "Return the exact original reads of a referenced writer whose physical slot
+   only routes the cell. Prove the stored row and all incoming frames."
+  [graph owner writer]
+  (let [slot (:slot-id writer)
+        field (:env-name writer)
+        row (get-in graph [:binding-by-fn-slot [owner slot]])]
+    (when (and (::incoming graph) (= :ref (:kind writer))
+               (= [owner slot (ids/binding-id owner slot)] ((juxt :fn-id :slot-id :id) row))
+               (= row (lookups/closest-binding-for-slot owner slot graph)) (supplies-row? row writer))
+      (let [{:keys [readers all-reader-ids]}
+            (try (routes/reader-ownership graph owner writer)
+                 (catch clojure.lang.ExceptionInfo error
+                   (when-not (#{::routes/unsupported :compile/ambiguous-lambda-params} (:type (ex-data error)))
+                     (throw error))
+                   nil))
+            physical (set (lookups/env-binding-route-ids owner writer (bindings/collect-bindings owner graph)
+                                                         (lookups/fn-owned-slot-ids owner graph) graph))
+            read-ids (into #{} (map :slot-id) readers)]
+        (when (and (contains? physical slot) (seq readers) (not (contains? read-ids slot))
+                   (every? #(= field (:name %)) readers)
+                   (not-any? all-reader-ids (remove read-ids physical))
+                   (closed-environment-writer? graph owner field read-ids (assoc writer :routes physical) nil row))
+          readers)))))
+
+
 (defn closed-routed-writer?
   "A proved runtime read set may omit unused carrier aliases. A collision on
    such an alias cannot join distinct readers; every actual selected reader

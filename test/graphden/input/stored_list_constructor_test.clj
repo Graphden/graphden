@@ -6,6 +6,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
@@ -22,13 +23,14 @@
 (defn- fixture
   ([] (fixture [:list :any] [1 {:value nil} {:value false}]))
   ([list-type items] (fixture list-type items []))
-  ([list-type items declarations]
+  ([list-type items declarations] (fixture list-type items declarations :closed))
+  ([list-type items declarations target]
    (let [base {:name :collect :namespace "stored-list-fixture" :args {:xs {:type list-type}} :return-type list-type}
          source (into (mapv #(assoc % :namespace "stored-list-fixture") declarations) [base {:name :closed :namespace "stored-list-fixture" :parent :collect
                                                                                              :args {:xs {:append items :closed true}}}])
          _ (sync/register-type-aliases! source)
          prepared (parse/prepare-module source {} {})
-         root (ids/fn-id "stored-list-fixture" :closed)
+         root (ids/fn-id "stored-list-fixture" target)
          base-id (ids/fn-id "stored-list-fixture" :collect)
          impl (fn [args _] (runtime/resolve-arg args :xs))
          _ (registry/record-rich-types! base-id :collect (assoc base :impl impl))
@@ -170,3 +172,47 @@
         (reset! later [:second])
         (is (= :execution-error/type-mismatch (code)))
         (is (= [:third] (invoke (assoc-in {} tail [[:third]]) {})))))))
+
+
+(deftest cold-generated-operands-retain-the-checked-literal-at-their-source-address
+  (doseq [[type value] [[:nullable-map nil] [:any false] [:nullable-map {:answer 42}]]]
+    (let [{:keys [rows source stored]}
+          (fixture [:list :any] [{:as :payload :type type}]
+                   [{:name :nullable-map :union [:null [:map :keyword :any]]}
+                    {:name :sealed :parent :closed :args {:payload {:value value}}}]
+                   :sealed)]
+      (doseq [compiled [(source) (stored rows)]]
+        (is (= [value] (vec ((:invoke compiled) {} {})))))
+      (when (= :nullable-map type)
+        (let [field (some (fn [[id row]] (when (= "payload" (:name row)) id)) (:fields rows))
+              binding (some (fn [[id row]]
+                              (when (and (= "value" (:expression-kind row)) (= [field] (:target-path row))) id))
+                            (:bindings rows))]
+          (is (uuid? binding))
+          (is (thrown? clojure.lang.ExceptionInfo (stored (assoc-in rows [:bindings binding :value] false)))))))))
+
+
+(deftest sequence-carrier-reads-retain-the-consumers-domain-and-demand
+  (let [{:keys [rows root trusted]} (fixture [:list :text] ["unused"])
+        input-type (get-in rows [:fns root :input-type-fn-id])
+        source (ids/slot-id root :items)
+        base (ids/fn-id "stored-list-fixture" :collect)
+        target (ids/slot-id base :xs)
+        binding (ids/binding-id root target)
+        member-id (migration/derived-id :membership root (ids/fn-slot-id root source))
+        updated (-> rows
+                    (assoc-in [:fields source] {:id source :name "items" :type-fn-id (ids/primitive-fn-id :sequence) :required true})
+                    (update-in [:members input-type] conj {:id member-id :fn-id input-type :slot-id source :position 1})
+                    (assoc-in [:bindings binding] {:id binding :fn-id root :scope-path [] :target-path [target]
+                                                   :expression-kind "projection" :projection-scope-path [] :projection-path [source]
+                                                   :value-present false}))
+        invoke (:invoke (input/compile-stored (context/build-context updated) root trusted))]
+    (is (= (:fields rows) (dissoc (:fields updated) source)))
+    (is (= [] (vec (invoke {:items []} {}))))
+    (is (= ["ok"] (vec (invoke {:items ["ok"]} {}))))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke {:items ["ok" false]} {})))
+    (let [unused (:invoke (input/compile-stored (context/build-context updated) root
+                                                (assoc-in trusted [base :impl] (fn [_ _] []))))]
+      (is (= [] (unused {:items false} {}))))
+    (doseq [value [nil false]]
+      (is (thrown? clojure.lang.ExceptionInfo (invoke {:items value} {}))))))

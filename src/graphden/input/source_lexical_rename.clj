@@ -57,7 +57,8 @@
         expected (get types port)
         paths (into {} (map #(vector % [(ids/slot-id fn-id %)])) (keys args))
         abi {:base-fn-id fn-id :argument-paths paths
-             :root-entry (assoc (select-keys outer [:fn-id :namespace :name]) :args types :return return-type)}]
+             :root-entry (assoc (select-keys outer [:fn-id :namespace :name])
+                                :args types :return return-type :effects (or (:effects outer) #{}))}]
     (and (some? expected)
          (or (= :value (:mode (reference/classify expected {:return (:return-type receiver)})))
              (nullable/evaluates-reference? abi (get paths port) expected)))))

@@ -75,6 +75,26 @@
     (is (= :runtime-type-obligation (:reason result)))))
 
 
+(deftest checked-literal-refinements-need-no-deferred-read-at-nested-positions
+  (let [enum [:refine :text [:in ["innerHTML" "outerHTML"]]]
+        nullable [:union :null enum]
+        check-literal (fn [expected actual value]
+                        (check/check-input-binding {:expected expected :actual actual
+                                                    :expression {:kind :value :value value}}))]
+    (doseq [[expected actual value] [[nullable :text "outerHTML"]
+                                     [nullable :null nil]
+                                     [{:mode enum} {:mode :text} {:mode "innerHTML"}]
+                                     [[:list enum] [:list :text] ["innerHTML" "outerHTML"]]]]
+      (is (= :checked (:status (check-literal expected actual value)))))
+    (doseq [[expected actual value] [[nullable :text "bad"]
+                                     [{:mode enum} {:mode :text} {:mode "bad"}]
+                                     [[:list enum] [:list :text] ["innerHTML" "bad"]]]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not fit"
+            (check-literal expected actual value))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"does not fit"
+          (check/check-input-binding {:expected nullable :actual :text :expression {:kind :type-fact}})))))
+
+
 (deftest json-inputs-retain-their-runtime-obligation-in-a-set-union
   (let [check #(check/check-input-binding {:actual :jsonb :expected % :expression {:kind :type-fact}})
         domain '[:union :null [:list :any] [:map k :any]]]

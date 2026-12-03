@@ -632,10 +632,8 @@
 (defn- checked-refinement?
   [expected actual expression]
   (or (= expected actual)
-      (and (= :value (:kind expression)) (types/refine-type? expected)
-           (types/subtype? actual (types/refine-base expected))
-           (true? (lit/literal-satisfies-refinement?
-                    (:value expression) (types/refine-constraint expected))))))
+      (and (= :value (:kind expression))
+           (gradual/fits? actual expected [(:value expression)]))))
 
 
 (defn check-input-binding

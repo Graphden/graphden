@@ -635,7 +635,21 @@
         (if (and nested (= (:fn-id node) (:fn-id nested))
                  (= (:declaration-order node) (:declaration-order nested))
                  (= contract (:declared-contract nested)))
-          (merge result (variables/value-renaming [(:fn-id target-graph) path] [root nested-path] (:type contract)))
+          (let [from [(:fn-id target-graph) path]
+                to [root nested-path]
+                {:keys [base-fn-id root-entry argument-paths] :as implementation} (:signature-source node)
+                native? (and (uuid? base-fn-id) (= base-fn-id (:fn-id root-entry))
+                             (map? argument-paths) (map? (:args root-entry)) (some? (:return root-entry))
+                             (= implementation (:signature-source nested)))
+                authored (variables/value-renaming from to (:type contract))]
+            ;; Erased physical fields need not expose the native's private
+            ;; binders. Translate those only across the identical native ABI.
+            (merge result authored
+                   (when native?
+                     (variables/value-renaming
+                       (variables/implementation-scope base-fn-id from)
+                       (variables/implementation-scope base-fn-id to)
+                       [:fn (:args root-entry) (:return root-entry)]))))
           result)))
     {} (:scopes target-graph)))
 

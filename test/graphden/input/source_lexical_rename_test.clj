@@ -51,4 +51,8 @@
     (testing "An independent reader of the same name leaves the alias unresolved"
       (let [changed (assoc-in parent [:args :default] (get-in parent [:args :value]))
             [candidate _] (plan changed)]
-        (is (= :blocked (get-in candidate [:definitions 0 :status])))))))
+        (is (= :blocked (get-in candidate [:definitions 0 :status])))))
+    (testing "A different outer native effect contract cannot authorize the rename"
+      (let [altered (mapv #(if (= :coalesce (:name %)) (assoc % :effects #{:network}) %) forms)
+            ctx (parse/prepare-module (into altered [owner parent]) {} {})]
+        (is (= :blocked (get-in (source/plan-module [owner] ctx) [:definitions 0 :status])))))))

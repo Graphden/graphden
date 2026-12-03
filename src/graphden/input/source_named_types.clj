@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
+    [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
@@ -83,6 +84,59 @@
     form))
 
 
+(defn- checked-row-index
+  [owner code expected actual]
+  (let [index #(into {} (map (juxt :id identity)) %)
+        rows (index actual)]
+    (when-not (and (= (count rows) (count actual) (count expected))
+                   (migration/same-edn? (index expected) rows))
+      (reject! code owner))
+    rows))
+
+
+(defn- compound-record-field?
+  [type]
+  (or (types/fn-type? type) (and (map? type) (not (records/type-spec-map? type)))))
+
+
+(defn- compound-record
+  [id form declaration definition prepared type-id named-ids]
+  (let [original (parse/parse-prepared-module (assoc prepared :fn-defs [definition]))
+        expected (:declaration-records (precise/record-declaration definition original (:name->id prepared)))
+        rows (checked-row-index id :named-record-evidence-required expected declaration)
+        by-id (group-by :id declaration)
+        owner (get rows id)]
+    (when-not (and (= :fn (:kind owner)) (empty? (:parent-ids owner))
+                   (not-any? owner [:anonymous-hash :base-fn-id :input-type-fn-id :return-type-fn-id :element-fn-id
+                                    :lambda-params :expects-effects]))
+      (reject! :named-record-evidence-required id))
+    (letfn [(field-id
+              [type nested?]
+              (cond
+                (types/fn-type? type)
+                (let [fk (records/resolve-type-ref type named-ids)]
+                  (when (rich/callable-field? by-id fk type named-ids) fk))
+
+                (compound-record-field? type)
+                (let [shape-hash (ids/shape-hash type)
+                      fk (ids/anonymous-fn-id shape-hash)]
+                  (when (and (= shape-hash (:anonymous-hash (rows fk))) (members? fk type true)) fk))
+
+                :else
+                (let [fk (type-id type)]
+                  ;; Nested records have no field receipt for an erased collection.
+                  (when-not (and nested? (precise/erased-primitive? type fk)) fk))))
+            (members?
+              [owner-id shape nested?]
+              (and (seq shape) (every? simple-keyword? (keys shape))
+                   (every? identity
+                           (map-indexed (fn [position [field type]]
+                                          (field-membership? rows owner-id position field (field-id type nested?)))
+                                        shape))))]
+      (when-not (members? id form false) (reject! :named-record-evidence-required id))
+      {:row owner :body form})))
+
+
 (defn- prepared-record-body
   [id form row children type-id definition prepared]
   (let [original-rows (filterv #(contains? #{:fn :slot :fn-slot} (:kind %))
@@ -103,12 +157,8 @@
   [id form rows definition prepared]
   (let [original (parse/parse-prepared-module (assoc prepared :fn-defs [definition]))
         expected (persisted/encode-rows original (:name->id prepared) (:namespace definition))
-        by-id (fn [records] (into {} (map (juxt :id identity)) records))
-        actual (by-id rows)
-        owner (get actual id)]
-    (when-not (and (= (count rows) (count actual) (count expected))
-                   (migration/same-edn? (by-id expected) actual)
-                   (= :fn (:kind owner)) (nil? (:anonymous-hash owner))
+        owner (get (checked-row-index id :named-callable-evidence-required expected rows) id)]
+    (when-not (and (= :fn (:kind owner)) (nil? (:anonymous-hash owner))
                    (empty? (:parent-ids owner))
                    (not-any? owner [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id]))
       (reject! :named-callable-evidence-required id))
@@ -175,11 +225,14 @@
                   form (get-in v2 [:source kind])
                   normalized-form (normalize-form kind form name->id (:namespace definition))
                   [first-row & children :as rows] (:declaration-records v2)
-                  callable (when (= :fn-type kind) (named-callable id normalized-form rows definition prepared))
-                  row (or (:row callable) first-row)
+                  checked (cond
+                            (= :fn-type kind) (named-callable id normalized-form rows definition prepared)
+                            (and (= :type kind) (map? normalized-form) (some compound-record-field? (vals normalized-form)))
+                            (compound-record id normalized-form rows definition prepared type-id named-ids))
+                  row (or (:row checked) first-row)
                   body (case kind
-                         :fn-type (:body callable)
-                         :type (prepared-record-body id normalized-form row children type-id definition prepared)
+                         :fn-type (:body checked)
+                         :type (or (:body checked) (prepared-record-body id normalized-form row children type-id definition prepared))
                          :refine (refinement-body id form row children)
                          :list (list-body id normalized-form row children type-id)
                          :union (union-body normalized-form id type-id)
@@ -264,8 +317,8 @@
                     (map? body)
                     (update :source-field-types merge
                             (into {} (for [field rows :when (= :slot (:kind field))
-                                           :let [type (get body (keyword (:name field)))]
-                                           :when (not (keyword? type))]
+                                           :let [field-name (keyword (:name field)) type (get body field-name)]
+                                           :when (and (= (:id field) (ids/slot-id id field-name)) (some? type) (not (keyword? type)))]
                                        [[(:id field) (:type-fn-id field)] type])))))
            (recur (pop pending) (conj seen name) frozen))
          (let [frozen (rule-aliases frozen aliases)]

@@ -16,7 +16,8 @@
   (into {} (map (fn [[name id]] [id name])) (ids/primitive-fn-ids)))
 
 
-(defn- erased-primitive?
+(defn erased-primitive?
+  "Does this physical primitive FK lose part of the authored field type?"
   [type type-id]
   (when-let [primitive (get primitive-names-by-id type-id)]
     (and (not= primitive (binding [types/*type-aliases-override* (atom {})] (types/resolve-alias type)))

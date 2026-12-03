@@ -40,13 +40,14 @@
       :list (if (and (keyword? form) (not (types/primitive? form))) (resolve-ref form) form)
       :union (if (vector? form) (mapv #(rebase/rewrite-type-references % resolve-ref) form) form)
       :type (rebase/rewrite-type-references form resolve-ref)
+      :fn-type (:fn-type (rebase/rewrite-references {:fn-type form} resolve-ref))
       :map (if (map? form) (update-vals form #(rebase/rewrite-type-references % resolve-ref)) form)
       form)))
 
 
 (defn- declaration-kind
   [definition]
-  (some #(when (contains? definition %) %) [:union :map :type :refine :list]))
+  (some #(when (contains? definition %) %) [:union :map :type :refine :list :fn-type]))
 
 
 (defn- field-membership?
@@ -96,6 +97,22 @@
         (when-not (migration/same-edn? (:declaration-records adapted) (into [row] children))
           (reject! :named-record-evidence-required id))
         form))))
+
+
+(defn- named-callable
+  [id form rows definition prepared]
+  (let [original (parse/parse-prepared-module (assoc prepared :fn-defs [definition]))
+        expected (persisted/encode-rows original (:name->id prepared) (:namespace definition))
+        by-id (fn [records] (into {} (map (juxt :id identity)) records))
+        actual (by-id rows)
+        owner (get actual id)]
+    (when-not (and (= (count rows) (count actual) (count expected))
+                   (migration/same-edn? (by-id expected) actual)
+                   (= :fn (:kind owner)) (nil? (:anonymous-hash owner))
+                   (empty? (:parent-ids owner))
+                   (not-any? owner [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id]))
+      (reject! :named-callable-evidence-required id))
+    {:row owner :body (records/fn-type-declaration form)}))
 
 
 (defn- refinement-body
@@ -157,8 +174,11 @@
             (let [{:keys [verification v2 source]} (plan-entry id)
                   form (get-in v2 [:source kind])
                   normalized-form (normalize-form kind form name->id (:namespace definition))
-                  [row & children :as rows] (:declaration-records v2)
+                  [first-row & children :as rows] (:declaration-records v2)
+                  callable (when (= :fn-type kind) (named-callable id normalized-form rows definition prepared))
+                  row (or (:row callable) first-row)
                   body (case kind
+                         :fn-type (:body callable)
                          :type (prepared-record-body id normalized-form row children type-id definition prepared)
                          :refine (refinement-body id form row children)
                          :list (list-body id normalized-form row children type-id)
@@ -178,12 +198,13 @@
                              (migration/same-edn? form (get source kind)) (migration/same-edn? normalized-form (get definition kind))
                              (case kind
                                :type (= (vec (keys form)) (vec (keys (:type source))) (vec (keys (:type definition))))
-                               (:refine :list) true
+                               (:fn-type :refine :list) true
                                (and (empty? children)
                                     (migration/same-edn? (:constraint (first (persisted/encode-rows [{:constraint body}] name->id ns-name)))
                                                          (:constraint row)))))
                 (reject! (case kind :type :named-record-evidence-required :union :named-union-evidence-required
-                               :map :named-dictionary-evidence-required :refine :named-refinement-evidence-required
+                               :map :named-dictionary-evidence-required :fn-type :named-callable-evidence-required
+                               :refine :named-refinement-evidence-required
                                :list :named-list-evidence-required) id))
               {:id id :kind kind :body body :row row :rows rows
                :origin (merge {:namespace ns-name :name declared-name kind form} (select-keys source [:source-file]))})))))))

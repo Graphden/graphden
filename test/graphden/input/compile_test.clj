@@ -427,7 +427,7 @@
             [false true nil true false]
             ["next" true true false nil]
             ["lazy" false nil false nil]
-            :missing-required-input :missing-required-input :unknown-input-field
+            :missing-required-input :missing-required-input :missing-required-input
             :record-input-required :record-input-required]
            (invoke closure)))))
 

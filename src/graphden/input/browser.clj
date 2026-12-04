@@ -87,9 +87,9 @@
         slots (mapv (comp address-ids :address) call-sites)
         entry-id (get address-ids entry-cell)
         record-params (when parameter-surface
-                        (mapv #(select-keys % [:fields :slot])
+                        (mapv #(select-keys % [:fields :slot :whole])
                               (input-fields (get-in parameter-surface [:root :fields])
-                                            address-ids record-inputs #{} encode)))]
+                                            address-ids record-inputs (:whole-record-inputs parameter-surface) encode)))]
     (when (and entry-cell (not (and entry-id (some #{entry-id} slots) (empty? record-params))))
       (ir/reject! :unsupported-browser-callback-entry {}))
     (merge (cond-> {:kind (if entry-cell "checked-entry-closure" "checked-closure") :fn (get scope-ids scope)

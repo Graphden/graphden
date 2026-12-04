@@ -142,9 +142,9 @@
   (let [[owner slot edge] (repeatedly 3 random-uuid)
         first-read {:type '[:union :null [:list a]] :address [[owner []] [slot]] :whole-bindable? true}
         second-read {:type '[:list b] :address [[owner [edge]] [slot]] :whole-bindable? true}]
-    (is (#'captures/matching-scalar-readers? [first-read second-read]))
-    (is (not (#'captures/matching-scalar-readers? [first-read (assoc second-read :whole-bindable? false)])))
-    (is (not (#'captures/matching-scalar-readers? [first-read (update-in second-read [:address 1] conj slot)])))))
+    (is (#'captures/inferred-unary-readers? [first-read second-read]))
+    (is (not (#'captures/inferred-unary-readers? [first-read (assoc second-read :whole-bindable? false)])))
+    (is (not (#'captures/inferred-unary-readers? [first-read (update-in second-read [:address 1] conj slot)])))))
 
 
 (deftest a-value-initializer-cannot-implicitly-capture-its-own-output

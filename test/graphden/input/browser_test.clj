@@ -346,15 +346,23 @@
         plan (browser/export-named analysis options)
         valid {:coll [{:value nil} {:value false :details {:flag nil}} {:value "next"}]}
         missing {:coll [{:value nil :details {}}]}
-        unknown {:coll [{:value nil :extra false}]}
+        extended {:coll [{:value false :extra false}]}
         expected [nil false "next"]
-        [result missing-member unknown-member] (run-browser plan [valid missing unknown])]
+        [result missing-member extended-record] (run-browser plan [valid missing extended])]
     (is (= expected (invoke valid nil)))
     (is (= :missing-required-input (invocation-error invoke missing)))
-    (is (= :unknown-input-field (invocation-error invoke unknown)))
+    (is (= [false] (vec (invoke extended nil))))
     (is (= {:value (wire/encode-result expected) :sequence true} result))
     (is (= "Missing graph input field" (:error missing-member)))
-    (is (= "Unknown graph input field" (:error unknown-member)))))
+    (is (= {:value (wire/encode-result [false]) :sequence true} extended-record))
+    (let [{:keys [analysis context]} (fixture/model (assoc-in source [:callback :bindings [:key] :value] :extra) :root)
+          options (assoc options :context context :snapshot-id (:snapshot-id context))
+          invoke (jvm/compile-named analysis options)
+          [without-extra with-extra] (run-browser (browser/export-named analysis options) [valid extended])]
+      (is (= ["missing" "missing" "missing"] (vec (invoke valid nil))))
+      (is (= [false] (vec (invoke extended nil))))
+      (is (= (wire/encode-result ["missing" "missing" "missing"]) (:value without-extra)))
+      (is (= (wire/encode-result [false]) (:value with-extra))))))
 
 
 (deftest named-browser-map-input-is-an-opaque-value

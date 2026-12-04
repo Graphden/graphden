@@ -423,6 +423,11 @@
     operationBudgets.set(token, state);
     return token;
   }
+  function routeRecord(field, value, slots, tick, remaining) {
+    const extras = (field.whole === true || field.whole === 'any') && field.slot ? new Map() : null;
+    routeStructured(field.fields, value, slots, tick, remaining, false, extras, field.whole);
+    if (field.slot) slots.set(field.slot, extras);
+  }
   function routeStructured(fields, supplied, slots, tick, remaining, root, extras = null, keyType = null) {
     const record = root
       ? supplied && typeof supplied === 'object' && !Array.isArray(supplied) && !(supplied instanceof Map)
@@ -453,9 +458,7 @@
       }
       const value = root ? supplied[key] : supplied.get(key);
       if (field.fields) {
-        const extras = (field.whole === true || field.whole === 'any') && field.slot ? new Map() : null;
-        routeStructured(field.fields, value, slots, tick, remaining, false, extras, field.whole);
-        if (field.slot) slots.set(field.slot, extras);
+        routeRecord(field, value, slots, tick, remaining);
       } else {
         if (remaining) encodeValue(value, remaining, 0);
         slots.set(field.slot, value);
@@ -646,10 +649,9 @@
           assertLiveCallback();
           const slots = new Map();
           if (records.length) {
-            for (const {fields, slot} of records) {
+            for (const record of records) {
               tick();
-              routeStructured(fields, item, slots, tick, null, false);
-              slots.set(slot, null);
+              routeRecord(record, item, slots, tick, null);
             }
           } else {
             for (const slot of value.slots) {

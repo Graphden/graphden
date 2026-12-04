@@ -840,7 +840,8 @@
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
-        whole (into (into #{} (mapcat :record-addresses) (vals closures))
+        callback-records (into #{} (mapcat :record-addresses) (vals closures))
+        whole (into callback-records
                     (comp (filter #(and (= :input-field (:kind %)) (:whole-bindable? %))) (map :address))
                     (vals (get-in analysis [:public-input :routes])))]
     (reduce (fn [plan {:keys [address expected-type additional-types kind] :as entry}]
@@ -867,7 +868,9 @@
                   (cond-> plan
                     (seq checks) (assoc-in [:value-obligations address] checks)
                     (contains? whole source) (update-in [:whole-record-inputs source] #(or % :any))))))
-            {:value-obligations {} :container-obligations {} :whole-record-inputs {}} obligations)))
+            ;; Native callbacks supply computed record values. Preserve additional keys
+            ;; under width subtyping while the declared leaves keep their own checks.
+            {:value-obligations {} :container-obligations {} :whole-record-inputs (zipmap callback-records (repeat :any))} obligations)))
 
 
 (defn- captured-value-owner

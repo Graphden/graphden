@@ -98,9 +98,12 @@
          (some? (variables/shared-value-domain (map :type fields))))))
 
 
-(defn- matching-scalar-readers?
+(defn- inferred-unary-readers?
   [fields]
-  (and (matching-parameter-readers? fields) (not (contains? (first fields) :fields))))
+  (and (matching-parameter-readers? fields)
+       (or (not (contains? (first fields) :fields))
+           (and (types/record-type? (:type (first fields)))
+                (not (types/type-any? types/type-var? (:type (first fields))))))))
 
 
 (defn- closed-parameter-readers?
@@ -157,7 +160,7 @@
 
 (defn- nested-structural-readers
   [ctx graph callback-path direct nested names]
-  (let [compatible? (if (= 1 (count names)) matching-scalar-readers? closed-parameter-readers?)]
+  (let [compatible? (if (= 1 (count names)) inferred-unary-readers? closed-parameter-readers?)]
     (into {}
           (keep (fn [parameter]
                   (when-not (contains? direct parameter)

@@ -119,6 +119,32 @@
           (binding [types/*type-aliases-override* (atom {})] (types/resolve-alias decoded)))))))
 
 
+(defn- original-any-writer
+  "The stored Any id may also denote an erased rich type. Accept only the
+   actual source reader declaration on the original physical writer slot."
+  [{:keys [owner prepared roots definition-index]} graph row readers]
+  (when (and graph (seq readers) (= owner (:fn-id row)) (nil? (:type-override-fn-id row))
+             (nil? (:resolver-fn-id row)) (= row (get-in graph [:binding-by-fn-slot [owner (:slot-id row)]])))
+    (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+              registry/*per-org-rich-override* (atom {})]
+      (let [slot (:slot-id row)
+            physical (get-in graph [:slot-map slot])
+            [writer & more] (filter #(= slot (:slot-id %)) (bindings/collect-env-bindings owner graph))
+            originals (filter #(= slot (:slot-id %)) readers)]
+        (when (and (= :ref (:kind writer)) (= (:ref-fn-id row) (:ref-id writer)) (empty? more)
+                   (not (:is-fn writer)) (not (:produces-callable? writer))
+                   (= (:id row) (ids/binding-id owner slot)) (= slot (:id physical))
+                   (= (:type-fn-id physical) (ids/primitive-fn-id :any))
+                   (seq originals) (every? #(= :any (:type (original-reader-type graph prepared @definition-index roots %))) originals))
+          {:type :any :slot-id slot :type-id (:type-fn-id physical) :binding-id (:id row)
+           :ref-fn-id (:ref-fn-id row) :readers (set originals)
+           :physical-readers
+           (into {} (map (fn [{:keys [fn-id slot-id] :as reader}]
+                           [reader (into #{} (keep (fn [{native :slot-id :keys [kind]}]
+                                                     (when (and (= :free kind) (= slot-id (lookups/effective-reader-slot-id fn-id native graph)))
+                                                       native))) (bindings/collect-bindings fn-id graph))])) readers)})))))
+
+
 (defn- public-input-names*
   [{:keys [owner roots] :as provenance}]
   (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
@@ -928,6 +954,29 @@
   (let [bundle (owner-provenance prepared owner roots)
         local (memoize (fn [id] (if (= id owner) bundle (owner-provenance prepared id roots))))]
     {:source-callable-entry-coverage (delay (callable-entries/callable-entry-coverage (assoc prepared ::frozen-roots roots) owner legacy-graph))
+     :source-any-value-carrier (memoize (partial original-any-writer bundle legacy-graph))
+     :source-named-allocation-profiles
+     (delay (when legacy-graph
+              (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                        registry/*per-org-rich-override* (atom {})]
+                (env-routes/named-allocation-profiles legacy-graph owner
+                                                      (callable-entries/named-value-frames (assoc prepared ::frozen-roots roots) owner legacy-graph)))))
+     :source-allocation-read
+     (memoize (fn [row reader]
+                (when legacy-graph
+                  (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                            registry/*per-org-rich-override* (atom {})]
+                    (env-routes/original-allocation-read legacy-graph owner row reader {})))))
+     :source-callable-allocations
+     (delay (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                      registry/*per-org-rich-override* (atom {})]
+              (let [graph (or legacy-graph @(:compiler bundle))]
+                (into {} (keep (fn [{:keys [kind ref-id is-fn produces-callable? slot-id]}]
+                                 (let [row (get-in graph [:binding-by-fn-slot [owner slot-id]])]
+                                   (when (and (= :ref kind) is-fn (not produces-callable?) (uuid? ref-id)
+                                              (= ref-id (:ref-fn-id row)) (= owner (:fn-id row)))
+                                     [(:id row) row]))))
+                      (bindings/collect-env-bindings owner graph)))))
      :source-origin-cells (:origins bundle)
      :source-positional-origin-cells (:positional-origins bundle)
      :source-callback-readers (callback-readers* bundle)

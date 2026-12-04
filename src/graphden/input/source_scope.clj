@@ -15,6 +15,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.input.signatures :as-alias signatures]
+    [graphden.input.source-allocated-callbacks :as allocated]
     [graphden.input.source-collection-checks :as collections]
     [graphden.input.source-direct-writers :as direct]
     [graphden.input.source-external :as external]
@@ -513,6 +514,8 @@
 
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
+  (when (= binding (some-> snapshot :source-callable-allocations deref (get (:id binding))))
+    (reject! :original-callable-writer-required))
   (let [addresses (occurrences before slot-id)
         field (peek (:source-path arg))
         shared (shared-value-readers snapshot before origin addresses)
@@ -1587,12 +1590,15 @@
 
 
 (defn- joint-reader-candidate
-  [snapshot owner reader {:keys [graph route prefix initializer]}]
+  [snapshot owner reader {:keys [graph route prefix initializer outer-callbacks]}]
   (let [[path value] route
         address (:address value)
         matches (keep (fn [[use-path node]]
                         (when (= (:fn-id reader) (:fn-id node))
-                          (let [context (use-paths/original-reader-context snapshot graph [(:fn-id graph) use-path] (:callbacks reader))
+                          (let [callbacks (:callbacks reader)
+                                n (count outer-callbacks)
+                                context (when (and (<= n (count callbacks)) (= (vec outer-callbacks) (subvec callbacks 0 n)))
+                                          (use-paths/original-reader-context snapshot graph [(:fn-id graph) use-path] (subvec callbacks n)))
                                 leaf [[(:fn-id graph) use-path] [(:slot-id reader)]]]
                             (when (and context (= (:uses reader) (into prefix (:uses context))))
                               (let [resolved (reader-cells/trace snapshot graph leaf)]
@@ -1662,14 +1668,24 @@
               originals (mapv (fn [[arg binding]]
                                 {:binding binding :argument arg :source-path (:source-path arg) :expression (:expression arg)
                                  :meaning (if (true? (:value-present binding)) [:value (:value binding)] [:ref (:ref-fn-id binding)])}) omitted)
+              callables (writer-cells/root-callables index owner)
               producers (into {} (keep (fn [{:keys [binding]}]
                                          (when-let [target (:ref-fn-id binding)]
                                            [(:id binding) (checked-graph analyze snapshot target true)]))) originals)
+              value-carriers (into {} (keep (fn [{:keys [binding]}]
+                                              (let [id (:id binding)
+                                                    inferred (get-in producers [id :scopes [] :signature :return])]
+                                                (when (and inferred (not (callables id)) (types/type-any? types/type-var? inferred))
+                                                  (when-let [witness (:source-any-value-carrier snapshot)]
+                                                    (when-let [carrier (witness binding (writer-cells/value-readers index owner binding))]
+                                                      [id carrier])))))) originals)
               anchor-of (fn [{:keys [binding argument expression source-path]}]
                           (let [field (restored/initializer-field (:id binding))
                                 type (if (true? (:value-present binding))
                                        (literals/classify-literal (:value binding))
-                                       (get-in producers [(:id binding) :scopes [] :signature :return]))]
+                                       (or (get-in callables [(:id binding) :type])
+                                           (get-in value-carriers [(:id binding) :type])
+                                           (get-in producers [(:id binding) :scopes [] :signature :return])))]
                             (when-not (and type (not (types/type-any? types/type-var? type))
                                            (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
                               (reject! :joint-writer-type-required))
@@ -1687,19 +1703,32 @@
                                  (mapv #(select-keys % [:origin :readers]) (:cells positional-plan))))))
             (let [cells (:cells plan)
                   initializers (mapv (fn [{:keys [anchor original]}]
-                                       (merge (select-keys anchor [:field :type :source-field :row])
-                                              {:owner-value? true :slot-id (get-in original [:binding :slot-id])})) cells)
-                  producer-facts (vec (keep (fn [initializer]
-                                              (when-let [graph (get producers (get-in initializer [:row :id]))]
-                                                {:producer-graph graph :initializer initializer})) initializers))
+                                       (cond-> (merge (select-keys anchor [:field :type :source-field :row])
+                                                      {:owner-value? true :slot-id (get-in original [:binding :slot-id])})
+                                         (callables (get-in anchor [:row :id]))
+                                         (assoc :callable (callables (get-in anchor [:row :id])))
+                                         (value-carriers (get-in anchor [:row :id]))
+                                         (assoc :value-carrier (value-carriers (get-in anchor [:row :id]))))) cells)
+                  bodies (into [] (keep (fn [initializer]
+                                          (when-let [graph (get producers (get-in initializer [:row :id]))]
+                                            {:producer-graph graph :initializer initializer}))) initializers)
+                  producer-facts (filterv #(nil? (get-in % [:initializer :callable])) bodies)
+                  profiles (when (and (or (seq callables) (seq value-carriers)) (:complete? incoming))
+                             (some-> snapshot :source-named-allocation-profiles deref))
+                  callback-inputs (mapv (fn [initializer]
+                                          (allocated/inputs snapshot owner index profiles before
+                                                            (get producers (get-in initializer [:row :id])) initializer public-route-certificate))
+                                        (filter :callable initializers))
                   candidates (into (mapv (fn [route] {:graph before :route route :prefix []})
                                          (filter #(= :input-field (:kind (val %))) (get-in before [:public-input :routes])))
                                    (mapcat (fn [{:keys [producer-graph initializer]}]
                                              (map (fn [route]
                                                     {:graph producer-graph :route route
-                                                     :prefix [(get-in initializer [:row :id])] :initializer initializer})
+                                                     :prefix [(get-in initializer [:row :id])] :initializer initializer
+                                                     :outer-callbacks (when-let [row (get-in initializer [:callable :row])]
+                                                                        [[owner (:slot-id row) (:ref-fn-id row) (:id row)]])})
                                                   (filter #(= :input-field (:kind (val %))) (get-in producer-graph [:public-input :routes])))))
-                                   producer-facts)
+                                   bodies)
                   readers (into [] (mapcat (fn [{:keys [anchor original readers]}]
                                              (map (partial joint-reader snapshot owner original anchor (:row anchor) candidates)
                                                   (sort-by pr-str readers)))) cells)
@@ -1711,10 +1740,12 @@
                   shared (when (seq uncovered)
                            (shared-producer-inputs (assoc snapshot ::owner-producers producer-facts ::joint-input-addresses mapped)
                                                    before (:producer-graph (first producer-facts)) (first initializers)))
-                  all-readers (into readers (:readers shared))]
+                  all-readers (into (into readers (mapcat :readers callback-inputs)) (:readers shared))]
               ;; Only the original public-input receipt may bridge external
               ;; caller cells. Omitted values retain their own original policy.
-              (when (and (seq cells)
+              (when (and (seq cells) (every? some? callback-inputs)
+                         (or (and (empty? callables) (empty? value-carriers))
+                             (allocated/writer-coverage? snapshot cells callables profiles))
                          (not-any? #(contains? (:fields snapshot) (ids/slot-id owner (:field %))) (:ignored-formals formals))
                          (every? some? readers) (= (count readers) (count mapped))
                          (or (empty? uncovered) shared)
@@ -1729,6 +1760,7 @@
                         :anchors (into (into (mapv #(dissoc (:anchor %) :row) cells) (:ignored-formals formals)) (:anchors shared)) :readers all-readers
                         :joint-writers {:version 1 :owner owner :writer-binding-ids (:original-binding-ids plan)
                                         :entry-modes (cond-> #{:named} positional-plan (conj :positional))
+                                        :allocated-callbacks (mapv #(dissoc % :readers) callback-inputs)
                                         :callable-entries formals}})))))))))
 
 
@@ -1845,8 +1877,35 @@
                :anchors anchors :readers readers})))))))
 
 
+(defn- retained-carrier-read?
+  "For an unchanged native projection, replay a read check already enforced
+   at its exact checked source. Both checks remain in the emitted graph."
+  [before after checks certificates carriers {:keys [address expected-type additional-types] :as check}]
+  (let [[scope [native-slot]] address
+        prior (reads/binding-at before address)
+        current (reads/binding-at after address)
+        from (get-in current [:reference :source])
+        certificate (certificates from)
+        reader (:original-reader certificate)
+        writer (::reads/owner-writer certificate)
+        carrier (carriers (:id writer))
+        upstream (checks [from :value-type :field-read])]
+    (and carrier (seq (:physical-readers carrier)) (reads/field-read? check) (empty? additional-types)
+         (= (dissoc check :id :address :scope :path) (dissoc upstream :id :address :scope :path))
+         (= (:fn-id reader) (get-in after [:scopes (second scope) :fn-id]))
+         (contains? (get-in carrier [:physical-readers reader]) native-slot)
+         (= scope (first from)) (= [(:slot-id reader)] (second from))
+         (= (:binding-id carrier) (:id writer)) (= (:ref-fn-id carrier) (:ref-fn-id writer))
+         (= [[(:fn-id after) []] (:target-path writer)] (get-in (reads/binding-at after from) [:reference :source]))
+         (uuid? (:binding-id prior)) (= (:binding-id prior) (:binding-id current))
+         (= :projection (get-in prior [:reference :mode]) (get-in current [:reference :mode]))
+         (= from (get-in prior [:reference :source]))
+         (= {:kind :projection :scope scope :path (second from)} (:expression current) (:expression prior))
+         (= expected-type (:expected-type prior) (:expected-type current)))))
+
+
 (defn- captured-input-checks?
-  [before after writer-address root-row readers writer-rows original-contracts]
+  [before after writer-address root-row readers writer-rows original-contracts carriers]
   (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
         old (set (:obligations before))
         certified (into {} (map (juxt :address identity)) readers)
@@ -1897,7 +1956,8 @@
          (every? (fn [{at :address :as check}]
                    (let [[[root path]] at]
                      (or (old check) (changes check) (contains? writer-addresses at) (projected at)
-                         (and (= owner root) (contains? producers (first path))))))
+                         (and (= owner root) (contains? producers (first path)))
+                         (and (seq carriers) (retained-carrier-read? before after current-checks certified carriers check)))))
                  (vals current-checks)))))
 
 
@@ -2004,13 +2064,13 @@
 
 
 (defn- installed-captured-writer?
-  [owner current {:keys [id target-path expression-kind ref-fn-id value value-present resolver-fn-id]}]
+  [owner current {:keys [id target-path expression-kind ref-fn-id value value-present resolver-fn-id]} callables]
   (let [binding (get current [[owner []] target-path])]
     (and (uuid? id) (= id (:binding-id binding))
          (case expression-kind
            "ref" (and (uuid? ref-fn-id)
                       (= {:kind :ref :fn-id ref-fn-id} (:expression binding))
-                      (= :value (get-in binding [:reference :mode])))
+                      (= (if (contains? callables id) :graph-callable :value) (get-in binding [:reference :mode])))
            "value" (and (true? value-present) (nil? ref-fn-id) (nil? resolver-fn-id)
                         (= {:kind :value :value value} (:expression binding))
                         (= :literal (get-in binding [:reference :mode])))
@@ -2026,6 +2086,8 @@
         root-row (:row initializer)
         address [[owner []] (:target-path root-row)]
         root-certs (into (mapv #(public-cells/certificate owner %) public-cells) (map (fn [row] {:address [[owner []] (:target-path row)] :row row})) root-rows)
+        carriers (into {} (keep (fn [{:keys [row value-carrier]}] (when value-carrier [(:id row) value-carrier]))) initializers)
+        callables (into {} (keep (fn [{:keys [row callable]}] (when callable [(:id row) callable]))) initializers)
         caller (not-empty (:caller initializer))
         producer-paths (when (and producer-graph (not shared-producer-inputs?)) (if caller (restored/verified-paths producer-graph after initializer (nested-field-checks producer-graph after [owner [(:id root-row)]])) (producer-input-paths producer-graph after initializer)))
         prior (get-in before [:public-input :bindings])
@@ -2043,12 +2105,13 @@
                      (preserves-joint-projection-readers? before after readers)
                      (preserves-projection-readers? after readers))
                    (every? #(reader-cells/retained? after (:retained-projection-chain %)) readers)
+                   (every? (partial allocated/retained? after current) (:allocated-callbacks joint-writers))
                    (public-domains/retained? after anchors)
                    (public-cells/retained? after public-cells)
                    (external/preserves-capture-inputs? before after readers (constantly false))
-                   (captured-input-checks? before after address root-row readers root-rows original-contracts)
-                   (installed-captured-writer? owner current root-row)
-                   (every? #(installed-captured-writer? owner current %) root-rows)
+                   (captured-input-checks? before after address root-row readers root-rows original-contracts carriers)
+                   (installed-captured-writer? owner current root-row callables)
+                   (every? #(installed-captured-writer? owner current % callables) root-rows)
                    (every? (fn [{:keys [field type expression]}]
                              (or expression
                                  (let [route (supplied [field])]

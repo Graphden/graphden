@@ -222,13 +222,35 @@
     row))
 
 
-(defn origin-cell-index
-  "Index lexical origin cells with the original resolver, without native
-   execution. The raw walk retains one all-origin state set and 8192-state
-   budget. Legacy writer queries keep their separate frozen interpreters."
-  ([graph owner] (origin-cell-index graph owner {}))
-  ([graph owner supplied] (origin-cell-index graph owner supplied {:mode :named}))
-  ([graph owner supplied entry]
+(defn callable-writer
+  "Return the original allocation row, structural slot type and positional
+   ABI of an environment reference that the original compiler wraps."
+  [graph owner writer]
+  (when (and (= :ref (:kind writer)) (:env-name writer) (:is-fn writer)
+             (not (:produces-callable? writer)))
+    (let [row (raw-entry-row graph owner writer)
+          slot (get-in graph [:slot-map (:slot-id writer)])
+          type-id (or (:type-override-fn-id row) (:type-fn-id slot))
+          target (:ref-id writer)
+          type (get-in graph [:fn-map type-id :constraint])
+          parameters (renames/hof-lambda-params target (:slot-id writer) writer owner graph)]
+      (when (and (= owner (:fn-id row)) (= (:slot-id row) (:id slot))
+                 (= (:ref-fn-id row) target) (= (:type-override-fn-id writer) (:type-override-fn-id row))
+                 (uuid? type-id) (= :fn (first (when (vector? type) type)))
+                 (= type-id (types/resolve-type-ref type {})))
+        {:row row :type type :type-id type-id :parameters parameters
+         :positional (renames/hof-lambda-slot-routes target parameters graph)
+         :captured (renames/build-hof-translation target parameters graph)}))))
+
+
+(defn- prefix-path?
+  [prefix path]
+  (and (vector? path) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
+
+
+(defn- origin-index*
+  ([graph owner supplied entry] (origin-index* graph owner supplied entry nil false))
+  ([graph owner supplied entry requested-path subtree?]
    (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
@@ -245,7 +267,12 @@
          initializers (volatile! {})
          invocations (volatile! {})
          tokens (volatile! {})]
-     (letfn [(fail!
+     (letfn [(visit-path?
+               [uses]
+               (or (nil? requested-path)
+                   (prefix-path? uses requested-path)
+                   (and subtree? (prefix-path? requested-path uses))))
+             (fail!
                [active error]
                (doseq [query active]
                  (vswap! answers update query #(if (:error %) % (assoc % :error error)))))
@@ -283,9 +310,11 @@
                                 (and (:is-fn writer) (not (:produces-callable? writer))) :callback
                                 :else :value)]
                  (vswap! initializers update origin (fnil conj #{})
-                         {:origin origin :binding row :writer writer :mode mode
-                          :declaration-frame {:fn-id fid :uses uses :callbacks callbacks}
-                          :environment (update-vals scope origin-cell) :route-ids route-ids})
+                         (cond-> {:origin origin :binding row :writer writer :mode mode
+                                  :declaration-frame {:fn-id fid :uses uses :callbacks callbacks}
+                                  :environment (update-vals scope origin-cell) :route-ids route-ids}
+                           (and (= owner fid) (empty? uses) (= :callback mode))
+                           (assoc :callable (callable-writer graph fid writer))))
                  origin))
              (reference
                [fid env binding edge callbacks uses]
@@ -302,7 +331,7 @@
                    (reference-environment graph fid env binding parameter))))
              (walk
                [fid caller callbacks uses requested]
-               (vswap! pending conj [fid caller callbacks uses requested]))
+               (when (visit-path? uses) (vswap! pending conj [fid caller callbacks uses requested])))
              (visit!
                [fid caller callbacks uses requested]
                (let [active (enter! requested fid caller callbacks uses)]
@@ -335,7 +364,9 @@
                          (writer-context! fid caller env callbacks uses writer route-ids))
                        (doseq [[writer route-ids] (map vector writers routes)
                                :let [needed (disj active [fid (:slot-id writer)])]
-                               :when (and (seq needed) (= :ref (:kind writer)))]
+                               :when (and (seq needed) (= :ref (:kind writer))
+                                          (or (nil? requested-path)
+                                              (visit-path? (conj uses (:id (raw-entry-row graph fid writer))))))]
                          (attempt needed
                                   (fn []
                                     (let [scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
@@ -358,9 +389,10 @@
                                              [fid slot-id ref-id (:id row)])
                                       writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
                                       local (if writer (#'eager/binding-scope env caller ext-name (writer-routes graph fid native writer)) env)]
-                                  (walk ref-id (reference fid local binding edge callbacks uses)
-                                        (cond-> callbacks edge (conj edge))
-                                        (conj uses (:id row)) active))
+                                  (when (visit-path? (conj uses (:id row)))
+                                    (walk ref-id (reference fid local binding edge callbacks uses)
+                                          (cond-> callbacks edge (conj edge))
+                                          (conj uses (:id row)) active)))
                            :seq (doseq [[position item] (map-indexed vector items)
                                         :let [operand {:item-id (:id item) :item-position position :list-slot-id slot-id
                                                        :item-owner (or binder-fn-id fid)}]]
@@ -395,6 +427,91 @@
         :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))
         :readers-by-origin (reduce (fn [result {:keys [origin reader]}]
                                      (update result origin (fnil conj #{}) reader)) {} @reads)}))))
+
+
+(defn origin-cell-index
+  "Index all lexical origin cells with the original resolver, without native
+   execution. The raw walk retains one all-origin state set and 8192-state
+   budget. Legacy writer queries keep their separate frozen interpreters."
+  ([graph owner] (origin-cell-index graph owner {}))
+  ([graph owner supplied] (origin-cell-index graph owner supplied {:mode :named}))
+  ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
+
+
+(defn original-allocation-read
+  "Resolve one claimed physical read from original source. Walk the full
+   writer frame at each edge, using original reference and list-item UUIDs.
+   Return only evidence for this occurrence, independent of other call sites."
+  [graph owner binding reader supplied]
+  (let [uses (:uses reader)]
+    (when (and (vector? uses) (every? uuid? uses)
+               (= owner (:fn-id binding)) (uuid? (:id binding)))
+      (let [index (origin-index* graph owner supplied {:mode :named} uses false)
+            [hit & other] (filter #(= reader (:reader %)) (:reads index))
+            origin (:origin hit)
+            [decl & duplicates] (get-in index [:initializers origin])]
+        (when (and (:complete? index) hit (empty? other) decl (empty? duplicates)
+                   (= :writer (:kind origin)) (= :plain (:transport origin))
+                   (= [] (:uses origin) (:callbacks origin))
+                   (= (:id binding) (:binding-id origin)) (= binding (:binding decl) (get-in decl [:callable :row]))
+                   (= :callback (:mode decl)))
+          {:owner owner :binding binding :declaration-frame (:declaration-frame decl)
+           :callable (:callable decl) :reader reader})))))
+
+
+(defn- relative-origin
+  [prefix tokens origin]
+  (cond
+    (= :supplied (:kind origin)) {:kind :supplied :field (tokens (:value origin))}
+    (nil? (:uses origin)) origin
+    (prefix-path? prefix (:uses origin)) (update origin :uses subvec (count prefix))
+    :else {:kind :outer-frame :origin origin}))
+
+
+(defn- named-frame-profiles
+  [graph owner [caller prefix] remaining]
+  (let [entries (surface/surface-entries caller graph)
+        names (sort (:accepted (surface/surface-names caller graph)))
+        walk #(origin-index* graph caller % {:mode :named} prefix true)
+        baseline (walk {})
+        states (get-in baseline [:answers ::origins :states])
+        choices (when (and (:complete? baseline) (pos-int? states))
+                  (reduce (fn [n _] (if (> (* 3 n) @remaining) (reduced nil) (* 3 n))) states names))]
+    (when choices
+      (let [tokens (into {} (map (fn [name] [name [(Object.) (runtime/thunk #(reject! :forced-provenance))]]) names))
+            token-fields (into {} (for [[name values] tokens value values] [value name]))
+            supplied (reduce (fn [frames name]
+                               (for [frame frames value (cons nil (tokens name))]
+                                 (cond-> frame value (assoc name value)))) [{}] names)]
+        (reduce (fn [profiles arguments]
+                  (let [index (if (empty? arguments) baseline (walk (surface/translate-arguments entries arguments)))
+                        states (get-in index [:answers ::origins :states])
+                        origins (reduce (fn [result {:keys [reader origin]}]
+                                          (if (prefix-path? prefix (:uses reader))
+                                            (let [reader (update reader :uses subvec (count prefix))
+                                                  origin (relative-origin prefix token-fields origin)]
+                                              (if (and (contains? result reader) (not= (result reader) origin))
+                                                (reduced nil)
+                                                (assoc result reader origin)))
+                                            result)) {} (:reads index))]
+                    (if (and (:complete? index) (contains? (:original-frames index) [owner prefix []]) origins
+                             (every? some? (map :field (filter #(= :supplied (:kind %)) (vals origins))))
+                             (not (neg? (vswap! remaining - states))))
+                      (conj profiles {:entry [caller prefix] :supplied (set (keys arguments)) :origins origins})
+                      (reduced nil)))) [] supplied)))))
+
+
+(defn named-allocation-profiles
+  "Replay every original named root and actual incoming value frame. Deferred
+   and ordinary inputs follow different original alias translations. A whole
+   group shares the original walk's state budget and publishes only complete
+   immutable reader origins."
+  [graph owner frames]
+  (when (seq frames)
+    (let [remaining (volatile! 8192)]
+      (reduce (fn [result frame]
+                (if-let [profiles (seq (named-frame-profiles graph owner frame remaining))]
+                  (into result profiles) (reduced nil))) [] frames))))
 
 
 (defn indexed-reader-ownership

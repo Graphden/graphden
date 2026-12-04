@@ -129,3 +129,26 @@
           (cond-> {:complete? (nil? reason) :contexts contexts}
             reason (assoc :reason reason))))
       {:complete? false :reason :missing-original-entry-graph :contexts []})))
+
+
+(defn named-value-frames
+  "Reach the target from each original public named caller. Every inherited
+   reference and list operand is classified by its physical original site.
+   Unknown incoming dispatch or a recursive path requires separate evidence."
+  [prepared target graph]
+  (let [sites (memoize #(callable-entry-coverage prepared % graph))]
+    (loop [todo [[target [] #{}]] frames #{}]
+      (if-let [[caller uses ancestry] (peek todo)]
+        (let [{:keys [complete? contexts]} (sites caller)
+              frame [caller uses]]
+          (cond
+            (frames frame) (recur (pop todo) frames)
+            (or (ancestry caller) (not complete?) (>= (count frames) 8192)
+                (not-every? #(and (= :value (:mode %)) (= caller (:target-fn-id %))
+                                  (uuid? (:owner %)) (uuid? (or (:list-item-id %) (:binding-id %)))) contexts)) nil
+            :else
+            (recur (into (pop todo) (map (fn [site]
+                                           [(:owner site) (into [(or (:list-item-id site) (:binding-id site))] uses)
+                                            (conj ancestry caller)])) contexts)
+                   (conj frames frame))))
+        (sort-by pr-str frames)))))

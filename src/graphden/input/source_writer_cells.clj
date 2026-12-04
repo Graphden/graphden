@@ -39,12 +39,21 @@
   [index origin declaration]
   (if (= :literal (:mode declaration))
     {:status :known :mode :literal :declaration declaration}
-    (let [[one & more] (get-in index [:invocations origin])]
-      (if (and one (empty? more) (= :value (:mode declaration))
-               (= :captured-value (:evaluation one))
-               (= {:fn-id (get-in declaration [:writer :ref-id])
-                   :uses [(:binding-id origin)] :callbacks []} (:frame one)))
-        {:status :known :mode :value :declaration declaration :invocation one}
+    (let [[one & more] (get-in index [:invocations origin])
+          callable (:callable declaration)
+          mode (:mode declaration)
+          id (:binding-id origin)
+          target (get-in declaration [:writer :ref-id])
+          edge [(:fn-id origin) (:slot-id origin) target id]]
+      (if (and one (empty? more)
+               (= {:fn-id target :uses [id] :callbacks (if (= :callback mode) [edge] [])} (:frame one))
+               (case mode
+                 :value (= :captured-value (:evaluation one))
+                 :callback (and (= :plain (:transport origin)) (= :callback-invocation (:evaluation one))
+                                (= (:binding declaration) (:row callable))
+                                (= (:declaration-frame declaration) {:fn-id (:fn-id origin) :uses [] :callbacks []}))
+                 false))
+        {:status :known :mode mode :declaration declaration :invocation one}
         (incomplete :initializer-invocation-context {:origin origin})))))
 
 
@@ -69,6 +78,24 @@
           (incomplete :writer-anchor-identity {:origin origin})
           {:status :draft :origin origin :original original :anchor anchor :evaluation context
            :dependencies dependencies :readers (get-in index [:readers-by-origin origin] #{})})))))
+
+
+(defn root-callables
+  [index owner]
+  (into {} (keep (fn [[id [_ declaration]]]
+                   (when-let [callable (:callable declaration)] [id callable])))
+        (own-declarations index owner)))
+
+
+(defn value-readers
+  [index owner row]
+  (let [[origin declaration] (get (own-declarations index owner) (:id row))
+        context (when declaration (evaluation index origin declaration))]
+    (when (and (= row (:binding declaration)) (= :known (:status context)) (= :value (:mode context))
+               (= :ref (get-in declaration [:writer :kind]))
+               (not (get-in declaration [:writer :is-fn]))
+               (not (get-in declaration [:writer :produces-callable?])))
+      (get-in index [:readers-by-origin origin]))))
 
 
 (defn plan

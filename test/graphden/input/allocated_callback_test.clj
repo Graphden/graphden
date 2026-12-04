@@ -1,0 +1,172 @@
+(ns ^:serial graphden.input.allocated-callback-test
+  (:require
+    [clojure.test :refer [deftest is testing]]
+    [graphden.executor.compile-eager :as eager]
+    [graphden.executor.compile-runtime :as executor]
+    [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.executor.interface :as interface]
+    [graphden.executor.registry.core :as registry]
+    [graphden.executor.runtime :as rt]
+    [graphden.input.compile :as compiled]
+    [graphden.input.context :as context]
+    [graphden.input.package-execution :as execution]
+    [graphden.input.source-callable-entries :as entries]
+    [graphden.input.source-certification :as cert]
+    [graphden.input.source-reader-writers :as writers]
+    [graphden.input.source-snapshot :as snap]
+    [graphden.packages.native-abi :as native]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]))
+
+
+(defn- check-allocation
+  [variant]
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [n "test.callable.owner"
+          id (partial ids/fn-id n)
+          ft [:fn {:arg :text} :text]
+          public {:type :any :required false}
+          optional {:type :bool :required false}
+          observed (atom [])
+          seen (atom [])
+          forms (mapv #(assoc % :namespace n)
+                      (cond-> [{:name :observe :args {:x public :arg :text} :return-type :text :effects #{:time}}
+                               {:name :call :args {:function ft :x :text} :return-type :text}
+                               {:name :pair :args {:left :text :right :text :x public :demand optional} :return-type [:list :text]}
+                               (cond-> {:name :cb :parent :observe :lambda-params [:arg]}
+                                 (= :sibling variant) (assoc :args {:x {:as :ticket}}))
+                               {:name :read :parent :call :args {:function {:as :handler :type ft} :x {:value "inner"}}}
+                               {:name :other :parent :call :args {:function {:as :handler :type ft} :x {:value "second"}}}
+                               {:name :root :parent :pair :args (cond-> {:handler :cb :left :read
+                                                                         :right (case variant :one {:value "right"} :distinct :other :read)}
+                                                                  (= :sibling variant) (assoc :ticket :produce))}]
+                        (= :sibling variant)
+                        (conj {:name :produce :args {} :return-type :text :effects #{:time}})
+                        (#{:incoming :conflict} variant)
+                        (into [{:name :pass :args (cond-> {:body :any :x public :demand optional}
+                                                    (= :conflict variant) (assoc :extra {:type :any :required false})) :return-type :any}
+                               {:name :caller :parent :pass :args (cond-> {:body :root}
+                                                                    (= :conflict variant)
+                                                                    (assoc :extra :foreign-read :foreign-x {:value "physical"}))}
+                               {:name :grandparent :parent :pass :args {:body :caller}}])
+                        (= :conflict variant)
+                        (conj {:name :foreign-read :parent :observe :args {:x {:as :foreign-x} :arg {:value "unused"}}})))
+          funcs {:observe (fn [a _]
+                            (let [x (rt/resolve-arg a :x) arg (rt/resolve-arg a :arg)]
+                              (swap! observed conj [:callback x arg])
+                              (str x "/" arg)))
+                 :call (fn [a _]
+                         (let [func (rt/resolve-arg a :function) x (rt/resolve-arg a :x)]
+                           (swap! seen conj func)
+                           (swap! observed conj [:reader x])
+                           (func "pos")))
+                 :produce (fn [_ _] (swap! observed conj :produce) "computed")
+                 :pass (fn [a _] (rt/resolve-arg a :body))
+                 :pair (fn [a _]
+                         (if (rt/resolve-arg a :demand) (mapv #(rt/resolve-arg a %) [:left :right]) []))}
+          natives (into {} (keep (fn [{:keys [name] :as f}] (when-let [impl (funcs name)] [name (assoc f :impl impl)]))) forms)
+          _ (doseq [[name f] natives] (registry/record-rich-types! (id name) name f))
+          prepared (parse/prepare-module forms {} {})
+          rows (parse/parse-prepared-module prepared)
+          g (group-by :kind rows)
+          raw {:fns (:fn g) :slots (:slot g) :fn-slots (:fn-slot g) :bindings (:binding g) :list-items (:binding-list-item g)}
+          graph (lookups/build-lookups raw)
+          roots (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
+          impls (into {} (map (fn [[name body]] [(id name) body])) funcs)
+          old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
+          root (id :root)
+          legacy-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} root %)
+          result (cert/verify-plan prepared forms {:legacy-graph graph} roots)
+          pkg (:package result)
+          entry (get-in pkg [:closure-baselines root])
+          original (first (filter #(= (id :cb) (:ref-fn-id %)) (get-in graph [:bindings-by-fn root])))
+          source (:proposed entry)
+          [initializer] (filter #(= [:ref :test.callable.owner/cb] (get-in source [:bind %])) (keys (:input source)))
+          anchor (when initializer (ids/slot-id root initializer))]
+      (if (= :conflict variant)
+        (let [args {:x "outside" :demand true}
+              caller-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} (id :caller) args)]
+          (is (= ["outside/pos" "outside/pos"] (executor/with-fresh-call-cache #(legacy-call args))))
+          (is (= ["physical/pos" "physical/pos"] (executor/with-fresh-call-cache caller-call)))
+          (is (some? (get-in result [:blocked root]))))
+        (is (empty? (:blocked result)) (:blocked result)))
+      (when (= :incoming variant)
+        (let [indexed (assoc graph ::writers/incoming (delay (writers/incoming-uses graph)))
+              physical (ids/slot-id (id :pass) :body)
+              p1 (ids/binding-id (id :caller) physical)
+              p2 (ids/binding-id (id :grandparent) physical)
+              source-index (assoc prepared :graphden.input.source-legacy-readers/frozen-roots roots)
+              frames (set (entries/named-value-frames source-index root indexed))
+              changed (assoc-in indexed [:binding-by-fn-slot [(id :caller) physical] :ref-fn-id] (id :other))
+              grandparent (id :grandparent)
+              grandcall (execution/compile-package pkg grandparent roots impls)]
+          (is (= #{[root []] [(id :caller) [p1]] [grandparent [p2 p1]]} frames))
+          (is (nil? (entries/named-value-frames source-index root changed)))
+          (is (= ["outside/pos" "outside/pos"]
+                 (executor/with-fresh-call-cache
+                   #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)}
+                                                       grandparent {:x "outside" :demand true}))))
+          (is (= ["outside/pos" "outside/pos"]
+                 (executor/with-fresh-call-cache #((:invoke grandcall) {:body {:body {:x "outside" :demand true}}} {}))))))
+      (is (= (when-not (= :conflict variant) :authored-source-equivalent) (:verification entry)))
+      (is (= #{:x :demand} (:accepted (surface/surface-names root graph))))
+      (when entry
+        (let [tables (select-keys (:context (snap/freeze-invocation pkg root roots)) [:fns :fields :members :bindings])
+              observed-row (get-in tables [:bindings (:id original)])
+              frozen (context/build-context tables)
+              legacy {:namespace n :fns [(dissoc (:source entry) :namespace :source-file)]}
+              stage (fn [proposal]
+                      (let [text (pr-str (assoc legacy :input-format 2 :fns [(dissoc proposal :namespace :source-file)]))]
+                        (execution/compile-staged-module pkg root roots impls
+                                                         {:legacy-module legacy :bytes (String/.getBytes ^String text "UTF-8")
+                                                          :sha256 (ids/digest-hex "SHA-256" text)
+                                                          :visible-fn-ids (set (keys (:declarations pkg)))})))
+              trusted (into {} (map (fn [[uuid impl]] [uuid {:signature (get roots uuid) :impl impl}])) impls)
+              ordinary (execution/compile-package pkg root roots impls)
+              staged (stage source)
+              cold (compiled/compile-stored frozen root trusted)
+              programs [ordinary staged cold]
+              ports (case variant :one [:left] [:left :right])
+              writer (get-in tables [:fields anchor])]
+          (is (= [(:id original) root [] [anchor] (id :cb)]
+                 ((juxt :id :fn-id :scope-path :target-path :ref-fn-id) observed-row)))
+          (is (= (get-in graph [:slot-map (:slot-id original) :type-fn-id]) (:type-fn-id writer)))
+          (is (= (mapv #(vector % :handler) ports)
+                 (sort (keep (fn [[key v]] (when (= [:project [initializer]] v) key)) (:bind source)))))
+          (if (= :sibling variant)
+            (let [[sibling] (filter #(= [:ref :test.callable.owner/produce] (get-in source [:bind %])) (keys (:input source)))]
+              (is (some? sibling))
+              (is (= [:project [sibling]] (get-in source [:bind [initializer :ticket]]))))
+            (is (= [:project [:x]] (get-in source [:bind [initializer :x]]))))
+          (is (nil? (:source-scoped-references frozen)))
+          (is (= :unverified-staged-declaration
+                 (try (stage (update source :bind dissoc [initializer (if (= :sibling variant) :ticket :x)])) nil
+                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
+          (doseq [args [{} {:demand false} {:demand true} {:demand true :x nil} {:demand true :x false} {:demand true :x "public"}]
+                  invoke (into [legacy-call] (map (fn [program] #((:invoke program) % {}))) programs)]
+            (reset! observed [])
+            (reset! seen [])
+            (let [x (if (= :sibling variant) "computed" (:x args))
+                  result (str x "/pos")
+                  demand? (:demand args)
+                  expected (if demand? [result (if (= variant :one) "right" result)] [])
+                  events (cond-> (if (= :sibling variant)
+                                   [[:reader "inner"] :produce [:callback x "pos"]]
+                                   [[:reader "inner"] [:callback x "pos"]]) (= :distinct variant) (into [[:reader "second"] [:callback x "pos"]]))]
+              (is (= expected (executor/with-fresh-call-cache #(invoke args))))
+              (is (= (if demand? events []) @observed))
+              (when (and demand? (= :distinct variant))
+                (is (= 2 (count @seen)))
+                (is (identical? (first @seen) (second @seen))))))
+          (is (= :execution-error/unknown-arg-name
+                 (try (legacy-call {:handler identity}) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
+          (doseq [program programs]
+            (is (= :unknown-input-field
+                   (try ((:invoke program) {:handler identity} {}) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))))))
+
+
+(deftest original-callable-retains-one-owner-cell
+  (doseq [variant [:one :same :distinct :incoming :sibling :conflict]]
+    (testing (name variant) (check-allocation variant))))

@@ -1,6 +1,7 @@
 (ns graphden.input.source-use-paths
   "Relate checked value-use paths to original source edges."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.input.list-builder :as builder]))
 
 
@@ -55,6 +56,22 @@
       (set matches))))
 
 
+(defn- original-scoped-owner?
+  [context node entry row]
+  (let [declaration (:fn-id row)
+        actual (:fn-id node)]
+    (or (= declaration actual)
+        (when (and (uuid? declaration) (= declaration (:origin-fn-id entry)) (some #{declaration} (:declaration-order node))
+                   (= (:id row) (:binding-id entry)) (= {:kind :ref :fn-id (:ref-fn-id row)} (:expression entry)))
+          (when-let [index (some-> (:source-origin-cells context) deref)]
+            (let [[slot :as fields] (:target-path row)
+                  graph (:graph index)
+                  original (get-in graph [:binding-by-fn-slot [declaration slot]])]
+              (and (:complete? index) (= fields [slot]) (uuid? slot) (uuid? (:id row))
+                   (= [declaration slot (:id row) (:ref-fn-id row)] ((juxt :fn-id :slot-id :id :ref-fn-id) original))
+                   (= original (lookups/closest-binding-for-slot actual slot graph)))))))))
+
+
 (defn original-reader-context
   "Relate value and callback boundaries to one independently traced original
    reader. Callback identities come from that original trace, not names or
@@ -93,7 +110,7 @@
                   (recur parent (conj result id) (next callbacks))))
               (:value :callable-producer)
               (cond
-                (and origin (= (:fn-id row) (get-in graph [:scopes origin :fn-id]))
+                (and origin (original-scoped-owner? context (get-in graph [:scopes origin]) entry row)
                      (= scope (subvec path n (dec (count path)))) (= id (:id row))
                      (= row (get-in context [:bindings id]))
                      (= address [[(:fn-id row) scope] (:target-path row)])

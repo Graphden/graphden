@@ -77,9 +77,12 @@
     (when-not (contains? #{:value :graph-callable :callable-producer :resolved-value} mode)
       (context/reject! :reference-mode-required {:address from :reason (:reason dispatch)}))
     (let [entry (assoc entry :reference dispatch)
+          graph (-> graph (assoc-in (conj entry-path :reference) dispatch)
+                    (assoc-in [:dependencies edge-index :mode] mode))
           asserted (metadata/asserted-read-type (get-in graph [:scopes (second (first from))]) entry (:actual-type dispatch))
-          graph (cond-> (-> graph (assoc-in (conj entry-path :reference) dispatch)
-                            (assoc-in [:dependencies edge-index :mode] mode))
+          literal-choice (conditional-reads/literal-result-type graph from entry (:expected-type entry))
+          graph (cond-> graph
+                  literal-choice (assoc-in (conj entry-path :literal-result-type) literal-choice)
                   asserted (assoc-in (conj entry-path :asserted-read-type) asserted))]
       (if (= :resolved-value mode)
         graph

@@ -4,7 +4,9 @@
     [graphden.input.absent-lookup :as absent-lookup]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.surface :as surface]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]))
 
 
@@ -87,22 +89,109 @@
           expected-type)))))
 
 
+(def ^:private selector-contracts
+  {:first ["core.collections" '{:coll [:union :null [:list a]]} '[:union :null a]]
+   :is-a? ["core.logic" {:value :any :type :keyword} :bool]
+   :if ["core.logic" '{:test :any :then a :else b} '[:union a b]]})
+
+
+(defn- selector-node
+  [graph implementations path operation]
+  (when (vector? path)
+    (let [node (get-in graph [:scopes path])
+          [module args result] (selector-contracts operation)
+          id (ids/fn-id module operation)
+          implementation (or (get implementations (:fn-id node)) (:signature-source node))]
+      (when (and (= id (first (:declaration-order node)))
+                 (list-domain/native-source? implementation id args result #{}))
+        node))))
+
+
+(defn- selector-binding
+  [graph node path operation field]
+  (let [[module] (selector-contracts operation)
+        id (ids/fn-id module operation)]
+    (get-in node [:bindings [[(:fn-id graph) path] [(ids/slot-id id field)]]])))
+
+
+(defn- selector-child
+  [graph path binding]
+  (when-let [child (value-use path binding)]
+    (let [id (:binding-id binding)
+          target (get-in binding [:expression :fn-id])
+          expected {:from (:address binding) :to [(:fn-id graph) child] :binding-id id :target-fn-id target :mode :value}
+          index (get (::surface/dependency-indices graph) (:address binding))
+          edges (if (some? index) [(get-in graph [:dependencies index])]
+                    (filter #(= (:address binding) (:from %)) (:dependencies graph)))]
+      (when (and (= target (get-in graph [:scopes child :fn-id]))
+                 (= [expected] (mapv #(select-keys % (keys expected)) edges)))
+        child))))
+
+
+(defn- selected-source
+  [graph implementations path]
+  (when-let [node (selector-node graph implementations path :first)]
+    (let [b (selector-binding graph node path :first :coll)]
+      (loop [binding b seen #{}]
+        (let [{:keys [scope path kind]} (:expression binding)
+              address [scope path]
+              node (get-in graph [:scopes (second scope)])
+              field (descriptor/find-node (:configured-contract node) path)
+              source (get-in node [:bindings address])]
+          (when (and field (= (:id field) (first path)) (uuid? (:id field))
+                     (not (types/type-any? types/marker-type? (:type field)))
+                     (not (types/type-any? types/marker-type? (get-in binding [:reference :actual-type])))
+                     (not (types/type-any? types/marker-type? (:expected-type binding)))
+                     (= :projection kind (get-in binding [:reference :mode]))
+                     (= address (get-in binding [:reference :source]))
+                     (= (first scope) (:fn-id graph)) (= 1 (count path)) (not (seen address)))
+            (if source (recur source (conj seen address)) address)))))))
+
+
+(defn selected-read-type
+  "A direct lazy conditional tests the same pure selection from an identical
+   input cell. Type-check the selected result at the consuming read so the
+   sink cannot specialize the selector's entire collection."
+  [graph implementations path binding]
+  (when (and (seq path) (= :value (get-in binding [:reference :mode]))
+             (not (types/type-any? types/marker-type? (get-in binding [:reference :actual-type]))))
+    (let [parent (pop path)
+          conditional (selector-node graph implementations parent :if)
+          branch (selector-child graph parent (selector-binding graph conditional parent :if :then))
+          guard (when (= path branch) (selector-child graph parent (selector-binding graph conditional parent :if :test)))
+          predicate (when guard (selector-node graph implementations guard :is-a?))
+          type-binding (when predicate (selector-binding graph predicate guard :is-a? :type))
+          type (get-in type-binding [:expression :value])
+          expected (types/resolve-alias (:expected-type binding))]
+      (when (and (contains? #{:text :int :bool :keyword :uuid} type)
+                 (= {:kind :value :value type} (:expression type-binding)) (= :literal (get-in type-binding [:reference :mode]))
+                 (or (= type expected) (= #{:null type} (set (types/union-members expected)))))
+        (let [old (selector-child graph guard (selector-binding graph predicate guard :is-a? :value))
+              now (selector-child graph path binding)
+              common (selected-source graph implementations old)]
+          (when (and common (= (get-in graph [:scopes old :fn-id]) (get-in graph [:scopes now :fn-id]))
+                     (= common (selected-source graph implementations now)))
+            expected))))))
+
+
 (defn install
   "Keep the assertion on the selected field. Each use is checked at runtime
    even when the producer and the guard reach the same authored field."
   [graph path implementations baseline-readers]
   (let [graph (absent-lookup/install graph path implementations)
         node (get-in graph [:scopes path])]
-    (if (and (seq path) (seq (:metadata-proofs node)))
+    (if (seq path)
       (let [evidence (assoc graph ::implementations implementations ::baseline-readers baseline-readers)
             parent (pop path)
             then (value-use parent (native-binding evidence parent :if :then))]
         (if (= path then)
           (let [test (value-use parent (native-binding evidence parent :if :test))]
             (reduce-kv (fn [g address binding]
-                         (if-let [type (guarded-type evidence path node test binding)]
-                           (assoc-in g [:scopes path :bindings address :guarded-read-type] type)
-                           g))
+                         (if-let [type (selected-read-type evidence implementations path binding)]
+                           (assoc-in g [:scopes path :bindings address :selected-read-type] type)
+                           (if-let [type (guarded-type evidence path node test binding)]
+                             (assoc-in g [:scopes path :bindings address :guarded-read-type] type)
+                             g)))
                        graph (:bindings node)))
           graph))
       graph)))
@@ -111,6 +200,37 @@
 (defn- native-conditional?
   [graph scopes scope]
   (list-domain/native? graph scopes scope (:if native-ids) {:test :any :then 'a :else 'b} [:union 'a 'b] #{}))
+
+
+(defn literal-result-type
+  "Both physical branches of an ordinary native conditional are literals
+   satisfying this concrete scalar refinement. The read retains its validator."
+  [graph [scope _ :as address] binding expected]
+  (when (and (types/refine-type? expected) (types/primitive? (types/refine-base expected))
+             (not (types/type-any? types/marker-type? (get-in binding [:reference :actual-type]))))
+    (let [[root path] scope
+          child-path (value-use path binding)
+          child (get-in graph [:scopes child-path])
+          abi (:signature-source child)
+          native (:if native-ids)
+          entry (:root-entry abi)]
+      (when (and child-path (= root (:fn-id graph)) (= (get-in binding [:expression :fn-id]) (:fn-id child))
+                 (= native (first (:declaration-order child)) (:base-fn-id abi) (:fn-id entry))
+                 (= {:test :any :then 'a :else 'b} (:args entry)) (= [:union 'a 'b] (:return entry)) (= #{} (:effects entry))
+                 (some #(= {:from address :to [root child-path] :mode :value :target-fn-id (:fn-id child) :binding-id (:binding-id binding)} %)
+                       (:dependencies graph))
+                 (every? (fn [branch]
+                           (let [field [(ids/slot-id native branch)]
+                                 b (get-in child [:bindings [[root child-path] field]])
+                                 expression (:expression b)
+                                 v (:value expression)]
+                             (and (= field (get-in abi [:argument-paths branch]))
+                                  (uuid? (:binding-id b)) (= {:kind :value :value v} expression)
+                                  (= {:mode :literal :actual-type (literals/classify-literal v)} (:reference b))
+                                  (types/subtype? (literals/classify-literal v) (types/refine-base expected))
+                                  (true? (literals/literal-satisfies-refinement? v (types/refine-constraint expected))))))
+                         [:then :else]))
+        expected))))
 
 
 (defn- positive-literal?

@@ -1244,6 +1244,14 @@
            :source-query-parameters (query-parameters/boundaries (:query-lookups package)))))
 
 
+(defn- freeze-capture-analysis
+  [package owner targets roots]
+  (let [frozen (freeze-source-analysis package targets roots)]
+    (if (or (:staged-proposals package) (:installed-positional-projections package))
+      frozen
+      (positional/completed-dependencies frozen (:prepared package) roots (:positional-products package) owner))))
+
+
 (defn- scoped-analysis-view
   [package owner roots entry paths witnesses]
   (let [baseline (omit-arguments package owner (mapv second paths))
@@ -1251,7 +1259,7 @@
         _ (when-not (or witnesses retained-use?)
             (reject! :missing-reference-use owner))
         targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in entry [:legacy :records])))
-        {:keys [context options]} (freeze-source-analysis baseline (into [owner] targets) roots)
+        {:keys [context options]} (freeze-capture-analysis baseline owner (into [owner] targets) roots)
         context (merge (with-callback-readers context package owner roots) witnesses)
         context (cond-> context witnesses (assoc ::scope/retained-use? retained-use?
                                                  ::scope/owner-structure (fn [signatures]
@@ -1358,7 +1366,7 @@
       (reject! (or (get-in checked-entry [:blockers 0 :code]) :unverified-captured-input) owner))
     (let [replay (cond-> (assoc-in package [:closure-baselines owner] checked-entry)
                    verifier (assoc-in [:prepared ::source/joint-capture-verifiers owner] verifier))
-          {:keys [context options]} (freeze-source-analysis replay [owner] roots)
+          {:keys [context options]} (freeze-capture-analysis replay owner [owner] roots)
           after (analysis/analyze-effective-input context owner options)]
       (let [plans (get-in checked-entry [:legacy-leaf :public-cells])]
         (scope/verify-captured-inputs before after

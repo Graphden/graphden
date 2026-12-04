@@ -20,6 +20,28 @@
   [[owner (into [allocation] uses)] path])
 
 
+(defn- nested-source
+  [graph captured target-site]
+  (let [{:keys [target parameter]} target-site
+        sites (:call-sites captured)]
+    (if (= 1 (get (frequencies sites) target-site))
+      {:site target-site}
+      (let [projection (reads/binding-at graph target)
+            {:keys [source mode]} (:reference projection)
+            origin (:origin-fn-id projection) [source-scope source-path] source
+            site {:target source :parameter parameter :value-path []}
+            parent (when (seq (second source-scope)) (pop (second source-scope)))
+            relative (when (and (vector? parent) (<= (count parent) (count (second (first target))))
+                                (= parent (subvec (second (first target)) 0 (count parent))))
+                       (subvec (second (first target)) (count parent)))]
+        (when (and relative (uuid? origin) (= :projection mode)
+                   (some #{origin} (get-in graph [:scopes parent :declaration-order]))
+                   (= (:binding-id projection) (migration/derived-id :forwarded-field origin relative (first (second target))))
+                   (= {:kind :projection :scope source-scope :path source-path} (:expression projection))
+                   (= 1 (get (frequencies sites) site)))
+          {:site site :projection {:target target :source source :id (:binding-id projection) :origin origin}})))))
+
+
 (defn- nested-call-site
   [snapshot graph owner initializer reader origin route profiles]
   (let [[parent slot target binding] (:edge origin)
@@ -27,32 +49,39 @@
         outer (get-in initializer [:row :id])
         [scope field :as address] (:address route)
         path (second scope)
-        site {:target address :parameter (:parameter origin) :value-path []}
-        [edge & more] (filter (fn [{:keys [from to mode binding-id target-fn-id]}]
-                                (let [[root child-path] to
-                                      parent-use (pop child-path)
-                                      captured (get-in graph [:closures from])
-                                      frame (when (and (seq callbacks) (= :graph-callable mode) (= binding binding-id) (= target target-fn-id)
-                                                       (<= (count child-path) (count path)) (= child-path (subvec path 0 (count child-path))))
-                                              (use-paths/original-reader-context snapshot graph [root parent-use] (subvec callbacks 1)))]
-                                  (and frame (= parent (get-in graph [:scopes parent-use :fn-id]))
-                                       (= from [[root parent-use] [slot]]) (= (into [outer] (:uses frame)) (:uses origin))
-                                       (= target (get-in graph [:scopes child-path :fn-id]))
-                                       (= 1 (get (frequencies (:call-sites captured)) site)))))
-                              (:dependencies graph))]
-    (when (and edge (empty? more) (seq callbacks) (= field [(:slot-id reader)])
+        target-site {:target address :parameter (:parameter origin) :value-path []}
+        [hit & more] (keep (fn [{:keys [from to mode binding-id target-fn-id]}]
+                             (let [[root child-path] to
+                                   parent-use (pop child-path)
+                                   frame (when (and (seq callbacks) (= :graph-callable mode) (= binding binding-id) (= target target-fn-id)
+                                                    (<= (count child-path) (count path)) (= child-path (subvec path 0 (count child-path))))
+                                           (use-paths/original-reader-context snapshot graph [root parent-use] (subvec callbacks 1)))]
+                               (when (and frame (= parent (get-in graph [:scopes parent-use :fn-id])) (= from [[root parent-use] [slot]])
+                                          (= (into [outer] (:uses frame)) (:uses origin)) (= target (get-in graph [:scopes child-path :fn-id])))
+                                 (when-let [source (nested-source graph (get-in graph [:closures from]) target-site)]
+                                   (assoc source :from (rebase-address owner outer from))))))
+                           (:dependencies graph))]
+    (when (and hit (empty? more) (seq callbacks) (= field [(:slot-id reader)])
                (every? #(= origin (get (:origins %) reader)) profiles))
-      {:binding-id binding :target-fn-id target :from (rebase-address owner outer (:from edge))
-       :site (update site :target (partial rebase-address owner outer))})))
+      (let [move (partial rebase-address owner outer)]
+        (cond-> {:binding-id binding :target-fn-id target :from (:from hit) :site (update (:site hit) :target move)}
+          (:projection hit) (assoc :projection (-> (:projection hit) (update :target move) (update :source move))))))))
 
 
 (defn- retained-nested-call?
-  [graph {:keys [binding-id target-fn-id from site]}]
+  [graph {:keys [binding-id target-fn-id from site projection]}]
   (let [binding (reads/binding-at graph from)
-        closure (get-in graph [:closures from])]
+        closure (get-in graph [:closures from])
+        projected (when projection (reads/binding-at graph (:target projection)))
+        [scope path] (:source projection)]
     (and (= binding-id (:binding-id binding)) (= :graph-callable (get-in binding [:reference :mode]))
          (= {:kind :ref :fn-id target-fn-id} (:expression binding))
-         (= 1 (get (frequencies (:call-sites closure)) site)))))
+         (= 1 (get (frequencies (:call-sites closure)) site))
+         (or (nil? projection)
+             (and (= (:id projection) (:binding-id projected)) (= (:origin projection) (:origin-fn-id projected))
+                  (= (:target site) (:source projection) (get-in projected [:reference :source]))
+                  (= :projection (get-in projected [:reference :mode]))
+                  (= {:kind :projection :scope scope :path path} (:expression projected)))))))
 
 
 (defn inputs

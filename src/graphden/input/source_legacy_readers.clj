@@ -75,7 +75,8 @@
                       (:readers (env-routes/absent-reader-ownership @compiler owner @origins))))}))
 
 
-(defn- original-reader-type
+(defn original-reader-type
+  "The original declared schema on the effective physical input."
   [graph prepared definitions roots {:keys [fn-id slot-id name]}]
   (let [definition (get definitions fn-id)
         pin (or (get-in definition [:args name])

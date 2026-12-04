@@ -193,7 +193,7 @@
         (when-not (and target-scope signature (set? (:effects signature)))
           (context/reject! :reference-signature-required {:address address}))
         (let [list-elements (when (= :value mode) (checked-list-elements target-node))]
-          (cond-> {:type (or (:guarded-read-type binding) (metadata/asserted-read-type (get-in graph [:scopes (second (first address))]) binding actual) actual)
+          (cond-> {:type (or (:selected-read-type binding) (:literal-result-type binding) (:guarded-read-type binding) (metadata/asserted-read-type (get-in graph [:scopes (second (first address))]) binding actual) actual)
                    :effects (:effects signature) :reference-address address
                    (if (= :graph-callable mode) :bound-ref :ref) (use-id target-scope)}
             (and (= :graph-callable mode) (true? (:capture-resolved? reference)))

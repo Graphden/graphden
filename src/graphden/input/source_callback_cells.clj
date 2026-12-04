@@ -8,6 +8,7 @@
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.input.source-callback-instances :as instances]
     [graphden.input.source-callback-readers :as readers]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -83,51 +84,62 @@
                    (= {:kind :projection :scope (first source) :path (second source)} (:expression entry))))) writes))
 
 
+(defn- try-check
+  [f]
+  (try (f)
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (#{"input" "types" "compile"} (some-> e ex-data :type namespace)) (throw e))
+         nil)))
+
+
+(defn- check-additions
+  [frozen before call source writes added instance]
+  (let [owner (:fn-id call) address [[owner []] (:target-path call)]
+        rows (cond-> writes instance (conj (:row instance)))
+        context (update (:context frozen) :bindings into (map (juxt :id identity)) rows)
+        after (analysis/analyze-effective-input context owner (:options frozen))]
+    (when (and (= :checked (:status after)) (= (:dependencies before) (:dependencies after))
+               (= (set (keys (:scopes before))) (set (keys (:scopes after))))
+               (if instance (instances/checks-retained? before after address instance)
+                   (set/subset? (set (:obligations before)) (set (:obligations after))))
+               (if instance
+                 (let [new (get-in after [:closures address :callable-type])
+                       old (get-in before [:closures address :callable-type])
+                       domain (val (first (types/fn-args old)))]
+                   (and (= new (assoc old 1 (update-vals (types/fn-args old) (constantly :any)) 2 :any))
+                        (= domain (types/fn-ret old))
+                        (closure-preserved? (assoc-in before [:closures address :callable-type] new) after address added)))
+                 (closure-preserved? before after address added))
+               (= (get-in before [:scopes [] :signature :return]) (get-in after [:scopes [] :signature :return]))
+               (= (get-in before [:scopes [] :signature :effects]) (get-in after [:scopes [] :signature :effects]))
+               (projections-retained? after owner source writes))
+      (-> frozen (assoc :context context) (update :positional-projections (fnil into []) rows)))))
+
+
 (defn- install-call
   [{:keys [context options] :as frozen} prepared roots call]
-  (if-not (unary-port options call)
-    frozen
-    (let [owner (:fn-id call)
-          before (analysis/analyze-effective-input context owner options)]
-      (if-let [{:keys [primary targets] :as correspondence} (readers/correspondence prepared roots context before call)]
-        (if-not (primary-type before call correspondence)
-          frozen
-          (let [source (:target primary)
-                added (disj targets source)
-                writes (mapv (partial projection context before owner source) (sort-by context/address-sort-key added))]
-            (if-not (and (seq added) (every? some? writes) (= (count writes) (count (set (map :id writes)))))
-              frozen
-              (let [installed (update context :bindings into (map (juxt :id identity)) writes)
-                    after (analysis/analyze-effective-input installed owner options)
-                    address [[owner []] (:target-path call)]]
-                (if (and (= :checked (:status after))
-                         (= (:dependencies before) (:dependencies after))
-                         (= (set (keys (:scopes before))) (set (keys (:scopes after))))
-                         (set/subset? (set (:obligations before)) (set (:obligations after)))
-                         (closure-preserved? before after address added)
-                         (= (get-in before [:scopes [] :signature :return]) (get-in after [:scopes [] :signature :return]))
-                         (= (get-in before [:scopes [] :signature :effects]) (get-in after [:scopes [] :signature :effects]))
-                         (projections-retained? after owner source writes))
-                  (-> frozen (assoc :context installed) (update :positional-projections (fnil into []) writes))
-                  frozen)))))
-        frozen))))
+  (or (when-let [port (unary-port options call)]
+        (let [owner (:fn-id call) before (analysis/analyze-effective-input context owner options)]
+          (when-let [{:keys [primary targets] :as data} (readers/correspondence prepared roots context before call)]
+            (when (primary-type before call data)
+              (let [source (:target primary) added (disj targets source)
+                    writes (mapv (partial projection context before owner source) (sort-by context/address-sort-key added))]
+                (when (and (seq added) (every? some? writes) (= (count writes) (count (set (map :id writes)))))
+                  (or (try-check #(check-additions frozen before call source writes added nil))
+                      (when-let [instance (instances/instance prepared roots context before call port data)]
+                        (try-check #(check-additions frozen before call source writes added instance))))))))))
+      frozen))
 
 
 (defn install
   "Append ordinary caller-owned rows only after original reader and checker
    replay. Referenced callback declarations and their named defaults are intact."
-  [frozen prepared roots]
-  (reduce (fn [current call]
-            (try (install-call current prepared roots call)
-                 (catch clojure.lang.ExceptionInfo error
-                   ;; An optional source product must not analyze an unsupported
-                   ;; callback into a new declaration-level rejection.
-                   (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
-                     current
-                     (throw error)))))
-          frozen
-          (sort-by :id (filter #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %)))
-                               (vals (get-in frozen [:context :bindings]))))))
+  ([frozen prepared roots] (install frozen prepared roots (constantly true)))
+  ([frozen prepared roots selected?]
+   (reduce (fn [current call] (or (try-check #(install-call current prepared roots call)) current))
+           frozen
+           (sort-by :id (filter #(and (= "ref" (:expression-kind %)) (= [] (:scope-path %)) (selected? (:fn-id %)))
+                                (vals (get-in frozen [:context :bindings])))))))
 
 
 (defn potential-owner?

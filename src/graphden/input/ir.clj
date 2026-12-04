@@ -562,6 +562,10 @@
                         (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type))
                       (when (and (= :literal op) (empty? additional-types))
                         (asserted-dictionary/literal-read-type analysis expressions scopes address expected-type))
+                      (when (and (= :invoke op) (empty? additional-types) (validatable-type? expected-type))
+                        (let [scope (second (first address)) bound (get-in analysis [:scopes scope :bindings address])]
+                          (or (when (= expected-type (:selected-read-type bound) (conditional/selected-read-type analysis nil scope bound)) expected-type)
+                              (conditional/literal-result-type analysis address bound expected-type))))
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)

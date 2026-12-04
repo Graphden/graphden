@@ -109,6 +109,22 @@
   (callback-cells/install frozen prepared roots))
 
 
+(defn completed-dependencies
+  "Use already certified dependencies while analyzing an omitted owner.
+   Recompute ordinary rows from the dependency's original ABI and compare
+   them to the complete source product before exposing them in this context."
+  [frozen prepared roots products owner]
+  (let [visible (get-in frozen [:context :fns])
+        rows (into {} (comp (mapcat :rows) (filter #(and (visible (:fn-id %)) (not= owner (:fn-id %)))) (map (juxt :id identity)))
+                   (vals (dissoc products owner)))
+        owners (into #{} (map :fn-id) (vals rows))]
+    (if (seq rows)
+      (let [checked (callback-cells/install frozen prepared roots owners)
+            found (into {} (comp (filter #(owners (:fn-id %))) (map (juxt :id identity))) (:positional-projections checked))]
+        (if (= found rows) checked frozen))
+      frozen)))
+
+
 (defn potential-owner?
   ([prepared source] (potential-owner? prepared source {}))
   ([prepared source roots]

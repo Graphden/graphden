@@ -13,7 +13,7 @@
 
 
 (defn check-entry
-  [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type outer-parameter-binder]}]
+  [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type literal-result-type selected-read-type outer-parameter-binder]}]
   (cond
     (= :unresolved (:mode reference))
     {:status :deferred :reason (:reason reference) :substitution substitution}
@@ -21,8 +21,8 @@
     {:status :deferred :reason :capture-analysis-required :substitution substitution}
     (nil? check-expression)
     {:status :deferred :reason :type-checker-required :substitution substitution}
-    (and asserted-read-type (= expected-type asserted-read-type) (= :value (:mode reference)))
-    (let [proof (check-expression {:address address :expected expected-type :actual asserted-read-type
+    (and (or asserted-read-type literal-result-type selected-read-type) (= expected-type (or asserted-read-type literal-result-type selected-read-type)) (= :value (:mode reference)))
+    (let [proof (check-expression {:address address :expected expected-type :actual (or asserted-read-type literal-result-type selected-read-type)
                                    :expression expression :substitution substitution})]
       (assoc proof :status :deferred :reason :runtime-type-obligation))
     (and (#{:text :uuid :int} guarded-read-type) (= expected-type guarded-read-type) (= :value (:mode reference))

@@ -279,6 +279,20 @@
             (verify parent id field-name links targets rows)))))))
 
 
+(defn- replayed-parent-fields?
+  [{:keys [defs-by-name] :as context} parent child {field-names :fields :as proof}]
+  (let [original (get defs-by-name (slots/own-ref child defs-by-name))
+        id (:fn-id original)]
+    (when (and (uuid? id) (= id (ids/fn-id (:namespace child) (:name child)))
+               (= (:args original) (:args child))
+               (< 1 (count (:args child)))
+               (every? (fn [[field-name spec]]
+                         (and (contains? field-names field-name) (not (and (map? spec) (contains? spec :as)))))
+                       (:args child)))
+      (when-let [verify (::parent-replay? context)]
+        (verify parent id proof (parse/parse-prepared-module (assoc context :fn-defs [original])))))))
+
+
 (defn transparent-parent-links
   "Reuse the parent's verified projections through transparent inheritance or
    an immediate child whose original writer or rename supplies their readers."
@@ -292,7 +306,8 @@
           (if (every? (partial leaves-forwarded-fields-free? field-names) args)
             (if (= parent next-id) links (recur inherited (conj seen id)))
             (when (and (= parent next-id) (= definition child)
-                       (supplied-parent-field? context parent child proof))
+                       (or (supplied-parent-field? context parent child proof)
+                           (replayed-parent-fields? context parent child proof)))
               links)))))))
 
 

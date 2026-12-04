@@ -376,6 +376,66 @@
                  (closed-environment-writer? graph child field (into readers routes) (assoc writer :routes routes) nil row))))))))
 
 
+(defn- parent-cell-replayed?
+  [graph index parent child {:keys [links readers occurrences]} row]
+  (let [slot (:slot-id row)
+        field (keyword (get-in graph [:slot-map slot :name]))
+        targets (get readers slot)
+        expected (into #{} (map (partial original-occurrence graph)) (get occurrences slot))
+        [writer & others] (environment-writes graph child field targets)
+        [origin & more] (filter #(and (= child (:fn-id %)) (= [] (:uses %) (:callbacks %))
+                                      (= (:id row) (:binding-id %))) (keys (:initializers index)))
+        observed (get-in index [:readers-by-origin origin])
+        actual (into #{} (map (fn [{:keys [uses slot-id]}] [uses [slot-id]])) observed)
+        writer-id (:id row)]
+    (and (= slot (ids/slot-id parent field))
+         (uuid? (get links slot)) (contains? targets (get links slot))
+         (= writer-id (ids/binding-id child slot))
+         (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :description :required :override-kind
+                                   :terminal :list-append :list-closed]))
+         (= field (:env-name writer)) (empty? others) (supplies-row? row writer)
+         (= :writer (:kind origin)) (= slot (:slot-id origin)) (empty? more)
+         (= #{row} (into #{} (map :binding) (get-in index [:initializers origin])))
+         (seq expected) (= (count expected) (count (get occurrences slot)) (count observed))
+         (= targets (into #{} (map (comp first second)) expected)) (= expected actual)
+         (every? (comp empty? :callbacks) observed)
+         ;; A ref initializer may compute from its own graph. Reading a
+         ;; captured outer cell needs an independent producer-input proof.
+         (or (true? (:value-present row))
+             (and (= [{:fn-id (:ref-fn-id row) :uses [writer-id] :callbacks []}]
+                     (map :frame (get-in index [:invocations origin])))
+                  (every? (fn [{:keys [reader origin]}]
+                            (or (not= writer-id (first (:uses reader)))
+                                (and (= :writer (:kind origin)) (= writer-id (first (:uses origin))))))
+                          (:reads index))))
+         (closed-environment-writer? graph child field (into targets (:routes writer)) writer nil row))))
+
+
+(defn parent-replay-verifier
+  "Prove independent writes to inherited forwarding cells against all original
+   reader occurrences and incoming frames. The ordinary source lowerer emits
+   the child's value/ref bindings at the original parent ports."
+  [graph roots]
+  (let [indexes (memoize (partial routes/origin-cell-index graph))]
+    (fn [parent child {:keys [links] :as proof} rows]
+      (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                registry/*per-org-rich-override* (atom {})]
+        (let [grouped (group-by :kind rows)
+              writes (get-in graph [:bindings-by-fn child])
+              parent-links (into {} (keep (fn [{:keys [slot-id]}]
+                                            (when-let [source (get-in graph [:slot-map slot-id :source-slot-id])]
+                                              [slot-id source]))) (get-in graph [:fn-slots-by-fn parent]))]
+          (and (= [parent] (get-in graph [:fn-map child :parent-ids]))
+               (= [(get-in graph [:fn-map child])] (:fn grouped))
+               (every? #{:fn :binding} (keys grouped))
+               (empty? (get-in graph [:fn-slots-by-fn child]))
+               (< 1 (count writes)) (= (frequencies writes) (frequencies (:binding grouped)))
+               (= links parent-links)
+               (= (bindings/collect-bindings parent graph) (bindings/collect-bindings child graph))
+               (let [index (indexes child)]
+                 (and (:complete? index) (every? (partial parent-cell-replayed? graph index parent child proof) writes)))))))))
+
+
 (defn closed-value-writer?
   "Prove that neither the public surface nor any original incoming frame can
    supply a competing value for this environment writer's physical readers."

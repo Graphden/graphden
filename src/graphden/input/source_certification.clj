@@ -202,6 +202,7 @@
                    (seq joint-capture-verifiers) (update ::source/joint-capture-verifiers merge (select-keys joint-capture-verifiers (keys baselines)))
                    legacy-graph (assoc ::source-list/authored-terminals (memoize (partial list-ends/authored-terminals legacy-graph (::writers/incoming legacy-graph)))
                                        ::source-context/parent-writer? (partial writers/closed-parent-writer? legacy-graph roots)
+                                       ::source-context/parent-replay? (writers/parent-replay-verifier legacy-graph roots)
                                        ::source-context/parent-alias? (memoize (partial writers/inherited-alias? legacy-graph roots))))
         package (snapshot/package-index prepared visible)
         package (-> package

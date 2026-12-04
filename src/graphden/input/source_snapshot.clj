@@ -1829,7 +1829,11 @@
                  {:keys [proofs certificates]} (checked-public-projections baseline owner (set fields) roots)
                  candidate (source/with-checked-projections entry proofs certificates)
                  verified (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
-             (if (= :authored-source-equivalent (:verification verified)) verified (throw original)))
+             (if (= :authored-source-equivalent (:verification verified))
+               (let [complete (assoc-in verified [:legacy :records] (get-in (plan-entry package owner) [:legacy :records]))
+                     retained (first (:definitions (source/verify-module {:definitions [complete]} (source/with-forwarded-parent prepared complete))))]
+                 (if (= :authored-source-equivalent (:verification retained)) retained (throw original)))
+               (throw original)))
            (catch clojure.lang.ExceptionInfo failure
              (or (composed-list-forwarding package owner fields roots)
                  (throw (if (= :unverified-source-declaration (:code (ex-data failure)))

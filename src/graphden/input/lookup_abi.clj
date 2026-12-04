@@ -535,6 +535,29 @@
       native)))
 
 
+(defn literal-assoc-keys
+  "Recover the complete key set of an ordinary assoc over a literal map and
+   literal key. Field names inferred for an open record do not establish it."
+  [graph [_ path :as scope]]
+  (let [node (get-in graph [:scopes path])
+        native (:signature-source node)
+        {:keys [argument-paths base-fn-id root-entry]} (verified-assoc graph {scope native} scope)
+        literal (fn [field]
+                  (let [entry (get-in node [:bindings [scope (argument-paths field)]])]
+                    (when (and (uuid? (:binding-id entry)) (= :value (get-in entry [:expression :kind]))
+                               (= :literal (get-in entry [:reference :mode])))
+                      (select-keys entry [:binding-id :origin-fn-id :expression]))))]
+    (when (and base-fn-id (= (set (keys argument-paths)) #{:map :key :value})
+               (every? (fn [[field target]]
+                         (= target [(ids/slot-id base-fn-id field)]
+                            [(get-in root-entry [:physical-abi :arguments field :field-id])]))
+                       argument-paths))
+      (let [base (literal :map) added (literal :key)
+            value (get-in base [:expression :value])]
+        (when (and (map? value) added)
+          {:base base :added added :keys (conj (set (keys value)) (get-in added [:expression :value]))})))))
+
+
 (defn assoc-record-value
   "Locate the inserted value of an exact native assoc that constructs the
    requested single-field record. The compiler must check that value separately."

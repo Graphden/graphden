@@ -28,6 +28,7 @@
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]
     [graphden.types.validator :as validator]))
@@ -516,7 +517,7 @@
 
 (defn- literal-lookup-comparison-read-type
   [analysis expressions scopes [scope path :as address] expected]
-  (when-let [side (and (#{:keyword :text} expected) (equal-fields path))]
+  (when-let [side (and (types/primitive? expected) (equal-fields path))]
     (let [node (get-in analysis [:scopes (second scope)])
           peer (if (= :a side) :b :a)
           peer-path [(ids/slot-id equal-id peer)]
@@ -533,12 +534,13 @@
                  (= :value (get-in literal [:expression :kind]))
                  (let [value (get-in literal [:expression :value])
                        input (get-in node [:bindings address])]
-                   ;; A comparison literal constrains the binder, while
-                   ;; the raw lookup still supplies its own value or nil.
-                   (case expected
-                     :keyword (and (keyword? value) (lookup-abi/keyword-map-field? analysis input))
-                     :text (and (string? value) (lookup-abi/optional-field-lookup? analysis input)))))
-        :any))))
+                   (and (not (coll? value)) (= expected (literals/classify-literal value))
+                        (if (= :keyword expected)
+                          (lookup-abi/keyword-map-field? analysis input)
+                          (lookup-abi/optional-field-lookup? analysis input)))))
+        ;; The literal constrains the comparison's shared variable. Its other
+        ;; operand is the value of the authenticated dynamic lookup, including nil.
+        (get-in node [:bindings address :reference :actual-type])))))
 
 
 (defn- stored-list-read

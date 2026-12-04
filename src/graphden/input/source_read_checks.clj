@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.source-public-routes :as public-routes]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
@@ -139,6 +140,30 @@
   (when (and (some? type) (not (types/type-any? types/type-var? type)))
     (try (validator/validate! type value) true
          (catch clojure.lang.ExceptionInfo _ false))))
+
+
+(defn discharged-terminal?
+  "An authenticated empty terminal satisfies every plain list element domain."
+  [after {:keys [address] :as certificate} check]
+  (and (plain-read? check) (= address (:address check)) (types/list-type? (:expected-type check))
+       (public-routes/terminal-row? after certificate) (installed-literal? after certificate)
+       (= :checked (get-in after [:proofs address :status]))
+       (= [:list :never] (get-in (binding-at after address) [:reference :actual-type]))))
+
+
+(defn discharged-map-keys?
+  "Discharge a key-domain read only when the unchanged producer's literal
+   operations fix every actual key. Surplus keys of computed records survive."
+  [before after {:keys [address expected-type] :as check}]
+  (when (and (plain-read? check) (= :checked (get-in after [:proofs address :status]))
+             (= expected-type (:expected-type (binding-at before address)) (:expected-type (binding-at after address))))
+    (let [arms (or (types/union-members expected-type) [expected-type])
+          [dictionary & more] (remove #{:null} arms)
+          scope (value-use before after address)]
+      (when (and scope (empty? more) (types/map-type? dictionary) (= :any (types/map-val dictionary)))
+        (when-let [source (lookup-abi/literal-assoc-keys before scope)]
+          (and (= source (lookup-abi/literal-assoc-keys after scope))
+               (every? #(validates? (types/map-key dictionary) %) (:keys source))))))))
 
 
 (defn installed-scalar-type

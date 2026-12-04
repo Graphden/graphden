@@ -7,6 +7,7 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
+    [graphden.input.source-public-routes :as public-routes]
     [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-restored-input :as restored]
     [graphden.input.variables :as variables]
@@ -465,36 +466,59 @@
             (mapv :target wanted)))))))
 
 
+(defn- source-capture-edges
+  [before {:keys [address edges] :as certificate}]
+  (if (public-routes/terminal-row? before certificate)
+    (map (fn [{:keys [from] :as edge}]
+           (cond-> edge
+             (some #(= address (:target %)) (get-in before [:closures from :external-captures]))
+             (assoc :captured-input address))) edges)
+    edges))
+
+
+(defn- retained-callable-type?
+  [original actual binding evidence]
+  (or (= original actual)
+      (and evidence (types/fn-type? original) (= 5 (count original))
+           (= (:binding-id evidence) (:binding-id binding))
+           (= (:target evidence) (get-in binding [:expression :fn-id]))
+           (= (:effects evidence) (types/fn-effects original))
+           (= actual (assoc original 4 (:execution evidence))))))
+
+
 (defn preserves-capture-inputs?
   "Installing scoped rows consumes just their external capture addresses.
    Any inputs exposed by an installed value reference need independent source
    evidence. Positional uses, lexical sources and invocation types stay equal."
-  [before after certificates replacement-inputs?]
-  (let [by-address (into {} (map (juxt :address identity)) certificates)
-        by-edge (group-by :from (filter :captured-input (mapcat :edges certificates)))]
-    (every? (fn [[from edges]]
-              (let [old (get-in before [:closures from])
-                    new (get-in after [:closures from])
-                    readers (set (map :captured-input edges))
-                    targets (into #{} (filter #(get-in by-address [% :row :expression-kind])) readers)
-                    consumed (into targets (mapcat (fn [{:keys [captured-input captured-record-fields]}]
-                                                     (when (= "projection" (get-in by-address [captured-input :row :expression-kind]))
-                                                       captured-record-fields))) edges)
-                    remaining (remove #(contains? consumed (:target %)) (:external-captures old))
-                    installed (:external-captures new)
-                    extras (remove (set remaining) installed)
-                    [target & more] targets
-                    previous (some #(when (= target (:target %)) %) (:external-captures old))
-                    certificate (get by-address target)
-                    bound (get-in after [:public-input :bindings from])
-                    original-bound (get-in before [:public-input :bindings from])]
-                (and (every? by-address readers) (= :graph-callable (get-in bound [:reference :mode]))
-                     (true? (get-in bound [:reference :capture-resolved?]))
-                     (= (:expected-type original-bound) (:expected-type bound))
-                     (= (:callable-type old) (get-in bound [:reference :callable-type]))
-                     (= (dissoc old :external-captures) (dissoc new :external-captures))
-                     (= (frequencies remaining) (frequencies (filter (set remaining) installed)))
-                     (if (some #(get-in by-address [% :row :ref-fn-id]) targets)
-                       (and (empty? more) previous
-                            (replacement-inputs? certificate (:value-path previous) extras))
-                       (empty? extras))))) by-edge)))
+  ([before after certificates replacement-inputs?]
+   (preserves-capture-inputs? before after certificates replacement-inputs? nil))
+  ([before after certificates replacement-inputs? original-contracts]
+   (let [by-address (into {} (map (juxt :address identity)) certificates)
+         by-edge (group-by :from (filter :captured-input (mapcat (partial source-capture-edges before) certificates)))]
+     (every? (fn [[from edges]]
+               (let [old (get-in before [:closures from])
+                     new (get-in after [:closures from])
+                     readers (set (map :captured-input edges))
+                     targets (into #{} (filter #(get-in by-address [% :row :expression-kind])) readers)
+                     consumed (into targets (mapcat (fn [{:keys [captured-input captured-record-fields]}]
+                                                      (when (= "projection" (get-in by-address [captured-input :row :expression-kind]))
+                                                        captured-record-fields))) edges)
+                     remaining (remove #(contains? consumed (:target %)) (:external-captures old))
+                     installed (:external-captures new)
+                     extras (remove (set remaining) installed)
+                     [target & more] targets
+                     previous (some #(when (= target (:target %)) %) (:external-captures old))
+                     certificate (get by-address target)
+                     bound (get-in after [:public-input :bindings from])
+                     original-bound (get-in before [:public-input :bindings from])]
+                 (and (every? by-address readers) (= :graph-callable (get-in bound [:reference :mode]))
+                      (true? (get-in bound [:reference :capture-resolved?]))
+                      (= (:expected-type original-bound) (:expected-type bound))
+                      (retained-callable-type? (:callable-type old) (:callable-type new) bound (get original-contracts from))
+                      (= (:callable-type new) (get-in bound [:reference :callable-type]))
+                      (= (dissoc old :external-captures :callable-type) (dissoc new :external-captures :callable-type))
+                      (= (frequencies remaining) (frequencies (filter (set remaining) installed)))
+                      (if (some #(get-in by-address [% :row :ref-fn-id]) targets)
+                        (and (empty? more) previous
+                             (replacement-inputs? certificate (:value-path previous) extras))
+                        (empty? extras))))) by-edge))))

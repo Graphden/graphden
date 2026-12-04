@@ -10,6 +10,7 @@
     [graphden.input.source-callable-entries :as callable-entries]
     [graphden.input.source-env-routes :as env-routes]
     [graphden.input.source-forward :as forward]
+    [graphden.input.source-original-callables :as originals]
     [graphden.input.source-public-domains :as public-domains]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-surface :as shared]
@@ -75,9 +76,32 @@
                       (:readers (env-routes/absent-reader-ownership @compiler owner @origins))))}))
 
 
+(defn- inherited-reader-declaration
+  [graph prepared definitions roots {:keys [fn-id slot-id name]} port base]
+  (let [slot (get-in graph [:slot-map slot-id])
+        argument (:base-name port)
+        field (:slot-id port)
+        abi (get-in roots [base :physical-abi :arguments argument])
+        [owner & alternatives] (filter (fn [id]
+                                         (and (= slot-id (ids/slot-id id name))
+                                              (some #(= [(ids/fn-slot-id id slot-id) id slot-id]
+                                                        ((juxt :id :fn-id :slot-id) %)) (get-in graph [:fn-slots-by-fn id]))))
+                                       (lookups/inheritance-chain* fn-id graph))
+        source (get definitions owner)
+        pin (get-in source [:args argument])]
+    (when (and owner (not= owner fn-id) (empty? alternatives) source (map? pin) (:type pin)
+               (= owner (:fn-id source) (ids/fn-id (:namespace source) (:name source))) (= name (:as pin) (:ext-name port))
+               (= slot-id (:id slot)) (= (clojure.core/name name) (:name slot))
+               (uuid? field) (= base (get-in roots [base :fn-id]))
+               (= field (ids/slot-id base argument) (:source-slot-id slot) (:field-id abi))
+               (= (:type-id abi) (get-in graph [:slot-map field :type-fn-id]))
+               (= (:type-fn-id slot) (stored-types/resolve-type-ref (:type pin) (:name->id prepared))))
+      {:type (:type pin) :module-name (:namespace source)})))
+
+
 (defn original-reader-type
   "The original declared schema on the effective physical input."
-  [graph prepared definitions roots {:keys [fn-id slot-id name]}]
+  [graph prepared definitions roots {:keys [fn-id slot-id name] :as reader}]
   (let [definition (get definitions fn-id)
         pin (or (get-in definition [:args name])
                 (some (fn [[_ value]] (when (and (map? value) (= name (:as value))) value)) (:args definition)))
@@ -85,8 +109,10 @@
                                  (= slot-id (lookups/effective-reader-slot-id fn-id (:slot-id %) graph))) %)
                      (bindings/collect-bindings fn-id graph))
         root (lookups/root-fn fn-id (:fn-map graph) graph)
-        base-source (get definitions (:id root))]
-    {:type (or (when (map? pin) (:type pin)) (when (types/primitive? pin) pin)
+        base-source (get definitions (:id root))
+        declared (when (and native (not (or (when (map? pin) (:type pin)) (types/primitive? pin))))
+                   (inherited-reader-declaration graph prepared definitions roots reader native (:id root)))]
+    {:type (or (when (map? pin) (:type pin)) (when (types/primitive? pin) pin) (:type declared)
                ;; The physical FK may erase several different rich domains.
                ;; A supplied ABI capsule cannot narrow an existing source declaration.
                (if base-source
@@ -94,7 +120,7 @@
                                      (:base-name native) (:defs-by-name prepared))
                  (or (get-in roots [fn-id :args name])
                      (get-in roots [(:id root) :args (:base-name native)]))))
-     :module-name (or (:namespace definition) (:namespace-id root))}))
+     :module-name (or (:module-name declared) (:namespace definition) (:namespace-id root))}))
 
 
 (defn- closed-public-type
@@ -950,7 +976,8 @@
   [prepared owner roots legacy-graph]
   (let [bundle (owner-provenance prepared owner roots)
         local (memoize (fn [id] (if (= id owner) bundle (owner-provenance prepared id roots))))]
-    {:source-original-operand-roots roots
+    {:source-original-callable-contract (originals/witness prepared (:compiler bundle) roots)
+     :source-original-operand-roots roots
      :source-callable-entry-coverage (delay (callable-entries/callable-entry-coverage (assoc prepared ::frozen-roots roots) owner legacy-graph))
      :source-any-value-carrier (memoize (partial original-any-writer bundle legacy-graph))
      :source-named-allocation-profiles

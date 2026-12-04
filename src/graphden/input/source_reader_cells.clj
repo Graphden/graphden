@@ -3,7 +3,9 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
-    [graphden.input.source-read-checks :as reads]))
+    [graphden.input.source-public-routes :as public-routes]
+    [graphden.input.source-read-checks :as reads]
+    [graphden.input.source-use-paths :as paths]))
 
 
 (defn- binding-facts
@@ -56,6 +58,47 @@
                                       :binding (binding-facts binding)})))))))))))
 
 
+(defn original-traces
+  "Match the original physical read and callback stack before following any
+   existing V2 projection. Multiple use sites remain distinct."
+  [snapshot graph prefix outer-callbacks reader]
+  (let [callbacks (:callbacks reader)
+        n (count outer-callbacks)]
+    (when (and (<= n (count callbacks)) (= (vec outer-callbacks) (subvec callbacks 0 n)))
+      (let [local (subvec callbacks n)]
+        (keep (fn [[use-path node]]
+                (when (= (:fn-id reader) (:fn-id node))
+                  (let [scope [(:fn-id graph) use-path]
+                        context (paths/original-reader-context snapshot graph scope local)]
+                    (when (and context (= (:uses reader) (into prefix (:uses context))))
+                      (trace snapshot graph (or (public-routes/list-reader-address snapshot graph scope reader)
+                                                [scope [(:slot-id reader)]]))))))
+              (:scopes graph))))))
+
+
+(defn unserved-writer-read?
+  "A reference placed at just one route must not leave a second traced
+   original read public. Require that reader's exact original writer frame."
+  [snapshot graph binding selected]
+  (when (and (uuid? (:ref-fn-id binding)) (= (:fn-id graph) (:fn-id binding)) (:source-origin-cells snapshot))
+    (let [owner (:fn-id graph)
+          free (into #{} (comp (map val) (filter #(= :input-field (:kind %))) (map :address))
+                     (get-in graph [:public-input :routes]))]
+      (when (and (contains? free selected) (next free))
+        (let [index @(:source-origin-cells snapshot)]
+          (when (and (:complete? index) (= owner (:owner index))
+                     (= binding (get-in index [:graph :binding-by-fn-slot [owner (:slot-id binding)]])))
+            (some (fn [[origin readers]]
+                    (when (and (= :writer (:kind origin)) (= :ref (:writer-kind origin))
+                               (= [] (:uses origin) (:callbacks origin))
+                               (= owner (:fn-id origin)) (= (:id binding) (:binding-id origin)) (next readers))
+                      (some (fn [reader]
+                              (let [[one & more] (original-traces snapshot graph [] [] reader)]
+                                (and one (empty? more) (contains? free (:address one)) (not= selected (:address one)))))
+                            readers)))
+                  (:readers-by-origin index))))))))
+
+
 (defn retained?
   "The new writer may bind the final cell. Every existing projection and its
    declared field contract along the original read must remain unchanged."
@@ -64,3 +107,60 @@
             (and (migration/same-edn? node (node-at after address))
                  (migration/same-edn? binding (binding-facts (reads/binding-at after address)))))
           chain))
+
+
+(def ^:private occurrence-fields [:original-reader :retained-projection-chain])
+
+
+(defn- occurrence
+  [{:keys [address original-reader retained-projection-chain] :as proof}]
+  (let [head (first retained-projection-chain)
+        leaf (or (:address head) address)
+        position? (and (uuid? (:item-id original-reader)) (= (:item-id original-reader) (get-in head [:binding :binding-id])))
+        origin-leaf (if position? (get-in head [:binding :reference :source]) leaf)]
+    (when (and (map? original-reader) (uuid? (:fn-id original-reader))
+               (or (nil? (:item-id original-reader)) position?)
+               (= [(:slot-id original-reader)] (second origin-leaf))
+               (vector? retained-projection-chain)
+               (= (mapv #(get-in % [:binding :reference :source]) retained-projection-chain)
+                  (mapv :address (rest (conj retained-projection-chain {:address address})))))
+      (assoc (select-keys proof occurrence-fields) :leaf leaf :reader-scope (first origin-leaf)))))
+
+
+(defn- shared-projection
+  [[one & more :as proofs]]
+  (if (empty? more)
+    one
+    (let [common #(apply dissoc % occurrence-fields)
+          evidence (mapv occurrence proofs)
+          {:keys [row address] :as projection} (common one)
+          writer (::reads/owner-writer projection)]
+      (when (and (every? some? evidence)
+                 (= (count proofs) (count (set (map :original-reader evidence))) (count (set (map :leaf evidence))))
+                 (uuid? (:id writer)) (= (:fn-id writer) (:fn-id row))
+                 (= [] (:scope-path writer) (:projection-scope-path row)) (= "projection" (:expression-kind row))
+                 (= (:target-path writer) (:projection-path row))
+                 (= address [[(:fn-id row) (:scope-path row)] (:target-path row)])
+                 (every? #(migration/same-edn? projection (common %)) more))
+        (assoc projection ::occurrences evidence)))))
+
+
+(defn projections
+  "Emit one physical row per address. Sharing requires one independently
+   traced route from each distinct original reader to the same writer."
+  [readers]
+  (when (every? some? readers)
+    (let [grouped (group-by :address readers)
+          result (mapv #(shared-projection (grouped %)) (distinct (map :address readers)))]
+      (when (every? some? result) result))))
+
+
+(defn retained-readers?
+  [after {:keys [retained-projection-chain] :as projection}]
+  (if (contains? projection ::occurrences)
+    (let [occurrences (::occurrences projection)]
+      (and (next occurrences)
+           (every? (fn [{:keys [reader-scope retained-projection-chain original-reader]}]
+                     (and (= (:fn-id original-reader) (get-in after [:scopes (second reader-scope) :fn-id]))
+                          (retained? after retained-projection-chain))) occurrences)))
+    (retained? after retained-projection-chain)))

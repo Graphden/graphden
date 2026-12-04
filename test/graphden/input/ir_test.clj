@@ -162,16 +162,18 @@
     (is (nil? (check (assoc-in graph [:scopes [picked] :bindings fallback] (literal :text "")))))
     (is (nil? (check (assoc-in graph [:scopes [] :metadata-proofs] {:proof {:address address}}))))
     (is (nil? (check (assoc-in graph [:scopes [picked] :bindings coll :reference :source] coll))))
-    (let [text-graph (-> graph
-                         (assoc-in [:substitution (variables/type-in-scope scope 'a)] :text)
-                         (assoc-in [:scopes [] :configured-contract] (fields [address :text] [peer :text]))
-                         (assoc-in [:scopes [] :bindings address :expected-type] :text)
-                         (assoc-in [:scopes [] :bindings peer] (literal :text "known")))
-          text-check #(#'ir/literal-lookup-comparison-read-type % expressions scopes address :text)]
-      (is (= :any (text-check text-graph)))
-      (is (= [nil false 42 "known"] (mapv (validator/build (text-check text-graph)) [nil false 42 "known"])))
-      (is (nil? (text-check (assoc-in text-graph [:scopes [picked] :bindings fallback] (literal :text "")))))
-      (is (nil? (text-check (assoc-in text-graph [:scopes [] :metadata-proofs] {:proof {:address address}})))))))
+    (doseq [[domain value] [[:text "known"] [:bool true] [:int 7] [:uuid (random-uuid)]]]
+      (let [typed (-> graph
+                      (assoc-in [:substitution (variables/type-in-scope scope 'a)] domain)
+                      (assoc-in [:scopes [] :configured-contract] (fields [address domain] [peer domain]))
+                      (assoc-in [:scopes [] :bindings address :expected-type] domain)
+                      (assoc-in [:scopes [] :bindings peer] (literal domain value)))
+            read-type #(#'ir/literal-lookup-comparison-read-type % expressions scopes address domain)]
+        (is (= :any (read-type typed)))
+        (is (= [nil false 42 "known"] (mapv (validator/build (read-type typed)) [nil false 42 "known"])))
+        (is (nil? (read-type (assoc-in typed [:scopes [picked] :bindings fallback] (literal :text "")))))
+        (is (nil? (read-type (assoc-in typed [:scopes [] :metadata-proofs] {:proof {:address address}}))))
+        (is (nil? (read-type (assoc-in typed [:scopes [] :bindings peer] (literal domain {:not-a-scalar value})))))))))
 
 
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity

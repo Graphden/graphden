@@ -31,7 +31,7 @@
     (every? (fn [{:keys [reader origin]}]
               (or (not= :absent (:kind origin))
                   (not (contains? names (:name reader)))
-                  (not (contains? writers (first (:uses reader))))
+                  (and writers (not (contains? writers (first (:uses reader)))))
                   (contains? selected (id reader))))
             (:reads index))))
 
@@ -100,6 +100,35 @@
       raw)))
 
 
+(defn list-reader-address
+  "Locate an original projected list occurrence at its checked V2 operand."
+  [snapshot checked [root path :as scope] {:keys [fn-id slot-id list-slot-id item-owner item-id item-position]}]
+  (when (and (uuid? item-id) (nat-int? item-position))
+    (let [index (some-> (:source-origin-cells snapshot) deref)
+          original (:graph index)
+          row (get-in snapshot [:bindings item-id])
+          local (:scope-path row)
+          at (into path local)
+          builder (get-in checked [:scopes at :fn-id])
+          fragment (get-in snapshot [:source-list-fragments builder])
+          origin (when (and (uuid? item-owner) (uuid? list-slot-id)) (lists/origin item-owner list-slot-id))
+          [operand & more] (filter #(and (= :seq (:kind %)) (= list-slot-id (:slot-id %))) (bindings/collect-bindings fn-id original))
+          item (get (:items operand) item-position)
+          position (:position item)
+          expected (when (and builder (nat-int? position)) (ids/slot-id builder (keyword (str "item-" position))))
+          address [[root at] [expected]]]
+      (when (and (:complete? index) operand (empty? more) item (= item-id (:id item))
+                 (= item-owner fn-id (:fn-id row) (get-in checked [:scopes path :fn-id]))
+                 (= origin (select-keys fragment (keys origin))) (= local [(:binding-id origin)])
+                 (= item-id (get-in (original-items snapshot original fragment) [position :id]))
+                 (= slot-id (get-in fragment [:items position :source-id]))
+                 (some #{{:from [scope [list-slot-id]] :to [root at] :mode :value
+                          :target-fn-id builder :binding-id (:binding-id origin)}} (:dependencies checked))
+                 (= item-id (get-in checked [:scopes at :bindings address :binding-id]))
+                 (= [scope [slot-id]] (get-in checked [:scopes at :bindings address :reference :source])))
+        address))))
+
+
 (defn- fragments-at
   [snapshot checked index path field]
   (loop [at path target field fragments ()]
@@ -134,7 +163,7 @@
   [snapshot owner {:keys [graph route prefix initializer outer-callbacks]} index certify-route]
   (let [[_ {:keys [kind name required type address]}] route
         [[_ path] field] address]
-    (when (and initializer (:complete? index) (= kind :input-field) (= :tail name) (false? required) (types/list-type? type))
+    (when (and (:complete? index) (= kind :input-field) (= :tail name) (false? required) (types/list-type? type))
       (when-let [{:keys [at slot fragments]} (fragments-at snapshot graph index path field)]
         (when-let [{:keys [operand callbacks]} (list-operand snapshot graph at slot index prefix (vec outer-callbacks))]
           (when (migration/same-edn? (:items operand) (into [] (mapcat #(get-in index [:graph :items-by-binding (:binding-id %)])) fragments))
@@ -146,3 +175,19 @@
               (merge proof {:snapshot-id (:snapshot-id snapshot) :owner-parents (get-in snapshot [:fns owner :parent-ids])
                             :public-path names :address (:address checked) :row row
                             :list-terminal (select-keys (last fragments) [:binding-id :builder-id :tail-id])}))))))))
+
+
+(defn terminal-row?
+  [graph {:keys [address row list-terminal]}]
+  (let [[[_ path] fields] address
+        {:keys [binding-id builder-id tail-id]} list-terminal
+        implementation (get-in graph [:scopes path :signature-source])]
+    (and list-terminal (uuid? builder-id) (uuid? binding-id) (uuid? tail-id)
+         (= builder-id (get-in graph [:scopes path :fn-id]) (:base-fn-id implementation) (get-in implementation [:root-entry :fn-id]))
+         (uuid? (get-in implementation [:generated-list :owner-id]))
+         (= [tail-id] (get-in implementation [:argument-paths :tail])) (= tail-id (ids/slot-id builder-id :tail))
+         (= binding-id (peek path))
+         (= [tail-id] fields (:target-path row))
+         (= address [[(:fn-id row) (:scope-path row)] (:target-path row)])
+         (= (:id row) (migration/derived-id :scoped-literal-read (:fn-id row) path tail-id))
+         (= "value" (:expression-kind row)) (true? (:value-present row)) (= [] (:value row)))))

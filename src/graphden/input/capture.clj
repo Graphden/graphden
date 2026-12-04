@@ -48,11 +48,11 @@
           :else false)))))
 
 
-(defn safe-value?
+(defn bounded-value?
   "Admit plain data and fully realized Clojure sequences under a shape budget.
-   Inspect only known collection classes. Deferred values and unknown objects
-   fail closed. The existing serializer still enforces its byte cap."
-  [value]
+   Traverse known collection classes only. The caller can admit additional
+   leaves without inspecting their contents."
+  [value leaf?]
   (let [remaining (volatile! 10000)
         admit-node! #(not (neg? (vswap! remaining dec)))]
     (letfn [(visit
@@ -69,5 +69,11 @@
                        (every? (fn [[key child]]
                                  (and (visit key (inc depth)) (visit child (inc depth)))) value)
                        (every? #(visit % (inc depth)) value))
-                     :else false)))]
+                     :else (leaf? value))))]
       (boolean (visit value 0)))))
+
+
+(defn safe-value?
+  "Only plain data can enter capture or serialization."
+  [value]
+  (bounded-value? value (constantly false)))

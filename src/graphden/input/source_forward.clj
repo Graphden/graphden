@@ -29,7 +29,7 @@
 
 (defn- primitive-field?
   [type]
-  (and (keyword? type) (types/primitive? type) (not (#{:fn :fn-ref :input-stream} type))))
+  (and (keyword? type) (types/primitive? type) (not (#{:fn :fn-ref :input-stream :hiccup-raw-string} type))))
 
 
 (defn- qualified-type

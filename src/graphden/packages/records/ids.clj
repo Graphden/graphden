@@ -148,7 +148,7 @@
 ;; =============================================================================
 
 (def primitive-names
-  "15 primitive types pre-seeded as fn-rows on startup. Each becomes a
+  "built-in primitive types pre-seeded as fn-rows on startup. Each becomes a
    leaf in the type tree — slots reference these via `slot.type-fn-id`.
 
    `:fn-ref` is the IDENTITY primitive: a slot typed `:fn-ref` receives
@@ -160,11 +160,11 @@
    other's identity. `:service-endpoint` (web/service) is the first
    consumer."
   [:null :uuid :text :int :bool :numeric :timestamptz :jsonb :bytes
-   :any :fn :sequence :keyword :float :fn-ref])
+   :any :fn :sequence :keyword :float :fn-ref :hiccup-raw-string])
 
 
 (defn primitive-fn-id
-  "Deterministic fn-id for one of the 15 primitive types. Public so
+  "Deterministic fn-id for one of the built-in primitive types. Public so
    callers (loader, system/core for `:fn-type` aliases) can resolve
    a primitive keyword to the fn-id without going through the full
    `name->id` map."
@@ -174,7 +174,7 @@
 
 
 (defn primitive-fn-ids
-  "Map `{primitive-keyword → fn-id}` for the 15 base primitives."
+  "Map `{primitive-keyword → fn-id}` for the base primitives."
   []
   (into {}
         (map (fn [p] [p (primitive-fn-id p)]))
@@ -182,7 +182,7 @@
 
 
 (defn boot-primitive-records
-  "Records to upsert at startup for the 15 primitive types. Each is a
+  "Records to upsert at startup for the built-in primitive types. Each is a
    bare fn-row — name only, no slots/parents/impl/constraint."
   []
   (mapv (fn [p]

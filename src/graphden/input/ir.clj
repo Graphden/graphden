@@ -49,9 +49,6 @@
     (reject! :snapshot-mismatch {})))
 
 
-(def ^:private hiccup-elements [:union :bool :float :int :null :text [:list :any]])
-
-
 (defn- native-argument?
   [analysis [[_ scope] path] module-ns native-name argument]
   (let [id (ids/fn-id module-ns native-name)
@@ -61,12 +58,17 @@
          (= path [(ids/slot-id id argument)] (get argument-paths argument)))))
 
 
-(defn- hiccup-children?
-  [analysis address expected]
-  (let [element (when (types/list-type? expected) (types/list-elem expected))]
-    (and (types/union-type? element)
-         (= (set (types/union-members hiccup-elements)) (set (types/union-members element)))
-         (native-argument? analysis address "web.html" :hiccup :children))))
+(defn- hiccup-children-type
+  [analysis [[_ scope] field :as address]]
+  (when (native-argument? analysis address "web.html" :hiccup :children)
+    (let [node (get-in analysis [:scopes scope])
+          domain (:type (descriptor/find-node (:declared-contract node) field))
+          signature (get-in node [:signature-source :root-entry :args :children])]
+      (when (and (types/list-type? domain) (types/union-type? (types/list-elem domain))
+                 (operand-reads/data-domain? (types/list-elem domain))
+                 (or (contains? #{[:list :hiccup-node] [:list :web.html/hiccup-node]} signature)
+                     (= domain (types/resolve-alias signature))))
+        domain))))
 
 
 (defn- generated-list-source
@@ -112,11 +114,11 @@
       expected)))
 
 
-(defn- hiccup-tail?
+(defn- hiccup-tail-type
   [analysis address expected op]
-  (and (= :supplied op) (= [:list :hiccup-node] expected)
-       (when-let [source (generated-list-source analysis address :tail)]
-         (native-argument? analysis source "web.html" :hiccup :children))))
+  (when (and (= :supplied op) (= [:list :hiccup-node] expected))
+    (when-let [source (generated-list-source analysis address :tail)]
+      (hiccup-children-type analysis source))))
 
 
 (defn- open-key-map?
@@ -401,6 +403,7 @@
 (defn- field-read-type
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
+      (hiccup-tail-type analysis address expected op)
       (cond
         (and (types/set-predicate-signature expected)
              (or (#{:supplied :read} op)
@@ -426,10 +429,9 @@
                             (set (types/union-members expected))))
             (jsonb-scalar-union? expected)
             (and (types/union-type? expected) (seq (types/union-members expected))
-                 (every? #{:null :bool :text :int :float :numeric :keyword :uuid [:list :any]}
+                 (every? #{:null :bool :text :int :float :numeric :keyword :uuid :hiccup-raw-string [:list :any]}
                          (types/union-members expected)))
-            (hiccup-children? analysis address expected)) expected
-        (hiccup-tail? analysis address expected op) [:list hiccup-elements]
+            (and (types/list-type? expected) (= expected (hiccup-children-type analysis address)))) expected
         (or (and (= [:union :null [:map [:union :keyword :text] :any]] expected)
                  (native-argument? analysis address "web.html" :hiccup :attrs))
             (and (= :supplied op)
@@ -1820,8 +1822,8 @@
             (when-not (= 1 (count entries)) (reject! :duplicate-input-route {:address address})))
         routes (update-vals routes first)
         expressions (into {} (map (fn [[address {:keys [type op] :as expression}]]
-                                    [address (if (hiccup-tail? analysis address type op)
-                                               (assoc expression :type [:list hiccup-elements])
+                                    [address (if-let [domain (hiccup-tail-type analysis address type op)]
+                                               (assoc expression :type domain)
                                                (if-let [domain (when (= :supplied op) (generated-merge-read analysis address type op))]
                                                  (assoc expression :type domain :declared-collection-type type)
                                                  expression))]))

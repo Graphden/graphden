@@ -1106,7 +1106,7 @@
 
 (defn- jsonb-shape?
   [t]
-  (and (not= :input-stream t) (not (type-any? set-type? t))
+  (and (not (#{:input-stream :hiccup-raw-string} t)) (not (type-any? set-type? t))
        (or (primitive? t) (record-type? t) (list-type? t) (map-type? t)
            (tuple-type? t) (refine-type? t))))
 

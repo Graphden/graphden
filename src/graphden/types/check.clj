@@ -1630,7 +1630,7 @@
          (types/type-var? expected)
          (types/refine-type? resolved)
          (types/primitive? override)
-         (not (contains? #{:any :jsonb :sequence :fn :fn-ref :input-stream :never} override))
+         (not (contains? #{:any :jsonb :sequence :fn :fn-ref :input-stream :hiccup-raw-string :never} override))
          (types/subtype? resolved override))))
 
 

@@ -7,7 +7,8 @@
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.runtime :as input]
-    [graphden.input.variables :as variables])
+    [graphden.input.variables :as variables]
+    [graphden.types.core.shapes :as shapes])
   (:import
     (java.io
       InputStream)
@@ -129,7 +130,7 @@
                                                               cell))]
                                       [::host-input path type checks identity-cell])
                                     [:cell type (get cells address)]))
-                                (capture/safe-value? known)
+                                (capture/bounded-value? known (:hiccup-raw-string shapes/runtime-predicates))
                                 [:value (if (and (= :literal op) (= {} known))
                                           ;; An authored empty map has no entries to validate against a scoped binder.
                                           (variables/canonical-value-binders type)

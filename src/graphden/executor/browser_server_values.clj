@@ -18,7 +18,7 @@
   ;; Broad carriers and markers cannot prove what data crosses this boundary.
   (when (types/type-any? #(or (types/marker-type? %)
                               (types/fn-type? %) (types/set-type? %)
-                              (contains? #{:any :jsonb :map :fn :fn-ref :input-stream} %)) t)
+                              (contains? #{:any :jsonb :map :fn :fn-ref :input-stream :hiccup-raw-string} %)) t)
     (reject!))
   t)
 

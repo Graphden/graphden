@@ -9,9 +9,9 @@
  [;; -----------------------------------------------------------------
   ;; Named type for hiccup tree values.
   ;;
-  ;; A hiccup value at runtime is either a leaf scalar (nil / text /
-  ;; number / bool) or a vector `[tag attrs? & children]`. The vector
-  ;; case classifies as `[:list :any]` via `classify-literal`'s LUB —
+  ;; A Hiccup value can be a scalar (nil, text, number or boolean), a
+  ;; pre-rendered HTML fragment from `:h-raw`, or a vector containing a
+  ;; tag, attributes and children. The vector case classifies as `[:list :any]` via `classify-literal`'s LUB —
   ;; the heterogeneous mix of keyword tag + attrs-map + children means
   ;; the elem-LUB collapses to `:any`. We accept that widening; the
   ;; point of this alias is to:
@@ -26,8 +26,8 @@
   ;; out of reach without a new "head + variadic tail" type form.
   ;; -----------------------------------------------------------------
   {:name :hiccup-node
-   :description "A hiccup tree value — `nil`, a scalar (`:text`/`:int`/`:float`/`:bool`), or a vector `[tag attrs? & children]`. Children are themselves hiccup-nodes; `:any`-typed at the element level so heterogeneous literal vectors like `[:div {:class \"x\"} \"hi\"]` classify cleanly."
-   :union [:null :text :int :float :bool [:list :any]]}
+   :description "A hiccup tree value — `nil`, a scalar (`:text`/`:int`/`:float`/`:bool`), an HTML fragment produced by `:h-raw`, or a vector `[tag attrs? & children]`. Children are themselves hiccup-nodes; `:any`-typed at the element level so heterogeneous literal vectors like `[:div {:class \"x\"} \"hi\"]` classify cleanly."
+   :union [:null :text :int :float :bool [:list :any] :hiccup-raw-string]}
 
   ;; A view is still ordinary Hiccup data at runtime. The marker keeps
   ;; view(state) distinct from value:T at precise typed connections.

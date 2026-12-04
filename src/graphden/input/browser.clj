@@ -44,6 +44,7 @@
   [type]
   (cond
     (mapped-sequence/computed-list-type type) (supplied-type! (mapped-sequence/computed-list-type type))
+    (= :hiccup-raw-string type) {:anyOf []}
     (contains? browser-input-types type) (name type)
     (= [:refine [:map :any :any] [:= {}]] type) "empty-map"
     (and (types/union-type? type) (seq (types/union-members type)))

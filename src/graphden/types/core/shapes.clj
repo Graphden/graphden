@@ -52,11 +52,13 @@
    that in turn names it. Type-system-only — a `:fn-ref` slot is never
    bound to a literal, so it never reaches `value_kind`.
 
+   `:hiccup-raw-string` is the JVM-only, pre-rendered HTML value accepted by Hiccup.
+
    `:decimal` is arbitrary-precision rational (Clojure's `BigDecimal`
    / Java `java.math.BigDecimal`). Subtype of `:numeric` alongside
    `:int` and `:float`."
   #{:null :uuid :text :int :bool :numeric :timestamptz :jsonb :bytes
-    :any :fn :fn-ref :float :keyword :sequence :never :input-stream :decimal})
+    :any :fn :fn-ref :float :keyword :sequence :never :input-stream :decimal :hiccup-raw-string})
 
 
 (defn primitive?
@@ -88,6 +90,9 @@
 ;;   fn's id (a UUID), never a callable.
 ;; - `:jsonb` is "JSON-encodable shape" — map / sequential collection / scalar.
 ;; - `:input-stream` is the transient `java.io.InputStream` carrier.
+(def ^:private raw-string-predicate (delay (requiring-resolve 'hiccup.util/raw-string?)))
+
+
 (def runtime-predicates
   (let [m {:null         nil?
            :bool         boolean?
@@ -106,6 +111,7 @@
            :fn-ref       uuid?
            :any          (constantly true)
            :never        (constantly false)
+           :hiccup-raw-string (fn [v] (@raw-string-predicate v))
            :input-stream (fn [v] (instance? java.io.InputStream v))
            ;; Structural-class additions beyond `primitives`:
            :map          map?

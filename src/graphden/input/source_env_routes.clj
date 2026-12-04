@@ -7,8 +7,11 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
+    [graphden.executor.native-callback-maps :as native-callbacks]
+    [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as types]))
 
 
 (defn- reject!
@@ -19,6 +22,29 @@
 (defn- writer-routes
   [graph owner native writer]
   (lookups/env-binding-route-ids owner writer native (lookups/fn-owned-slot-ids owner graph) graph))
+
+
+(defn- native-complete-map?
+  [graph caller {:keys [slot-id base-name env-name]} parameters]
+  (when (and base-name (not env-name))
+    (let [{id :id :keys [name namespace-id return-type-fn-id base-fn-id element-fn-id]} (lookups/root-fn caller (:fn-map graph) graph)
+          native (registry/rich-type-of-id id)
+          declared (get-in native [:args base-name])
+          proven (get-in (meta native) [::native-callbacks/call-maps base-name])
+          field (get-in graph [:slot-map slot-id])
+          [member & duplicates] (filter #(= slot-id (:slot-id %)) (get-in graph [:fn-slots-by-fn id]))
+          names (set parameters)]
+      (and proven (empty? duplicates) (string? (:namespace native)) (simple-keyword? (:name native))
+           (= id (:fn-id native) (ids/fn-id (:namespace native) (:name native)))
+           (= [namespace-id name] [(:namespace native) (some-> native :name clojure.core/name)])
+           (uuid? return-type-fn-id) (nil? base-fn-id) (nil? element-fn-id) (empty? (get-in graph [:bindings-by-fn id]))
+           (= (:id field) slot-id (ids/slot-id id base-name)) (= (clojure.core/name base-name) (:name field))
+           (= [id slot-id (ids/fn-slot-id id slot-id)] ((juxt :fn-id :slot-id :id) member))
+           (vector? declared) (= :fn (first declared)) (map? (second declared))
+           (= names (set (keys (second declared))))
+           (vector? proven) (= :fn (first proven)) (= names (set (keys (second proven))))
+           (= (:type-fn-id field) (get-in graph [:fn-map (:type-fn-id field) :id]) (types/resolve-type-ref proven {}))
+           (= proven (get-in graph [:fn-map (:type-fn-id field) :constraint]))))))
 
 
 (defn- invoke-callback
@@ -265,12 +291,13 @@
                [fid env binding edge callbacks uses]
                (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
                  (if (and (:is-fn binding) (not (:produces-callable? binding)))
-                   (let [{:keys [arguments sparse?]} (invoke-callback graph fid env binding binding parameter)]
+                   (let [{:keys [arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
                      ;; Legacy per-writer queries retain their existing full-map
                      ;; replay. Only the new all-origin authority is incomplete
                      ;; without independently proved callback key presence.
-                     (when sparse? (fail! #{::origins} (ex-info "Unproved original reader routing"
-                                                                {:type ::unsupported :reason :sparse-callback-presence})))
+                     (when (and sparse? (not (native-complete-map? graph fid binding parameters)))
+                       (fail! #{::origins} (ex-info "Unproved original reader routing"
+                                                    {:type ::unsupported :reason :sparse-callback-presence})))
                      arguments)
                    (reference-environment graph fid env binding parameter))))
              (walk

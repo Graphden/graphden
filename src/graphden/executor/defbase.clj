@@ -36,6 +36,7 @@
    context — impls that need storage/callable machinery reference the
    `ctx` symbol directly."
   (:require
+    [graphden.executor.native-callback-maps :as native-callbacks]
     [graphden.executor.runtime :as rt]))
 
 
@@ -204,7 +205,7 @@
                             {:fn-name fn-name :reserved reserved})))
         arg-sym->key (into {} (map (fn [s] [s (keyword s)])) args-vec)
         transformed (transform-body body arg-sym->key)
-        body-form `(do ~@transformed)]
-    `(defn ~fn-name
-       ~@(when docstring [docstring])
-       [~'__args ~'ctx] ~body-form)))
+        definition `(defn ~fn-name ~@(when docstring [docstring]) [~'__args ~'ctx] (do ~@transformed))]
+    (if-let [calls (when native-callbacks/*implementation-calls* (native-callbacks/literal-call-maps transformed))]
+      `(native-callbacks/record-implementation! ~definition ~calls)
+      definition)))

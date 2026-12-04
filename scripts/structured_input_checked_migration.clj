@@ -1,6 +1,7 @@
 (ns structured-input-checked-migration
   "Offline EDN migration with the trusted checkout's implementation signatures."
   (:require
+    [graphden.executor.native-callback-maps :as callbacks]
     [graphden.executor.registry.core :as registry]
     [graphden.input.generated-source :as generated]
     [graphden.input.source-certification :as certification]
@@ -15,14 +16,17 @@
 
 (defn- trusted-signatures
   [package-names]
-  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+  (binding [callbacks/*implementation-calls* (java.util.IdentityHashMap.)
+            registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})
             shapes/*marker-registry-override* (atom (shapes/markers-snapshot))]
     (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages package-names)]
       (sync/register-type-aliases! fn-defs)
       (doseq [[name {module-ns :namespace :as base}] base-fn-defs]
         (registry/record-rich-types! (ids/fn-id module-ns name) name base))
-      (:by-id @registry/*rich-types-override*))))
+      (reduce-kv (fn [roots name {module-ns :namespace :as base}]
+                   (update roots (ids/fn-id module-ns name) callbacks/annotate-signature base))
+                 (:by-id @registry/*rich-types-override*) base-fn-defs))))
 
 
 (defn cli-options

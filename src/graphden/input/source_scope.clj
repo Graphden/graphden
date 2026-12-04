@@ -1048,14 +1048,14 @@
 
 (defn- scoped-checks-match?
   [snapshot analyze before after certificates]
-  (let [current (reads/constraining-checks (:obligations after))
+  (let [current (set (:obligations after))
         mapped-checks (keep ::mapped-checks certificates)
         mapped-removed (into #{} (mapcat :removed) mapped-checks)
         mapped-nested (into #{} (mapcat :nested) mapped-checks)
         original (into #{}
                        (comp (remove mapped-removed) (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
                              (map #(if (current %) % (specialize-generated-read before after %))))
-                       (reads/constraining-checks (literal-checks/replay before after certificates)))
+                       (literal-checks/replay before after certificates))
         uses-positional? #(some? (get-in after [:closures (:address %) :original-parameters]))
         certificates (if (and (= current original) (not-any? uses-positional? certificates))
                        certificates
@@ -1098,14 +1098,17 @@
                                   (get by-id (:id check))
                                   :else (or (projected-check snapshot analyze before after by-address by-id check)
                                             (reads/transported-identity-check before after by-address by-id check)
-                                            check)))) prior)]
+                                            check)))) prior)
+        ;; Raw Any reads still witness private native binder substitutions above.
+        ;; Remove their vacuous domains only from the final semantic comparison.
+        required-prior (reads/constraining-checks prior)
+        required-current (reads/constraining-checks current)]
     (and (every? :checked-callable (filter uses-positional? certificates))
-         (or (= prior current)
-             (and (every? current prior)
-                  (let [ref-checks (reads/constraining-checks
-                                     (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates))
+         (or (= required-prior required-current)
+             (and (every? required-current required-prior)
+                  (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
                         annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
-                    (and (every? current ref-checks)
+                    (and (every? required-current (reads/constraining-checks ref-checks))
                          (every? (fn [check]
                                    (or (ref-checks check) (annotations check)
                                        (and (empty? (:additional-types check))
@@ -1116,7 +1119,7 @@
                                                 (reads/unchanged-field-read? before after check)
                                                 (reads/generated-operand-check? before after check)
                                                 (reads/added-native-read? before after check)
-                                                (some #(reads/literal-read? snapshot after % check) certificates))))) current))))))))
+                                                (some #(reads/literal-read? snapshot after % check) certificates))))) required-current))))))))
 
 
 (defn- projected-null-reads

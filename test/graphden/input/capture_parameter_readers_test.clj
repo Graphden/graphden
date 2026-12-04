@@ -1,0 +1,54 @@
+(ns graphden.input.capture-parameter-readers-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.analysis :as analysis]
+    [graphden.input.context :as context]
+    [graphden.packages.records.ids :as ids]))
+
+
+(defn- fixture
+  []
+  (let [[owner target root input body callable edge] (repeatedly 7 random-uuid)
+        primitives (ids/primitive-fn-ids)
+        helpers (vec (repeatedly 2 #(zipmap [:fn :input :result :x :y :edge] (repeatedly 6 random-uuid))))
+        initial {:fns {owner {:input-type-fn-id root}
+                       target {:input-type-fn-id input :lambda-params [:x :y]}}
+                 :type-bodies {callable [:fn {:x :int :y :int} :text #{}]}
+                 :signatures {target {:return :text :effects #{}}}
+                 :members {root [{:slot-id body :position 0}] input []}
+                 :fields {body {:id body :name "body" :required true :type-fn-id callable}}
+                 :bindings {edge {:id edge :fn-id owner :scope-path [] :target-path [body]
+                                  :expression-kind "ref" :ref-fn-id target}}}
+        data (reduce (fn [data [position helper]]
+                       (let [{helper-id :fn helper-input :input result :result x :x y :y helper-edge :edge} helper]
+                         (-> data
+                             (assoc-in [:fns helper-id] {:input-type-fn-id helper-input})
+                             (assoc-in [:signatures helper-id] {:args {:x :int :y :int} :return :text :effects #{}})
+                             (update-in [:members input] conj {:slot-id result :position position})
+                             (assoc-in [:members helper-input] [{:slot-id x :position 0} {:slot-id y :position 1}])
+                             (assoc-in [:fields result] {:id result :name (str "result" position) :required true :type-fn-id (:text primitives)})
+                             (assoc-in [:fields x] {:id x :name "x" :required true :type-fn-id (:int primitives)})
+                             (assoc-in [:fields y] {:id y :name "y" :required true :type-fn-id (:int primitives)})
+                             (assoc-in [:bindings helper-edge] {:id helper-edge :fn-id target :scope-path [] :target-path [result]
+                                                                :expression-kind "ref" :ref-fn-id helper-id}))))
+                     initial (map-indexed vector helpers))]
+    {:owner owner :body body :edge edge :helpers helpers :context (context/build-context data)}))
+
+
+(deftest explicit-map-parameters-supply-every-independent-reader
+  (let [{:keys [owner body edge helpers context]} (fixture)
+        graph (analysis/analyze-effective-input context owner)
+        closure (get-in graph [:closures [[owner []] [body]]])
+        expected (into #{} (for [helper helpers parameter [:x :y]]
+                             {:target [[owner [edge (:edge helper)]] [(get helper parameter)]]
+                              :value-path [] :parameter parameter}))]
+    (is (= [:x :y] (:parameters closure)))
+    (is (= expected (set (:call-sites closure))))
+    (is (= 4 (count (:call-sites closure))))
+    (is (= [] (:captures closure)))
+    (is (= [] (:required-addresses graph)))
+    (is (= {} (get-in graph [:public-input :root :type])))
+    (let [changed (assoc-in context [:fields (:x (second helpers)) :type-fn-id] (:text (ids/primitive-fn-ids)))
+          error (try (analysis/analyze-effective-input changed owner) nil
+                     (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+      (is (= :invalid-lambda-params (:code error))))))

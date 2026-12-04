@@ -429,7 +429,7 @@
                (= [(get-in graph [:fn-map child])] (:fn grouped))
                (every? #{:fn :binding} (keys grouped))
                (empty? (get-in graph [:fn-slots-by-fn child]))
-               (< 1 (count writes)) (= (frequencies writes) (frequencies (:binding grouped)))
+               (seq writes) (= (frequencies writes) (frequencies (:binding grouped)))
                (= links parent-links)
                (= (bindings/collect-bindings parent graph) (bindings/collect-bindings child graph))
                (let [index (indexes child)]

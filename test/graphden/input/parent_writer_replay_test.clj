@@ -20,7 +20,8 @@
     [graphden.packages.records.parse :as parse]))
 
 
-(deftest multiple-child-writers-retain-all-parent-reader-occurrences
+(defn- check-child-writers
+  [single?]
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
     (let [n "test.parent.replay"
           id #(ids/fn-id n %)
@@ -29,9 +30,10 @@
                       [{:name :read :args {:a {:type :any :required false} :b {:type :any :required false}} :return-type :any}
                        {:name :produce :args {} :return-type :any :effects #{:time}}
                        {:name :both :args {:left :any :right :any :demand {:type :any :required false}} :return-type [:list :any]}
-                       {:name :base :parent :both :args {:left :read :right :read
-                                                         :a {:type :any :required false} :b {:type :any :required false}}}
-                       {:name :child :parent :base :args {:a {:value false} :b :produce}}])
+                       {:name :with-extra :parent :both :args {:extra {:type :any :required false}}}
+                       {:name :base :parent :with-extra :args {:left :read :right :read :extra {:value [nil false]}
+                                                               :a {:type :any :required false} :b {:type :any :required false}}}
+                       {:name :child :parent :base :args (cond-> {:b :produce} (not single?) (assoc :a {:value false}))}])
           functions {:read (fn [args _] (mapv #(runtime/resolve-arg args %) [:a :b]))
                      :produce (fn [_ _] (swap! calls inc) "computed")
                      :both (fn [args _] (if (runtime/resolve-arg args :demand) (mapv #(runtime/resolve-arg args %) [:left :right]) []))}
@@ -54,8 +56,11 @@
           verify (writers/parent-replay-verifier original signatures)
           child-rows (parse/parse-prepared-module (assoc prepared :fn-defs (filterv #(= root (:fn-id %)) (:fn-defs prepared))))]
       (is (empty? (:blocked result)) (:blocked result))
-      (is (= {:a [:value false] :b [:ref :test.parent.replay/produce]} (get-in entry [:proposed :bind])))
-      (is (= #{:demand} (:accepted (surface/surface-names root graph))))
+      (is (= (cond-> {:b [:ref :test.parent.replay/produce]} (not single?) (assoc :a [:value false])) (get-in entry [:proposed :bind])))
+      (is (= (cond-> #{:demand} single? (conj :a)) (:accepted (surface/surface-names root graph))))
+      (when single?
+        (is (not (writers/closed-parent-writer? original signatures (id :base) root :b (:links proof)
+                                                (get-in proof [:readers (ids/slot-id (id :base) :b)]) child-rows))))
       (is (verify (id :base) root proof child-rows))
       (let [slot (ids/slot-id (id :base) :b)
             reads (get-in proof [:occurrences slot])]
@@ -64,7 +69,7 @@
                        [(ids/slot-id (id :read) :b)]])) reads))
         (is (not (verify (id :base) root (update-in proof [:occurrences slot] disj (first reads)) child-rows)))
         (is (not (verify (id :base) root (assoc-in proof [:links slot] (ids/slot-id (id :read) :a)) child-rows)))
-        (is (not (verify (id :base) root proof (mapv #(if (:value-present %) (assoc % :value nil) %) child-rows)))))
+        (is (not (verify (id :base) root proof (mapv #(if (:ref-fn-id %) (assoc % :ref-fn-id (id :read)) %) child-rows)))))
       (testing "A descendant writing the same port invalidates the incoming-frame proof"
         (let [shadow (parse/prepare-module (conj forms {:namespace n :name :shadow :parent :child :args {:b {:value "shadow"}}}) {} {})
               grouped (group-by :kind (parse/parse-prepared-module shadow))
@@ -83,7 +88,7 @@
                       (stage (:proposed entry))
                       (compiled/compile-stored (context/build-context frozen) root trusted)]
             original-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} root %)]
-        (doseq [[field value ref] [[:a false nil] [:b nil (id :produce)]]
+        (doseq [[field value ref] (cond-> [[:b nil (id :produce)]] (not single?) (conj [:a false nil]))
                 :let [slot (ids/slot-id (id :base) field)
                       uuid (ids/binding-id root slot)
                       writer (get-in frozen [:bindings uuid])]]
@@ -100,15 +105,23 @@
         (is (= :unverified-staged-declaration
                (try (stage (update (:proposed entry) :bind dissoc :b)) nil
                     (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
-        (doseq [args [{:a nil} {:b false}]]
+        (doseq [args (cond-> [{:b false}] (not single?) (conj {:a nil}))]
           (is (= :execution-error/unknown-arg-name
                  (try (original-call args) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
           (doseq [program programs]
             (is (= :unknown-input-field
                    (try ((:invoke program) args {}) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
-        (doseq [args [{} {:demand nil} {:demand false} {:demand true}]
+        (doseq [args (cond-> [{} {:demand nil} {:demand false} {:demand true}] single? (conj {:demand true :a [nil false]}))
                 invoke (into [original-call] (map (fn [{:keys [invoke]}] #(invoke % {}))) programs)]
           (reset! calls 0)
-          (is (= (if (:demand args) [[false "computed"] [false "computed"]] [])
+          (is (= (if (:demand args) (repeat 2 [(if single? (:a args) false) "computed"]) [])
                  (executor/with-fresh-call-cache #(invoke args))))
           (is (= (if (:demand args) 1 0) @calls)))))))
+
+
+(deftest multiple-child-writers-retain-all-parent-reader-occurrences
+  (check-child-writers false))
+
+
+(deftest one-child-writer-coexists-with-an-independent-inherited-writer
+  (check-child-writers true))

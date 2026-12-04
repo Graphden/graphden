@@ -285,7 +285,7 @@
         id (:fn-id original)]
     (when (and (uuid? id) (= id (ids/fn-id (:namespace child) (:name child)))
                (= (:args original) (:args child))
-               (< 1 (count (:args child)))
+               (seq (:args child))
                (every? (fn [[field-name spec]]
                          (and (contains? field-names field-name) (not (and (map? spec) (contains? spec :as)))))
                        (:args child)))

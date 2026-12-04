@@ -6,6 +6,7 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
 
@@ -23,16 +24,20 @@
   (get-in graph [:scopes scope :bindings address]))
 
 
+(defn- plain-read?
+  [check]
+  (and (field-read? check) (empty? (:additional-types check))
+       (every? #{:id :address :scope :path :kind :trigger :expected-type :additional-types}
+               (keys check))))
+
+
 (defn constraining-checks
   "Compare semantic read restrictions during offline source replay. A bare
    Any validator accepts its value unchanged; its address is not a restriction.
    Keep additional domains, other triggers and unknown check metadata intact."
   [checks]
   (into #{}
-        (remove (fn [{:keys [expected-type additional-types] :as check}]
-                  (and (field-read? check) (= :any expected-type) (empty? additional-types)
-                       (every? #{:id :address :scope :path :kind :trigger :expected-type :additional-types}
-                               (keys check)))))
+        (remove #(and (plain-read? %) (= :any (:expected-type %))))
         checks))
 
 
@@ -159,13 +164,38 @@
                                          (validates? (lookup-abi/collection-read-domain after address expected-type :literal) value)))))))
 
 
+(defn- projected-literal-read?
+  [snapshot before after certificates {:keys [address expected-type] :as check}]
+  (let [old (binding-at before address)
+        new (binding-at after address)
+        source (get-in new [:reference :source])
+        [certificate & more] (filter #(= source (:address %)) certificates)
+        value (get-in certificate [:row :value])
+        actual (get-in new [:reference :actual-type])
+        facts [:binding-id :origin-fn-id :expression :expected-type :dispatch-type]]
+    (and (plain-read? check) (uuid? (:binding-id old))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in before [:proofs address])))
+         (= :checked (get-in after [:proofs address :status]))
+         (= (select-keys old facts) (select-keys new facts))
+         (= :projection (get-in old [:reference :mode]) (get-in new [:reference :mode]))
+         (= source (get-in old [:reference :source]))
+         (= {:kind :projection :scope (first source) :path (second source)} (:expression new))
+         (= expected-type (:expected-type new)) certificate (empty? more)
+         (installed-literal? after certificate)
+         (= actual (literals/classify-input-literal value))
+         (context/call-with-types snapshot
+                                  #(and (types/subtype? actual expected-type)
+                                        (validates? expected-type value))))))
+
+
 (defn discharged?
   "A previously deferred read may become statically checked. Keep its field,
    expression and required type, and verify the refined return of the same
-   value reference on the path to an installed literal."
+   value reference or unchanged projection of an installed, validated literal."
   [snapshot before after certificates {:keys [address expected-type] :as check}]
   (when (and (field-read? check) (= :checked (get-in after [:proofs address :status])))
     (or (some #(literal-read? snapshot after % check) certificates)
+        (projected-literal-read? snapshot before after certificates check)
         (let [old (binding-at before address)
               new (binding-at after address)
               [owner prefix] (value-use before after address)

@@ -83,6 +83,14 @@
     :else            nil))
 
 
+(defn classify-input-literal
+  "Infer a V2 input literal, where the empty vector has type List<Never>."
+  [value]
+  (if (and (vector? value) (empty? value))
+    [:list :never]
+    (classify-literal value)))
+
+
 (defn fn-type-bound-effects
   "When `expected` resolves to a callable with an effect constraint
    with a CONCRETE `eff` set (not `:any`), return the eff entries as

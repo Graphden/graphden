@@ -12,6 +12,47 @@
    :kind :value-type :trigger :field-read :expected-type type})
 
 
+(deftest an-original-projection-can-read-a-newly-proved-literal
+  (let [[owner reader source-slot binding-id literal-id] (repeatedly 5 random-uuid)
+        scope [owner []] address [scope [reader]] source [scope [source-slot]]
+        expected [:list :text]
+        binding {:binding-id binding-id :origin-fn-id owner
+                 :expression {:kind :projection :scope scope :path [source-slot]}
+                 :dispatch-type expected :expected-type expected
+                 :reference {:mode :projection :source source :actual-type expected}}
+        before {:scopes {[] {:bindings {address binding}}}
+                :proofs {address {:status :deferred :reason :runtime-type-obligation}}}
+        row {:id literal-id :expression-kind "value" :value-present true :value []}
+        certificate {:address source :row row}
+        literal {:binding-id literal-id :expression {:kind :value :value []} :reference {:mode :literal}}
+        after (-> before
+                  (assoc-in [:scopes [] :bindings source] literal)
+                  (assoc-in [:scopes [] :bindings address :reference :actual-type] [:list :never])
+                  (assoc-in [:proofs address] {:status :checked}))
+        check (check-at address expected)
+        prove #(reads/discharged? {} before %1 %2 %3)]
+    (is (prove after [certificate] check))
+    (doseq [changed [(assoc-in after [:scopes [] :bindings address :binding-id] (random-uuid))
+                     (assoc-in after [:scopes [] :bindings address :origin-fn-id] (random-uuid))
+                     (assoc-in after [:scopes [] :bindings address :expression :path] [reader])
+                     (assoc-in after [:scopes [] :bindings address :reference :source] address)
+                     (assoc-in after [:scopes [] :bindings address :reference :mode] :value)
+                     (assoc-in after [:scopes [] :bindings address :reference :actual-type] :any)
+                     (assoc-in after [:scopes [] :bindings source :binding-id] (random-uuid))
+                     (assoc-in after [:scopes [] :bindings source :expression :value] [42])
+                     (assoc-in after [:proofs address] {:status :deferred :reason :runtime-type-obligation})]]
+      (is (not (prove changed [certificate] check))))
+    (is (not (prove after [] check)))
+    (is (not (prove after [certificate certificate] check)))
+    (is (not (prove after [(assoc-in certificate [:row :value-present] false)] check)))
+    (is (not (prove after [certificate] (assoc check :additional-types [:text]))))
+    (is (not (prove after [certificate] (assoc check :constraint {:min 1}))))
+    (let [literal-after (-> after
+                            (assoc-in [:scopes [] :bindings source :expression :value] [42])
+                            (assoc-in [:scopes [] :bindings address :reference :actual-type] [:list :int]))]
+      (is (not (prove literal-after [(assoc-in certificate [:row :value] [42])] check))))))
+
+
 (deftest specializing-a-null-test-preserves-the-exact-field-read
   (let [native (ids/fn-id "core.logic" :nil?)
         scope [(random-uuid) []]

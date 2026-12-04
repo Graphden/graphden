@@ -35,13 +35,6 @@
                   :path (:projection-path row)}))
 
 
-(defn- literal-type
-  [value]
-  (if (and (vector? value) (empty? value))
-    [:list :never]
-    (literals/classify-literal value)))
-
-
 (defn- reference-mode
   [ctx [root use-path] binding-id target expected]
   (if (contains? (:fns ctx) target)
@@ -82,7 +75,7 @@
                               (if (and (contains? (:fns ctx) target) (:return signature))
                                 {:mode :resolved-value :actual-type (:return signature)}
                                 {:mode :unresolved :reason :missing-resolver-signature}))
-                            {:mode :literal :actual-type (literal-type (:value expression))})
+                            {:mode :literal :actual-type (literals/classify-input-literal (:value expression))})
                    :projection {:mode :unresolved :reason :projection-analysis-required})
         owner (when (= :ref (:kind expression)) (lexical-value-owner ctx scope row))]
     (cond-> {:address [scope path] :binding-id (:id row) :origin-fn-id (:origin-fn-id row)

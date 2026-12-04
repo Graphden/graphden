@@ -1295,7 +1295,7 @@
 
 (defn- source-capture
   [capture]
-  (dissoc capture :before :producer-graph :producer-graphs :original-contracts))
+  (dissoc capture :before :producer-graph :producer-graphs :original-contracts :original-operands))
 
 
 (defn- joint-source-verifier

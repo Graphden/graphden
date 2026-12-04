@@ -8,6 +8,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.field-default :as field-default]
     [graphden.input.ir :as ir]
+    [graphden.input.mapped-sequence :as mapped-sequence]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
@@ -42,6 +43,7 @@
 (defn- supplied-type!
   [type]
   (cond
+    (mapped-sequence/computed-list-type type) (supplied-type! (mapped-sequence/computed-list-type type))
     (contains? browser-input-types type) (name type)
     (= [:refine [:map :any :any] [:= {}]] type) "empty-map"
     (and (types/union-type? type) (seq (types/union-members type)))

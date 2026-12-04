@@ -953,7 +953,8 @@
   [prepared owner roots legacy-graph]
   (let [bundle (owner-provenance prepared owner roots)
         local (memoize (fn [id] (if (= id owner) bundle (owner-provenance prepared id roots))))]
-    {:source-callable-entry-coverage (delay (callable-entries/callable-entry-coverage (assoc prepared ::frozen-roots roots) owner legacy-graph))
+    {:source-original-operand-roots roots
+     :source-callable-entry-coverage (delay (callable-entries/callable-entry-coverage (assoc prepared ::frozen-roots roots) owner legacy-graph))
      :source-any-value-carrier (memoize (partial original-any-writer bundle legacy-graph))
      :source-named-allocation-profiles
      (delay (when legacy-graph

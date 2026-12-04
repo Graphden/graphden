@@ -27,6 +27,7 @@
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
     [graphden.input.source-nullable-readers :as nullable-readers]
+    [graphden.input.source-original-operands :as operands]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-public-cells :as public-cells]
     [graphden.input.source-public-domains :as public-domains]
@@ -1680,7 +1681,7 @@
                                                     (when-let [carrier (witness binding (writer-cells/value-readers index owner binding))]
                                                       [id carrier])))))) originals)
               anchor-of (fn [{:keys [binding argument expression source-path]}]
-                          (let [field (restored/initializer-field (:id binding))
+                          (let [field (writer-cells/anchor-field index binding source-path expression)
                                 type (if (true? (:value-present binding))
                                        (literals/classify-literal (:value binding))
                                        (or (get-in callables [(:id binding) :type])
@@ -1689,7 +1690,8 @@
                             (when-not (and type
                                            (or (not (types/type-any? types/type-var? type))
                                                (allocated/generic-carrier? binding (callables (:id binding))))
-                                           (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
+                                           (or (not= field (restored/initializer-field (:id binding)))
+                                               (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields]))))
                               (reject! :joint-writer-type-required))
                             {:field field :source-field (peek source-path) :type type :authored (get-in source source-path)
                              :expression expression
@@ -1752,7 +1754,7 @@
                          (every? some? readers) (= (count readers) (count mapped))
                          (or (empty? uncovered) shared)
                          (= (count all-readers) (count (set (map :address all-readers)))))
-                (merge (cond-> base (:original-contracts base)
+                (merge (cond-> (assoc base :original-operands (operands/original-reader index (:source-original-operand-roots snapshot))) (:original-contracts base)
                                (assoc-in [:original-contracts :writers]
                                          (into {} (map (fn [{:keys [row type]}]
                                                          [[[owner []] (:target-path row)] {:binding-id (:id row) :type type}])) initializers)))
@@ -1907,7 +1909,7 @@
 
 
 (defn- captured-input-checks?
-  [before after writer-address root-row readers writer-rows original-contracts carriers callables]
+  [before after writer-address root-row readers writer-rows original-contracts carriers callables original-operands]
   (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
         old (set (:obligations before))
         certified (into {} (map (juxt :address identity)) readers)
@@ -1930,6 +1932,8 @@
                         (= check replacement) result
                         (and (seq callables) (allocated/retained-read? before after (certified address) callables check replacement))
                         (cond-> result replacement (conj replacement))
+                        (and original-operands replacement (operands/retained-read? original-operands before after certified check replacement))
+                        (conj result replacement)
                         (and original-contracts (nil? replacement) (direct/checked-provisional-read? original-contracts before after check)) result
                         (and (nil? replacement) (some ::reads/owner-writer readers)
                              (reads/projected-record-result? before after certified check)) result
@@ -2083,7 +2087,7 @@
 
 (defn verify-captured-inputs
   "Recheck the complete projected graph after reading the staged declaration."
-  [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells joint-writers original-contracts]}]
+  [before after {:keys [anchors initializer readers owner-value? producer-graph initializers shared-producer-inputs? public-cells joint-writers original-contracts original-operands]}]
   (let [owner (:fn-id before)
         initializers (or initializers [initializer])
         root-rows (into (mapv :row initializers) (map :writer-row) public-cells)
@@ -2113,7 +2117,7 @@
                    (public-domains/retained? after anchors)
                    (public-cells/retained? after public-cells)
                    (external/preserves-capture-inputs? before after readers (constantly false))
-                   (captured-input-checks? before after address root-row readers root-rows original-contracts carriers callables)
+                   (captured-input-checks? before after address root-row readers root-rows original-contracts carriers callables original-operands)
                    (installed-captured-writer? owner current root-row callables)
                    (every? #(installed-captured-writer? owner current % callables) root-rows)
                    (every? (fn [{:keys [field type expression]}]

@@ -438,6 +438,35 @@
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
 
 
+(defn writer-at-native-read?
+  "Must-origin transfer over physical keys. The incoming named and UUID keys
+   are arbitrary. Only unconditional original writes and value-call renames
+   can establish a known physical origin. Keyword fallback supplies no proof."
+  [{:keys [graph owner]} writer-id {:keys [fn-id uses callbacks slot-id]}]
+  (when (and (uuid? writer-id) (uuid? slot-id) (empty? callbacks))
+    (loop [fid owner remaining uses incoming {}]
+      (let [native (bindings/collect-bindings fid graph)
+            writers (bindings/collect-env-bindings fid graph)
+            known (reduce (fn [m w]
+                            (let [hit? (and (= fid owner) (= remaining uses)
+                                            (= writer-id (:id (raw-entry-row graph fid w))))]
+                              (reduce #(if hit? (assoc %1 %2 true) (dissoc %1 %2)) m
+                                      (writer-routes graph fid native w)))) incoming writers)]
+        (if (empty? remaining)
+          (and (= fid fn-id) (true? (get known slot-id)))
+          (let [id (first remaining)
+                [edge & more] (filter #(and (= :ref (:kind %)) (= id (:id (raw-entry-row graph fid %)))) native)]
+            (when (and edge (empty? more) (not (:is-fn edge)) (not (:produces-callable? edge)))
+              (let [writer (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers)
+                    value-env (if writer
+                                (#'eager/binding-scope known incoming (:env-name writer) (writer-routes graph fid native writer))
+                                known)
+                    child (reduce-kv (fn [m target source]
+                                       (if (true? (get value-env source)) (assoc m target true) (dissoc m target)))
+                                     value-env (renames/build-ref-renames (:ref-id edge) fid graph))]
+                (recur (:ref-id edge) (subvec remaining 1) (select-keys child (filter uuid? (keys child))))))))))))
+
+
 (defn original-allocation-read
   "Resolve one claimed physical read from original source. Walk the full
    writer frame at each edge, using original reference and list-item UUIDs.

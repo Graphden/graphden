@@ -1,5 +1,8 @@
 (ns graphden.input.source-writer-cells
-  "Joint offline writer plan. This is a draft, never checker authority.")
+  "Joint offline writer plan. This is a draft, never checker authority."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- incomplete
@@ -57,6 +60,18 @@
         (incomplete :initializer-invocation-context {:origin origin})))))
 
 
+(defn anchor-field
+  [index binding source-path expression]
+  (let [field (peek source-path)
+        graph (:graph index)
+        owner (:owner index)]
+    (if (and (= :ref (first expression)) (map? (second expression)) (= [:args field] source-path)
+             (simple-keyword? field) (not (contains? (:accepted (surface/surface-names owner graph)) field))
+             (not (contains? (:slot-map graph) (ids/slot-id owner field))))
+      field
+      (keyword (str "_initializer_" (:id binding))))))
+
+
 (defn- cell
   [index [origin declaration] original anchor-of]
   (let [row (:binding declaration)
@@ -69,7 +84,7 @@
                  expression (= expression (or (:meaning original) (:expression original))))
       (incomplete :original-writer-context {:origin origin :context context})
       (let [anchor (anchor-of original)
-            expected (keyword (str "_initializer_" (:id row)))
+            expected (anchor-field index row (:source-path original) (:expression original))
             dependencies (into #{} (comp (map :origin) (filter #(= :writer (:kind %)))) (body-reads index origin))]
         (if-not (and (= expected (:field anchor)) (= (:expression original) (:expression anchor))
                      (= (:id row) (get-in anchor [:row :id]))

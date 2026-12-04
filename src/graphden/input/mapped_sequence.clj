@@ -53,30 +53,40 @@
         (->ElementCheck element)))))
 
 
-(defn build-check
-  "Return a transforming check only for compiler-owned ElementCheck receipts.
-   Keep traversal unchunked: requesting one row never validates the next row."
+(defrecord ComputedElements
+  [type])
+
+
+(defn computed-list-type
   [receipt]
-  (when (instance? ElementCheck receipt)
-    (let [element-check (validator/build (:type receipt))]
+  (when (instance? ComputedElements receipt) [:list (:type receipt)]))
+
+
+(defn- checked-items
+  [items index check]
+  (lazy-seq
+    (when-let [items (seq items)]
+      (cons (try (check (first items))
+                 (catch clojure.lang.ExceptionInfo e
+                   (when-not (= :execution-error/type-mismatch (:type (ex-data e))) (throw e))
+                   (throw (ex-info (ex-message e)
+                                   (update (ex-data e) :errors
+                                           #(mapv (fn [error] (update error :path (partial into [index]))) %))
+                                   e))))
+            (lazy-seq (checked-items (rest items) (inc index) check))))))
+
+
+(defn build-check
+  "Validate each requested element once. A checked computed vector retains
+   its indexed representation. A native map result must be a LazySeq."
+  [receipt]
+  (when (or (instance? ElementCheck receipt) (instance? ComputedElements receipt))
+    (let [element-check (validator/build (:type receipt))
+          whole (when (instance? ComputedElements receipt) (validator/build [:list (:type receipt)]))]
       (fn [value]
-        (when-not (instance? LazySeq value)
-          (throw (ex-info "Value does not match the required type"
-                          {:type :execution-error/type-mismatch :errors [{:path [] :code :type-mismatch}]})))
-        (letfn [(check-element
-                  [item index]
-                  (try (element-check item)
-                       (catch clojure.lang.ExceptionInfo e
-                         (if (= :execution-error/type-mismatch (:type (ex-data e)))
-                           (throw (ex-info (ex-message e)
-                                           (update (ex-data e) :errors
-                                                   #(mapv (fn [error] (update error :path (partial into [index]))) %))
-                                           e))
-                           (throw e)))))
-                (checked
-                  [items index]
-                  (lazy-seq
-                    (when-let [items (seq items)]
-                      (cons (check-element (first items) index)
-                            (lazy-seq (checked (rest items) (inc index)))))))]
-          (checked value 0))))))
+        (cond
+          (instance? LazySeq value) (checked-items value 0 element-check)
+          (and whole (seq? value) (not (list? value))) (checked-items value 0 element-check)
+          whole (whole value)
+          :else (throw (ex-info "Value does not match the required type"
+                                {:type :execution-error/type-mismatch :errors [{:path [] :code :type-mismatch}]})))))))

@@ -838,18 +838,70 @@
     {:source source :required (vec (sort (keys expected-type))) :key-type dictionary}))
 
 
+(defn- checked-projection-source
+  [analysis expressions address expected bound]
+  (loop [at address seen #{}]
+    (when-not (seen at)
+      (let [{:keys [op source nil-when-absent?]} (expressions at)
+            binding (get-in analysis [:scopes (second (first at)) :bindings at])]
+        (case op
+          :read
+          (when (and (not (bound at)) (= :projection (get-in binding [:reference :mode]))
+                     (= source (get-in binding [:reference :source]))
+                     (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
+                     (or (not nil-when-absent?) (= :null expected) (some #{:null} (types/union-members expected))))
+            (recur source (conj seen at)))
+          :invoke
+          (when (and (seq seen) (not (bound at)) (= :value (get-in binding [:reference :mode]))
+                     (= :ref (get-in binding [:expression :kind])))
+            at)
+          nil)))))
+
+
+(defn- inherited-value-checks
+  [analysis expressions scopes closures obligations]
+  (let [checks (into {} (keep (fn [{:keys [address kind trigger additional-types] :as o}]
+                                (when (= [:value-type :field-read nil] [kind trigger (seq additional-types)]) [address o]))) obligations)
+        bound (into #{} (mapcat (fn [{:keys [call-sites captures external-captures]}]
+                                  (into (mapv :target call-sites) (map :from) (concat captures external-captures)))) (vals (:closures analysis)))
+        effective (memoize (fn [at]
+                             (when-let [source (checks at)]
+                               (when (and (not (types/type-any? types/type-var? (:expected-type source)))
+                                          (validatable-type? (:expected-type source)))
+                                 (try (read-validator analysis expressions scopes closures source)
+                                      (catch clojure.lang.ExceptionInfo e
+                                        (when-not (= :input/compile-rejected (:type (ex-data e))) (throw e))))))))]
+    (into {}
+          (keep (fn [[at {:keys [expected-type]}]]
+                  (when (and (= :read (get-in expressions [at :op]))
+                             (not (types/type-any? types/type-var? expected-type)) (validatable-type? expected-type))
+                    (when-let [root (checked-projection-source analysis expressions at expected-type bound)]
+                      (let [type (:expected-type (checks root))]
+                        (when (and type (= type (effective root))
+                                   (or (= type expected-type) (some #{type} (types/union-members expected-type))))
+                          [at [root type]])))))) checks)))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
+        inherited (inherited-value-checks analysis expressions scopes closures obligations)
+        sources (into {} (vals inherited))
         callback-records (into #{} (mapcat :record-addresses) (vals closures))
         whole (into callback-records
                     (comp (filter #(and (= :input-field (:kind %)) (:whole-bindable? %))) (map :address))
                     (vals (get-in analysis [:public-input :routes])))]
-    (reduce (fn [plan {:keys [address expected-type additional-types kind] :as entry}]
+    (reduce (fn [plan {:keys [address expected-type additional-types kind trigger] :as entry}]
               (when (or (contains? (:value-obligations plan) address)
                         (contains? (:container-obligations plan) address))
                 (reject! :conflicting-runtime-obligations {:address address}))
               (cond
+                (and (= [:value-type :field-read] [kind trigger]) (contains? inherited address))
+                (assoc-in plan [:value-obligations address] [])
+
+                (and (= [:value-type :field-read] [kind trigger]) (types/list-type? (sources address)) (empty? additional-types))
+                (assoc-in plan [:value-obligations address] [(mapped-records/->ComputedElements (types/list-elem expected-type))])
+
                 (and (= :container-type kind)
                      (or (computed-native-record? analysis expressions scopes entry)
                          (lookup-native-record? analysis expressions scopes entry)))

@@ -128,3 +128,21 @@
     (is (= [{:path [1 0 :key] :code :type-mismatch}]
            (try (second rows)
                 (catch clojure.lang.ExceptionInfo e (:errors (ex-data e))))))))
+
+
+(deftest checked-computed-list-preserves-indexed-values-and-lazy-element-demand
+  (let [guard (mapped/build-check (mapped/->ComputedElements [:map :keyword :any]))
+        value [{:id 1}]
+        result (guard value)
+        events (atom [])
+        tail (lazy-seq (swap! events conj :tail) (list {"extra" 3}))
+        streamed (guard (cons {:id 2} tail))]
+    (is (identical? value result))
+    (is (= {:id 1} (get result 0)))
+    (is (= [{:id 1} {:id 2}] (conj result {:id 2})))
+    (is (= {:id 2} (first streamed) (first streamed)))
+    (is (empty? @events))
+    (is (= [{:path [1 0 :key] :code :type-mismatch}]
+           (try (dorun (take 2 streamed)) nil (catch clojure.lang.ExceptionInfo e (:errors (ex-data e))))))
+    (is (= [:tail] @events))
+    (is (thrown? clojure.lang.ExceptionInfo (guard nil)))))

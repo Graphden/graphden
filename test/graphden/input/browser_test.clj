@@ -845,3 +845,23 @@
     (doseq [input [invalid (wrap false)]]
       (is (= :execution-error/type-mismatch
              (try (invoke input nil) nil (catch clojure.lang.ExceptionInfo ex (:type (ex-data ex)))))))))
+
+
+(deftest projected-computed-list-retains-its-element-check-on-the-wire
+  (let [domain [:list [:map :keyword :any]]
+        source {:root {:input {:coll [:union :null domain] :key :int :default :any :computed domain}
+                       :return :any :bindings {[:computed] {:ref :name} [:key] {:value 0} [:default] {:value nil}}}
+                :name {:input {:value :any} :return domain}}
+        {:keys [options]} (checked-model source)
+        owner (fixture/id :root)
+        target (fixture/field-path :root [:coll])
+        row {:id (ids/binding-id owner (first target)) :fn-id owner :scope-path [] :target-path target
+             :expression-kind "projection" :projection-scope-path [] :projection-path (fixture/field-path :root [:computed])}
+        ctx (assoc-in (:context options) [:bindings (:id row)] row)
+        checked (analysis/analyze-effective-input ctx owner {:check-expression check/check-input-binding})
+        opt (assoc options :context ctx)
+        plan (browser/export-named checked opt)
+        [valid invalid] (run-browser plan [{:computed {:value [{:ok false}]}} {:computed {:value [{"bad" false}]}}])]
+    (is (= {:ok false} (wire/decode-value (:value valid))))
+    (is (some? (:error invalid)))
+    (is (some #{{:listOf {:mapOf ["keyword" "any"]}}} (tree-seq coll? seq plan)))))

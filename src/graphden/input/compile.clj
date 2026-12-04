@@ -113,4 +113,4 @@
   [ctx owner trusted]
   (let [{:keys [analysis implementations]} (analyze-stored ctx owner trusted)]
     {:analysis analysis
-     :invoke (compile-named analysis {:context ctx :implementations implementations})}))
+     :invoke (compile-named analysis {:context ctx :implementations implementations :detached-closures? true})}))

@@ -467,6 +467,14 @@
                 (recur (:ref-id edge) (subvec remaining 1) (select-keys child (filter uuid? (keys child))))))))))))
 
 
+(defn native-reader-slots
+  "Original native free operands that use this exact effective lookup key."
+  [graph {:keys [fn-id slot-id]}]
+  (into #{} (keep (fn [{native :slot-id :keys [kind]}]
+                    (when (and (= :free kind) (= slot-id (lookups/effective-reader-slot-id fn-id native graph)))
+                      native))) (bindings/collect-bindings fn-id graph)))
+
+
 (defn original-allocation-read
   "Resolve one claimed physical read from original source. Walk the full
    writer frame at each edge, using original reference and list-item UUIDs.
@@ -485,7 +493,7 @@
                    (= (:id binding) (:binding-id origin)) (= binding (:binding decl) (get-in decl [:callable :row]))
                    (= :callback (:mode decl)))
           {:owner owner :binding binding :declaration-frame (:declaration-frame decl)
-           :callable (:callable decl) :reader reader})))))
+           :callable (:callable decl) :reader reader :native-slots (native-reader-slots graph reader)})))))
 
 
 (defn- relative-origin

@@ -138,11 +138,7 @@
                    (seq originals) (every? #(= :any (:type (original-reader-type graph prepared @definition-index roots %))) originals))
           {:type :any :slot-id slot :type-id (:type-fn-id physical) :binding-id (:id row)
            :ref-fn-id (:ref-fn-id row) :readers (set originals)
-           :physical-readers
-           (into {} (map (fn [{:keys [fn-id slot-id] :as reader}]
-                           [reader (into #{} (keep (fn [{native :slot-id :keys [kind]}]
-                                                     (when (and (= :free kind) (= slot-id (lookups/effective-reader-slot-id fn-id native graph)))
-                                                       native))) (bindings/collect-bindings fn-id graph))])) readers)})))))
+           :physical-readers (into {} (map (juxt identity (partial env-routes/native-reader-slots graph))) readers)})))))
 
 
 (defn- public-input-names*

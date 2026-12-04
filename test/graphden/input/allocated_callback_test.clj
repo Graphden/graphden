@@ -11,31 +11,35 @@
     [graphden.executor.runtime :as rt]
     [graphden.input.compile :as compiled]
     [graphden.input.context :as context]
+    [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
+    [graphden.input.source-allocated-callbacks :as allocated]
     [graphden.input.source-callable-entries :as entries]
     [graphden.input.source-certification :as cert]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.source-package-fixtures :as fixtures]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snap]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.types.core :as types]))
 
 
 (defn- compile-source
-  [n forms funcs]
-  (let [id (partial ids/fn-id n)
-        natives (into {} (keep (fn [{:keys [name] :as f}] (when-let [impl (funcs name)] [name (assoc f :impl impl)]))) forms)
-        _ (doseq [[name f] natives] (registry/record-rich-types! (id name) name f))
+  [root forms funcs]
+  (let [natives (into {} (keep (fn [{:keys [name] :as f}]
+                                 (when-let [impl (funcs name)]
+                                   [name (merge f (if (map? impl) impl {:impl impl}))]))) forms)
+        _ (doseq [[name f] natives] (registry/record-rich-types! (ids/fn-id (:namespace f) name) name f))
         prepared (parse/prepare-module forms {} {})
         rows (parse/parse-prepared-module prepared)
         g (group-by :kind rows)
         raw {:fns (:fn g) :slots (:slot g) :fn-slots (:fn-slot g) :bindings (:binding g) :list-items (:binding-list-item g)}
         graph (lookups/build-lookups raw)
         roots (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
-        impls (into {} (map (fn [[name body]] [(id name) body])) funcs)
+        impls (into {} (map (fn [[name f]] [(ids/fn-id (:namespace f) name) (:impl f)])) natives)
         old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
-        root (id :root)
         legacy-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} root %)
         result (cert/verify-plan prepared forms {:legacy-graph graph} roots)
         pkg (:package result)]
@@ -102,7 +106,7 @@
                  :pass (fn [a _] (rt/resolve-arg a :body))
                  :pair (fn [a _]
                          (if (rt/resolve-arg a :demand) (mapv #(rt/resolve-arg a %) [:left :right]) []))}
-          {:keys [impls graph roots old raw prepared legacy-call result pkg root]} (compile-source n forms funcs)
+          {:keys [impls graph roots old raw prepared legacy-call result pkg root]} (compile-source (id :root) forms funcs)
           entry (get-in pkg [:closure-baselines root])
           original (first (filter #(= (id :cb) (:ref-fn-id %)) (get-in graph [:bindings-by-fn root])))
           source (:proposed entry)
@@ -240,7 +244,7 @@
                  :pass (fn [a _]
                          (let [{:keys [handler]} (rt/resolve-arg a :body)]
                            [@observed (mapv handler values)]))}
-          {:keys [impls roots legacy-call result pkg root]} (compile-source n forms funcs)
+          {:keys [impls roots legacy-call result pkg root]} (compile-source (id :root) forms funcs)
           entry (get-in pkg [:closure-baselines root])]
       (is (empty? (:blocked result)) (:blocked result))
       (is (= :authored-source-equivalent (:verification entry)))
@@ -266,3 +270,65 @@
             (reset! observed [])
             (is (= [[] values] (executor/with-fresh-call-cache #((:invoke program) {} {}))))
             (is (= values @observed))))))))
+
+
+(deftest original-route-keeps-its-writers-and-derived-reader-identities
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})
+            types/*type-aliases-override* (atom {:keyword-or-text [:union :keyword :text]})]
+    (let [n "app.common.tests"
+          owner (ids/fn-id n :_t-get-route)
+          callback (ids/fn-id n :_t-echo-handler)
+          forms (into [] (mapcat (fn [[path names]] (fixtures/declarations (str "packages/" path "/fns.edn") names)))
+                      [["core/refinements" #{:keyword-or-text}] ["core/collections" #{:assoc :assoc-empty :assoc-fn :list}]
+                       ["core/logic" #{:const}] ["app-base/common" #{:assoc-handler :method-map :route}]
+                       ["app-base/routes-method" #{:get-route}] ["app-base/tests" #{:_t-echo-handler :_t-get-route}]])
+          prove allocated/retained-read?
+          alias-read (atom nil)
+          {:keys [impls roots legacy-call graph result pkg]}
+          (with-redefs [allocated/retained-read?
+                        (fn [before after certs callables prior replacement]
+                          (let [accepted (prove before after certs callables prior replacement)]
+                            (when (and accepted (nil? (certs (:address prior))))
+                              (reset! alias-read [before after certs callables prior replacement]))
+                            accepted))]
+            (compile-source owner forms (select-keys @fixtures/web-base-definitions [:assoc :const :list])))
+          entry (get-in pkg [:closure-baselines owner])]
+      (is (= :authored-source-equivalent (:verification entry)) (:blocked result))
+      (is (some? @alias-read))
+      (when-let [[before after certs callables prior replacement] @alias-read]
+        (let [address (:address prior)
+              scope-path (second (:scope prior))
+              keypath [:scopes scope-path :bindings address]
+              source (get-in after (conj keypath :reference :source))
+              accepted? #(boolean (prove before %1 %2 callables prior %3))]
+          (is (false? (accepted? after (assoc-in certs [source ::allocated/native-slots] #{}) replacement)))
+          (is (false? (accepted? (assoc-in after (conj keypath :binding-id) (random-uuid)) certs replacement)))
+          (is (false? (accepted? (assoc-in after (conj keypath :reference :source) [[owner []] [(random-uuid)]]) certs replacement)))
+          (is (false? (accepted? after certs (assoc replacement :additional-types [:text]))))
+          (is (false? (accepted? after certs (assoc replacement :expected-type :any))))))
+      (when entry
+        (let [tables (select-keys (:context (snap/freeze-invocation pkg owner roots)) [:fns :fields :members :bindings])
+              original (get-in graph [:bindings-by-fn owner])
+              literal (some #(when (= "/t" (:value %)) %) original)
+              handler (some #(when (= callback (:ref-fn-id %)) %) original)
+              projection-id (migration/derived-id :forwarded-field owner [] (:slot-id literal))
+              projection (get-in tables [:bindings projection-id])
+              writer (get-in tables [:bindings (:id literal)])
+              trusted (into {} (map (fn [[id f]] [id {:signature (get roots id) :impl f}])) impls)
+              runs [(execution/compile-package pkg owner roots impls)
+                    (compile-staged n pkg owner roots impls entry (:proposed entry))
+                    (compiled/compile-stored (context/build-context tables) owner trusted)]]
+          (is (= "/t" (:value writer)))
+          (is (= callback (get-in tables [:bindings (:id handler) :ref-fn-id])))
+          (is (= [:projection [] [(:slot-id literal)] (:target-path writer)]
+                 [(keyword (:expression-kind projection)) (:scope-path projection) (:target-path projection) (:projection-path projection)]))
+          (is (not= (:id writer) projection-id))
+          (doseq [p runs] (is (= :checked (get-in p [:analysis :status]))))
+          (doseq [invoke (cons #(legacy-call {}) (map (fn [p] #((:invoke p) {} {})) runs))]
+            (let [[path verb-map] (invoke)
+                  h (get-in verb-map ["get" "handler"])
+                  requests [nil false {:unrelated false}]]
+              (is (= "/t" path))
+              (is (= #{"get"} (set (keys verb-map))))
+              (is (= requests (mapv h requests))))))))))

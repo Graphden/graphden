@@ -1611,13 +1611,13 @@
 
 
 (defn- joint-reader
-  [snapshot owner original anchor writer candidates reader]
+  [snapshot owner original anchor writer candidates callable reader]
   (let [[one & more] (keep (partial joint-reader-candidate snapshot owner reader) candidates)]
     (when (and one (empty? more))
       (let [{:keys [path route certificate chain]} one
             [[_ uses] fields :as address] (:address route)
             row (rows/normalize {:kind :input-binding :fn-id owner :org-id (get-in snapshot [:fns owner :org-id])
-                                 :id (if (empty? uses) (ids/binding-id owner (first fields)) (migration/derived-id :forwarded-field owner uses (first fields)))
+                                 :id (migration/derived-id :forwarded-field owner uses (first fields))
                                  :scope-path uses :target-path fields :expression-kind "projection" :value-present false
                                  :projection-scope-path [] :projection-path (:target-path writer)})]
         (when-not (and (empty? uses) (some? (:org-id row)))
@@ -1626,7 +1626,9 @@
                   :owner-parents (get-in snapshot [:fns owner :parent-ids])
                   :public-path path :address address :source-names [(:field anchor)]
                   :nested-reader? true :original-reader reader :retained-projection-chain chain
-                  ::reads/owner-writer writer :row (if (empty? uses) (dissoc row :org-id) row)}))))))
+                  ::reads/owner-writer writer :row (if (empty? uses) (dissoc row :org-id) row)}
+                 (when callable
+                   {::allocated/native-slots (:native-slots ((:source-allocation-read snapshot) (:row callable) reader))})))))))
 
 
 (defn- owner-structure
@@ -1734,7 +1736,7 @@
                                                   (filter #(= :input-field (:kind (val %))) (get-in producer-graph [:public-input :routes])))))
                                    bodies)
                   readers (into [] (mapcat (fn [{:keys [anchor original readers]}]
-                                             (map (partial joint-reader snapshot owner original anchor (:row anchor) candidates)
+                                             (map (partial joint-reader snapshot owner original anchor (:row anchor) candidates (callables (get-in anchor [:row :id])))
                                                   (sort-by pr-str readers)))) cells)
                   mapped (set (keep :address readers))
                   uncovered (remove (fn [{:keys [producer-graph initializer]}]
@@ -1930,7 +1932,7 @@
                           from (get-in prior [:reference :source])]
                       (cond
                         (= check replacement) result
-                        (and (seq callables) (allocated/retained-read? before after (certified address) callables check replacement))
+                        (and (seq callables) (allocated/retained-read? before after certified callables check replacement))
                         (cond-> result replacement (conj replacement))
                         (and original-operands replacement (operands/retained-read? original-operands before after certified check replacement))
                         (conj result replacement)

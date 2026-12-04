@@ -1107,6 +1107,14 @@
   (assoc fd :name fn-name))
 
 
+(defn native-declaration-records
+  "Physical declarations from the trusted loader, including admitted format-2
+   rows that already have independent input-type and field identities."
+  [defs extra-name->id admitted]
+  (let [forms (mapv def-pair->fn-def-record (apply dissoc defs (keys admitted)))]
+    (into (records/parse-module forms extra-name->id) (mapcat val admitted))))
+
+
 (defn sync-defs-to-storage!
   "Sync fn-defs to storage via the records-parser pipeline. Both
    base-fn defs ({fn-name → fn-def} from the loader) and type-rows
@@ -1135,8 +1143,7 @@
                                    [id (get-in registered [:by-id id])])))
                           defs)
          native (when checked-declarations (checked-declarations signatures))
-         fn-def-records (mapv def-pair->fn-def-record (apply dissoc defs (keys native)))
-         records-list (into (records/parse-module fn-def-records extra-name->id) (mapcat val native))
+         records-list (native-declaration-records defs extra-name->id native)
          trusted-signatures (native-abi/with-physical-abis signatures records-list)
          name->id (composition/write-records! storage records-list ns-id-map)]
      ;; A package boot can retain the exact signature from its registration

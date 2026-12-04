@@ -6,6 +6,8 @@
     [graphden.input.generated-source :as generated]
     [graphden.input.source-certification :as certification]
     [graphden.packages.loader :as loader]
+    [graphden.packages.native-abi :as native-abi]
+    [graphden.packages.primitive-input :as primitive]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.sync :as sync]
     [graphden.types.core :as types]
@@ -20,13 +22,19 @@
             registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})
             shapes/*marker-registry-override* (atom (shapes/markers-snapshot))]
-    (let [{:keys [fn-defs base-fn-defs]} (loader/load-packages package-names)]
+    (let [{:keys [fn-defs base-fn-defs] :as packages} (loader/load-packages package-names)]
       (sync/register-type-aliases! fn-defs)
       (doseq [[name {module-ns :namespace :as base}] base-fn-defs]
         (registry/record-rich-types! (ids/fn-id module-ns name) name base))
-      (reduce-kv (fn [roots name {module-ns :namespace :as base}]
-                   (update roots (ids/fn-id module-ns name) callbacks/annotate-signature base))
-                 (:by-id @registry/*rich-types-override*) base-fn-defs))))
+      (let [signatures (reduce-kv (fn [roots name {module-ns :namespace :as base}]
+                                    (update roots (ids/fn-id module-ns name) callbacks/annotate-signature base))
+                                  (:by-id @registry/*rich-types-override*) base-fn-defs)
+            primitives (primitive/declarations base-fn-defs)
+            admitted (when (seq primitives)
+                       (let [impls (registry/compute-base-fns-map base-fn-defs)]
+                         (update-vals primitives #(primitive/checked-records % impls signatures))))
+            records (registry/native-declaration-records base-fn-defs (sync/compute-all-fn-name-ids packages) admitted)]
+        (native-abi/with-physical-abis signatures records)))))
 
 
 (defn cli-options

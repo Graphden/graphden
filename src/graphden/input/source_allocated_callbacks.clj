@@ -132,19 +132,37 @@
        (types/fn-type? type) (types/type-any? types/type-var? type)))
 
 
+(defn- native-alias-reader?
+  [before after address certificate]
+  (let [[scope [slot]] address
+        original (:original-reader certificate)
+        old (reads/binding-at before address)
+        projected (reads/binding-at after address)
+        from (:address certificate)]
+    (and (= [slot] (second address)) (contains? (::native-slots certificate) slot)
+         (= (:fn-id original) (get-in after [:scopes (second scope) :fn-id]))
+         (= from [scope [(:slot-id original)]] (get-in old [:reference :source]) (get-in projected [:reference :source]))
+         (uuid? (:binding-id old)) (= (:binding-id old) (:binding-id projected))
+         (= (:origin-fn-id old) (:origin-fn-id projected))
+         (= :projection (get-in old [:reference :mode]) (get-in projected [:reference :mode]))
+         (= {:kind :projection :scope scope :path (second from)} (:expression old) (:expression projected)))))
+
+
 (defn retained-read?
   "Match an original generic callback read to its checked projection. The
    ordinary checker either retains the specialized field-read or proves the
    binding statically. Repeated binders share the same substitution."
-  [before after certificate callables {:keys [address scope path expected-type] :as prior} replacement]
-  (let [writer (::reads/owner-writer certificate)
+  [before after certificates callables {:keys [address scope path expected-type] :as prior} replacement]
+  (let [reader (reads/binding-at after address)
+        certificate (or (certificates address) (certificates (get-in reader [:reference :source])))
+        projected (reads/binding-at after (:address certificate))
+        writer (::reads/owner-writer certificate)
         callable (get callables (:id writer))
         allocation [[(:fn-id after) []] (:target-path writer)]
         binding (reads/binding-at after allocation)
         native (get-in before [:scopes (second scope)])
         installed (get-in after [:scopes (second scope)])
         declaration (descriptor/find-node (:declared-contract native) path)
-        reader (reads/binding-at after address)
         actual (get-in binding [:reference :actual-type])
         resolved (:expected-type reader)
         closure (get-in after [:closures allocation])
@@ -157,13 +175,15 @@
     (and callable (some? declaration) (= declaration (descriptor/find-node (:declared-contract installed) path))
          (= (:fn-id native) (:fn-id installed)) (= (:signature-source native) (:signature-source installed))
          (reads/field-read? prior) (types/fn-type? expected-type)
-         (= address (:address certificate))
+         (or (= address (:address certificate)) (and replacement (native-alias-reader? before after address certificate)))
+         (= (get-in certificate [:row :id]) (:binding-id projected))
          (= (:id writer) (:binding-id binding) (get-in callable [:row :id]))
          (= {:kind :ref :fn-id (get-in callable [:row :ref-fn-id])} (:expression binding))
          (= :graph-callable (get-in binding [:reference :mode])) (true? (get-in binding [:reference :capture-resolved?]))
          (= actual (:callable-type closure))
          (= :projection (get-in reader [:reference :mode]))
-         (= allocation (get-in reader [:reference :source]))
+         (= :projection (get-in projected [:reference :mode]))
+         (= allocation (get-in projected [:reference :source]))
          (types/type-any? types/type-var? expected-type)
          (apply = (map variables/canonical-value-binders
                        [(shapes/normalise-fn-type (:type callable)) (:dispatch-type binding) expected-type]))

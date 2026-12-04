@@ -1127,7 +1127,7 @@
   [{:keys [original-reader edges address public-path row]}]
   (and original-reader (empty? edges) (= 1 (count public-path))
        (= [(:fn-id row) []] (first address))
-       (= (:id row) (ids/binding-id (:fn-id row) (first (:target-path row))))))
+       (= (:id row) (migration/derived-id :forwarded-field (:fn-id row) [] (first (:target-path row))))))
 
 
 (defn- reader-bind-key

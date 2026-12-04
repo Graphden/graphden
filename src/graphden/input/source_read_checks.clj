@@ -23,6 +23,19 @@
   (get-in graph [:scopes scope :bindings address]))
 
 
+(defn constraining-checks
+  "Compare semantic read restrictions during offline source replay. A bare
+   Any validator accepts its value unchanged; its address is not a restriction.
+   Keep additional domains, other triggers and unknown check metadata intact."
+  [checks]
+  (into #{}
+        (remove (fn [{:keys [expected-type additional-types] :as check}]
+                  (and (field-read? check) (= :any expected-type) (empty? additional-types)
+                       (every? #{:id :address :scope :path :kind :trigger :expected-type :additional-types}
+                               (keys check)))))
+        checks))
+
+
 (defn value-use
   "Return the use scope of an unchanged value reference in both graphs."
   [before after address]

@@ -1048,14 +1048,14 @@
 
 (defn- scoped-checks-match?
   [snapshot analyze before after certificates]
-  (let [current (set (:obligations after))
+  (let [current (reads/constraining-checks (:obligations after))
         mapped-checks (keep ::mapped-checks certificates)
         mapped-removed (into #{} (mapcat :removed) mapped-checks)
         mapped-nested (into #{} (mapcat :nested) mapped-checks)
         original (into #{}
                        (comp (remove mapped-removed) (remove #(and (not (current %)) (literal-lookup/proves-read? before after certificates %)))
                              (map #(if (current %) % (specialize-generated-read before after %))))
-                       (literal-checks/replay before after certificates))
+                       (reads/constraining-checks (literal-checks/replay before after certificates)))
         uses-positional? #(some? (get-in after [:closures (:address %) :original-parameters]))
         certificates (if (and (= current original) (not-any? uses-positional? certificates))
                        certificates
@@ -1102,7 +1102,8 @@
     (and (every? :checked-callable (filter uses-positional? certificates))
          (or (= prior current)
              (and (every? current prior)
-                  (let [ref-checks (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates)
+                  (let [ref-checks (reads/constraining-checks
+                                     (into (into prior mapped-nested) (mapcat #(reference-field-checks snapshot analyze before after %)) certificates))
                         annotations (into #{} (keep #(annotation-field-check snapshot before after %)) certificates)]
                     (and (every? current ref-checks)
                          (every? (fn [check]

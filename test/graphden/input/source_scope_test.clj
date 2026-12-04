@@ -11,17 +11,50 @@
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-nullable-readers :as nullable-readers]
     [graphden.input.source-query-parameters :as query-parameters]
+    [graphden.input.source-read-checks :as reads]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-scope :as scope]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
-    [graphden.types.check :as check]))
+    [graphden.types.check :as check]
+    [graphden.types.validator :as validator]))
 
 
 (defn- demo-id
   [name]
   (ids/fn-id "demo" name))
+
+
+(deftest scoped-replay-keeps-restrictions-when-universal-read-addresses-change
+  (let [owner (demo-id :universal-read)
+        check-at (fn [field type]
+                   (let [scope [owner []] path [(ids/slot-id owner field)] address [scope path]]
+                     {:id [address :value-type :field-read] :address address :scope scope :path path
+                      :kind :value-type :trigger :field-read :expected-type type}))
+        old (check-at :old :any) moved (check-at :new :any)
+        replay (fn [prior current]
+                 (#'scope/scoped-checks-match? {} (fn [& _] (throw (ex-info "Unexpected reference analysis" {})))
+                                               {:obligations prior} {:obligations current} []))
+        calls (atom 0)
+        delayed (delay (swap! calls inc))]
+    (is (replay [old] [moved]))
+    (is (replay [old] []))
+    (is (replay [] [moved]))
+    (doseq [value [nil false {} [] (fn [] :value) delayed]]
+      (is (identical? value (validator/validate! :any value))))
+    (is (zero? @calls))
+    (doseq [restricted [(check-at :old :text)
+                        (check-at :old [:secret :any])
+                        (assoc old :additional-types [:text])
+                        (assoc old :constraint {:min 1})
+                        (assoc old :trigger :call)
+                        (assoc old :id :forged)]]
+      (is (= #{restricted} (reads/constraining-checks [restricted])))
+      (is (not (replay [restricted] [moved]))))
+    (let [text (check-at :text :text)]
+      (is (replay [old text] [moved text]))
+      (is (not (replay [old text] [moved]))))))
 
 
 (deftest captured-writer-replay-preserves-literal-presence-and-reference-mode

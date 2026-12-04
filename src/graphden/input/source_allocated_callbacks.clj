@@ -5,7 +5,11 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
-    [graphden.input.source-use-paths :as use-paths]))
+    [graphden.input.source-read-checks :as reads]
+    [graphden.input.source-use-paths :as use-paths]
+    [graphden.input.variables :as variables]
+    [graphden.types.core :as types]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (defn inputs
@@ -83,7 +87,7 @@
           (filter #(= :input-field (:kind (val %))) (get-in producer [:public-input :routes])))]
     (when (and (= (set (:parameters callable)) (set (map (comp :parameter :site) (filter :site proposed))))
                (every? some? proposed))
-      {:binding-id id :address [[owner []] (:target-path row)]
+      {:binding-id id :type-id (:type-id callable) :address [[owner []] (:target-path row)]
        :call-sites (mapv :site (filter :site proposed))
        :writer-reads (mapv :writer-read (filter :writer-read proposed))
        :parameters (:parameters callable) :readers (mapv :reader (filter :reader proposed))})))
@@ -104,9 +108,10 @@
 
 
 (defn retained?
-  [graph bindings {:keys [address binding-id parameters call-sites writer-reads]}]
+  [graph bindings {:keys [address binding-id type-id parameters call-sites writer-reads]}]
   (let [closure (get-in graph [:closures address])]
-    (and (= binding-id (:binding-id (get bindings address)))
+    (and (uuid? type-id) (= type-id (:type-id (descriptor/find-node (get-in graph [:scopes [] :declared-contract]) (second address))))
+         (= binding-id (:binding-id (get bindings address)))
          (= parameters (:parameters closure))
          (= (frequencies call-sites) (frequencies (:call-sites closure)))
          (every? (fn [{:keys [address binding-id]}]
@@ -116,3 +121,48 @@
                           (= [(:fn-id graph) []] (first source))
                           (= binding-id (:binding-id (get bindings source)))))) writer-reads)
          (empty? (:captures closure)) (empty? (:external-captures closure)))))
+
+
+(defn generic-carrier?
+  [row {:keys [type type-id] :as callable}]
+  (and (uuid? type-id) (= row (:row callable))
+       (types/fn-type? type) (types/type-any? types/type-var? type)))
+
+
+(defn retained-read?
+  "Match an original generic callback read to its checked projection. The
+   ordinary checker either retains the specialized field-read or proves the
+   binding statically. Repeated binders share the same substitution."
+  [before after certificate callables {:keys [address scope path expected-type] :as prior} replacement]
+  (let [writer (::reads/owner-writer certificate)
+        callable (get callables (:id writer))
+        allocation [[(:fn-id after) []] (:target-path writer)]
+        binding (reads/binding-at after allocation)
+        native (get-in before [:scopes (second scope)])
+        installed (get-in after [:scopes (second scope)])
+        declaration (descriptor/find-node (:declared-contract native) path)
+        reader (reads/binding-at after address)
+        actual (get-in binding [:reference :actual-type])
+        concrete (:expected-type reader)
+        proof (get-in after [:proofs address :status])]
+    (and callable (some? declaration) (= declaration (descriptor/find-node (:declared-contract installed) path))
+         (= (:fn-id native) (:fn-id installed)) (= (:signature-source native) (:signature-source installed))
+         (reads/field-read? prior) (types/fn-type? expected-type)
+         (= address (:address certificate))
+         (= (:id writer) (:binding-id binding) (get-in callable [:row :id]))
+         (= {:kind :ref :fn-id (get-in callable [:row :ref-fn-id])} (:expression binding))
+         (= :graph-callable (get-in binding [:reference :mode])) (true? (get-in binding [:reference :capture-resolved?]))
+         (= actual (get-in after [:closures allocation :callable-type]))
+         (= :projection (get-in reader [:reference :mode]))
+         (= allocation (get-in reader [:reference :source]))
+         (types/type-any? types/type-var? expected-type)
+         (apply = (map variables/canonical-value-binders
+                       [(shapes/normalise-fn-type (:type callable)) (:dispatch-type binding) expected-type]))
+         (= expected-type (:dispatch-type reader))
+         (types/fn-type? concrete) (not (types/type-any? types/type-var? concrete))
+         (= concrete (get-in reader [:reference :actual-type]) (types/resolve (:substitution after) expected-type)
+            (types/resolve (:substitution after) (:dispatch-type binding)))
+         (types/subtype? actual concrete)
+         (if replacement
+           (= (assoc prior :expected-type concrete) replacement)
+           (and (= :checked proof) (empty? (:additional-types prior)))))))

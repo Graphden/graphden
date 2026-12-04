@@ -1686,7 +1686,9 @@
                                        (or (get-in callables [(:id binding) :type])
                                            (get-in value-carriers [(:id binding) :type])
                                            (get-in producers [(:id binding) :scopes [] :signature :return])))]
-                            (when-not (and type (not (types/type-any? types/type-var? type))
+                            (when-not (and type
+                                           (or (not (types/type-any? types/type-var? type))
+                                               (allocated/generic-carrier? binding (callables (:id binding))))
                                            (not-any? #(= field (:name %)) (get-in before [:public-input :scope-contracts [owner []] :fields])))
                               (reject! :joint-writer-type-required))
                             {:field field :source-field (peek source-path) :type type :authored (get-in source source-path)
@@ -1905,7 +1907,7 @@
 
 
 (defn- captured-input-checks?
-  [before after writer-address root-row readers writer-rows original-contracts carriers]
+  [before after writer-address root-row readers writer-rows original-contracts carriers callables]
   (let [current-checks (into {} (map (juxt :id identity)) (:obligations after))
         old (set (:obligations before))
         certified (into {} (map (juxt :address identity)) readers)
@@ -1926,6 +1928,8 @@
                           from (get-in prior [:reference :source])]
                       (cond
                         (= check replacement) result
+                        (and (seq callables) (allocated/retained-read? before after (certified address) callables check replacement))
+                        (cond-> result replacement (conj replacement))
                         (and original-contracts (nil? replacement) (direct/checked-provisional-read? original-contracts before after check)) result
                         (and (nil? replacement) (some ::reads/owner-writer readers)
                              (reads/projected-record-result? before after certified check)) result
@@ -2109,7 +2113,7 @@
                    (public-domains/retained? after anchors)
                    (public-cells/retained? after public-cells)
                    (external/preserves-capture-inputs? before after readers (constantly false))
-                   (captured-input-checks? before after address root-row readers root-rows original-contracts carriers)
+                   (captured-input-checks? before after address root-row readers root-rows original-contracts carriers callables)
                    (installed-captured-writer? owner current root-row callables)
                    (every? #(installed-captured-writer? owner current % callables) root-rows)
                    (every? (fn [{:keys [field type expression]}]

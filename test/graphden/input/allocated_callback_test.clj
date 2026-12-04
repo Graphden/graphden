@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as executor]
+    [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.interface :as interface]
@@ -13,6 +14,7 @@
     [graphden.input.package-execution :as execution]
     [graphden.input.source-callable-entries :as entries]
     [graphden.input.source-certification :as cert]
+    [graphden.input.source-env-routes :as routes]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snap]
     [graphden.packages.native-abi :as native]
@@ -26,19 +28,22 @@
             registry/*per-org-rich-override* (atom {})]
     (let [n "test.callable.owner"
           id (partial ids/fn-id n)
-          ft [:fn {:arg :text} :text]
+          generic? (contains? #{:generic :linked :incompatible} variant)
+          ft (case variant :generic [:fn {:arg 'b} 'c] (:linked :incompatible) [:fn {:arg 'b} 'b] [:fn {:arg :text} :text])
+          input (if generic? :handler :function)
+          reader (fn [value] (cond-> {:x {:value value}} (not generic?) (assoc :function {:as :handler :type ft})))
           public {:type :any :required false}
           optional {:type :bool :required false}
           observed (atom [])
           seen (atom [])
           forms (mapv #(assoc % :namespace n)
-                      (cond-> [{:name :observe :args {:x public :arg :text} :return-type :text :effects #{:time}}
-                               {:name :call :args {:function ft :x :text} :return-type :text}
+                      (cond-> [{:name :observe :args {:x public :arg :text} :return-type (if (= variant :incompatible) :int :text) :effects #{:time}}
+                               {:name :call :args {input ft :x :text} :return-type :text}
                                {:name :pair :args {:left :text :right :text :x public :demand optional} :return-type [:list :text]}
                                (cond-> {:name :cb :parent :observe :lambda-params [:arg]}
                                  (= :sibling variant) (assoc :args {:x {:as :ticket}}))
-                               {:name :read :parent :call :args {:function {:as :handler :type ft} :x {:value "inner"}}}
-                               {:name :other :parent :call :args {:function {:as :handler :type ft} :x {:value "second"}}}
+                               {:name :read :parent :call :args (reader "inner")}
+                               {:name :other :parent :call :args (reader "second")}
                                {:name :root :parent :pair :args (cond-> {:handler :cb :left :read
                                                                          :right (case variant :one {:value "right"} :distinct :other :read)}
                                                                   (= :sibling variant) (assoc :ticket :produce))}]
@@ -56,9 +61,9 @@
           funcs {:observe (fn [a _]
                             (let [x (rt/resolve-arg a :x) arg (rt/resolve-arg a :arg)]
                               (swap! observed conj [:callback x arg])
-                              (str x "/" arg)))
+                              (if (= variant :incompatible) (count arg) (str x "/" arg))))
                  :call (fn [a _]
-                         (let [func (rt/resolve-arg a :function) x (rt/resolve-arg a :x)]
+                         (let [func (rt/resolve-arg a input) x (rt/resolve-arg a :x)]
                            (swap! seen conj func)
                            (swap! observed conj [:reader x])
                            (func "pos")))
@@ -85,13 +90,25 @@
           source (:proposed entry)
           [initializer] (filter #(= [:ref :test.callable.owner/cb] (get-in source [:bind %])) (keys (:input source)))
           anchor (when initializer (ids/slot-id root initializer))]
-      (if (= :conflict variant)
+      (cond
+        (= :incompatible variant) (is (some? (get-in result [:blocked root])))
+        (= :conflict variant)
         (let [args {:x "outside" :demand true}
               caller-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} (id :caller) args)]
           (is (= ["outside/pos" "outside/pos"] (executor/with-fresh-call-cache #(legacy-call args))))
           (is (= ["physical/pos" "physical/pos"] (executor/with-fresh-call-cache caller-call)))
           (is (some? (get-in result [:blocked root]))))
-        (is (empty? (:blocked result)) (:blocked result)))
+        :else (is (empty? (:blocked result)) (:blocked result)))
+      (when generic?
+        (let [physical (:slot-id original)
+              fk (get-in graph [:slot-map physical :type-fn-id])
+              writer (first (filter #(= physical (:slot-id %)) (bindings/collect-env-bindings root graph)))
+              forged (assoc-in graph [:fn-map fk :constraint] [:fn {:arg 'b} :bool])]
+          (is (= ft (get-in graph [:fn-map fk :constraint])))
+          (is (= original (:row (routes/callable-writer graph root writer))))
+          (is (nil? (routes/callable-writer forged root writer)))
+          (is (nil? (routes/callable-writer (assoc-in graph [:slot-map physical :type-fn-id] (ids/primitive-fn-id :text))
+                                            root writer)))))
       (when (= :incoming variant)
         (let [indexed (assoc graph ::writers/incoming (delay (writers/incoming-uses graph)))
               physical (ids/slot-id (id :pass) :body)
@@ -110,7 +127,7 @@
                                                        grandparent {:x "outside" :demand true}))))
           (is (= ["outside/pos" "outside/pos"]
                  (executor/with-fresh-call-cache #((:invoke grandcall) {:body {:body {:x "outside" :demand true}}} {}))))))
-      (is (= (when-not (= :conflict variant) :authored-source-equivalent) (:verification entry)))
+      (is (= (when-not (#{:incompatible :conflict} variant) :authored-source-equivalent) (:verification entry)))
       (is (= #{:x :demand} (:accepted (surface/surface-names root graph))))
       (when entry
         (let [tables (select-keys (:context (snap/freeze-invocation pkg root roots)) [:fns :fields :members :bindings])
@@ -133,6 +150,20 @@
           (is (= [(:id original) root [] [anchor] (id :cb)]
                  ((juxt :id :fn-id :scope-path :target-path :ref-fn-id) observed-row)))
           (is (= (get-in graph [:slot-map (:slot-id original) :type-fn-id]) (:type-fn-id writer)))
+          (when generic?
+            (is (= ft (get-in source [:input initializer :type])))
+            (doseq [changed [[:fn {:arg 'b} :bool] [:fn {:arg 'b} 'c #{}] [:secret ft]]]
+              (is (thrown? clojure.lang.ExceptionInfo (stage (assoc-in source [:input initializer :type] changed)))))
+            (doseq [program programs]
+              (let [analysis (:analysis program)
+                    locations (for [[address binding] (get-in analysis [:public-input :bindings])
+                                    :when (= [[root []] [anchor]] (get-in binding [:reference :source]))] address)
+                    scoped (filter #(and (= [(:slot-id original)] (:path %))
+                                         (= :field-read (:trigger %))) (:obligations analysis))]
+                (is (= 2 (count locations)))
+                (is (every? #(= :checked (get-in analysis [:proofs % :status])) locations))
+                (is (= (if (= :linked variant) 0 2) (count scoped)))
+                (is (every? #(= [:fn {:arg :text} :text :any :unknown] (:expected-type %)) scoped)))))
           (is (= (mapv #(vector % :handler) ports)
                  (sort (keep (fn [[key v]] (when (= [:project [initializer]] v) key)) (:bind source)))))
           (if (= :sibling variant)
@@ -165,6 +196,11 @@
           (doseq [program programs]
             (is (= :unknown-input-field
                    (try ((:invoke program) {:handler identity} {}) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))))))
+
+
+(deftest scoped-polymorphic-callback-retains-its-physical-type-and-readers
+  (doseq [variant [:generic :linked :incompatible]]
+    (testing (name variant) (check-allocation variant))))
 
 
 (deftest original-callable-retains-one-owner-cell

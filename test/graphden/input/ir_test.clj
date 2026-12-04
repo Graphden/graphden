@@ -12,6 +12,7 @@
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.reference :as reference]
     [graphden.types.validator :as validator]))
 
 
@@ -773,14 +774,15 @@
 (deftest polymorphic-closure-contract-must-agree-for-every-substitution
   (let [actual '[:fn {:value b} [:union :null a b] #{} #{:jvm-server}]
         expected (assoc actual 3 :any 4 :unknown)
-        fits? (fn [a b] (#'ir/checked-closure-subtype? a b false))]
+        fits? (fn [a b] (reference/checked-closure-subtype? a b false))]
     (is (fits? actual expected))
     (let [renamed (assoc expected 1 {:item 'b})]
       (is (not (fits? actual renamed)))
-      (is (#'ir/checked-closure-subtype? actual renamed true))
-      (is (not (#'ir/checked-closure-subtype? actual (assoc renamed 1 {:item 'a}) true))))
+      (is (reference/checked-closure-subtype? actual renamed true))
+      (is (not (reference/checked-closure-subtype? actual (assoc renamed 1 {:item 'a}) true))))
     (is (not (fits? actual (assoc-in expected [1 :value] 'a))))
     (is (not (fits? actual (assoc expected 2 'w))))
+    (is (not (fits? actual (assoc expected 2 [:secret (nth actual 2)]))))
     (is (not (fits? (assoc actual 3 #{:io}) (assoc expected 3 #{}))))
     (is (not (fits? actual (assoc expected 4 #{:browser-main}))))))
 

@@ -11,6 +11,13 @@
     [graphden.types.reference :as reference]))
 
 
+(defn direct-unary-sites?
+  "Every invocation site receives the whole, single positional argument."
+  [parameters call-sites]
+  (and (= 1 (count parameters)) (seq call-sites)
+       (every? #(= [(first parameters) []] ((juxt :parameter :value-path) %)) call-sites)))
+
+
 (defn- source-address
   [graph [[owner use-path] field-path]]
   (let [boundary (reduce max 0 (keep (fn [path]

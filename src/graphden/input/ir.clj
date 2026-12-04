@@ -4,6 +4,7 @@
   (:require
     [graphden.input.asserted-dictionary :as asserted-dictionary]
     [graphden.input.callback-input :as callback-input]
+    [graphden.input.captures :as captures]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
@@ -1240,17 +1241,20 @@
          (= [] parameters call-sites (get-in node [:signature :lambda-params]) (:lambda-params declaration)))))
 
 
+(defn- declared-unary?
+  [analysis scope parameters]
+  (let [node (get-in analysis [:scopes (second scope)])
+        declaration (get (::declarations analysis) (:fn-id node))]
+    (and (= (:fn-id node) (:id declaration)) (= 1 (count parameters))
+         (= parameters (mapv keyword (:lambda-params declaration))
+            (mapv keyword (get-in node [:signature :lambda-params]))))))
+
+
 (defn- declared-record-parameter?
   [analysis scope parameters call-sites callable-type]
-  (let [node (get-in analysis [:scopes (second scope)])
-        declaration (get (::declarations analysis) (:fn-id node))
-        parameter (first parameters)]
-    (and (= (:fn-id node) (:id declaration))
-         (= 1 (count parameters))
-         (= parameters (mapv keyword (:lambda-params declaration))
-            (mapv keyword (get-in node [:signature :lambda-params])))
-         (types/record-type? (get (types/fn-args callable-type) parameter))
-         (seq call-sites) (every? #(seq (:value-path %)) call-sites))))
+  (and (declared-unary? analysis scope parameters)
+       (types/record-type? (get (types/fn-args callable-type) (first parameters)))
+       (seq call-sites) (every? #(seq (:value-path %)) call-sites)))
 
 
 (defn- original-unary-sites?
@@ -1437,19 +1441,6 @@
           expressions)))
 
 
-(defn- checked-closure-subtype?
-  [actual expected original-unary?]
-  (and (types/fn-type? actual) (types/fn-type? expected)
-       ;; Equal scoped argument and result expressions stay equal under every
-       ;; substitution. The ordinary subtype check still bounds effects and targets.
-       (or (and (or (= (types/fn-args actual) (types/fn-args expected))
-                    (and original-unary? (= 1 (count (types/fn-args expected)))
-                         (= (vals (types/fn-args actual)) (vals (types/fn-args expected)))))
-                (or (= (types/fn-ret actual) (types/fn-ret expected)) (= :any (types/fn-ret expected))))
-           (not-any? #(types/type-any? types/type-var? %) [actual expected]))
-       (types/subtype? actual expected)))
-
-
 (defn- enclosing-value-callbacks
   [expressions]
   (into #{}
@@ -1515,6 +1506,8 @@
                                             (= original-parameters (get-in analysis [::scoped-references binding-id :original-parameters]))
                                             (original-unary-sites? analysis scope binding-id parameters call-sites))
                        positional-unary? (or original-unary?
+                                             (and (declared-unary? analysis scope parameters)
+                                                  (captures/direct-unary-sites? parameters call-sites))
                                              (and (= 1 (count parameters)) (seq call-sites)
                                                   (or (every? #(= [] (:value-path %)) call-sites)
                                                       (declared-record-parameter? analysis scope parameters call-sites callable-type))
@@ -1533,7 +1526,7 @@
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
                      (reject! :unsupported-closure-scope {:address address}))
                    (when-not (and (= callable-type (:callable-type reference))
-                                  (checked-closure-subtype? callable-type (or (types/set-predicate-signature type) type) positional-unary?))
+                                  (reference/checked-closure-subtype? callable-type (or (types/set-predicate-signature type) type) positional-unary?))
                      (reject! :unproved-closure-contract {:address address}))
                    (doseq [{:keys [from source role via] :as capture} captures]
                      (when-not (and (= :capture role) (= binding-id via) (= owner (first source))

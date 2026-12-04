@@ -11,6 +11,21 @@
   (some? (types/callable-signature return-type)))
 
 
+(defn checked-closure-subtype?
+  "Check a graph closure against its field type under every remaining scoped
+   binder. A proved unary positional call can rename its single parameter."
+  [actual expected positional-unary?]
+  (and (types/fn-type? actual) (types/fn-type? expected)
+       ;; Equal scoped argument and result expressions stay equal under every
+       ;; substitution. The ordinary subtype check still bounds effects and targets.
+       (or (and (or (= (types/fn-args actual) (types/fn-args expected))
+                    (and positional-unary? (= 1 (count (types/fn-args expected)))
+                         (= (vals (types/fn-args actual)) (vals (types/fn-args expected)))))
+                (or (= (types/fn-ret actual) (types/fn-ret expected)) (= :any (types/fn-ret expected))))
+           (not-any? #(types/type-any? types/type-var? %) [actual expected]))
+       (types/subtype? actual expected)))
+
+
 (defn same-unary-contract?
   "Two closed unary contracts can differ in their local parameter name.
    Equal argument, return, effects and execution keep the positional ABI."

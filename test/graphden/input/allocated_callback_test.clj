@@ -22,6 +22,37 @@
     [graphden.packages.records.parse :as parse]))
 
 
+(defn- compile-source
+  [n forms funcs]
+  (let [id (partial ids/fn-id n)
+        natives (into {} (keep (fn [{:keys [name] :as f}] (when-let [impl (funcs name)] [name (assoc f :impl impl)]))) forms)
+        _ (doseq [[name f] natives] (registry/record-rich-types! (id name) name f))
+        prepared (parse/prepare-module forms {} {})
+        rows (parse/parse-prepared-module prepared)
+        g (group-by :kind rows)
+        raw {:fns (:fn g) :slots (:slot g) :fn-slots (:fn-slot g) :bindings (:binding g) :list-items (:binding-list-item g)}
+        graph (lookups/build-lookups raw)
+        roots (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
+        impls (into {} (map (fn [[name body]] [(id name) body])) funcs)
+        old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
+        root (id :root)
+        legacy-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} root %)
+        result (cert/verify-plan prepared forms {:legacy-graph graph} roots)
+        pkg (:package result)]
+    {:impls impls :graph graph :roots roots :old old :raw raw :prepared prepared
+     :legacy-call legacy-call :result result :pkg pkg :root root}))
+
+
+(defn- compile-staged
+  [n pkg root roots impls entry proposal]
+  (let [legacy {:namespace n :fns [(dissoc (:source entry) :namespace :source-file)]}
+        text (pr-str (assoc legacy :input-format 2 :fns [(dissoc proposal :namespace :source-file)]))]
+    (execution/compile-staged-module pkg root roots impls
+                                     {:legacy-module legacy :bytes (String/.getBytes ^String text "UTF-8")
+                                      :sha256 (ids/digest-hex "SHA-256" text)
+                                      :visible-fn-ids (set (keys (:declarations pkg)))})))
+
+
 (defn- check-allocation
   [variant]
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
@@ -71,20 +102,7 @@
                  :pass (fn [a _] (rt/resolve-arg a :body))
                  :pair (fn [a _]
                          (if (rt/resolve-arg a :demand) (mapv #(rt/resolve-arg a %) [:left :right]) []))}
-          natives (into {} (keep (fn [{:keys [name] :as f}] (when-let [impl (funcs name)] [name (assoc f :impl impl)]))) forms)
-          _ (doseq [[name f] natives] (registry/record-rich-types! (id name) name f))
-          prepared (parse/prepare-module forms {} {})
-          rows (parse/parse-prepared-module prepared)
-          g (group-by :kind rows)
-          raw {:fns (:fn g) :slots (:slot g) :fn-slots (:fn-slot g) :bindings (:binding g) :list-items (:binding-list-item g)}
-          graph (lookups/build-lookups raw)
-          roots (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
-          impls (into {} (map (fn [[name body]] [(id name) body])) funcs)
-          old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map natives)))
-          root (id :root)
-          legacy-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} root %)
-          result (cert/verify-plan prepared forms {:legacy-graph graph} roots)
-          pkg (:package result)
+          {:keys [impls graph roots old raw prepared legacy-call result pkg root]} (compile-source n forms funcs)
           entry (get-in pkg [:closure-baselines root])
           original (first (filter #(= (id :cb) (:ref-fn-id %)) (get-in graph [:bindings-by-fn root])))
           source (:proposed entry)
@@ -133,13 +151,7 @@
         (let [tables (select-keys (:context (snap/freeze-invocation pkg root roots)) [:fns :fields :members :bindings])
               observed-row (get-in tables [:bindings (:id original)])
               frozen (context/build-context tables)
-              legacy {:namespace n :fns [(dissoc (:source entry) :namespace :source-file)]}
-              stage (fn [proposal]
-                      (let [text (pr-str (assoc legacy :input-format 2 :fns [(dissoc proposal :namespace :source-file)]))]
-                        (execution/compile-staged-module pkg root roots impls
-                                                         {:legacy-module legacy :bytes (String/.getBytes ^String text "UTF-8")
-                                                          :sha256 (ids/digest-hex "SHA-256" text)
-                                                          :visible-fn-ids (set (keys (:declarations pkg)))})))
+              stage #(compile-staged n pkg root roots impls entry %)
               trusted (into {} (map (fn [[uuid impl]] [uuid {:signature (get roots uuid) :impl impl}])) impls)
               ordinary (execution/compile-package pkg root roots impls)
               staged (stage source)
@@ -206,3 +218,51 @@
 (deftest original-callable-retains-one-owner-cell
   (doseq [variant [:one :same :distinct :incoming :sibling :conflict]]
     (testing (name variant) (check-allocation variant))))
+
+
+(deftest native-stores-a-polymorphic-identity-with-its-scoped-argument-and-result
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [n "test.callable.stored"
+          id (partial ids/fn-id n)
+          ft [:fn {:arg 'b} 'c]
+          forms (mapv #(assoc % :namespace n)
+                      [{:name :pass :args {:body :any} :return-type :any}
+                       {:name :store :args {:handler ft :tag :text} :return-type :any}
+                       {:name :identity-value :args {:request 'a} :return-type 'a :effects #{:time}}
+                       {:name :callback :parent :identity-value :lambda-params [:request]}
+                       {:name :reader :parent :store :args {:tag {:value "stored"}}}
+                       {:name :root :parent :pass :args {:body :reader :handler :callback}}])
+          observed (atom [])
+          values [nil false 42 "request" {:extra false}]
+          funcs {:store (fn [a _] {:handler (rt/resolve-arg a :handler)})
+                 :identity-value (fn [a _] (let [x (rt/resolve-arg a :request)] (swap! observed conj x) x))
+                 :pass (fn [a _]
+                         (let [{:keys [handler]} (rt/resolve-arg a :body)]
+                           [@observed (mapv handler values)]))}
+          {:keys [impls roots legacy-call result pkg root]} (compile-source n forms funcs)
+          entry (get-in pkg [:closure-baselines root])]
+      (is (empty? (:blocked result)) (:blocked result))
+      (is (= :authored-source-equivalent (:verification entry)))
+      (is (= [[] values] (executor/with-fresh-call-cache #(legacy-call {}))))
+      (is (= values @observed))
+      (when entry
+        (let [tables (select-keys (:context (snap/freeze-invocation pkg root roots)) [:fns :fields :members :bindings])
+              trusted (into {} (map (fn [[uuid impl]] [uuid {:signature (get roots uuid) :impl impl}])) impls)
+              cold #(compiled/compile-stored (context/build-context %) root trusted)]
+          (is (= :unproved-closure-contract
+                 (try (cold (update-in tables [:fns (id :callback)] dissoc :lambda-params)) nil
+                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
+          (doseq [program [(execution/compile-package pkg root roots impls)
+                           (compile-staged n pkg root roots impls entry (:proposed entry))
+                           (cold tables)]]
+            (let [[closure & others] (vals (get-in program [:analysis :closures]))
+                  [_ {:keys [request]} result-type effects] (:callable-type closure)]
+              (is (empty? others))
+              (is (= [:request] (:parameters closure)))
+              (is (symbol? request))
+              (is (= request result-type))
+              (is (= #{:time} effects)))
+            (reset! observed [])
+            (is (= [[] values] (executor/with-fresh-call-cache #((:invoke program) {} {}))))
+            (is (= values @observed))))))))

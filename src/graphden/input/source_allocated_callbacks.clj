@@ -2,6 +2,7 @@
   "Original lexical allocation of typed callback values. All receipts are
    offline source evidence. Emitted declarations contain ordinary projections."
   (:require
+    [graphden.input.captures :as captures]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
@@ -9,7 +10,8 @@
     [graphden.input.source-use-paths :as use-paths]
     [graphden.input.variables :as variables]
     [graphden.types.core :as types]
-    [graphden.types.core.shapes :as shapes]))
+    [graphden.types.core.shapes :as shapes]
+    [graphden.types.reference :as reference]))
 
 
 (defn inputs
@@ -24,6 +26,8 @@
         names @(:source-public-input-names snapshot)
         receipts (keep (:source-public-input-readers snapshot) names)
         old-reads (filter #(= id (first (get-in % [:reader :uses]))) (:reads index))
+        boundary-at (memoize (fn [prefix callbacks]
+                               (use-paths/original-reader-context snapshot producer [target prefix] callbacks)))
         sources (fn [reader]
                   (filter #(some (fn [r] (= reader (dissoc r :required))) (:readers %)) receipts))
         proposed
@@ -32,13 +36,12 @@
             (let [[[graph-id prefix] fields] (:address route)
                   [old & more] (filter
                                  (fn [{:keys [reader]}]
-                                   (let [{:keys [uses callbacks slot-id fn-id]} reader
-                                         boundary (when (= edge (first callbacks))
-                                                    (use-paths/original-reader-context snapshot producer [target prefix] (subvec callbacks 1)))]
+                                   (let [{:keys [uses callbacks slot-id fn-id]} reader]
                                      (and (= target graph-id)
                                           (= fn-id (get-in producer [:scopes prefix :fn-id]))
-                                          (= fields [slot-id]) boundary
-                                          (= (subvec uses 1) (:uses boundary)))))
+                                          (= fields [slot-id]) (= edge (first callbacks))
+                                          (when-let [boundary (boundary-at prefix (subvec callbacks 1))]
+                                            (= (subvec uses 1) (:uses boundary))))))
                                  old-reads)
                   {:keys [reader origin]} old
                   [receipt & duplicate] (sources reader)
@@ -143,7 +146,13 @@
         declaration (descriptor/find-node (:declared-contract native) path)
         reader (reads/binding-at after address)
         actual (get-in binding [:reference :actual-type])
-        concrete (:expected-type reader)
+        resolved (:expected-type reader)
+        closure (get-in after [:closures allocation])
+        target (get-in after [:scopes [(:id writer)]])
+        parameters (:parameters closure)
+        positional-unary? (and (= (:fn-id target) (get-in callable [:row :ref-fn-id]))
+                               (= parameters (:parameters callable) (mapv keyword (get-in target [:signature :lambda-params])))
+                               (captures/direct-unary-sites? parameters (:call-sites closure)))
         proof (get-in after [:proofs address :status])]
     (and callable (some? declaration) (= declaration (descriptor/find-node (:declared-contract installed) path))
          (= (:fn-id native) (:fn-id installed)) (= (:signature-source native) (:signature-source installed))
@@ -152,17 +161,16 @@
          (= (:id writer) (:binding-id binding) (get-in callable [:row :id]))
          (= {:kind :ref :fn-id (get-in callable [:row :ref-fn-id])} (:expression binding))
          (= :graph-callable (get-in binding [:reference :mode])) (true? (get-in binding [:reference :capture-resolved?]))
-         (= actual (get-in after [:closures allocation :callable-type]))
+         (= actual (:callable-type closure))
          (= :projection (get-in reader [:reference :mode]))
          (= allocation (get-in reader [:reference :source]))
          (types/type-any? types/type-var? expected-type)
          (apply = (map variables/canonical-value-binders
                        [(shapes/normalise-fn-type (:type callable)) (:dispatch-type binding) expected-type]))
          (= expected-type (:dispatch-type reader))
-         (types/fn-type? concrete) (not (types/type-any? types/type-var? concrete))
-         (= concrete (get-in reader [:reference :actual-type]) (types/resolve (:substitution after) expected-type)
+         (= resolved (get-in reader [:reference :actual-type]) (types/resolve (:substitution after) expected-type)
             (types/resolve (:substitution after) (:dispatch-type binding)))
-         (types/subtype? actual concrete)
+         (reference/checked-closure-subtype? actual resolved positional-unary?)
          (if replacement
-           (= (assoc prior :expected-type concrete) replacement)
+           (= (assoc prior :expected-type resolved) replacement)
            (and (= :checked proof) (empty? (:additional-types prior)))))))

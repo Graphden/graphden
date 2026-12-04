@@ -24,6 +24,7 @@
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
+    [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -1285,12 +1286,17 @@
     nodes))
 
 
-(defn- declared-nullary?
+(defn- nullary-callback?
   [analysis scope parameters call-sites]
   (let [node (get-in analysis [:scopes (second scope)])
-        declaration (get (::declarations analysis) (:fn-id node))]
-    (and (= (:fn-id node) (:id declaration))
-         (= [] parameters call-sites (get-in node [:signature :lambda-params]) (:lambda-params declaration)))))
+        declaration (get (::declarations analysis) (:fn-id node))
+        declared (:lambda-params declaration)]
+    (and (uuid? (:id declaration)) (= (:fn-id node) (:id declaration))
+         (= declared (get-in node [:signature :lambda-params]))
+         (= [] parameters call-sites)
+         (or (= [] declared)
+             (and (nil? declared) (map? (:remaining-contract node))
+                  (= [] (:fields (surface/input-at-scope analysis (second scope)))))))))
 
 
 (defn- declared-unary?
@@ -1353,7 +1359,7 @@
     (when-not (= (frequencies call-sites) (frequencies routes))
       (reject! :callback-parameter-shape-required {:scope scope}))
     (when-not (and (or (= (set (keys (types/fn-args callable-type))) (set (map :name nodes)))
-                       (declared-nullary? analysis scope parameters call-sites))
+                       (nullary-callback? analysis scope parameters call-sites))
                    (every? (fn [[name readers]]
                              (let [type (get (types/fn-args callable-type) name)
                                    reader-types (map :type readers)]
@@ -1570,7 +1576,7 @@
                                                         address analysis))
                        detachable? (and detached-closures? (not recursive?) (empty? captures) (not (contains? root-dependent scope))
                                         (or (empty? external-captures)
-                                            (and (or original-unary? (declared-nullary? analysis scope parameters call-sites)
+                                            (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
                                                      (declared-record-parameter? analysis scope parameters call-sites callable-type))
                                                  (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))))]
                    (when-not (and (:capture-resolved? reference)
@@ -1581,7 +1587,11 @@
                                   (reference/checked-closure-subtype? callable-type (or (types/set-predicate-signature type) type) positional-unary?))
                      (reject! :unproved-closure-contract {:address address}))
                    (doseq [{:keys [from source role via] :as capture} captures]
-                     (when-not (and (= :capture role) (= binding-id via) (= owner (first source))
+                     (when-not (and (= :capture role) (= binding-id via)
+                                    (or (= owner (first source))
+                                        (and (ancestor-scope? (first source) owner)
+                                             (= (enclosing-callback (::callback-scopes analysis) owner)
+                                                (enclosing-callback (::callback-scopes analysis) (first source)))))
                                     (= (select-keys capture route-keys)
                                        (select-keys (get routes from) route-keys)))
                        (reject! :closure-capture-route-mismatch {:address address})))

@@ -497,17 +497,49 @@
 
 
 (defn- relative-origin
-  [prefix tokens origin]
+  [prefix callbacks tokens origin]
   (cond
     (= :supplied (:kind origin)) {:kind :supplied :field (tokens (:value origin))}
     (nil? (:uses origin)) origin
-    (prefix-path? prefix (:uses origin)) (update origin :uses subvec (count prefix))
+    (and (prefix-path? prefix (:uses origin)) (prefix-path? callbacks (:callbacks origin)))
+    (-> origin (update :uses subvec (count prefix)) (update :callbacks subvec (count callbacks)))
     :else {:kind :outer-frame :origin origin}))
 
 
+(defn- alias-slots
+  [entries names]
+  (let [slots (reduce (fn [slots field]
+                        (reduce #(update %1 %2 (fnil conj #{}) field) slots
+                                (filter uuid? (keys (surface/translate-arguments entries {field true})))))
+                      {} names)]
+    (into {} (filter #(next (val %))) slots)))
+
+
+(defn- translated-frames
+  "Original keyword aliases may address the same physical cell. Choose the last
+   supplied writer and settle all of its contested cells together, retaining
+   the order constraints across overlapping aliases."
+  [entries aliases arguments]
+  (let [frame (surface/translate-arguments entries arguments)
+        supplied (set (keys arguments))
+        contested (into {} (keep (fn [[slot fields]]
+                                   (let [present (set/intersection fields supplied)]
+                                     (when (next present) [slot present])))) aliases)]
+    (letfn [(orders
+              [slots]
+              (if (empty? slots)
+                [frame]
+                (for [last-field (into #{} (mapcat val) slots)
+                      :let [won (keep (fn [[slot names]] (when (names last-field) slot)) slots)]
+                      prior (orders (apply dissoc slots won))]
+                  (reduce #(assoc %1 %2 (arguments last-field)) prior won))))]
+      (distinct (orders contested)))))
+
+
 (defn- named-frame-profiles
-  [graph owner [caller prefix] remaining]
-  (let [entries (surface/surface-entries caller graph)
+  [graph owner [caller prefix outer] remaining]
+  (let [callbacks (vec outer)
+        entries (surface/surface-entries caller graph)
         names (sort (:accepted (surface/surface-names caller graph)))
         walk #(origin-index* graph caller % {:mode :named} prefix true)
         baseline (walk {})
@@ -515,31 +547,33 @@
         choices (when (and (:complete? baseline) (pos-int? states))
                   (reduce (fn [n _] (if (> (* 3 n) @remaining) (reduced nil) (* 3 n))) states names))]
     (when choices
-      (let [tokens (into {} (map (fn [name] [name [(Object.) (runtime/thunk #(reject! :forced-provenance))]]) names))
+      (let [aliases (alias-slots entries names)
+            tokens (into {} (map (fn [name] [name [(Object.) (runtime/thunk #(reject! :forced-provenance))]]) names))
             token-fields (into {} (for [[name values] tokens value values] [value name]))
             supplied (reduce (fn [frames name]
                                (for [frame frames value (cons nil (tokens name))]
                                  (cond-> frame value (assoc name value)))) [{}] names)]
-        (reduce (fn [profiles arguments]
-                  (let [index (if (empty? arguments) baseline (walk (surface/translate-arguments entries arguments)))
+        (reduce (fn [profiles [arguments translated]]
+                  (let [index (if (empty? arguments) baseline (walk translated))
                         states (get-in index [:answers ::origins :states])
                         origins (reduce (fn [result {:keys [reader origin]}]
-                                          (if (prefix-path? prefix (:uses reader))
-                                            (let [reader (update reader :uses subvec (count prefix))
-                                                  origin (relative-origin prefix token-fields origin)]
+                                          (if (and (prefix-path? prefix (:uses reader)) (prefix-path? callbacks (:callbacks reader)))
+                                            (let [reader (-> reader (update :uses subvec (count prefix)) (update :callbacks subvec (count callbacks)))
+                                                  origin (relative-origin prefix callbacks token-fields origin)]
                                               (if (and (contains? result reader) (not= (result reader) origin))
                                                 (reduced nil)
                                                 (assoc result reader origin)))
                                             result)) {} (:reads index))]
-                    (if (and (:complete? index) (contains? (:original-frames index) [owner prefix []]) origins
+                    (if (and (:complete? index) (contains? (:original-frames index) [owner prefix callbacks]) origins
                              (every? some? (map :field (filter #(= :supplied (:kind %)) (vals origins))))
                              (not (neg? (vswap! remaining - states))))
                       (conj profiles {:entry [caller prefix] :supplied (set (keys arguments)) :origins origins})
-                      (reduced nil)))) [] supplied)))))
+                      (reduced nil)))) []
+                (for [arguments supplied translated (translated-frames entries aliases arguments)] [arguments translated]))))))
 
 
 (defn named-allocation-profiles
-  "Replay every original named root and actual incoming value frame. Deferred
+  "Replay original named callers and their value and callback frames. Deferred
    and ordinary inputs follow different original alias translations. A whole
    group shares the original walk's state budget and publishes only complete
    immutable reader origins."

@@ -4,10 +4,12 @@
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.list-builder :as lists]
+    [graphden.input.list-positions :as positions]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.input.source-use-paths :as paths]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as stored]
     [graphden.types.core :as types]))
 
 
@@ -34,8 +36,21 @@
             (:reads index))))
 
 
+(defn- original-list-frame
+  [snapshot checked at index source-prefix outer]
+  (let [id (get-in checked [:scopes at :fn-id])
+        root (:fn-id checked)
+        candidates (filter (fn [[original-id uses stack]]
+                             (and (= id original-id) (<= (count outer) (count stack))
+                                  (= outer (subvec stack 0 (count outer)))
+                                  (when-let [frame (paths/original-reader-context snapshot checked [root at] (subvec stack (count outer)))]
+                                    (= uses (into source-prefix (:uses frame))))))
+                           (:original-frames index))]
+    (when-not (next candidates) (first candidates))))
+
+
 (defn- list-operand
-  [snapshot checked at path index source-prefix]
+  [snapshot checked at path index source-prefix outer]
   (let [original (:graph index)
         node (get-in checked [:scopes at])
         fn-id (:fn-id node)
@@ -45,18 +60,44 @@
         [slot] path
         [operand & more] (filter #(and (= :seq (:kind %)) (= slot (:slot-id %))) (bindings/collect-bindings fn-id original))
         native (:base-name operand)
-        frame (paths/original-reader-context snapshot checked [(:fn-id checked) at] [])]
-    (when (and frame (contains? (:original-frames index) [fn-id (into source-prefix (:uses frame)) []])
+        frame (original-list-frame snapshot checked at index source-prefix outer)]
+    (when (and frame
                (uuid? base) (= base (:base-fn-id signature) (:fn-id root))
                operand (empty? more) (= path [slot] (get-in signature [:argument-paths native]))
                (= slot (ids/slot-id base native) (get-in root [:physical-abi :arguments native :field-id]))
                (= (get-in original [:slot-map slot :type-fn-id]) (get-in root [:physical-abi :arguments native :type-id])))
-      operand)))
+      {:operand operand :callbacks (subvec (nth frame 2) (count outer))})))
 
 
 (defn- fragment-at
   [snapshot graph path]
   (get-in snapshot [:source-list-fragments (get-in graph [:scopes path :fn-id])]))
+
+
+(defn- original-items
+  [snapshot original {:keys [owner-id binding-id items] :as fragment}]
+  (let [raw (get-in original [:items-by-binding binding-id])
+        compiled (lists/compiler-items fragment)]
+    (when (and (= (count raw) (count compiled))
+               (every? (fn [[row expected item]]
+                         (if-let [slot (:projection-slot-id expected)]
+                           (let [marker (:value row)
+                                 original-field (get-in original [:slot-map slot])
+                                 type-id (:type-fn-id original-field)
+                                 field (get-in snapshot [:fields slot])
+                                 type (get marker :type :any)
+                                 declaration (get-in original [:fn-map type-id])
+                                 names (when (and (keyword? type) (= (name type) (:name declaration))
+                                                  (or (not (namespace type)) (= (namespace type) (:namespace-id declaration))))
+                                         {type type-id})]
+                             (and (positions/marker? marker) (= owner-id (:projection-owner-id expected))
+                                  (= slot (ids/slot-id owner-id (:as marker))) (= (:name original-field) (name (:as marker)))
+                                  (uuid? type-id) (= type-id (:type-fn-id field) (stored/resolve-type-ref type names))
+                                  (some #(= slot (:slot-id %)) (get-in original [:fn-slots-by-fn owner-id]))
+                                  (= (positions/occurrence-policy marker) (positions/occurrence-policy item))
+                                  (migration/same-edn? row (assoc (dissoc expected :projection-owner-id :projection-slot-id) :value marker))))
+                           (migration/same-edn? row expected))) (map vector raw compiled items)))
+      raw)))
 
 
 (defn- fragments-at
@@ -82,7 +123,7 @@
                    (= [(if previous? (:tail-id previous) target-id)] (:target-path link))
                    (some #(= {:from from :to [(:fn-id checked) at] :binding-id binding-id :target-fn-id builder-id :mode :value} %)
                          (:dependencies checked))
-                   (migration/same-edn? (lists/compiler-items fragment) (get-in index [:graph :items-by-binding binding-id])))
+                   (original-items snapshot (:graph index) fragment))
           (if previous?
             (recur parent [(:tail-id previous)] (conj fragments fragment))
             {:at parent :slot [target-id] :fragments (conj fragments fragment)}))))))
@@ -90,14 +131,14 @@
 
 (defn terminal-reader
   "Bind an ordinary [] at this invocation after replaying every original ordered item."
-  [snapshot owner {:keys [graph route prefix initializer]} index certify-route]
+  [snapshot owner {:keys [graph route prefix initializer outer-callbacks]} index certify-route]
   (let [[_ {:keys [kind name required type address]}] route
         [[_ path] field] address]
     (when (and initializer (:complete? index) (= kind :input-field) (= :tail name) (false? required) (types/list-type? type))
       (when-let [{:keys [at slot fragments]} (fragments-at snapshot graph index path field)]
-        (when-let [operand (list-operand snapshot graph at slot index prefix)]
-          (when (migration/same-edn? (:items operand) (into [] (mapcat lists/compiler-items) fragments))
-            (let [[names checked proof] (certify-route snapshot graph owner route prefix initializer)
+        (when-let [{:keys [operand callbacks]} (list-operand snapshot graph at slot index prefix (vec outer-callbacks))]
+          (when (migration/same-edn? (:items operand) (into [] (mapcat #(get-in index [:graph :items-by-binding (:binding-id %)])) fragments))
+            (let [[names checked proof] (certify-route snapshot graph owner route prefix (assoc initializer ::callback-edges callbacks))
                   [scope target] (:address checked)
                   row (rows/normalize {:kind :input-binding :id (migration/derived-id :scoped-literal-read owner (second scope) (first target))
                                        :fn-id owner :org-id (get-in snapshot [:fns owner :org-id]) :scope-path (second scope) :target-path target

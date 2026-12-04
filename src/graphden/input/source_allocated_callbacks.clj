@@ -6,12 +6,53 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.input.source-public-routes :as public-routes]
     [graphden.input.source-read-checks :as reads]
     [graphden.input.source-use-paths :as use-paths]
     [graphden.input.variables :as variables]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]
     [graphden.types.reference :as reference]))
+
+
+(defn- rebase-address
+  [owner allocation [[_ uses] path]]
+  [[owner (into [allocation] uses)] path])
+
+
+(defn- nested-call-site
+  [snapshot graph owner initializer reader origin route profiles]
+  (let [[parent slot target binding] (:edge origin)
+        callbacks (:callbacks origin)
+        outer (get-in initializer [:row :id])
+        [scope field :as address] (:address route)
+        path (second scope)
+        site {:target address :parameter (:parameter origin) :value-path []}
+        [edge & more] (filter (fn [{:keys [from to mode binding-id target-fn-id]}]
+                                (let [[root child-path] to
+                                      parent-use (pop child-path)
+                                      captured (get-in graph [:closures from])
+                                      frame (when (and (seq callbacks) (= :graph-callable mode) (= binding binding-id) (= target target-fn-id)
+                                                       (<= (count child-path) (count path)) (= child-path (subvec path 0 (count child-path))))
+                                              (use-paths/original-reader-context snapshot graph [root parent-use] (subvec callbacks 1)))]
+                                  (and frame (= parent (get-in graph [:scopes parent-use :fn-id]))
+                                       (= from [[root parent-use] [slot]]) (= (into [outer] (:uses frame)) (:uses origin))
+                                       (= target (get-in graph [:scopes child-path :fn-id]))
+                                       (= 1 (get (frequencies (:call-sites captured)) site)))))
+                              (:dependencies graph))]
+    (when (and edge (empty? more) (seq callbacks) (= field [(:slot-id reader)])
+               (every? #(= origin (get (:origins %) reader)) profiles))
+      {:binding-id binding :target-fn-id target :from (rebase-address owner outer (:from edge))
+       :site (update site :target (partial rebase-address owner outer))})))
+
+
+(defn- retained-nested-call?
+  [graph {:keys [binding-id target-fn-id from site]}]
+  (let [binding (reads/binding-at graph from)
+        closure (get-in graph [:closures from])]
+    (and (= binding-id (:binding-id binding)) (= :graph-callable (get-in binding [:reference :mode]))
+         (= {:kind :ref :fn-id target-fn-id} (:expression binding))
+         (= 1 (get (frequencies (:call-sites closure)) site)))))
 
 
 (defn inputs
@@ -28,70 +69,98 @@
         old-reads (filter #(= id (first (get-in % [:reader :uses]))) (:reads index))
         boundary-at (memoize (fn [prefix callbacks]
                                (use-paths/original-reader-context snapshot producer [target prefix] callbacks)))
+        readers-at (fn [[[graph-id prefix] fields]]
+                     (filter
+                       (fn [{:keys [reader]}]
+                         (let [{:keys [uses callbacks slot-id fn-id]} reader]
+                           (and (= target graph-id)
+                                (= fn-id (get-in producer [:scopes prefix :fn-id]))
+                                (= fields [slot-id]) (= edge (first callbacks))
+                                (when-let [boundary (boundary-at prefix (subvec callbacks 1))]
+                                  (= (subvec uses 1) (:uses boundary))))))
+                       old-reads))
         sources (fn [reader]
                   (filter #(some (fn [r] (= reader (dissoc r :required))) (:readers %)) receipts))
+        field-routes (filter #(= :input-field (:kind (val %))) (get-in producer [:public-input :routes]))
+        public-addresses (into #{} (map (comp :address val)) field-routes)
+        scopes-by-fn (group-by (comp :fn-id val) (:scopes producer))
+        ;; Start at the original read. Its positional V2 site normally disappears
+        ;; from the public surface, including when a forged closure drops the site.
+        nested (for [{:keys [reader origin] :as original} old-reads
+                     :when (and (= :positional (:kind origin)) (not= edge (:edge origin)))]
+                 (let [field (:slot-id reader)
+                       [address & other] (keep (fn [[path node]]
+                                                 (let [at [[target path] [field]]]
+                                                   (when (and (descriptor/find-node (:declared-contract node) [field])
+                                                              (some #{original} (readers-at at)))
+                                                     at))) (get scopes-by-fn (:fn-id reader)))]
+                   (when (and address (empty? other)) address)))
+        inner-routes (for [at (set nested) :when (and at (not (public-addresses at)))]
+                       [nil {:kind :input-field :address at :origin-field-id (first (second at))}])
         proposed
         (mapv
           (fn [[_ route :as original-route]]
-            (let [[[graph-id prefix] fields] (:address route)
-                  [old & more] (filter
-                                 (fn [{:keys [reader]}]
-                                   (let [{:keys [uses callbacks slot-id fn-id]} reader]
-                                     (and (= target graph-id)
-                                          (= fn-id (get-in producer [:scopes prefix :fn-id]))
-                                          (= fields [slot-id]) (= edge (first callbacks))
-                                          (when-let [boundary (boundary-at prefix (subvec callbacks 1))]
-                                            (= (subvec uses 1) (:uses boundary))))))
-                                 old-reads)
+            (let [[[_ prefix] fields] (:address route)
+                  [old & more] (readers-at (:address route))
                   {:keys [reader origin]} old
                   [receipt & duplicate] (sources reader)
                   public (get-in before [:public-input :routes [(:field receipt)]])
                   [[_ src-use] src-path] (:address public)
                   address [[owner (into [id] prefix)] fields]]
-              (when (and reader (empty? more) (= :input-field (:kind route)) (= fields [(:origin-field-id route)]))
-                (case (:kind origin)
-                  :positional
-                  (when (and (= edge (:edge origin)) (= [] (:uses origin)) (= (:parameter origin) (get (:positional callable) (first fields)))
-                             (nil? receipt)
-                             (every? #(= origin (get (:origins %) reader)) profiles))
-                    {:site {:target address :parameter (:parameter origin) :value-path []}})
-                  :writer
-                  (when (and (= owner (:fn-id origin)) (= [] (:uses origin) (:callbacks origin))
-                             (uuid? (:binding-id origin)) (nil? receipt)
-                             (every? #(= origin (get (:origins %) reader)) profiles))
-                    {:writer-read {:binding-id (:binding-id origin) :address address}})
-                  :absent
-                  (when (and receipt (empty? duplicate) (= :input-field (:kind public)) (= [] src-use)
-                             (= (:completion-type public) (:completion-type route) (:type receipt))
-                             (= (:required public) (:required route))
-                             (= src-path [(:origin-field-id public)])
-                             (every? (fn [node] (and node (not-any? #(contains? node %) [:default :default-source])))
-                                     [(descriptor/find-node (get-in producer [:scopes prefix :configured-contract]) fields)
-                                      (descriptor/find-node (get-in before [:scopes [] :configured-contract]) src-path)])
-                             (let [source-reader {:fn-id owner :uses [] :callbacks [] :slot-id (first src-path) :name (:name public)}]
-                               (every? (fn [{:keys [entry supplied origins]}]
-                                         (let [left (origins source-reader) right (origins reader)
-                                               expected (if (supplied (:field receipt))
-                                                          {:kind :supplied :field (:field receipt)} {:kind :absent})]
-                                           (and left (= left right)
-                                                (or (not= entry [owner []]) (= left expected))))) profiles)))
-                    (let [[names _ certificate] (certify-route snapshot producer owner original-route [id] initializer)
-                          scope-path (second (first address))
-                          row (rows/normalize {:kind :input-binding :fn-id owner :org-id (get-in snapshot [:fns owner :org-id])
-                                               :id (migration/derived-id :forwarded-field owner scope-path (first fields))
-                                               :scope-path scope-path :target-path fields :expression-kind "projection"
-                                               :value-present false :projection-scope-path [] :projection-path src-path})]
-                      {:reader (merge certificate
-                                      {:snapshot-id (:snapshot-id snapshot) :source-path [:args (:source-field initializer)]
-                                       :owner-parents (get-in snapshot [:fns owner :parent-ids])
-                                       :public-path names :source-names [(:field receipt)] :address address
-                                       :nested-reader? true :original-reader reader :row row})}))
-                  nil))))
-          (filter #(= :input-field (:kind (val %))) (get-in producer [:public-input :routes])))]
-    (when (and (= (set (:parameters callable)) (set (map (comp :parameter :site) (filter :site proposed))))
+              (if (nil? old)
+                (when-let [terminal (public-routes/terminal-reader snapshot owner {:graph producer :route original-route
+                                                                                   :prefix [id] :initializer initializer :outer-callbacks [edge]}
+                                                                   index certify-route)]
+                  {:reader terminal})
+                (when (and (empty? more) (= :input-field (:kind route)) (= fields [(:origin-field-id route)]))
+                  (case (:kind origin)
+                    :positional
+                    (when (nil? receipt)
+                      (if (= edge (:edge origin))
+                        (when (and (= [] (:uses origin)) (= (:parameter origin) (get (:positional callable) (first fields)))
+                                   (every? #(= origin (get (:origins %) reader)) profiles))
+                          {:site {:target address :parameter (:parameter origin) :value-path []}})
+                        (when-let [site (nested-call-site snapshot producer owner initializer reader origin route profiles)]
+                          {:nested-site site})))
+                    :writer
+                    (when (and (= owner (:fn-id origin)) (= [] (:uses origin) (:callbacks origin))
+                               (uuid? (:binding-id origin)) (nil? receipt)
+                               (every? #(= origin (get (:origins %) reader)) profiles))
+                      {:writer-read {:binding-id (:binding-id origin) :address address}})
+                    :absent
+                    (when (and receipt (empty? duplicate) (= :input-field (:kind public)) (= [] src-use)
+                               (= (:completion-type public) (:completion-type route) (:type receipt))
+                               (= (:required public) (:required route))
+                               (= src-path [(:origin-field-id public)])
+                               (every? (fn [node] (and node (not-any? #(contains? node %) [:default :default-source])))
+                                       [(descriptor/find-node (get-in producer [:scopes prefix :configured-contract]) fields)
+                                        (descriptor/find-node (get-in before [:scopes [] :configured-contract]) src-path)])
+                               (let [source-reader {:fn-id owner :uses [] :callbacks [] :slot-id (first src-path) :name (:name public)}]
+                                 (every? (fn [{:keys [entry supplied origins]}]
+                                           (let [left (origins source-reader) right (origins reader)
+                                                 expected (if (supplied (:field receipt))
+                                                            {:kind :supplied :field (:field receipt)} {:kind :absent})]
+                                             (and left (= left right)
+                                                  (or (not= entry [owner []]) (= left expected))))) profiles)))
+                      (let [[names _ certificate] (certify-route snapshot producer owner original-route [id] initializer)
+                            scope-path (second (first address))
+                            row (rows/normalize {:kind :input-binding :fn-id owner :org-id (get-in snapshot [:fns owner :org-id])
+                                                 :id (migration/derived-id :forwarded-field owner scope-path (first fields))
+                                                 :scope-path scope-path :target-path fields :expression-kind "projection"
+                                                 :value-present false :projection-scope-path [] :projection-path src-path})]
+                        {:reader (merge certificate
+                                        {:snapshot-id (:snapshot-id snapshot) :source-path [:args (:source-field initializer)]
+                                         :owner-parents (get-in snapshot [:fns owner :parent-ids])
+                                         :public-path names :source-names [(:field receipt)] :address address
+                                         :nested-reader? true :original-reader reader :row row})}))
+                    nil)))))
+          (concat field-routes inner-routes))]
+    (when (and (every? some? nested)
+               (= (set (:parameters callable)) (set (map (comp :parameter :site) (filter :site proposed))))
                (every? some? proposed))
       {:binding-id id :type-id (:type-id callable) :address [[owner []] (:target-path row)]
        :call-sites (mapv :site (filter :site proposed))
+       :nested-sites (into [] (keep :nested-site) proposed)
        :writer-reads (mapv :writer-read (filter :writer-read proposed))
        :parameters (:parameters callable) :readers (mapv :reader (filter :reader proposed))})))
 
@@ -111,12 +180,13 @@
 
 
 (defn retained?
-  [graph bindings {:keys [address binding-id type-id parameters call-sites writer-reads]}]
+  [graph bindings {:keys [address binding-id type-id parameters call-sites writer-reads nested-sites]}]
   (let [closure (get-in graph [:closures address])]
     (and (uuid? type-id) (= type-id (:type-id (descriptor/find-node (get-in graph [:scopes [] :declared-contract]) (second address))))
          (= binding-id (:binding-id (get bindings address)))
          (= parameters (:parameters closure))
          (= (frequencies call-sites) (frequencies (:call-sites closure)))
+         (every? (partial retained-nested-call? graph) nested-sites)
          (every? (fn [{:keys [address binding-id]}]
                    (let [projection (get bindings address)
                          source (get-in projection [:reference :source])]
@@ -163,7 +233,7 @@
         native (get-in before [:scopes (second scope)])
         installed (get-in after [:scopes (second scope)])
         declaration (descriptor/find-node (:declared-contract native) path)
-        actual (get-in binding [:reference :actual-type])
+        actual (get-in binding [:reference :callable-type])
         resolved (:expected-type reader)
         closure (get-in after [:closures allocation])
         target (get-in after [:scopes [(:id writer)]])

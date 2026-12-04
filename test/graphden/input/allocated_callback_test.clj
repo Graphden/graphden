@@ -18,6 +18,7 @@
     [graphden.input.source-certification :as cert]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.source-package-fixtures :as fixtures]
+    [graphden.input.source-public-routes :as public-routes]
     [graphden.input.source-reader-writers :as writers]
     [graphden.input.source-snapshot :as snap]
     [graphden.packages.native-abi :as native]
@@ -332,3 +333,149 @@
               (is (= "/t" path))
               (is (= #{"get"} (set (keys verb-map))))
               (is (= requests (mapv h requests))))))))))
+
+
+(deftest allocated-list-callback-retains-its-call-site
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [n "test.callback.list"
+          id (partial ids/fn-id n)
+          ft [:fn {:arg :text} :text]
+          forms (mapv #(assoc % :namespace n)
+                      [{:name :consume :args {:xs {:type [:list :any]} :argument :text} :return-type :text}
+                       {:name :mark :args {} :return-type :text :effects #{:time}}
+                       {:name :holder :args {:function ft :tag :text} :return-type :any}
+                       {:name :pass :args {:body :any} :return-type :any}
+                       {:name :callback :parent :consume :lambda-params [:argument]
+                        :args {:xs [:mark {:value "fixed"}]}}
+                       {:name :append :parent :callback :args {:xs {:append [{:value "child"}]}}}
+                       {:name :reader :parent :holder :args {:tag {:value "stored"} :function {:as :handler :type ft}}}
+                       {:name :root :parent :pass :args {:body :reader :handler :callback}}])
+          effects (atom [])
+          impl {:consume (fn [args _] (str (vec (rt/resolve-arg args :xs)) (rt/resolve-arg args :argument)))
+                :mark (fn [_ _] (swap! effects conj :marked) "item")
+                :holder (fn [args _] {:invoke (rt/resolve-arg args :function)})
+                :pass (fn [args _] (rt/resolve-arg args :body))}
+          terminal (atom nil)
+          prove public-routes/terminal-reader
+          {:keys [pkg root result roots impls legacy-call]}
+          (with-redefs [public-routes/terminal-reader
+                        (fn [snapshot owner candidate index certify]
+                          (let [args [snapshot owner candidate index certify]
+                                r (apply prove args)]
+                            (when (and r (seq (:outer-callbacks candidate))) (reset! terminal args))
+                            r))]
+            (compile-source (id :root) forms impl))
+          entry (get-in pkg [:closure-baselines root])
+          p (:proposed entry)]
+      (is (= :authored-source-equivalent (:verification entry)) (:blocked result))
+      (is (some? @terminal))
+      (when-let [[snapshot owner candidate index certify] @terminal]
+        (let [valid (prove snapshot owner candidate index certify)
+              path (:public-path valid)
+              builder (get-in valid [:list-terminal :builder-id])
+              binding-id (get-in valid [:list-terminal :binding-id])
+              field-id (get-in snapshot [:source-list-fragments builder :target-id])
+              bad (assoc-in index [:graph :items-by-binding binding-id 0 :ref-fn-id] (random-uuid))]
+          (is (= [:value []] (get-in p [:bind path])))
+          (is (nil? (prove snapshot owner (assoc-in candidate [:outer-callbacks 0 0] (random-uuid)) index certify)))
+          (is (nil? (prove snapshot owner candidate bad certify)))
+          (is (nil? (prove snapshot owner candidate (assoc-in index [:graph :slot-map field-id :type-fn-id] (ids/primitive-fn-id :uuid)) certify)))
+          (is (= :unverified-staged-declaration
+                 (try (compile-staged n pkg root roots impls entry (assoc-in p [:bind path] [:value [false]])) nil
+                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
+      (when entry
+        (let [ordinary (execution/compile-package pkg root roots impls)
+              stage (compile-staged n pkg root roots impls entry p)
+              frozen (context/build-context (select-keys (:context (snap/freeze-invocation pkg root roots)) [:fns :fields :members :bindings]))
+              trusted (into {} (map (fn [[k f]] [k {:signature (roots k) :impl f}])) impls)
+              cold (compiled/compile-stored frozen root trusted)]
+          (doseq [invoke (into [legacy-call] (map (fn [program] #((:invoke program) % {}))) [ordinary stage cold])]
+            (reset! effects [])
+            (executor/with-fresh-call-cache
+              #(let [f (:invoke (invoke {}))]
+                 (is (empty? @effects))
+                 (is (= (str ["item" "fixed"] "a") (f "a")))
+                 (is (= (str ["item" "fixed"] "b") (f "b")))
+                 (is (= [:marked] @effects))))))))))
+
+
+(deftest positional-input-belongs-to-the-original-inner-callback
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [n "test.callback.nested"
+          id (partial ids/fn-id n)
+          ft [:fn {:arg :text} :text]
+          forms (mapv #(assoc % :namespace n)
+                      [{:name :echo :args {:value :text} :return-type :text}
+                       {:name :apply-inner :args {:step ft} :return-type :text}
+                       {:name :holder :args {:function ft :tag :text} :return-type :any}
+                       {:name :pass :args {:body :any} :return-type :any}
+                       {:name :inner :parent :echo :lambda-params [:value]}
+                       {:name :outer :parent :apply-inner :lambda-params [] :args {:step :inner}}
+                       {:name :reader :parent :holder :args {:tag {:value "stored"} :function {:as :handler :type ft}}}
+                       {:name :root :parent :pass :args {:body :reader :handler :outer}}])
+          funcs {:echo (fn [a _] (rt/resolve-arg a :value))
+                 :apply-inner (fn [a _] ((rt/resolve-arg a :step) "inner"))
+                 :holder (fn [a _] (rt/resolve-arg a :function))
+                 :pass (fn [a _] (rt/resolve-arg a :body))}
+          found (atom nil)
+          prove allocated/inputs
+          {:keys [pkg root result roots impls legacy-call prepared graph]}
+          (with-redefs [allocated/inputs (fn [& xs]
+                                           (let [r (apply prove xs)]
+                                             (when (seq (:nested-sites r)) (reset! found [xs (first (:nested-sites r))]))
+                                             r))]
+            (compile-source (id :root) forms funcs))
+          entry (get-in pkg [:closure-baselines root])
+          indexed (assoc graph ::writers/incoming (delay (writers/incoming-uses graph)))
+          public (assoc prepared :graphden.input.source-legacy-readers/frozen-roots roots)
+          frames (set (entries/named-value-frames public (id :inner) indexed))
+          [outer-site] (:contexts (entries/callable-entry-coverage public (id :outer) indexed))
+          [inner-site] (:contexts (entries/callable-entry-coverage public (id :inner) indexed))
+          stack (mapv (juxt :owner :slot-id :target-fn-id :binding-id) [outer-site inner-site])
+          frame [root (mapv :binding-id [outer-site inner-site]) stack]]
+      (is (contains? frames frame))
+      (is (seq (routes/named-allocation-profiles graph (id :inner) [frame])))
+      (is (nil? (routes/named-allocation-profiles graph (id :inner) [(update frame 2 #(vec (rseq %)))])))
+      (is (= :authored-source-equivalent (:verification entry)) (:blocked result))
+      (is (some? @found))
+      (when-let [[xs {:keys [site binding-id]}] @found]
+        (let [target (id :outer)
+              [address inner] (first (filter #(= binding-id (get-in (nth xs 5) [:scopes (second (first (key %))) :bindings (key %) :binding-id]))
+                                             (get (nth xs 5) :closures)))
+              run #(apply prove (assoc (vec xs) 5 %))]
+          (is (= :value (:parameter site)))
+          (is (= target (first (first address))))
+          (is (seq (:call-sites inner)))
+          (is (nil? (run (assoc-in (nth xs 5) [:closures address :call-sites] []))))
+          (is (nil? (run (update (nth xs 5) :dependencies
+                                 #(mapv (fn [e] (if (= address (:from e)) (assoc e :binding-id (random-uuid)) e)) %)))))))
+      (when entry
+        (let [tables (select-keys (:context (snap/freeze-invocation pkg root roots)) [:fns :fields :members :bindings])
+              trusted (into {} (map (fn [[k f]] [k {:signature (roots k) :impl f}])) impls)
+              programs [(execution/compile-package pkg root roots impls)
+                        (compile-staged n pkg root roots impls entry (:proposed entry))
+                        (compiled/compile-stored (context/build-context tables) root trusted)]]
+          (doseq [invoke (into [legacy-call] (map (fn [program] #((:invoke program) % {}))) programs)]
+            (is (= "inner" ((invoke {}) "outer")))))))))
+
+
+(deftest named-aliases-retain-the-public-map-order
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [n "test.callback.alias"
+          id (partial ids/fn-id n)
+          forms (mapv #(assoc % :namespace n)
+                      [{:name :items :args {:items [:list :any]} :return-type [:list :any]}
+                       {:name :anchor :parent :items :args {:items {:append [{:as :z}]}}}
+                       {:name :rename :parent :anchor :args {:z {:as :a}}}
+                       {:name :root :parent :rename}])
+          {:keys [graph root legacy-call]} (compile-source (id :root) forms {:items (fn [args _] (vec (rt/resolve-arg args :items)))})
+          slot (:slot-id (first (surface/surface-entries root graph)))
+          profiles (routes/named-allocation-profiles graph root [[root []]])
+          worlds (for [{:keys [supplied origins]} profiles :when (= #{:a :z} supplied)
+                       [reader value] origins :when (= slot (:slot-id reader))] (:field value))]
+      (is (= ["Z"] (legacy-call (array-map :a "A" :z "Z"))))
+      (is (= ["A"] (legacy-call (array-map :z "Z" :a "A"))))
+      (is (= #{:a :z} (set worlds))))))

@@ -300,46 +300,52 @@
 
 
 (defn- checked-edge
-  [graph snapshot owner prefix scoped-target]
-  (let [to [owner prefix]
-        {address :from target :target-fn-id id :binding-id :as edge}
-        (only (filter #(= to (:to %)) (:dependencies graph)) :missing-reference-use)
-        [parent [field :as path]] address
-        bound (get-in graph [:public-input :bindings address])
-        row (get-in snapshot [:bindings id])
-        contract (get-in graph [:public-input :scope-contracts parent])
-        name (:name (only (filter #(= field (:id %)) (:fields contract)) :missing-reference-use))
-        operand (list-reference-origin graph snapshot parent row)
-        fragment (get-in snapshot [:source-list-fragments target])
-        fragment (when (and fragment (list-use? graph snapshot to fragment))
-                   (select-keys fragment [:owner-id :target-id :binding-id :builder-id :tail-id :scope-path :target-path]))
-        source-path (source-scope-path snapshot graph parent row)
-        legacy-slot (get-in snapshot [:source-legacy-reference-slots id])
-        leaf? (external/captured-input? graph snapshot edge scoped-target)
-        record-fields (when (and (not leaf?) (:source-forward-record? snapshot))
-                        (external/direct-record-captures graph snapshot edge scoped-target))
-        capture? (or leaf? (seq record-fields))
-        returned? (returned-callable-route? snapshot graph edge)
-        certificate (cond-> {:from address :binding-id id :target-fn-id target :origin-fn-id (:fn-id row) :name name}
-                      returned? (assoc :returned-callable-edge edge)
-                      legacy-slot (assoc :source-legacy-slot legacy-slot)
-                      capture? (assoc :captured-input scoped-target)
-                      record-fields (assoc :captured-record-fields record-fields)
-                      source-path (assoc :source-scope-path source-path)
-                      operand (assoc :source-list-operand operand)
-                      fragment (assoc :source-list-fragment fragment))]
-    (when-not (and (or (= :value (:mode edge)) capture? returned?) (= [owner (pop prefix)] parent)
-                   (= id (peek prefix) (:binding-id bound) (:id row))
-                   (= "ref" (:expression-kind row)) (= (:fn-id row) (:origin-fn-id bound))
-                   (or (empty? (:scope-path row)) source-path) (= path [field] (:target-path row))
-                   (or operand
-                       (and (not (contains? (:source-list-fragments snapshot) (:fn-id row)))
-                            (or (= id (ids/binding-id (:fn-id row) field))
-                                (and (uuid? legacy-slot) (= id (ids/binding-id (:fn-id row) legacy-slot))))))
-                   (or (nil? fragment) (list-signature/source-link? certificate))
-                   (uuid? target) (= target (:ref-fn-id row) (get-in bound [:expression :fn-id])))
-      (reject! :unsupported-reference-use))
-    certificate))
+  ([graph snapshot owner prefix scoped-target] (checked-edge graph snapshot owner prefix scoped-target nil))
+  ([graph snapshot owner prefix scoped-target callback-edges]
+   (let [to [owner prefix]
+         {address :from target :target-fn-id id :binding-id :as edge}
+         (only (filter #(= to (:to %)) (:dependencies graph)) :missing-reference-use)
+         [parent [field :as path]] address
+         bound (get-in graph [:public-input :bindings address])
+         row (get-in snapshot [:bindings id])
+         contract (get-in graph [:public-input :scope-contracts parent])
+         name (:name (only (filter #(= field (:id %)) (:fields contract)) :missing-reference-use))
+         operand (list-reference-origin graph snapshot parent row)
+         fragment (get-in snapshot [:source-list-fragments target])
+         fragment (when (and fragment (list-use? graph snapshot to fragment))
+                    (select-keys fragment [:owner-id :target-id :binding-id :builder-id :tail-id :scope-path :target-path]))
+         source-path (source-scope-path snapshot graph parent row)
+         legacy-slot (get-in snapshot [:source-legacy-reference-slots id])
+         leaf? (external/captured-input? graph snapshot edge scoped-target)
+         record-fields (when (and (not leaf?) (:source-forward-record? snapshot))
+                         (external/direct-record-captures graph snapshot edge scoped-target))
+         capture? (or leaf? (seq record-fields))
+         stored-callback? (and (= :graph-callable (:mode edge)) (get-in graph [:closures address])
+                               (some (fn [[declared slot ref binding]]
+                                       (and (= binding id) (= ref target) (= [slot] path)
+                                            (or (= declared (:fn-id row)) (= declared (get-in graph [:scopes (second parent) :fn-id])))))
+                                     callback-edges))
+         returned? (returned-callable-route? snapshot graph edge)
+         certificate (cond-> {:from address :binding-id id :target-fn-id target :origin-fn-id (:fn-id row) :name name}
+                       returned? (assoc :returned-callable-edge edge)
+                       legacy-slot (assoc :source-legacy-slot legacy-slot)
+                       capture? (assoc :captured-input scoped-target)
+                       record-fields (assoc :captured-record-fields record-fields)
+                       source-path (assoc :source-scope-path source-path)
+                       operand (assoc :source-list-operand operand)
+                       fragment (assoc :source-list-fragment fragment))]
+     (when-not (and (or (= :value (:mode edge)) capture? returned? stored-callback?) (= [owner (pop prefix)] parent)
+                    (= id (peek prefix) (:binding-id bound) (:id row))
+                    (= "ref" (:expression-kind row)) (= (:fn-id row) (:origin-fn-id bound))
+                    (or (empty? (:scope-path row)) source-path) (= path [field] (:target-path row))
+                    (or operand
+                        (and (not (contains? (:source-list-fragments snapshot) (:fn-id row)))
+                             (or (= id (ids/binding-id (:fn-id row) field))
+                                 (and (uuid? legacy-slot) (= id (ids/binding-id (:fn-id row) legacy-slot))))))
+                    (or (nil? fragment) (list-signature/source-link? certificate))
+                    (uuid? target) (= target (:ref-fn-id row) (get-in bound [:expression :fn-id])))
+       (reject! :unsupported-reference-use))
+     certificate)))
 
 
 (defn- callable-alias-route?
@@ -1503,7 +1509,7 @@
    A producer prefix rebases the same occurrence under a proved owner initializer."
   [snapshot graph owner [path {:keys [address] :as route}] prefix initializer]
   (let [[[_ uses] target] address
-        edges (mapv #(checked-edge graph snapshot (:fn-id graph) (subvec uses 0 %) address) (range 1 (inc (count uses))))
+        edges (mapv #(checked-edge graph snapshot (:fn-id graph) (subvec uses 0 %) address (::public-routes/callback-edges initializer)) (range 1 (inc (count uses))))
         rebase (fn [[[_ scope] fields]] [[owner (into prefix scope)] fields])
         edges (mapv #(update % :from rebase) edges)
         edges (if initializer

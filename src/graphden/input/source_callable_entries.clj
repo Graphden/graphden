@@ -137,18 +137,20 @@
    Unknown incoming dispatch or a recursive path requires separate evidence."
   [prepared target graph]
   (let [sites (memoize #(callable-entry-coverage prepared % graph))]
-    (loop [todo [[target [] #{}]] frames #{}]
-      (if-let [[caller uses ancestry] (peek todo)]
+    (loop [todo [[target [] [] #{}]] frames #{}]
+      (if-let [[caller uses callbacks ancestry] (peek todo)]
         (let [{:keys [complete? contexts]} (sites caller)
-              frame [caller uses]]
+              frame (cond-> [caller uses] (seq callbacks) (conj callbacks))]
           (cond
             (frames frame) (recur (pop todo) frames)
             (or (ancestry caller) (not complete?) (>= (count frames) 8192)
-                (not-every? #(and (= :value (:mode %)) (= caller (:target-fn-id %))
+                (not-every? #(and (contains? #{:value :callback} (:mode %)) (= caller (:target-fn-id %))
                                   (uuid? (:owner %)) (uuid? (or (:list-item-id %) (:binding-id %)))) contexts)) nil
             :else
             (recur (into (pop todo) (map (fn [site]
                                            [(:owner site) (into [(or (:list-item-id site) (:binding-id site))] uses)
+                                            (if (= :callback (:mode site))
+                                              (into [[(:owner site) (:slot-id site) caller (:binding-id site)]] callbacks) callbacks)
                                             (conj ancestry caller)])) contexts)
                    (conj frames frame))))
         (sort-by pr-str frames)))))

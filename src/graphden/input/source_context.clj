@@ -591,7 +591,7 @@
 
 
 (defn- check-descendants!
-  [env {:keys [edges field-owner public-path row target-type-origin]}]
+  [env {:keys [edges field-owner public-path row target-type-origin list-terminal] :as certificate}]
   (doseq [[prior {:keys [origin-fn-id from target-fn-id binding-id source-list-fragment source-list-operand] :as edge}]
           (partition 2 1 edges)]
     (if source-list-operand
@@ -606,16 +606,19 @@
             (when-not (and (= (:ref-fn-id link) target-fn-id)
                            (if (:source-legacy-slot edge) (legacy-reader-link? env edge link) (= [(:slot-id link)] (second from))))
               (reject! :reference-use-drift public-path)))))))
-  (let [scope (certified-lineage env (:target-fn-id (peek edges)))
-        origin (some #(when (= field-owner (get-in % [:owner :id])) %) scope)]
-    (when-not (some #(= (:target-path row) [(:slot-id %)]) (get-in origin [:records :fn-slot]))
+  (if list-terminal
+    (when-not (and (nil? target-type-origin) (list-signature/source-terminal? certificate))
       (reject! :reference-field-drift public-path))
-    (when target-type-origin
-      (let [definition (:definition origin)
-            actual (positional-type/origin (:context env) definition definition
-                                           ((:records-of env) definition) (peek public-path))]
-        (when-not (and (= target-type-origin actual) (= (:target-path row) [(:slot-id actual)]))
-          (reject! :reference-field-drift public-path))))))
+    (let [scope (certified-lineage env (:target-fn-id (peek edges)))
+          origin (some #(when (= field-owner (get-in % [:owner :id])) %) scope)]
+      (when-not (some #(= (:target-path row) [(:slot-id %)]) (get-in origin [:records :fn-slot]))
+        (reject! :reference-field-drift public-path))
+      (when target-type-origin
+        (let [definition (:definition origin)
+              actual (positional-type/origin (:context env) definition definition
+                                             ((:records-of env) definition) (peek public-path))]
+          (when-not (and (= target-type-origin actual) (= (:target-path row) [(:slot-id actual)]))
+            (reject! :reference-field-drift public-path)))))))
 
 
 (defn scoped-reference-context

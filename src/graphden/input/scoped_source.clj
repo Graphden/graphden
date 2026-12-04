@@ -154,7 +154,7 @@
 
 (defn- parse-route
   [ctx local-state public-path form]
-  (let [{:keys [address row owner use-path field-id copy-of configuration shared-source] :as certificate} (checked-route ctx local-state public-path)
+  (let [{:keys [address row owner use-path field-id copy-of configuration shared-source list-terminal] :as certificate} (checked-route ctx local-state public-path)
         lexical? (true? (:lexical-rename certificate))
         pin? (and (or (= "ref" (:expression-kind row)) (and lexical? (= "projection" (:expression-kind row)))) (= #{:type} (set (keys configuration)))
                   (uuid? (:type-override-fn-id row))
@@ -163,6 +163,9 @@
     (let [expression (read-leaf ctx certificate public-path form)
           projection? (= :projection (:kind expression))
           id (cond
+               list-terminal (do (when-not (and (= {:kind :value :value []} expression) (list-signature/source-terminal? certificate))
+                                   (reject! :scoped-origin-mismatch public-path))
+                                 (migration/derived-id :scoped-literal-read owner use-path field-id))
                lexical? (ids/binding-id owner field-id)
                shared-source (let [[[source-owner _] [source-field :as source-path]] (:address shared-source)]
                                (when-not (and (or projection? (= :value (:kind expression))) (= owner source-owner) (uuid? source-field)
@@ -190,6 +193,7 @@
       (when-not (migration/same-edn? parsed row)
         (reject! :scoped-origin-mismatch public-path))
       (cond-> {:address address :row parsed :expression expression}
+        list-terminal (assoc :list-terminal list-terminal)
         copy-of (assoc :copy-of copy-of)
         shared-source (assoc :shared-source shared-source)
         (and (= :ref (:kind expression)) (map? (second form))) (assoc :inline-body (second form))

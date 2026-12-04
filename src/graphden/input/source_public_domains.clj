@@ -92,24 +92,27 @@
 (defn retained?
   "After ordinary projection installation, both the alias and the native
    argument must still enforce the original domain at their exact read sites."
-  [after anchors]
-  (let [root (:fn-id after)
-        checks (group-by :address (:obligations after))]
-    (every?
-      (fn [[field [reader row]]]
-        (let [uses (:uses reader)
-              scope [root uses]
-              reader-address [scope [(:slot-id reader)]]
-              native [scope [(:field row)]]
-              fields (get-in after [:scopes uses :bindings])
-              projected? (fn [from to]
-                           (and (= :projection (get-in fields [from :reference :mode]))
-                                (= to (get-in fields [from :reference :source]))))]
-          (and (= (:fn-id reader) (get-in after [:scopes uses :fn-id]))
-               (projected? native reader-address) (projected? reader-address [[root []] [(ids/slot-id root field)]])
-               (every? (fn [address]
-                         (let [[check & others] (get checks address)]
-                           (and check (empty? others) (field-guard? row after address check)
-                                (= (:expected-type check) (get-in fields [address :expected-type])))))
-                       [native reader-address]))))
-      (for [{:keys [field public-receipt]} anchors item (:reader-domains public-receipt)] [field item]))))
+  ([after anchors] (retained? after anchors []))
+  ([after anchors readers]
+   (let [addresses (into {} (map (juxt :original-address :address)) (filter :original-address readers))
+         root (:fn-id after)
+         checks (group-by :address (:obligations after))]
+     (every?
+       (fn [[field [reader row]]]
+         (let [original [[root (:uses reader)] [(:slot-id reader)]]
+               uses (second (first (get addresses original original)))
+               scope [root uses]
+               reader-address [scope [(:slot-id reader)]]
+               native [scope [(:field row)]]
+               fields (get-in after [:scopes uses :bindings])
+               projected? (fn [from to]
+                            (and (= :projection (get-in fields [from :reference :mode]))
+                                 (= to (get-in fields [from :reference :source]))))]
+           (and (= (:fn-id reader) (get-in after [:scopes uses :fn-id]))
+                (projected? native reader-address) (projected? reader-address [[root []] [(ids/slot-id root field)]])
+                (every? (fn [address]
+                          (let [[check & others] (get checks address)]
+                            (and check (empty? others) (field-guard? row after address check)
+                                 (= (:expected-type check) (get-in fields [address :expected-type])))))
+                        [native reader-address]))))
+       (for [{:keys [field public-receipt]} anchors item (:reader-domains public-receipt)] [field item])))))

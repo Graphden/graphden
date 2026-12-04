@@ -281,12 +281,39 @@
           [(:id row) slot-id])))))
 
 
+(defn- with-original-writer-pins
+  [package {:keys [fn-id bindings] :as entry}]
+  (let [{:keys [verification captured-inputs source]} (get-in package [:closure-baselines fn-id])
+        graph (:legacy-graph package)]
+    (if (and (= :authored-source-equivalent verification) (:joint-writers captured-inputs))
+      (reduce (fn [entry {:keys [field source-field slot-id row]}]
+                (if-let [pin (:type-override-fn-id row)]
+                  (let [original (get-in graph [:binding-by-fn-slot [fn-id slot-id]])
+                        spec (get-in source [:args source-field])
+                        config (get-in entry [:configurations [field]])
+                        actual (filter #(= (:id row) (:id %)) bindings)]
+                    (when-not (and (= #{:ref :type} (set (keys spec))) (= (:type spec) (:type config))
+                                   (= fn-id (:fn-id row) (:fn-id original))
+                                   (uuid? slot-id) (= slot-id (:slot-id original))
+                                   (= (ids/binding-id fn-id slot-id) (:id original) (:id row))
+                                   (uuid? (:ref-fn-id row)) (= (:ref-fn-id original) (:ref-fn-id row))
+                                   (= pin (:type-override-fn-id original) (:type-override-fn-id config) (get-in graph [:slot-map slot-id :type-fn-id]))
+                                   (= [row] actual)
+                                   (= [] (:scope-path row)) (= "ref" (:expression-kind row))
+                                   (= [(ids/slot-id fn-id field)] (:target-path config) (:target-path row)))
+                      (reject! :configuration-evidence-required fn-id))
+                    (assoc-in entry [:configurations [field] ::original-writer-slot] slot-id))
+                  entry))
+              entry (:initializers captured-inputs))
+      entry)))
+
+
 (defn- verified-entry-tree
   [package {:keys [fn-id list-builders] :as v2} resolve-named]
   (let [generated (mapv (partial list-signature/entry fn-id (get-in package [:prepared :name->id]) resolve-named)
                         (vals list-builders))
         children (inline-entries package v2 generated)
-        owner (update (owned-declaration v2) :bindings into (mapcat :owner-bindings generated))
+        owner (with-original-writer-pins package (update (owned-declaration v2) :bindings into (mapcat :owner-bindings generated)))
         records (verified-record-parents package (:owner owner) resolve-named)
         lexical (legacy-reference-slot package fn-id (:bindings owner))]
     (into (conj generated (cond-> owner (seq records) (assoc :record-parents records) lexical (assoc :legacy-reference-slot lexical)))
@@ -508,7 +535,7 @@
    {:keys [type] :as config} type-rows]
   (let [field (some #(when (= [(:id %)] target-path) %) (:fields contract))]
     (and field (= target-path (:target-path config)) (= "ref" expression-kind) (= [] scope-path)
-         (uuid? fn-id) (= (:id owner) fn-id) (= id (ids/binding-id fn-id (:id field)))
+         (uuid? fn-id) (= (:id owner) fn-id) (= id (ids/binding-id fn-id (or (::original-writer-slot config) (:id field))))
          (uuid? ref-fn-id) (false? value-present)
          (= {:type type} (get-in source [:configure [(:name field)]]))
          (= :ref (first (get-in source [:bind (:name field)])))

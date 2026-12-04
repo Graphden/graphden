@@ -737,7 +737,7 @@
         certified (into (set (map :row (vals (:scoped-inputs parsed))))
                         (comp (map val) (filter :address) (map :row)) configurations)
         lexical-renames (into #{} (comp (map val) (filter :lexical-rename) (map :row)) (:scoped-inputs parsed))
-        derived (into defaults (comp (filter #(or (:source-names %) (:copy-of %))) (map :row)) (vals (:scoped-inputs parsed)))
+        derived (into defaults (comp (filter #(or (:source-names %) (:copy-of %) (:list-terminal %))) (map :row)) (vals (:scoped-inputs parsed)))
         bindings (mapv (fn [binding]
                          (cond
                            (contains? originals (:id binding))
@@ -939,6 +939,21 @@
     context))
 
 
+(defn- new-public-fields
+  "Only independently replayed public declarations can introduce new field UUIDs."
+  [environment owner proof]
+  (when (seq (:public-inputs proof))
+    (let [original (get-in environment [:definition-by-id owner])
+          existing (set (map :id ((:records-of environment) original)))]
+      (into #{} (keep (fn [{:keys [field public-receipt]}]
+                        (let [id (ids/slot-id owner field)]
+                          (when (and public-receipt (= field (:field public-receipt))
+                                     (not (contains? (:args original) field))
+                                     (not (existing id))
+                                     (not (existing (ids/fn-slot-id owner id))))
+                            id)))) (:public-inputs proof)))))
+
+
 (defn- verification-context
   [environment owner-id proofs bindings]
   (let [type-names (get-in environment [:context :name->id])]
@@ -960,13 +975,22 @@
                                          (get-in proof [:caller :public-identity])
                                          (conj [[(ids/slot-id id (:source-field proof))] (:slot-id proof)]))))
                           (cons legacy-leaf (:other-initializers legacy-leaf)))
+            public-fields (new-public-fields environment id legacy-leaf)
+            virtual-fields (delay (into {} (comp (filter #(and (= :slot (:kind %)) (contains? public-fields (:id %))))
+                                                 (map (juxt :id identity)))
+                                        (parse/parse-prepared-module (assoc (:context environment) :fn-defs [lowered]))))
             rows (if (:owner-value? legacy-leaf)
                    (mapv (fn [{:keys [kind source-slot-id] :as record}]
-                           (if (and (= :slot kind) (contains? anchors [(:id record)]) source-slot-id)
+                           (cond
+                             (and (= :slot kind) (contains? public-fields (:id record)) source-slot-id)
+                             (do (when-not (= record (get @virtual-fields (:id record)))
+                                   (throw (ex-info "Public field origin changed" {:code :owner-value-origin-mismatch})))
+                                 (assoc record :source-slot-id nil))
+                             (and (= :slot kind) (contains? anchors [(:id record)]) source-slot-id)
                              (do (when-not (= (anchors [(:id record)]) source-slot-id)
                                    (throw (ex-info "Initializer field origin changed" {:code :owner-value-origin-mismatch})))
                                  (assoc record :source-slot-id nil))
-                             record)) rows)
+                             :else record)) rows)
                    rows)
             rows (if (get-in legacy-leaf [:caller :public-identity])
                    (let [original (get-in environment [:definition-by-id id])
@@ -1144,16 +1168,17 @@
      (throw (ex-info "Existing capture reader" {:code :capture-reader-already-bound})))
    (public-cells/proposal
      (reduce
-       (fn [draft {:keys [field type expression required] :as anchor}]
+       (fn [draft {:keys [field type expression required configuration] :as anchor}]
          (when (or (contains? (:input draft) field) (contains? (:bind draft) field) (contains? (:configure draft) [field]))
            (throw (ex-info "Existing capture field" {:code :capture-field-already-declared})))
          (cond-> (assoc-in draft [:input field] (cond-> {:type type :required (if (contains? anchor :required) required true)}
                                                   (contains? anchor :default) (assoc :default (:default anchor))))
-           expression (assoc-in [:bind field] expression)))
-       (reduce (fn [form {:keys [public-path source-names configuration] :as reader}]
+           expression (assoc-in [:bind field] expression)
+           configuration (assoc-in [:configure [field]] configuration)))
+       (reduce (fn [form {:keys [public-path source-names configuration list-terminal] :as reader}]
                  (if configuration
                    (assoc-in form [:configure public-path] configuration)
-                   (assoc-in form [:bind (reader-bind-key reader)] [:project source-names])))
+                   (assoc-in form [:bind (reader-bind-key reader)] (if list-terminal [:value []] [:project source-names]))))
                proposed readers)
        anchors) readers public-cells)))
 
@@ -1165,7 +1190,7 @@
     (and (= (set (map :field public)) (set (map (comp first :source-names) routed)))
          (every? (fn [{:keys [field public-receipt]}]
                    (let [selected (filterv #(= [field] (:source-names %)) routed)
-                         addresses (mapv :address selected)
+                         addresses (mapv #(or (:original-address %) (:address %)) selected)
                          expected (into #{} (map (fn [{:keys [uses slot-id]}] [[owner uses] [slot-id]])) (:readers public-receipt))]
                      (and (= (count selected) (count expected)) (= expected (set addresses))
                           (every? (fn [{:keys [address row]}]
@@ -1180,7 +1205,8 @@
         cell-plans public-cells
         public-cells (mapv (partial public-cells/resolved-plan (get-in environment [:context :name->id]) source owner) cell-plans)
         initializers (or initializers [initializer])
-        leaf (assoc initializer :other-initializers (vec (rest initializers)) :public-cells public-cells)
+        leaf (assoc initializer :other-initializers (vec (rest initializers)) :public-cells public-cells
+                    :public-inputs (filterv :public-receipt anchors))
         original (get-in environment [:definition-by-id owner])
         records ((:records-of environment) original)
         origins (filterv #(= :binding (:kind %)) records)
@@ -1195,7 +1221,9 @@
         environment (-> (public-cell-environment environment owner anchors public-cells)
                         (assoc-in [:context ::source-context/local-writer-projections owner] local)
                         (assoc-in [::local-writer-readers owner] (filterv local-writer-reader? materialized)))]
-    (when-not (and (or (empty? local) (and joint-writers (get-in environment [:context ::joint-capture-verifiers owner])))
+    (when-not (and (or joint-writers (not-any? #(or (:list-terminal %)
+                                                    (and (:original-address %) (not= (:address %) (:original-address %)))) readers))
+                   (or (empty? local) (and joint-writers (get-in environment [:context ::joint-capture-verifiers owner])))
                    (= :authored-source-equivalent (:verification baseline))
                    (= owner (:identity baseline)) (every? #(= owner (get-in % [:row :fn-id])) initializers)
                    (= records (:records legacy))

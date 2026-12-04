@@ -122,6 +122,18 @@
          (= builder-id target-fn-id))))
 
 
+(defn source-terminal?
+  "Check the ordinary empty continuation at one certified list use."
+  [{:keys [list-terminal edges field-owner row]}]
+  (let [{:keys [source-list-fragment] :as edge} (peek edges)]
+    (and list-terminal (source-link? edge)
+         (= list-terminal (select-keys source-list-fragment [:binding-id :builder-id :tail-id]))
+         (= field-owner (:builder-id list-terminal))
+         (= (peek (:scope-path row)) (:binding-id list-terminal))
+         (= (:target-path row) [(:tail-id list-terminal)])
+         (= ["value" true []] ((juxt :expression-kind :value-present :value) row)))))
+
+
 (defn source-operand?
   "A list operand retains the source list-item UUID, not a new field binding
    UUID. Its preceding checked source link fixes the owner and use scope."

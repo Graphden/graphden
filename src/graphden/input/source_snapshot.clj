@@ -2,6 +2,7 @@
   "Offline package-declaration adapter for certified legacy reference uses."
   (:require
     [graphden.input.analysis :as analysis]
+    [graphden.input.binding-domains :as domains]
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
@@ -183,7 +184,7 @@
   "Canonicalize binding row order while retaining row identities, paths and multiplicity."
   [entry]
   (-> (select-keys entry [:fn-id :input-type-id :declaration-records :contract
-                          :binding-state :bindings :scoped-inputs :configurations])
+                          :binding-state :bindings :scoped-inputs :configurations :binding-domains])
       (update :bindings #(vec (sort-by :id %)))))
 
 
@@ -676,7 +677,7 @@
   (let [type-rows (group-by :id (mapcat :declaration-records (vals entries)))
         {fns :fn fields :slot members :fn-slot bindings :input-binding}
         (reduce merge-record {} (concat (mapcat val (:type-rows named))
-                                        (mapcat #(concat (:declaration-records %) (:bindings %)) (vals entries))))
+                                        (mapcat #(concat (domains/storage-declarations %) (:bindings %)) (vals entries))))
         inputs (into {} (map (fn [{:keys [input-type-id contract]}] [input-type-id (:type contract)])) (vals entries))
         inline-inputs (into {} (comp (mapcat contract-fields)
                                      (filter #(and (uuid? (:type-id %)) (types/record-type? (:type %)) (seq (:fields %))))

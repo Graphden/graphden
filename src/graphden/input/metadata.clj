@@ -1,6 +1,7 @@
 (ns graphden.input.metadata
   "Monotonic field policy overlays over the shared resolved descriptor."
   (:require
+    [graphden.input.binding-domains :as domains]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
@@ -11,6 +12,7 @@
     [graphden.types.check.markers :as markers]
     [graphden.types.core :as types]
     [graphden.types.expansion :as expansion]
+    [graphden.types.field-receipt :as receipt]
     [graphden.types.validator :as validator]))
 
 
@@ -128,8 +130,13 @@
   [ctx node row scope check-expression substitution]
   (if-let [type-id (:type-override-fn-id row)]
     (let [source-key [(:id row) type-id]
-          witness (get (:source-binding-types ctx) source-key)
-          override (if (contains? (:source-binding-types ctx) source-key)
+          stored (when-let [domain (domains/stored-type ctx source-key)]
+                   (types/resolve-alias (receipt/decode domain #(:type (descriptor/resolve-descriptor ctx %)) (constantly nil))))
+          source (get (:source-binding-types ctx) source-key)
+          _ (when (and stored source (not= stored (types/resolve-alias source)))
+              (context/reject! :source-annotation-type-mismatch {:binding-id (:id row)}))
+          witness (or stored source)
+          override (if witness
                      (do
                        (expansion/assert-finite! witness)
                        (let [unchanged? (and (= type-id (:type-id node)) (= (:type node) (types/resolve-alias witness)))]

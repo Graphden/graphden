@@ -2,6 +2,7 @@
   "Immutable inputs to offline structured-input analysis. No storage reads or
    registry publication occur after construction. Names resolve at the caller."
   (:require
+    [graphden.input.binding-domains :as domains]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
 
@@ -46,7 +47,7 @@
         (reject! :snapshot-map-required {:component key})))
     (when-not (boolean? (:field-default-required? context))
       (reject! :required-policy-required {}))
-    context))
+    (domains/with-index context)))
 
 
 (defn call-with-types

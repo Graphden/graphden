@@ -348,7 +348,7 @@
                   (and exact? (or (:return-type-fn-id row) (:input-type-fn-id row) (seq (:parent-ids row))))
                   (reject! :executable-is-not-record-type id)
                   (and exact? (contains? seen id)) (reject! :recursive-type id)
-                  (and exact? (not (or (:base-fn-id row) (:element-fn-id row) (seq own)
+                  (and exact? (not (or (:base-fn-id row) (:element-fn-id row) (seq own) (some? precise)
                                        (= {} c) (nominal/structural-body? row))))
                   (reject! :missing-type-body id)
                   (and (not exact?) named-ref (:name row) (not (and root? unfold-root?))) (named-ref row)
@@ -369,7 +369,7 @@
                       (and (= {} c) (empty? (:parent-ids row))
                            (nil? (:return-type-fn-id row)) (nil? (:input-type-fn-id row)))
                       (if (seq own) (reject! :empty-record-membership-mismatch id) {})
-                      (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (seq own))
+                      (and (empty? (:parent-ids row)) (nil? (:return-type-fn-id row)) (or (seq own) (some? precise)))
                       (into {} (keep (fn [fs]
                                        (if-let [slot (get slot-by-id (:slot-id fs))]
                                          [(keyword (:name slot))

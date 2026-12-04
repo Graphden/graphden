@@ -3,6 +3,7 @@
    inferred from a global registry. This SOURCE API accepts name-derived UUIDs;
    it does not solve arbitrary DB-owned identity migration or type checking."
   (:require
+    [graphden.input.binding-domains :as domains]
     [graphden.input.core :as input]
     [graphden.input.format :as format]
     [graphden.input.list-records :as list-records]
@@ -348,18 +349,23 @@
                                     (scoped/parse-annotation (assoc ctx :parsed-scoped-bindings routes) state path spec))))
                           (:configure source))
             by-path (into {} (map (juxt :target-path identity)) (vals local-configs))
-            bindings (mapv (partial binding-row by-path) (sort-by (comp pr-str key) state))]
-        (assoc common :input-type-id (:input-type-id ctx) :contract (:contract ctx)
-               :expression expression :binding-state (scoped/binding-state state routes)
-               :bindings (into (into bindings (keep (fn [[path spec]] (when-not (contains? routes path) (:row spec)))) configs)
-                               (map :row) (vals routes))
-               :configurations configs :scoped-inputs routes
-               :inline-definitions inlines :list-builders builders)))))
+            local-bindings (mapv (partial binding-row by-path) (sort-by (comp pr-str key) state))
+            bindings (into (into local-bindings (keep (fn [[path spec]] (when-not (contains? routes path) (:row spec)))) configs)
+                           (map :row) (vals routes))
+            domains (domains/authored (:fn-id ctx) bindings configs
+                                      #(-> (persisted/encode-rows [{:constraint %}] (or (:type-name->id ctx) (:name->id ctx)) module-namespace)
+                                           first :constraint))]
+        (cond-> (assoc common :input-type-id (:input-type-id ctx) :contract (:contract ctx)
+                       :expression expression :binding-state (scoped/binding-state state routes)
+                       :bindings bindings
+                       :configurations configs :scoped-inputs routes
+                       :inline-definitions inlines :list-builders builders)
+          (seq domains) (assoc :binding-domains domains))))))
 
 
 (defn- definition-records
   [parsed]
-  (concat (:declaration-records parsed) (:bindings parsed)
+  (concat (domains/storage-declarations parsed) (:bindings parsed)
           (mapcat list-records/authored-records (vals (:list-builders parsed)))
           (mapcat definition-records (vals (:inline-definitions parsed)))))
 
@@ -425,7 +431,7 @@
   (let [module (assoc (:module parsed) :fns (mapv #(emit-definition % context-for) (:definitions parsed)))
         reparsed (parse-module-v2 module options)]
     (when-not (and (= (:records parsed) (:records reparsed))
-                   (= (mapv #(select-keys % [:configurations :inline-definitions :list-builders]) (:definitions parsed))
-                      (mapv #(select-keys % [:configurations :inline-definitions :list-builders]) (:definitions reparsed))))
+                   (= (mapv #(select-keys % [:configurations :inline-definitions :list-builders :binding-domains]) (:definitions parsed))
+                      (mapv #(select-keys % [:configurations :inline-definitions :list-builders :binding-domains]) (:definitions reparsed))))
       (reject! :export-origin-drift))
     module))

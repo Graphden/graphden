@@ -70,7 +70,8 @@
     :else value))
 
 
-(defn- canonical-edn
+(defn canonical-edn
+  "Canonical data for persisted fingerprints, independent of JSONB map order."
   [value]
   (with-stable-printing #(pr-str (canonical value))))
 

@@ -539,6 +539,36 @@
         :any))))
 
 
+(defn- stored-list-read
+  [analysis expressions [[_ scope] field :as address] expected]
+  (when (types/list-type? expected)
+    (let [{:keys [op type value target-id]} (get expressions address)
+          node (get-in analysis [:scopes scope])
+          {:keys [binding-id expected-type origin-fn-id reference]} (get-in node [:bindings address])
+          row (get (::input-bindings analysis) binding-id)
+          declared (descriptor/find-node (:declared-contract node) field)]
+      (when (and (= expected type expected-type) (validatable-type? expected)
+                 (uuid? binding-id) (= binding-id (:id row))
+                 (= origin-fn-id (:fn-id row)) (= field (:target-path row)))
+        (case op
+          :invoke
+          (let [producer (list-domain/value-scope analysis expressions address)
+                target (get-in analysis [:scopes (second producer)])
+                result (get-in target [:signature :return])
+                args (get-in target [:signature-source :root-entry :args])
+                callable? (some #(types/type-any? (some-fn types/fn-type? #{:fn :fn-ref}) %) (vals args))]
+            (when (and producer (map? args) (not callable?) (= "ref" (:expression-kind row))
+                       (= target-id (:ref-fn-id row)) (= expected (:type declared))
+                       (types/list-type? result) (= result (:actual-type reference)))
+              (mapped-records/->ComputedElements (types/list-elem expected))))
+          :literal
+          (when (and (= :literal (:mode reference)) (= "value" (:expression-kind row))
+                     (:value-present row) (vector? value) (= value (:value row))
+                     (types/subtype? (:actual-type reference) expected))
+            expected)
+          nil)))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -610,7 +640,9 @@
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (host/read-type expected-type)
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
-                      (callback-input/every-read-type scopes address expected-type))))]
+                      (callback-input/every-read-type scopes address expected-type)
+                      (when (and (#{:literal :invoke} op) (empty? additional-types))
+                        (stored-list-read analysis expressions address expected-type)))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op)
                (or (not (host/host-contract? expected-type)) (nil? check)))
       (reject! :supplied-callable-validation-required details))
@@ -881,8 +913,9 @@
                   (when (and (= :read (get-in expressions [at :op]))
                              (not (types/type-any? types/type-var? expected-type)) (validatable-type? expected-type))
                     (when-let [root (checked-projection-source analysis expressions at expected-type bound)]
-                      (let [type (:expected-type (checks root))]
-                        (when (and type (= type (effective root))
+                      (let [type (:expected-type (checks root))
+                            check (effective root)]
+                        (when (and type (= type (or (mapped-records/computed-list-type check) check))
                                    (or (= type expected-type) (some #{type} (types/union-members expected-type))))
                           [at [root type]])))))) checks)))
 

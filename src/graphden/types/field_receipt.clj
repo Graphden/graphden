@@ -11,9 +11,17 @@
 (def tag :graphden.input/field-types-v1)
 
 
+(def binding-tag :graphden.input/binding-types-v1)
+
+
+(defn binding-domains?
+  [value]
+  (and (vector? value) (= binding-tag (first value))))
+
+
 (defn receipt?
   [value]
-  (and (vector? value) (= tag (first value))))
+  (and (vector? value) (contains? #{tag binding-tag} (first value))))
 
 
 (defn- reject!
@@ -44,30 +52,59 @@
       decoded)))
 
 
+(defn- schema!
+  [type remaining]
+  (when-not (and (vector? type) (contains? #{:list :map :tuple :union :refine} (first type)))
+    (reject! :invalid-field-type-receipt))
+  (let [shape (try (nominal/walk-type type
+                                      (fn [leaf]
+                                        (cond (nominal/nominal-id leaf) :any
+                                              (or (shapes/primitive? leaf) (= :never leaf)) leaf
+                                              :else (reject! :invalid-field-type-receipt)))
+                                      #(when (neg? (vswap! remaining dec)) (reject! :field-type-receipt-budget)) 0)
+                   (catch clojure.lang.ExceptionInfo error (throw error))
+                   (catch RuntimeException _ (reject! :invalid-field-type-receipt)))]
+    (when-not (closed-form? shape) (reject! :invalid-field-type-receipt))))
+
+
+(defn- path
+  [data]
+  (when-not (and (vector? data) (<= (count data) 128)) (reject! :invalid-binding-type-path))
+  (mapv uuid-text data))
+
+
+(defn bindings
+  "Read bounded precise binding domains paired with their original physical addresses."
+  [constraint]
+  (when (binding-domains? constraint)
+    (let [[_ fields domains] constraint
+          remaining (volatile! 8192)]
+      (when-not (and (= 3 (count constraint)) (vector? fields) (<= (count fields) 1024)
+                     (vector? domains) (<= 1 (count domains) 1024))
+        (reject! :invalid-binding-type-receipt))
+      (mapv (fn [entry]
+              (when-not (and (vector? entry) (= 7 (count entry))) (reject! :invalid-binding-type-receipt))
+              (let [[owner binding scope target fk type digest] entry]
+                (when (empty? target) (reject! :invalid-binding-type-path))
+                (when-not (= :never type) (schema! type remaining))
+                {:owner (uuid-text owner) :id (uuid-text binding) :scope (path scope) :target (path target)
+                 :fk (uuid-text fk) :domain type :digest digest})) domains))))
+
+
 (defn entries
   "Validate the bounded JSON-native shape and canonical type leaves."
   [constraint]
   (when (receipt? constraint)
-    (let [[_ fields] constraint
+    (let [[version fields] constraint
           remaining (volatile! 8192)]
-      (when-not (and (= 2 (count constraint)) (vector? fields) (seq fields) (<= (count fields) 1024))
+      (when-not (and (vector? fields) (<= (count fields) 1024)
+                     (if (= tag version) (and (= 2 (count constraint)) (seq fields)) (= 3 (count constraint))))
         (reject! :invalid-field-type-receipt))
       (let [parsed (mapv (fn [entry]
                            (when-not (and (vector? entry) (= 5 (count entry))) (reject! :invalid-field-type-receipt))
                            (let [[field fk member position type] entry]
                              (when-not (nat-int? position) (reject! :invalid-field-type-receipt))
-                             (when-not (history/resolve-token type)
-                               (when-not (and (vector? type) (contains? #{:list :map :tuple :union :refine} (first type)))
-                                 (reject! :invalid-field-type-receipt))
-                               (let [shape (try (nominal/walk-type type
-                                                                   (fn [leaf]
-                                                                     (when-not (or (nominal/nominal-id leaf) (shapes/primitive? leaf) (= :never leaf))
-                                                                       (reject! :invalid-field-type-receipt))
-                                                                     (if (nominal/nominal-id leaf) :any leaf))
-                                                                   #(when (neg? (vswap! remaining dec)) (reject! :field-type-receipt-budget)) 0)
-                                                (catch clojure.lang.ExceptionInfo error (throw error))
-                                                (catch RuntimeException _ (reject! :invalid-field-type-receipt)))]
-                                 (when-not (closed-form? shape) (reject! :invalid-field-type-receipt))))
+                             (when-not (history/resolve-token type) (schema! type remaining))
                              {:field-id (uuid-text field) :type-id (uuid-text fk) :membership-id (uuid-text member)
                               :position position :type type})) fields)]
         (when-not (and (= (count parsed) (count (set (map :field-id parsed))))
@@ -99,4 +136,8 @@
 
 (defn references
   [row]
-  (into #{} (mapcat #(or (nominal/references {:constraint (if-let [r (history/resolve-token (:type %))] (history/logical-body r) (:type %))}) #{})) (entries (:constraint row))))
+  (let [constraint (:constraint row)
+        domains (bindings constraint)
+        types (concat (map #(if-let [r (history/resolve-token (:type %))] (history/logical-body r) (:type %)) (entries constraint))
+                      (map :domain domains))]
+    (into (set (map :owner domains)) (mapcat #(nominal/references {:constraint %})) types)))

@@ -17,6 +17,7 @@
     [graphden.input.read-view :as read-view]
     [graphden.input.storage :as input-storage]
     [graphden.input.surface :as surface]
+    [graphden.input.wire-values :as wire-values]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -109,7 +110,8 @@
 
 (defn- proposed-row
   [ctx graph {:keys [fn-id path ref-fn-id value]} id]
-  (let [{[scope field-path :as address] :address} (visible-field graph path)
+  (let [{[scope field-path :as address] :address :keys [type]} (visible-field graph path)
+        value (when-not ref-fn-id (wire-values/decode-literal (wire-values/scalar-modes type) value))
         form (reduce (fn [form key] {key form}) (if ref-fn-id [:ref ::target] [:value value]) (rseq path))
         bound (surface/bind-input ctx (:public-input graph) form {:name->id {::target ref-fn-id} :binding-id (constantly id)})
         {:keys [binding-id expression]} (get bound address)]

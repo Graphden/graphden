@@ -84,11 +84,12 @@
 
 
 (defn- replacement
-  [exec-ctx ctx row {:keys [binding-id value ref-fn-id] :as command} path]
-  (when (and (= ref-fn-id (:ref-fn-id row)) (= value (:value row)))
-    (reject! :input/no-change "Supply a different expression"))
+  [exec-ctx ctx row {:keys [binding-id] :as command} path]
   (let [opened (update ctx :bindings dissoc binding-id)
-        new-row (bind/checked-row exec-ctx opened (assoc command :path path) binding-id)]
+        new-row (bind/checked-row exec-ctx opened (assoc command :path path) binding-id)
+        expression (juxt :expression-kind :ref-fn-id :value)]
+    (when (= (expression row) (expression new-row))
+      (reject! :input/no-change "Supply a different expression"))
     (when-not (= ((juxt :scope-path :target-path) new-row)
                  ((juxt :scope-path :target-path) row))
       (reject! :input/leaf-unavailable "This input field changed"))

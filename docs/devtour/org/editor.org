@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~213 min
+[[file:index.org][index]] · ~214 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -407,7 +407,7 @@ The current root card opens the server's remaining input projection in the exist
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
 :LINE: 2
-:MINS: 7.7
+:MINS: 9.1
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
@@ -503,13 +503,13 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 244
+:LINE: 258
 :MINS: 3.6
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:244]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:258]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
 
 * 38. submitExecution

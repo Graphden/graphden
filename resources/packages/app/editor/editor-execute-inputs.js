@@ -13,7 +13,8 @@ function structuredRunValueKind(type) {
 }
 
 function structuredRunLeaf(field, host, path) {
-  const kind = structuredRunValueKind(field.type);
+  const modes = field['scalar-input-modes'];
+  const kind = modes?.length ? 'scalar' : structuredRunValueKind(field.type);
   const control = document.createElement(kind === 'bool' ? 'select' : kind === 'json' ? 'textarea' : 'input');
   const label = document.createElement('label');
   label.className = 'value-form-field';
@@ -39,6 +40,19 @@ function structuredRunLeaf(field, host, path) {
   label.appendChild(name);
   label.appendChild(control);
   host.appendChild(label);
+
+  if (kind === 'scalar') {
+    const scalar = structuredScalarControl(host, control, modes, path.join('.'), true);
+    return {
+      supplied: scalar.supplied,
+      fill: scalar.fill,
+      read(required) {
+        if (!scalar.supplied()) return required ? {error: path.join('.') + ': Choose a value.', control: scalar.selector} : {};
+        const answer = scalar.read();
+        return answer.error ? {error: path.join('.') + ': ' + answer.error, control} : answer;
+      },
+    };
+  }
 
   // An explicit empty string is a value. An optional empty text entry
   // needs a way to opt back out without submitting that empty value.

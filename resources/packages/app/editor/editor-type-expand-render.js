@@ -644,7 +644,9 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
     const type = field.fields ? (field.kind === 'reference-inputs' ? 'Reference inputs' : 'Record') : field.type;
     const row = buildInlineTypeRow(label, type, path + '/input/' + encodeURIComponent(field.name), ancestorTypes,
       {fieldLabel: label, inputDescriptor: field.fields ? field : null, structuredBind});
-    appendStructuredInputAction(row, structuredBind, 'bind', 'Bind', {path: field['bind-path'], type: field.type});
+    appendStructuredInputAction(row, structuredBind, 'bind', 'Bind', {
+      path: field['bind-path'], type: field.type, scalarModes: field['scalar-input-modes'],
+    });
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field['rename-path']});
     host.appendChild(row);
   }
@@ -671,7 +673,11 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
       group.appendChild(row);
       continue;
     }
-    const binding = {path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id']};
+    const binding = {
+      path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id'],
+      scalarModes: field['scalar-input-modes'],
+    };
+    if (Object.hasOwn(field, 'edit-value')) binding.editValue = field['edit-value'];
     appendStructuredInputAction(row, structuredBind, 'edit', 'Edit', binding);
     appendStructuredInputAction(row, structuredBind, 'remove', 'Remove', binding);
     group.appendChild(row);

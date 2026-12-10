@@ -12,6 +12,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.wire-values :as wire-values]
     [graphden.packages.owned :as owned]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
@@ -136,10 +137,11 @@
     (cond
       (= :authz/forbidden type)
       {:ok false :status :rejected :http-status 403 :error "Forbidden" :error-data {:reason :forbidden}}
-      (and (= :input/compile-rejected type)
-           (#{:unknown-input-field :record-input-required :invalid-comparison-values :invalid-reference-argument} code))
+      (or (= :input/invalid-wire-value type)
+          (and (= :input/compile-rejected type)
+               (#{:unknown-input-field :record-input-required :invalid-comparison-values :invalid-reference-argument} code)))
       {:ok false :status :rejected :http-status 400 :error "Invalid structured arguments"
-       :error-data {:reason :invalid-structured-arguments :code code}}
+       :error-data {:reason :invalid-structured-arguments :code (or code :invalid-wire-value)}}
       (contains? #{:input/unresolved-contract :input/compile-rejected :input/invalid-binding :input/invalid-row
                    :types/nominal-reference :types/unsupported-validator :types/check-failed :browser-plan/unsupported
                    :storage-error/candidate-limit :storage-error/bounded-query-unsupported} type)
@@ -294,10 +296,12 @@
       (let [ctx (assoc ctx :storage storage)
             {:keys [frozen invocation roots refs public]} (invocation-input ctx storage authorize! root args)
             {:keys [invoke surface targets] :as prepared} (prepare ctx invocation root)
-            clean-args (remaining-args (if (nil? args) {} args) refs)
+            keyword-paths (input/call-with-types invocation #(wire-values/keyword-routes surface))
+            clean-args (fn [sent] (wire-values/decode-arguments keyword-paths (remaining-args (if (nil? sent) {} sent) refs)))
+            supplied (clean-args args)
             graph-hash (source-hash frozen)]
-        (arguments/route-values surface clean-args)
-        (when-let [check! (:validate-args! prepared)] (check! clean-args))
+        (arguments/route-values surface supplied)
+        (when-let [check! (:validate-args! prepared)] (check! supplied))
         (assoc (dissoc prepared :analysis :surface :targets :validate-args!)
                :fn-version-id (lookup/resolve-fn-version-id ctx root)
                :graph-hash graph-hash
@@ -310,4 +314,4 @@
                                (when-not (= graph-hash (source-hash (view/collect-roots current roots policy)))
                                  (input/reject! :stored-input-changed {}))
                                (authorize-dependencies! (assoc run-ctx :storage current) targets)))
-                           (executor/with-fresh-call-cache #(invoke (remaining-args (if (nil? args) {} args) refs) run-ctx)))))))))
+                           (executor/with-fresh-call-cache #(invoke (clean-args args) run-ctx)))))))))

@@ -26,7 +26,7 @@
                (:types/nominal-reference :types/check-failed :input/unproven-bind :input/unresolved-contract
                                          :input/invalid-binding :input/invalid-row)
                [422 "The structured input change could not be verified"]
-               (:input/invalid-command :input/version-required :validation-error/malformed-json)
+               (:input/invalid-command :input/invalid-wire-value :input/version-required :validation-error/malformed-json)
                [400 "The structured input request is invalid"]
                nil)]
     {:ok false :type type :error reason :http-status status}))

@@ -1,8 +1,8 @@
 // Structured input actions share the inline edit popover.
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
-  const {path, type, bindingId, versionId} = field;
-  const {ref, text = '', nullValue = false} = draft;
+  const {path, type, bindingId, versionId, scalarModes} = field;
+  const {ref, text = '', nullValue = false, scalarDraft} = draft;
   const label = path.join('.');
   const rename = action === 'rename';
   const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove', rename: 'Rename'}[action];
@@ -12,6 +12,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const valueKind = expectedType === 'text' || nullableText ? 'text' : 'any';
   const modeButtons = [];
   let nullOption;
+  let scalar;
   const reopen = (nextDraft) => {
     if (anchorEl.isConnected && isCurrent()) {
       openStructuredInputPopover(anchorEl, target, action, field, nextDraft);
@@ -55,7 +56,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       control.value = ref ? ref.name : text;
       control.readOnly = !!ref || (nullableText && nullValue);
       host.appendChild(control);
-      if (nullableText && !ref) {
+      if (scalarModes?.length && !ref) {
+        scalar = structuredScalarControl(host, control, scalarModes, label);
+        if (scalarDraft) scalar.restoreDraft(scalarDraft);
+        else if (Object.hasOwn(field, 'editValue')) scalar.fill(true, field.editValue)?.();
+        modeButtons.push(scalar.selector);
+      } else if (nullableText && !ref) {
         const toggle = document.createElement('label');
         toggle.className = 'execute-option-label';
         nullOption = document.createElement('input');
@@ -80,6 +86,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           if (!isCurrent()) return;
           const literal = ref ? text : control.value;
           const previousNull = nullOption?.checked ?? nullValue;
+          const previousScalar = scalar?.draft() ?? scalarDraft;
           closeInlineEdit();
           // The general picker compares standalone signatures. Structured callbacks
           // are checked in their call-site scope, including saved arguments, by Preview.
@@ -90,12 +97,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             expectedType: pickerType,
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;
-              reopen({text: literal, ref: picked, nullValue: previousNull});
+              reopen({text: literal, ref: picked, nullValue: previousNull, scalarDraft: previousScalar});
             },
-            onCancel() { reopen({text: literal, ref, nullValue: previousNull}); },
+            onCancel() { reopen({text: literal, ref, nullValue: previousNull, scalarDraft: previousScalar}); },
           });
         });
-        if (ref) addButton('Use a value', () => reopen({text, nullValue}));
+        if (ref) addButton('Use a value', () => reopen({text, nullValue, scalarDraft}));
       }
       return control;
     },
@@ -115,6 +122,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         command['new-name'] = name;
       } else if (ref) {
         command['ref-fn-id'] = ref.id;
+      } else if (scalar) {
+        const {value, error} = scalar.read();
+        if (error) return {ok: false, error};
+        command.value = value;
       } else if (nullOption?.checked) {
         command.value = null;
       } else if (control) {

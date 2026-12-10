@@ -12,6 +12,7 @@
     [graphden.input.read-view :as read-view]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
+    [graphden.input.wire-values :as wire-values]
     [graphden.storage.graph-writer :as writer]
     [graphden.types.check :as check]
     [graphden.types.core :as types]
@@ -59,7 +60,9 @@
                 (if fields (concealed-container? type) (concealed-type? type)))
     (let [bindable? (and (free-field-route editable-routes path) (not (concealed-type? type)))
           renameable? (and (<= 1 (count path) 64) (= :input-field (get-in editable-routes [path :kind])))
+          modes (when-not fields (wire-values/scalar-modes type))
           info (cond-> (select-keys node [:kind :name :required :required-now?])
+                 modes (assoc :scalar-input-modes modes)
                  bindable? (assoc :bind-path path :type type)
                  renameable? (assoc :rename-path path))]
       (if fields
@@ -184,9 +187,14 @@
         versions (input-storage/binding-versions storage (into {} (map (fn [{:keys [binding-id]}]
                                                                          [binding-id (get-in ctx [:bindings binding-id :fn-id])])) fields))]
     (into [] (keep (fn [field]
-                     (let [id (:binding-id field)]
+                     (let [id (:binding-id field)
+                           row (get-in ctx [:bindings id])
+                           modes (wire-values/scalar-modes (:type field))]
                        (when-let [version (get versions id)]
                          (cond-> (assoc field :version-id version)
+                           modes (assoc :scalar-input-modes modes)
+                           (and modes (= "value" (:expression-kind row)))
+                           (assoc :edit-value (wire-values/encode-literal (:value row)))
                            (used id) (assoc :has-scoped-bindings true)))))) fields)))
 
 

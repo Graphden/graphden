@@ -94,13 +94,14 @@
 
 (defn- lexical-callable
   [frame address target-id ctx]
-  (let [{:keys [scope parameters detachable? external-addresses original-mapped-callback?] :as plan}
+  (let [{:keys [scope parameters detachable? external-addresses literal-addresses original-mapped-callback?] :as plan}
         (get-in frame [:ir :closures address])
-        ;; These are checked, supplied outer leaves. Keep only their cells and
-        ;; presence so a detached invocation can create its own lifetime and memo.
-        external (when (and detachable? (seq external-addresses))
+        ;; Keep only the cells and presence of checked supplied leaves and
+        ;; root literals. A detached invocation owns its lifetime and memo.
+        retained (into (or external-addresses #{}) literal-addresses)
+        external (when (and detachable? (seq retained))
                    (update-vals (select-keys frame [:cells :present :input-sources :supplied])
-                                #(select-keys % external-addresses)))
+                                #(select-keys % retained)))
         group (when original-mapped-callback? (Object.))]
     (eager/tagged-callable
       target-id parameters

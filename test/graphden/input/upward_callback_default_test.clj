@@ -106,6 +106,34 @@
                 (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
 
 
+(deftest explicit-root-literal-projection-survives-the-creating-frame
+  (let [callback [:fn {:request :text} :text]
+        definitions {:root {:input {:callback callback :suffix :text} :return callback
+                            :bindings {[:callback] {:ref :child :id :callback-use} [:suffix] {:value "!"}}}
+                     :child {:input {:request :text :suffix :text} :return :text :lambda-params [:request]}}
+        functions {:root (fn [args _] (runtime/resolve-arg args :callback))
+                   :child (fn [args _] (str (runtime/resolve-arg args :request)
+                                           (runtime/resolve-arg args :suffix)))}
+        {:keys [context]} (fixture/model definitions :root)
+        root (fixture/id :root)
+        id (fixture/id :suffix-projection)
+        path (fixture/field-path :root [:suffix])
+        context (assoc-in context [:bindings id] {:id id :fn-id root
+                                                  :scope-path [(fixture/id :callback-use)]
+                                                  :target-path (fixture/field-path :child [:suffix])
+                                                  :expression-kind "projection"
+                                                  :projection-scope-path [] :projection-path path})
+        checked (analysis/analyze-effective-input context root {:check-expression check/check-input-binding})
+        options {:context context :implementations (fixture/implementations definitions functions)
+                 :detached-closures? true}
+        plan (ir/lower-checked checked (assoc options :snapshot-id (:snapshot-id context)))
+        closure (get-in plan [:closures (fixture/address :root [] :root [:callback])])
+        escaped ((compiled/compile-named checked options) {} {})]
+    (is (:detachable? closure))
+    (is (= #{[[root []] path]} (:literal-addresses closure)))
+    (is (= ["Ada!" "Bea!"] (mapv escaped ["Ada" "Bea"])))))
+
+
 (deftest a-default-cannot-read-an-unrelated-callback-invocation
   (let [{:keys [context options default-row]} (program [:x :y])
         context (-> context

@@ -1522,22 +1522,25 @@
        (= source (subvec path 0 (count source)))))
 
 
-(defn- root-projection-scopes
+(defn- root-projection-lifetimes
   [analysis expressions]
   (let [root (:root-scope analysis)
         parameters (into #{} (mapcat #(map :target (:call-sites %))) (vals (:closures analysis)))]
-    (into #{}
-          (mapcat (fn [[[[owner path] :as address] {:keys [op source default-source enclosing-projection]}]]
-                    (when (or (and (seq path) (= :read op) (or (= root (first source)) (= enclosing-projection (first source)))
-                                   (contains? expressions source)
-                                   (= {:kind :projection :scope (first source) :path (second source)}
-                                      (get-in analysis [:scopes path :bindings address :expression])))
-                              ;; A missing parameter may read an explicit enclosing
-                              ;; initializer. It keeps that invocation's lifetime.
-                              (and (= :supplied op) (parameters address) default-source
-                                   (ancestor-scope? (first default-source) [owner path])))
-                      (map (fn [depth] [owner (subvec path 0 depth)]) (range 1 (inc (count path)))))))
-          expressions)))
+    (reduce-kv
+      (fn [lifetimes [[owner path] :as address] {:keys [op source default-source enclosing-projection]}]
+        (let [projection? (and (seq path) (= :read op) (or (= root (first source)) (= enclosing-projection (first source)))
+                               (contains? expressions source)
+                               (= {:kind :projection :scope (first source) :path (second source)}
+                                  (get-in analysis [:scopes path :bindings address :expression])))
+              enclosing-default? (and (= :supplied op) (parameters address) default-source
+                                      (ancestor-scope? (first default-source) [owner path]))
+              parents (map (fn [depth] [owner (subvec path 0 depth)]) (range 1 (inc (count path))))]
+          (cond
+            (and projection? (= root (first source)) (= :literal (get-in expressions [source :op])))
+            (reduce #(update-in %1 [:literal-addresses %2] (fnil conj #{}) source) lifetimes parents)
+            (or projection? enclosing-default?) (update lifetimes :dependent into parents)
+            :else lifetimes)))
+      {:dependent #{} :literal-addresses {}} expressions)))
 
 
 (defn- enclosing-value-callbacks
@@ -1578,8 +1581,9 @@
   [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
         addresses (into #{} (keep (fn [[address expr]] (when (= :closure (:op expr)) address))) expressions)
-        root-dependent (when (and detached-closures? (seq plans))
-                         (into (root-projection-scopes analysis expressions) (enclosing-value-callbacks expressions)))
+        lifetimes (when (and detached-closures? (seq plans))
+                    (root-projection-lifetimes analysis expressions))
+        root-dependent (when lifetimes (into (:dependent lifetimes) (enclosing-value-callbacks expressions)))
         parameter-owners (reduce-kv (fn [owners address {:keys [call-sites]}]
                                       (reduce (fn [owners {:keys [target]}]
                                                 (update owners target (fnil conj []) (get-in expressions [address :scope])))
@@ -1644,11 +1648,13 @@
                          external (remove (partial enclosing-parameter? (::callback-scopes analysis)
                                                    parameter-owners initializers expressions scope)
                                           external-captures)
-                         external (external-addresses! analysis by-address address scope expressions (set parameters) external)]
+                         external (external-addresses! analysis by-address address scope expressions (set parameters) external)
+                         literals (when detachable? (get-in lifetimes [:literal-addresses scope]))]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)
+                                (seq literals) (assoc :literal-addresses literals)
                                 detachable? (assoc :detachable? true))]))))
           plans)))
 
@@ -1709,12 +1715,15 @@
       (when-not (and (= scope (owner (first destination))) (= (owner (first creator)) (address-owner source)))
         (reject! :closure-capture-route-mismatch {:address creator})))
     (doseq [[address {:keys [op source scope default-source enclosing-projection]}] expressions]
-      (let [local (address-owner address)]
+      (let [local (address-owner address)
+            callback (callbacks local)
+            detached-literal? (and (contains? (:literal-addresses callback) source)
+                                   (= root (first source)) (= :literal (get-in expressions [source :op])))]
         (when (case op
                 :read (if (local-defaults source)
                         (not= local (address-owner source))
                         (and (not= local (if (external source) (owner (first source)) (address-owner source)))
-                             (or (:detachable? (get callbacks local))
+                             (or (and (:detachable? callback) (not detached-literal?))
                                  (and (not= root (first source))
                                       (not (and (= enclosing-projection (first source)) (= root (address-owner source))))
                                       (not (and (contains? lexical-addresses source)

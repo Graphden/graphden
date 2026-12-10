@@ -482,6 +482,8 @@
      :say "Rehearses an additive migration on a stopped database copy. The artifact preserves raw
            history, shared binding origins and exact timestamps. Apply verifies its plan and source
            fingerprint under the graph writer lock, checks every branch, and commits atomically.
+           Nested callbacks certify the original parameter readers at each invocation path,
+           including the history of the physical types and bindings.
            Unsupported semantic forms block the complete artifact; this does not enable a new
            production writer. Restore refuses to erase changes made after the rehearsal."
      :see [[:storage "validate-view!"]]}

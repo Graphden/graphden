@@ -7,6 +7,7 @@
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.executor.registry.core :as registry]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-public-bindings :as public-bindings]
     [graphden.input.offline-revisions :as revisions]
@@ -416,6 +417,11 @@
                                                (let [birth (births id)
                                                      frames (:original-frames (supplied-index fn-id true))]
                                                  (and birth (= birth (function-birth fn-id)) (seq frames)
+                                                      (every? (fn [field]
+                                                                (if-let [proof (get-in domains [field ::public-bindings/receipt])]
+                                                                  (and (some (comp empty? first) addresses)
+                                                                       (<= (:birth proof) birth))
+                                                                  true)) implicit)
                                                       (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames))))
                                            (every? #(stable-path? context binding % dependencies) addresses)
                                            (every? #(stable-path? context binding (:address %) #{}) public)
@@ -485,20 +491,21 @@
 
 
 (defn- projected-read
-  [owner origin field-id [scope path]]
-  {:id (migration/derived-id :lexical-read origin scope path) :fn-id owner
-   :scope-path scope :target-path path :expression-kind "projection"
-   :projection-scope-path [] :projection-path [field-id] :value-present false})
+  [found owner origin field-id [scope path :as original]]
+  (let [[target-scope target-path] (public-bindings/capture-address found original)]
+    {:id (migration/derived-id :lexical-read origin scope path) :fn-id owner
+     :scope-path target-scope :target-path target-path :expression-kind "projection"
+     :projection-scope-path [] :projection-path [field-id] :value-present false}))
 
 
 (defn- shared-writer
-  [{:keys [id fn-id org-id type-override-fn-id]} {:keys [paths public]} type-id position versions]
+  [found {:keys [id fn-id org-id type-override-fn-id]} {:keys [paths public]} type-id position versions]
   (let [field-id (migration/derived-id :lexical-field id)
         input-id (:id (migration/input-type-record {:id fn-id}))
         field {:id field-id :name (str "$lexical-" id) :type-fn-id (or type-override-fn-id type-id) :required false}
         member {:id (migration/derived-id :lexical-member id) :fn-id input-id :slot-id field-id :position position}
-        reads (into (mapv (partial projected-read fn-id id field-id) paths)
-                    (map (fn [{:keys [source address]}] (projected-read fn-id id source address)))
+        reads (into (mapv (partial projected-read found fn-id id field-id) paths)
+                    (map (fn [{:keys [source address]}] (projected-read found fn-id id source address)))
                     (sort-by :address public))
         own (fn [row] (cond-> row org-id (assoc :org-id org-id)))]
     {:address [[] [field-id]] :writer id
@@ -538,6 +545,8 @@
   (let [emitted-refs (into #{} (keep #(when (= "ref" (:expression-kind %)) (:id %)))
                            (get-in plan [:additions :input-binding]))
         migrated-lists (into #{} (keep #(when (and (:list-append %) (emitted-refs (:id %))) (:id %))) (:binding source))
+        proofs (borrowed/verified source plan domains)
+        domains (reduce-kv (fn [fields id proof] (assoc-in fields [id ::public-bindings/receipt] proof)) domains proofs)
         found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan history domains packages)
         bindings (into {} (map (juxt :id identity)) (:binding source))
         types (into {} (map (juxt :id :type-fn-id)) (:slot source))
@@ -550,7 +559,7 @@
                                   next-position (inc (reduce max -1 (keep :position (members input-id))))]
                               (map-indexed (fn [position [id readers]]
                                              (let [writer (bindings id)]
-                                               (shared-writer writer readers (types (:slot-id writer))
+                                               (shared-writer found writer readers (types (:slot-id writer))
                                                               (+ next-position position) (versions id))))
                                            (sort-by key entries))))
                           (sort-by key shared))
@@ -558,6 +567,8 @@
         implicit (implicit-members bindings (group-by :fn-id (:fn-version source))
                                    (merge-with into members (group-by :fn-id (:fn-slot shared-rows))) found)]
     {:addresses (into (into {} (keep (fn [[id {:keys [paths]} :as entry]]
-                                       (when-not (shared? entry) [id (first paths)]))) found)
+                                       (when-not (shared? entry) [id (public-bindings/capture-address found (first paths))]))) found)
                       (map (juxt :writer :address)) generated)
+     :borrowed-types (select-keys proofs (map :slot-id (:fn-slot implicit)))
+     :implicit-members (:fn-slot implicit)
      :additions (merge-with into shared-rows implicit)}))

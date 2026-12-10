@@ -20,7 +20,8 @@
                         rich (when canonical? (types/resolve-alias type))]
                     (when (and (accepted name) (seq slots) (not-any? declared slots)
                                (every? uuid? slots) canonical? (empty? others) (uuid? type-id)
-                               (or (not= erased-any type-id) (= :any type))
+                               (or (not= erased-any type-id) (= :any type)
+                                   (and (= 1 (count slots)) (= type (get-in domains [field ::receipt :type]))))
                                (types/well-formed? rich)
                                (not (types/type-any? #(or (types/type-var? %) (types/fn-type? %)
                                                           (types/marker-type? %)) rich))
@@ -43,3 +44,19 @@
                         (= writer (first (:uses reader)))))
                   (:reads index))
       used)))
+
+
+(defn capture-address
+  "Route through a nested writer's implicit field if it alone supplies the
+   complete remaining UUID path to the same physical reader."
+  [found [scope fields :as address]]
+  (or (some (fn [position]
+              (let [inner (found (scope position))
+                    suffix [(subvec scope position) fields]
+                    [field] fields
+                    [capture & others] (filter #(= field (:source %)) (:public inner))]
+                (when (and (= [field] fields) (contains? (:implicit inner) field)
+                           capture (empty? others) (= suffix (:address capture)))
+                  [(subvec scope 0 position) fields])))
+            (range 1 (count scope)))
+      address))

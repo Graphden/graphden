@@ -7,6 +7,7 @@
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-lists :as lists]
@@ -88,7 +89,7 @@
                  (types/attach-type-values field-domains source))
         plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains))]
+        {:keys [addresses additions borrowed-types implicit-members]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains))]
     (forward/verify-addresses
       (if (seq addresses)
         (let [locate (fn [id row]
@@ -101,6 +102,7 @@
               (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
               (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
               (update :additions #(merge-with into % additions))
+              (borrowed/attach implicit-members borrowed-types)
               (update-in [:mapping :binding-origins]
                          #(into {} (map (fn [[[[owner _] _ :as address] id]]
                                           (if-let [[scope path] (addresses id)]

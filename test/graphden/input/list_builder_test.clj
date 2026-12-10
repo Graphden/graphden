@@ -3,6 +3,7 @@
     [clojure.set :as set]
     [clojure.test :refer [deftest is]]
     [graphden.input.list-builder :as builder]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-records :as list-records]
     [graphden.input.list-signature :as signature]
     [graphden.input.source :as source]
@@ -29,6 +30,12 @@
 (defn- reason
   [f]
   (try (f) nil (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))
+
+
+(deftest constructor-dependencies-may-share-one-type
+  (let [[fragment] (fixture [] [])
+        any-id (ids/primitive-fn-id :any)]
+    (is (= #{any-id} (receipt/dependency-ids (receipt/receipt fragment any-id any-id [:list :any]))))))
 
 
 (deftest ordered-fragments-use-separate-continuations

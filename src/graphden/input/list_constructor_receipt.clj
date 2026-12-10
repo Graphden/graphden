@@ -56,7 +56,7 @@
    resolve names or require the dependent types to have been loaded already."
   [descriptor-receipt]
   (if-let [{:keys [element-id return-id]} (identities descriptor-receipt)]
-    #{element-id return-id}
+    (hash-set element-id return-id)
     #{}))
 
 

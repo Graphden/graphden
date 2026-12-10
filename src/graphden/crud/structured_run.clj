@@ -56,7 +56,8 @@
 
 (defn- check-jvm-signature!
   [{:keys [effects execution]}]
-  (when-not (and (= #{} effects) (set? execution) (contains? execution :jvm-server))
+  (when-not (and (set? effects) (every? types/known-effect-categories effects)
+                 (set? execution) (contains? execution :jvm-server))
     (input/reject! :unsupported-run-signature {})))
 
 
@@ -103,7 +104,7 @@
 
 (defn- prepare
   "The HTTP result and argument-history boundaries require plain value types.
-   Prepare only completely checked pure graphs with finite public contracts."
+   Prepare only completely checked JVM graphs with finite public contracts."
   [ctx frozen root]
   (let [trusted (trusted-roots ctx frozen)
         {:keys [analysis invoke]} (compile/compile-stored frozen root trusted)
@@ -119,6 +120,7 @@
                         (check-scopes! analysis callable-allowed? comparison?)
                         (values/contract (get-in analysis [:scopes [] :signature :return]))))]
     {:analysis (assoc analysis :compiled-input? true) :targets targets
+     :declared-effects (into #{} (mapcat #(get-in % [:signature :effects])) (vals (:scopes analysis)))
      :validate-args! (when comparison? comparison/check-args!)
      :invoke (executor/named-input-closure
                (fn [args context]
@@ -199,7 +201,7 @@
 
 
 (defn reference-input-offer
-  "Offer function selection where a pure checked graph has open callable inputs."
+  "Offer function selection for open pure callable inputs of a checked JVM graph."
   [ctx frozen root preliminary]
   (when (some reference-leaf? (public-leaves preliminary))
     (try

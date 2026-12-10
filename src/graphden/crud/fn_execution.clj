@@ -208,9 +208,20 @@
         ;; request. Safe here because /api/execute runs after CRUD writes
         ;; (which invalidate), never during one. See lookup ns.
         free-slots (if structured (:free-slots structured) (lookup/free-arg-slot-map-cached ctx fn-id))
-        declared-eff (when-not structured (persist/declared-effects-of fn-id))
+        declared-eff (if structured (not-empty (:declared-effects structured)) (persist/declared-effects-of fn-id))
         org (tc/current-org)
-        storage (request/require-storage ctx)]
+        storage (request/require-storage ctx)
+        policy-effects (if (= org tc/public-org)
+                         (:allowed-effects ctx)
+                         (let [organization-effects (set (cr/cloud-allowed-effects-for org))]
+                           (if-some [caller (:allowed-effects ctx)]
+                             (set/intersection (set caller) organization-effects)
+                             organization-effects)))
+        allowed-effects (if structured
+                          (if (some? policy-effects)
+                            (set/intersection (:declared-effects structured) (set policy-effects))
+                            (:declared-effects structured))
+                          policy-effects)]
     {:storage storage :literal-args? (some? structured)
      ;; Which branch's view submitted the run — stamped on the persisted
      ;; row so the Errors panel can scope failures per branch-chain.
@@ -222,21 +233,11 @@
      ;; this ctx — the platform lookups above and the request handler around
      ;; us stay UNRESTRICTED, because that trusted machinery reads storage
      ;; through `:pg-query` (a `:raw-sql`-recording base-fn) which must not
-     ;; be gated. Public org ≡ platform / single-tenant → no restriction.
+     ;; be gated. A checked structured invocation also caps the worker
+     ;; at the effect set of its frozen plan.
      :exec-ctx (cond-> ctx
-                 (not= org tc/public-org)
-                 ;; Per-org effect allow-list resolved from the org's plan
-                 ;; (task #4) — free stays locked, a paid tier widens it
-                 ;; (e.g. +:network). Falls back to the locked default when
-                 ;; no plan resolver is installed. It only ever NARROWS a
-                 ;; list the caller already set: the test auto-runner's
-                 ;; `#{}` backstop must stay empty, not widen to the plan.
-                 (assoc :allowed-effects
-                        (let [plan (set (cr/cloud-allowed-effects-for org))]
-                          (if-some [caller (:allowed-effects ctx)]
-                            (set/intersection (set caller) plan)
-                            plan)))
-                 structured (assoc ::cr/named-root [fn-id (:invoke structured)] :allowed-effects #{}))
+                 (some? allowed-effects) (assoc :allowed-effects allowed-effects)
+                 structured (assoc ::cr/named-root [fn-id (:invoke structured)]))
      :fn-id fn-id
      :fn-version-id (if structured (:fn-version-id structured) (lookup/resolve-fn-version-id ctx fn-id))
      ;; The run's content anchor — the hash of everything it can reach,

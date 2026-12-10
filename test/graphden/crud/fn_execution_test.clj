@@ -40,6 +40,8 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as rt]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.access :as input-access]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records :as records]
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
@@ -772,6 +774,45 @@
     (testing "a caller's empty allow-list stays empty for a tenant — :db refused"
       (is (not= :succeeded
                 (:status (tc/with-org "acme" (run (assoc c :allowed-effects #{})))))))))
+
+
+(deftest checked-structured-run-persists-and-gates-effects
+  (let [storage (create-full-storage)
+        name :checked-clock
+        native (records/fn-id nil name)
+        calls (atom 0)
+        effect (atom :time)
+        impl (fn [_ _]
+               (cr/record-effect! @effect)
+               (swap! calls inc)
+               1042)
+        base-fns (with-meta {name impl}
+                   {::owned/native-signatures
+                    {native {:fn-id native :name name :args {} :return :int
+                             :effects #{:time} :execution #{:jvm-server}}}})
+        owner (binding [input-access/*offline?* true]
+                (let [input (:id (sp/create-entity storage :fn {:constraint {}}))]
+                  (sp/create-entity storage :fn {:id native :name (clojure.core/name name)
+                                                 :input-type-fn-id input
+                                                 :return-type-fn-id (records/primitive-fn-id :int)})
+                  (:id (sp/create-entity storage :fn {:name "read-checked-clock"
+                                                      :input-type-fn-id input :parent-ids [native]}))))
+        _ (owned/record-owned-impls! {native impl})
+        ctx (exec/create-context {:storage storage :base-fns base-fns})
+        args {:fn-id owner :args {} :timeout-ms 5000 :persist? false}
+        allowed (apply-and-await! ctx args)
+        denied (apply-and-await! (assoc ctx :allowed-effects #{}) args)
+        _ (reset! effect :db)
+        undeclared (apply-and-await! ctx args)
+        row (some->> (:execution-id allowed) parse-uuid (sp/read-entity storage :fn-execution))]
+    (is (= {:status :succeeded :result 1042 :declared-effects #{:time}}
+           (select-keys allowed [:status :result :declared-effects])))
+    (is (= ["time"] (:runtime-effects row)))
+    (is (= :failed (:status denied)))
+    (is (= "forbidden-effect" (some-> denied :error-data :type keyword clojure.core/name)))
+    (is (= :failed (:status undeclared)))
+    (is (= "forbidden-effect" (some-> undeclared :error-data :type keyword clojure.core/name)))
+    (is (= 1 @calls))))
 
 
 (deftest apply-hides-result-for-tainted-fn-test

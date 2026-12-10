@@ -1090,8 +1090,10 @@
     {:ns graphden.crud.fn-execution :defn apply-execute
      :say "Coordinates `/api/execute`: resolves the function, version, and [free
            arguments](#term/free-argument); acquires a [concurrency permit](#term/concurrency-permit);
-           submits execution to a future; then handles pending, successful, or failed results. This is
-           a request-management layer around the executor from the first block."}
+           submits execution to a future; then handles pending, successful, or failed results.
+           A checked structured invocation records its declared effects and uses the intersection
+           of those effects with the caller and tenant policies. Effectful invocations create
+           history even when the caller leaves history turned off."}
     {:ns graphden.crud.fn-execution.persist :defn create-pending-with-args!
      :say "Writes a pending execution row together with its argument and argument-item rows
            atomically. This records which inputs belong to the execution before its final outcome is

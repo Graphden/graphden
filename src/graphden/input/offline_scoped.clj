@@ -159,6 +159,21 @@
           (conj native-slots slot-id))))))
 
 
+(defn- same-frame-reader?
+  [{:keys [graph frame-history writer-birth occupied]} {:keys [owner]} binding reader fields]
+  (let [field (:slot-id reader)
+        source (:slot-id binding)
+        lineage (lookups/inheritance-chain* owner graph)
+        birth (writer-birth (:id binding))]
+    (and (= owner (:fn-id reader) (:fn-id binding)) (empty? (:callbacks reader)) (nil? (:item-id reader))
+         (= fields #{field}) (not= field source)
+         (= (get-in graph [:slot-map field :name]) (get-in graph [:slot-map source :name]))
+         (some #(and (plain-reference? %) (= binding (::bindings/origin (meta %))))
+               (bindings/collect-env-bindings owner graph))
+         (not-any? #(occupied [% field]) lineage)
+         frame-history birth (every? #(<= (get @frame-history % Long/MAX_VALUE) birth) lineage))))
+
+
 (defn- reader-addresses
   [{:keys [literal-index] :as layout} index binding]
   (let [index (if (and (:retry-literal-trace? index) (bindings/value-binding? binding))
@@ -170,9 +185,12 @@
                                     (when (= (:id binding) (:binding-id origin)) readers)))
                           (:readers-by-origin index))
             addresses (mapv (fn [{:keys [uses slot-id fn-id] :as reader}]
-                              (when (and (seq uses) (routes/writer-at-native-read? index (:id binding) reader))
+                              (when (routes/writer-at-native-read? index (:id binding) reader)
                                 (when-let [fields (reader-field layout reader)]
-                                  [uses [slot-id] fn-id fields])))
+                                  (when (or (seq uses)
+                                            (and (= 1 (count readers))
+                                                 (same-frame-reader? layout index binding reader fields)))
+                                    [uses [slot-id] fn-id fields]))))
                             readers)]
         (when (and (seq addresses) (every? some? addresses))
           (set addresses))))))
@@ -365,7 +383,9 @@
             function-birth (update-vals (group-by :fn-id (:fn-version source))
                                         #(when (every? (comp pos-int? :change-revision) %)
                                            (reduce min (map :change-revision %))))
-            layout {:graph graph :implicit implicit
+            layout {:graph graph :implicit implicit :frame-history history :writer-birth births
+                    :occupied (into #{} (keep #(when (and (empty? (:scope-path %)) (= 1 (count (:target-path %))))
+                                                 [(:fn-id %) (first (:target-path %))])) scoped-rows)
                     :reader-history (delay (revisions/reader-history source package-namespaces))
                     :literal-index (memoize (partial routes/literal-reader-index graph))
                     :bindings-by-id emitted

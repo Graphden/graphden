@@ -24,6 +24,7 @@
     [graphden.input.references :as input-refs]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-edit]
+    [graphden.packages.loader :as package-loader]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as record-ids]
     [graphden.packages.records.parse :as parse]
@@ -576,6 +577,59 @@
             ids (set (map :id (:binding legacy)))]
         (is (= expected (observe #(v2 % cold))))
         (is (= ids (set (keys (sp/read-entities storage :input-binding ids)))))))))
+
+
+(deftest migrated-native-map-callback-preserves-its-public-input-and-capture-test
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "core.hof"
+          fn-id (partial record-ids/fn-id module)
+          list-type [:list :text]
+          callback [:fn {:item :text} :text #{} #{:jvm-server}]
+          map-args {:func callback :coll list-type}
+          feed-args {:items list-type :suffix :text}
+          join-args {:item :text :suffix :text}
+          owner (fn-id :map-with-capture)
+          forms [{:name :map :args map-args :return-type list-type}
+                 {:name :capture-feed :args feed-args :return-type list-type}
+                 {:name :capture-join :args join-args :return-type :text}
+                 {:name :map-with-capture :parent :map :args {:func :capture-join :coll :capture-feed}}]
+          legacy (install-original! storage module [:text :sequence :fn] forms)
+          map-impl (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :map :impl])
+          natives (native-registry
+                    (trusted-native (fn-id :map) :map map-args list-type map-impl)
+                    (trusted-native (fn-id :capture-feed) :capture-feed feed-args list-type
+                                    (fn [args _] (runtime/resolve-arg args :items)))
+                    (trusted-native (fn-id :capture-join) :capture-join join-args :text
+                                    (fn [args _] (str (runtime/resolve-arg args :item)
+                                                      (runtime/resolve-arg args :suffix)))))
+          use-ids (into {} (map (juxt :slot-id :id)) (:binding legacy))
+          use-feeder (use-ids (record-ids/slot-id (fn-id :map) :coll))
+          use-join (use-ids (record-ids/slot-id (fn-id :map) :func))
+          items (record-ids/slot-id (fn-id :capture-feed) :items)
+          suffix (record-ids/slot-id (fn-id :capture-feed) :suffix)
+          capture (record-ids/slot-id (fn-id :capture-join) :suffix)
+          project (fn [use target source]
+                    {:fn-id owner :scope-path [use] :target-path [target]
+                     :expression-kind "projection" :value-present false
+                     :projection-scope-path [] :projection-path [source]})
+          cases [{:items ["A" "B"] :suffix "!"}
+                 {:items [] :suffix "unused"}
+                 {:items ["same" "same"] :suffix ""}]
+          old (exec-context/create-context {:storage storage :base-fns natives})
+          expected (mapv #(exec/execute-with-named-args old owner %) cases)]
+      (is (= [["A!" "B!"] [] ["same" "same"]] expected))
+      (is (= {:status :applied} (offline/apply! base (offline/artifact (offline/snapshot base)))))
+      (let [input (migration/derived-id :input-type owner)]
+        (sp/create-entities storage :fn-slot [{:fn-id input :slot-id items :position 2}
+                                             {:fn-id input :slot-id suffix :position 3}])
+        (sp/create-entities storage :input-binding [(project use-feeder items items)
+                                                    (project use-feeder suffix suffix)
+                                                    (project use-join capture suffix)]))
+      (let [cold (exec-context/create-context {:storage storage :base-fns natives})
+            run (fn [args] (let [plan (structured-run/plan cold owner args)] ((:invoke plan) args cold)))]
+        (is (= expected (mapv run cases)))
+        (is (= :input/compile-rejected (attempt #(run (assoc (first cases) :func "occupied")))))))))
 
 
 (deftest offline-artifact-replays-paired-scalar-rename-history

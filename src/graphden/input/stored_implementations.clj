@@ -38,6 +38,19 @@
           (receipt/entries (get-in ctx [:fns input-type :constraint])))))
 
 
+(defn- compatible-abi-node?
+  [ctx authenticated-physical? node rich]
+  (or (native/compatible? ctx node rich)
+      (and authenticated-physical?
+           (or (= rich (:type node))
+               ;; Boot can retain the original physical FK of a union member,
+               ;; for example :sequence for a nullable list. The receipt pins
+               ;; that FK and the member still proves the stored body. Use the
+               ;; whole trusted union for checking and execution.
+               (and (types/union-type? rich)
+                    (some #(native/compatible? ctx node %) (types/union-members rich)))))))
+
+
 (defn- implementation
   [ctx trusted base]
   (let [{:keys [input-type-fn-id return-type-fn-id name]} (get-in ctx [:fns base])
@@ -59,9 +72,7 @@
           expected-return (types/resolve-alias (:return signature))
           physical (:physical-abi signature)
           physical? (and physical (native-abi/matches? physical fields return-type-fn-id))
-          compatible? (fn [node type]
-                        (or (native/compatible? ctx node type)
-                            (and physical? (= type (:type node)))))
+          compatible? (partial compatible-abi-node? ctx physical?)
           exact? (and (= args expected) (= (:type return-node) expected-return))
           reconstruct? (and (not exact?)
                             (or ordered-fields physical?

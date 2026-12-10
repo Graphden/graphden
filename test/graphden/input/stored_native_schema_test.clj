@@ -10,6 +10,7 @@
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-implementations :as implementations]
     [graphden.input.variables :as variables]
+    [graphden.packages.native-abi :as native-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
@@ -263,6 +264,31 @@
            (code #(resolve-rows (assoc-in aliased [:fields (ids/slot-id base :key) :type-fn-id] alias-id)))))
     (is (= :implementation-signature-mismatch
            (code #(resolve-rows (assoc-in aliased [:fns base :return-type-fn-id] alias-id)))))))
+
+
+(deftest a-trusted-union-may-retain-the-physical-fk-of-one-member
+  (let [base-def {:name :head :args {:coll [:list :text]} :return-type [:union :null :text]}
+        child-def {:name :closed :parent :head}
+        {:keys [base owner rows trusted]}
+        (fixture base-def child-def (fn [args _] (first (runtime/resolve-arg args :coll))))
+        declarations (mapv #(assoc % :namespace "stored-native-fixture") [base-def child-def])
+        boot-rows (parse/parse-prepared-module (parse/prepare-module declarations {} {}))
+        nullable [:union :null [:list :text]]
+        signature (assoc-in (get-in trusted [base :signature]) [:args :coll] nullable)
+        signed (get (native-abi/with-physical-abis {base signature} boot-rows) base)
+        compile-row (fn [candidate evidence]
+                      (input/compile-stored (context/build-context candidate) owner
+                                            (assoc-in trusted [base :signature] evidence)))
+        field (ids/slot-id base :coll)
+        sequence-id (ids/primitive-fn-id :sequence)
+        invoke (:invoke (compile-row rows signed))]
+    (is (= sequence-id (get-in signed [:physical-abi :arguments :coll :type-id])))
+    (is (= "first" (invoke {:coll ["first"]} {})))
+    (is (nil? (invoke {:coll nil} {})))
+    (is (thrown? clojure.lang.ExceptionInfo (invoke {:coll "wrong domain"} {})))
+    (is (= :implementation-signature-mismatch (code #(compile-row rows signature))))
+    (is (= :implementation-signature-mismatch
+           (code #(compile-row (assoc-in rows [:fields field :type-fn-id] (ids/primitive-fn-id :any)) signed))))))
 
 
 (deftest abbreviated-callable-fks-retain-their-exact-normalized-generic-abi

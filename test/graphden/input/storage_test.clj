@@ -914,6 +914,34 @@
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
+(deftest offline-artifact-preserves-a-native-sequence-binder-on-a-renamed-field
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.sequence-rename"
+          native (record-ids/fn-id module :head)
+          owner (record-ids/fn-id module :renamed-head)
+          alias (record-ids/slot-id owner :items)
+          sequence-type '[:list a]
+          head {:name :head :namespace module :args {:coll {:type sequence-type}} :return-type 'a}
+          renamed {:name :renamed-head :namespace module :parent :head :args {:coll {:as :items}}}
+          _ (install-original! storage module [:any :sequence] [head renamed])
+          packages {:fn-defs [renamed] :base-fn-defs {:head head}}
+          natives (trusted-native native :head {:coll sequence-type} 'a
+                                  (fn [args _] (first (runtime/resolve-arg args :coll))))
+          context #(exec-context/create-context {:storage storage :base-fns natives})
+          cases [{:items ["value"]} {:items [false]}]
+          expected (mapv #(exec/execute-with-named-args (context) owner %) cases)]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (offline/artifact (offline/snapshot base) {:package-names ["test"]})]
+          (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (is (= (record-ids/primitive-fn-id :sequence) (:type-fn-id (sp/read-entity storage :slot alias))))
+          (let [run (compile-from-storage storage owner natives)
+                cold (context)]
+            (is (= ["value" false] expected (mapv #(run % cold) cases)))
+            (is (= :execution-error/type-mismatch (attempt #(run {:items {:n 1}} cold))))))))))
+
+
 (deftest offline-forwarded-field-keeps-its-declaration-and-direct-use
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

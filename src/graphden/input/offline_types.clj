@@ -117,10 +117,39 @@
      :fn-version (into [] (mapcat second) changed)}))
 
 
-(defn structural-aliases
-  [{:keys [fields names]} source]
-  (let [versions (group-by :fn-slot-id (:fn-slot-version source))]
+(defn- generic-sequence-aliases
+  "Recognize inherited list binders from the original native declaration.
+   The sequence FK can be the physical member of a richer nullable ABI."
+  [{:keys [fields declarations]} source]
+  (let [definitions (into {} (map (juxt :fn-id identity)) declarations)
+        stored-fields (into {} (map (juxt :id identity)) (:slot source))
+        fns (into {} (map (juxt :id identity)) (:fn source))
+        bindings (group-by (juxt :fn-id :slot-id) (:binding source))
+        sequence-id (ids/primitive-fn-id :sequence)]
     (into {}
+          (keep (fn [{:keys [fn-id slot-id]}]
+                  (let [{source-id :source-slot-id :keys [name type-fn-id]} (stored-fields slot-id)
+                        {:keys [type] :as native} (fields source-id)
+                        base (get-in native [:membership :fn-id])
+                        original-arg (keyword (get-in native [:row :name]))
+                        [binding & extra] (bindings [fn-id source-id])]
+                    (when (and (uuid? base) (= [base] (:parent-ids (fns fn-id)))
+                               (empty? (:parent-ids (fns base)))
+                               (nil? (get-in native [:row :source-slot-id]))
+                               (= sequence-id type-fn-id (:type-id native))
+                               (types/type-any? types/type-var? type)
+                               (not (types/type-any? types/fn-type? type))
+                               (= {:as (keyword name)} (get-in definitions [fn-id :args original-arg]))
+                               binding (empty? extra) (= (:id binding) (ids/binding-id fn-id source-id))
+                               (not-any? some? (map binding [:type-override-fn-id :required :description :terminal])))
+                      [slot-id {}]))))
+          (:fn-slot source))))
+
+
+(defn structural-aliases
+  [{:keys [fields names] :as domains} source]
+  (let [versions (group-by :fn-slot-id (:fn-slot-version source))]
+    (into (generic-sequence-aliases domains source)
           (keep (fn [[id {:keys [type type-id module row membership canonical?]}]]
                   (when (and (:source-slot-id row) canonical?
                              (vector? type) (#{:list :map :tuple :union :refine} (first type))

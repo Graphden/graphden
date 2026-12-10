@@ -489,7 +489,9 @@
      :say "Matches an expression-free rename to its native field, alias membership and original
            binding ID. The planner also checks composed parents that reach one unshadowed native
            field, including an inherited callable type pin. The membership keeps its position
-           history and the projection keeps its binding history, including its description."
+           history and the projection keeps its binding history, including its description.
+           A direct sequence rename uses the native argument's binders when its original
+           package declaration leaves the type unchanged."
      :see [[:storage "apply!"]]}
     {:ns graphden.versioning.storage.input :defn validate-view!
      :say "Checks scoped field paths, occupied prefixes and public name collisions, including

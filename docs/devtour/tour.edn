@@ -875,7 +875,8 @@
      :say "Runs the structured-input checker on an authorized stored snapshot and prepares
            a named invocation closure for the ordinary executor. The caller supplies the
            trusted implementations alongside their frozen signatures and owns the execution
-           authorization boundary."
+           authorization boundary. The compiler checks a supplied unary callable in its own
+           cell when a verified native projection carries it as a value."
      :see [[:types "resolve-closure"] [:types "analyze-effective-input"]]}
     {:ns graphden.types.core.shapes :defn primitives
      :say "Lists primitive value types and the special types `:any` and `:never`. `:any` accepts every

@@ -105,6 +105,16 @@
               (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
 
 
+(deftest only-an-opaque-host-payload-has-an-independent-unary-domain
+  (is (= [:fn {:item :any} :any :any :unknown]
+         (host/independent-unary-domain '[:fn {:item a} b :any :unknown])))
+  (doseq [contract ['[:fn {:item a} a :any :unknown]
+                    '[:fn {:item [:list a]} b :any :unknown]
+                    '[:fn {:item a} b #{} :unknown]
+                    '[:fn {:item a} b :any #{:jvm-server}]]]
+    (is (nil? (host/independent-unary-domain contract)))))
+
+
 (deftest nullable-keyword-or-text-dictionary-checks-only-its-keys
   (let [{:keys [source stored]}
         (fixture {:name :apply :args {:row [:union :null [:map [:union :keyword :text] :any]]} :return-type :bool}

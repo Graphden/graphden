@@ -924,11 +924,49 @@
                           [at [root type]])))))) checks)))
 
 
+(defn- projected-host-inputs
+  "Carry a checked public callable through a transparent native value port."
+  [analysis expressions closures obligations]
+  (let [public (into {} (keep (fn [{:keys [address type kind]}]
+                                (when (= :input-field kind) [address type])))
+                     (vals (get-in analysis [:public-input :routes])))
+        reads (reduce-kv (fn [index address {:keys [source default-source]}]
+                           (cond-> index source (update source (fnil conj []) address)
+                                   default-source (update default-source (fnil conj []) address)))
+                         {} expressions)
+        captured (into #{} (mapcat (fn [{:keys [capture-sources external-addresses call-sites]}]
+                                     (concat (keys capture-sources) (vals capture-sources) external-addresses
+                                             (map :address call-sites))))
+                       (vals closures))]
+    (into {}
+          (keep (fn [{:keys [address kind trigger expected-type additional-types]}]
+                  (when (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+                             (= #{} (get-in analysis [:scopes (second (first address)) :signature-source :root-entry :effects]))
+                             (native-argument? analysis address "core.collections" :assoc :value))
+                    (when-let [domain (host/independent-unary-domain expected-type)]
+                      (let [[scope] address
+                            {:keys [op source type nil-when-absent?]} (expressions address)
+                            origin (expressions source)
+                            binding (get-in analysis [:scopes (second scope) :bindings address])]
+                        (when (and (= :read op) (= scope (first source)) (not nil-when-absent?)
+                                   (= :supplied (:op origin)) (not (:optional-native-read? origin))
+                                   (= [address] (reads source)) (not (captured source))
+                                   (= expected-type type (:type origin) (public source) (:expected-type binding)
+                                      (get-in binding [:reference :actual-type]))
+                                   (= {:kind :projection :scope scope :path (second source)} (:expression binding))
+                                   (= :projection (get-in binding [:reference :mode]))
+                                   (= source (get-in binding [:reference :source])))
+                          [address {:source source :declared expected-type :domain domain}]))))))
+          obligations)))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
         inherited (inherited-value-checks analysis expressions scopes closures obligations)
         sources (into {} (vals inherited))
+        host-reads (projected-host-inputs analysis expressions closures obligations)
+        host-inputs (into {} (map (juxt :source identity)) (vals host-reads))
         callback-records (into #{} (mapcat :record-addresses) (vals closures))
         whole (into callback-records
                     (comp (filter #(and (= :input-field (:kind %)) (:whole-bindable? %))) (map :address))
@@ -938,6 +976,11 @@
                         (contains? (:container-obligations plan) address))
                 (reject! :conflicting-runtime-obligations {:address address}))
               (cond
+                (when-let [host (or (host-reads address) (host-inputs address))]
+                  (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+                       (= expected-type (:declared host))))
+                (assoc-in plan [:value-obligations address] [])
+
                 (and (= [:value-type :field-read] [kind trigger]) (contains? inherited address))
                 (assoc-in plan [:value-obligations address] [])
 
@@ -965,7 +1008,9 @@
                     (contains? whole source) (update-in [:whole-record-inputs source] #(or % :any))))))
             ;; Native callbacks supply computed record values. Preserve additional keys
             ;; under width subtyping while the declared leaves keep their own checks.
-            {:value-obligations {} :container-obligations {} :whole-record-inputs (zipmap callback-records (repeat :any))} obligations)))
+            {:value-obligations {} :container-obligations {} :whole-record-inputs (zipmap callback-records (repeat :any))
+             :host-input-domains (update-vals host-inputs :domain)}
+            obligations)))
 
 
 (defn- captured-value-owner

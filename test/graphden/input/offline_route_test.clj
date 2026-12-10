@@ -52,9 +52,16 @@
               new-ctx #(context/create-context {:storage storage :base-fns implementations})]
           (composition/write-records! storage records (loader/sync-namespaces! storage (set (map :namespace forms))))
           (let [before (calls-after-route-returns #(executor/execute-with-named-args (new-ctx) root {}))
+                requests (atom [])
+                handler (fn [request] (swap! requests conj request) request)
+                legacy-args {:path "/open" :method "get" :handler handler}
+                before-open (calls-after-route-returns #(executor/execute-with-named-args (new-ctx) route legacy-args))
                 base (vs/unwrap storage)
                 original (offline/snapshot base)]
             (is (= ["/t" #{"get"} [nil false {:unrelated false}]] before))
+            (is (= ["/open" #{"get"} [nil false {:unrelated false}]] before-open))
+            (is (= [nil false {:unrelated false}] @requests))
+            (reset! requests [])
             (with-redefs [loader/load-packages (constantly packages)]
               (let [migrate #(offline/artifact % {:package-names ["core" "app-base"]})
                     artifact (migrate original)
@@ -85,6 +92,16 @@
                   (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
                   (let [cold (new-ctx)
                         frozen (view/collect storage root (tenancy/browser-source-policy storage))
-                        {:keys [invoke]} (compiled/compile-stored frozen root trusted)]
-                    (is (= before (calls-after-route-returns #(invoke {} cold))))))))))
+                        {:keys [invoke]} (compiled/compile-stored frozen root trusted)
+                        open (view/collect storage route (tenancy/browser-source-policy storage))
+                        run (:invoke (compiled/compile-stored open route trusted))
+                        args {:path "/open" :method "get" :items {:item-1 {:value {:handler handler}}}}
+                        result (run args cold)]
+                    (is (= before (calls-after-route-returns #(invoke {} cold))))
+                    (is (empty? @requests))
+                    (is (= before-open (calls-after-route-returns (constantly result))))
+                    (is (= [nil false {:unrelated false}] @requests))
+                    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"host callable contract"
+                          (let [[_ methods] (run (assoc-in args [:items :item-1 :value :handler] {:value "map-IFn"}) cold)]
+                            (get-in methods ["get" "handler"]))))))))))
         (finally (sp/close storage))))))

@@ -29,6 +29,18 @@
   (when (validators type) type))
 
 
+(defn independent-unary-domain
+  "Describe the runtime shape of an opaque unary payload with independent binders."
+  [type]
+  (when (host-contract? type)
+    (let [arguments (types/fn-args type)
+          [name argument] (first arguments)
+          result (types/fn-ret type)]
+      (when (and (= 1 (count arguments)) (types/type-var? argument) (types/type-var? result)
+                 (not= argument result))
+        [:fn {name :any} :any :any :unknown]))))
+
+
 (defn- mismatch!
   [code]
   (throw (ex-info "Value does not match the required host callable contract"

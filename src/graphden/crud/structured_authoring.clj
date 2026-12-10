@@ -1,5 +1,5 @@
 (ns graphden.crud.structured-authoring
-  "Server proof for editing direct children of migrated native package roots."
+  "Server authorization for authoring structured graph inputs."
   (:require
     [graphden.crud.structured-run :as run]
     [graphden.input.access :as access]
@@ -84,16 +84,13 @@
         (throw error)))))
 
 
-(defn editable-child?
-  [ctx storage frozen owner]
-  (let [child (get-in frozen [:fns owner])
-        [parent & more] (:parent-ids child)]
+(defn editable-input?
+  "Admit a stored structured function to the checked input commands."
+  [storage frozen owner]
+  (let [{:keys [parent-ids return-type-fn-id input-type-fn-id]} (get-in frozen [:fns owner])]
     (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-         parent (empty? more) (not (owned/owned-fn-id? owner))
-         (not-any? #(some? (get child %)) [:return-type-fn-id :base-fn-id :element-fn-id :constraint :lambda-params :expects-effects])
-         (empty? (get-in frozen [:members owner]))
-         (= (:input-type-fn-id child) (get-in frozen [:fns parent :input-type-fn-id]))
-         (package-contract? ctx frozen parent) (run/authorable-package-root? ctx frozen parent)
+         (not (owned/owned-fn-id? owner)) (or return-type-fn-id (seq parent-ids))
+         (uuid? input-type-fn-id) (contains? (:fns frozen) input-type-fn-id)
          (no-legacy-bindings? storage owner))))
 
 

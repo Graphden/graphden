@@ -28,6 +28,14 @@
   (and (nil? expression-kind) (or (some? projection-path) (some? projection-scope-path))))
 
 
+(defn public-name?
+  "An authored input label names one field at its existing address."
+  [value]
+  (and (string? value) (<= 1 (count value) 128)
+       (not-any? #(or (Character/isWhitespace ^char %) (= \: %)) value)
+       (simple-keyword? (keyword value))))
+
+
 (defn normalize
   [row]
   (when-not (and (uuid? (:id row)) (uuid? (:fn-id row)))
@@ -37,6 +45,13 @@
         row (-> row
                 (update :scope-path uuid-path)
                 (update :target-path uuid-path))]
+    (when (some? (:public-name row))
+      (when-not (and (public-name? (:public-name row)) (seq (:target-path row))
+                     (not (:value-present row))
+                     (not-any? some? (map row [:expression-kind :value :ref-fn-id :resolver-fn-id
+                                               :projection-path :projection-scope-path :description
+                                               :type-override-fn-id :required :terminal])))
+        (reject! :invalid-public-name)))
     (when (or (and (not= "value" kind)
                    (or (some? (:value row)) (some? (:resolver-fn-id row))))
               (and (not= "projection" kind) (not default?)

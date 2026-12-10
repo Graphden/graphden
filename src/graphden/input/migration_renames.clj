@@ -2,6 +2,7 @@
   "Identify legacy scalar renames whose identity and history agree with the
    parser's original empty binding and immutable slot link."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as record-types]
     [graphden.types.core :as types]))
@@ -130,11 +131,48 @@
           candidates)))
 
 
+(defn- inherited-native-source
+  "Classify an unshadowed native field reached through composed parents."
+  [{:keys [fns by-owner bindings binding-versions versions-by-slot fn-versions fields]} owner destination type-id origin]
+  (let [ancestors (rest (lookups/inheritance-chain owner fns))
+        [root & other-roots] (filter #(empty? (:parent-ids (fns %))) ancestors)
+        [pin & other-pins] (mapcat #(bindings [% destination]) ancestors)
+        history (mapcat #(versions-by-slot [% destination]) ancestors)
+        stable-fn? (fn [id]
+                     (let [rows (fn-versions id)
+                           shape [:name :return-type-fn-id :input-type-fn-id :constraint
+                                  :base-fn-id :element-fn-id :lambda-params :expects-effects]]
+                       (and (seq rows) (every? #(and (nil? (:deleted-at %))
+                                                     (= (mapv (fns id) shape) (mapv % shape))) rows))))]
+    (when (and root (empty? other-roots)
+               (nil? (:source-slot-id (fields destination)))
+               (= [root] (filterv #(some (fn [m] (= destination (:slot-id m))) (by-owner %)) ancestors))
+               (not-any? (fn [ancestor]
+                           (some #(= destination (:source-slot-id (fields (:slot-id %)))) (by-owner ancestor)))
+                         ancestors)
+               (every? stable-fn? (cons owner ancestors)))
+      (if-not pin
+        (when (empty? history) :unbound)
+        (let [[birth & other-births] (binding-versions (:id origin))
+              [version & later] (binding-versions (:id pin))
+              pin-keys [:fn-id :slot-id :type-override-fn-id]]
+          (when (and (empty? other-pins) (= [version] (vec history)) (= type-id (:type-override-fn-id pin))
+                     (= (:id pin) (ids/binding-id (:fn-id pin) destination)) (rename-binding? type-id pin)
+                     (= (ids/primitive-fn-id :any) (:type-fn-id (fields destination)))
+                     (nil? (:type-override-fn-id origin))
+                     birth (empty? other-births) (pos-int? (:change-revision birth))
+                     version (empty? later) (nil? (:deleted-at version))
+                     (= (:branch-id birth) (:branch-id version))
+                     (pos-int? (:change-revision version)) (<= (:change-revision version) (:change-revision birth))
+                     (rename-binding? type-id version) (= (mapv pin pin-keys) (mapv version pin-keys))
+                     (stable-fn? type-id) (types/fn-type? (:constraint (fns type-id))))
+            :callable-pin))))))
+
+
 (defn evidence
-  "Certify single-parent renames with no stored expression. A rename can
-   continue an independently checked alias or pin an erased generic field.
-   Return verified alias memberships or a history exception for an otherwise
-   eligible binding. Alternate value bindings and scoped inputs stay blocked."
+  "Certify expression-free renames with stable native-field history. A rename
+   can continue a checked alias, pin an erased field, or inherit one callable
+   pin through parents that share a native field."
   [{:keys [slot binding fn-slot fn-version binding-version fn-slot-version branch branch-merge]}
    fns by-owner & [erased-aliases]]
   (let [fields (into {} (map (juxt :id identity)) slot)
@@ -143,6 +181,9 @@
         membership-versions (group-by :fn-slot-id fn-slot-version)
         topology {:branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
+        lineage {:fns fns :by-owner by-owner :bindings bindings :fields fields
+                 :versions-by-slot (group-by (juxt :fn-id :slot-id) binding-version)
+                 :binding-versions binding-versions :fn-versions (group-by :fn-id fn-version)}
         any-id (ids/primitive-fn-id :any)
         primitives (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null :jsonb])
         nominal-data? (nominal-data-types fns fields by-owner fn-version)]
@@ -155,21 +196,25 @@
                           [parent & others] (:parent-ids owner-row)
                           [origin & duplicate] (get bindings [owner destination])
                           native-parent? (empty? (:parent-ids (get fns parent)))
+                          inherited (when (and (or (seq others) (not native-parent?))
+                                               (uuid? destination) (uuid? (:id origin)))
+                                      (inherited-native-source lineage owner destination type-id origin))
+                          callable-pin? (= :callable-pin inherited)
                           [prior & prior-tail] (get bindings [parent (:source-slot-id source)])
                           predecessor (when (and (not native-parent?) (:source-slot-id source) (empty? prior-tail))
                                         (paired-chain-origin topology binding-versions prior origin))]
-                      (when (and (uuid? destination) (string? name) (uuid? parent) (empty? others)
+                      (when (and (uuid? destination) (string? name) (uuid? parent) (or (empty? others) inherited)
                                  (not= (:name source) name)
-                                 (or (and native-parent? (nil? (:source-slot-id source))) (uuid? predecessor))
-                                 (or (primitives type-id) (nominal-data? type-id) (contains? erased-aliases alias-id))
-                                 (or (= type-id (:type-fn-id source))
+                                 (or inherited (and native-parent? (nil? (:source-slot-id source))) (uuid? predecessor))
+                                 (or callable-pin? (primitives type-id) (nominal-data? type-id) (contains? erased-aliases alias-id))
+                                 (or callable-pin? (= type-id (:type-fn-id source))
                                      (and (= any-id (:type-fn-id source))
                                           (= type-id (:type-override-fn-id origin))))
                                  (false? (:required field)) (= alias-id (ids/slot-id owner name))
                                  (= member-id (ids/fn-slot-id owner alias-id))
                                  (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))
-                                 (empty? (get bindings [parent destination]))
-                                 (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))
+                                 (or inherited (and (empty? (get bindings [parent destination]))
+                                                    (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))))
                                  (= 1 (count (filter #(= destination (get-in fields [(:slot-id %) :source-slot-id]))
                                                      (get by-owner owner))))
                                  (uuid? (:id origin)) (empty? duplicate)

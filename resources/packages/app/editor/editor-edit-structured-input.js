@@ -1,11 +1,12 @@
-// Structured Bind, Edit and Remove share the inline edit popover.
+// Structured input actions share the inline edit popover.
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
   const {path, type, bindingId, versionId} = field;
   const {ref, text = ''} = draft;
   const label = path.join('.');
-  const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove'}[action];
-  const expectedType = dereferenceType(type);
+  const rename = action === 'rename';
+  const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove', rename: 'Rename'}[action];
+  const expectedType = rename ? null : dereferenceType(type);
   const valueKind = expectedType === 'text' ? 'text' : 'any';
   const modeButtons = [];
   const reopen = (nextDraft) => {
@@ -41,6 +42,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       const control = document.createElement('input');
       control.type = 'text';
       control.className = 'arg-value-edit-input';
+      if (rename) {
+        control.setAttribute('aria-label', 'New name for ' + label);
+        control.value = path.at(-1);
+        host.appendChild(control);
+        return control;
+      }
       control.setAttribute('aria-label', (ref ? 'Function for ' : action === 'edit' ? 'New value for ' : 'Value for ') + label);
       control.value = ref ? ref.name : text;
       control.readOnly = !!ref;
@@ -84,10 +91,14 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       const applyEndpoint = API.api_structured_input_apply;
       if (!previewEndpoint || !applyEndpoint) return {ok: false, error: 'Structured input editing is unavailable.'};
       const command = {action, 'fn-id': fnId};
-      if (action === 'bind') command.path = path;
+      if (action === 'bind' || rename) command.path = path;
       else if (bindingId && versionId) command['binding-id'] = bindingId;
       else return targetError;
-      if (ref) {
+      if (rename) {
+        const name = control.value.trim();
+        if (!name) return {ok: false, error: 'Enter an input name.'};
+        command['new-name'] = name;
+      } else if (ref) {
         command['ref-fn-id'] = ref.id;
       } else if (control) {
         if (valueKind !== 'text' && !control.value.trim()) return {ok: false, error: 'Enter a value.'};
@@ -120,7 +131,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       if (restore && document.activeElement === document.body) {
         returnFocusTo(document.querySelector('[data-inline-anchor="' + escAttr(path) + '"]'));
       }
-      window.gdAnnounce?.({bind: 'Input bound', edit: 'Input binding updated', remove: 'Input binding removed'}[action]);
+      window.gdAnnounce?.({
+        bind: 'Input bound',
+        edit: 'Input binding updated',
+        remove: 'Input binding removed',
+        rename: 'Input renamed',
+      }[action]);
     },
   });
 }

@@ -28,7 +28,7 @@ async function openDisclosure(button, key = 'Space') {
 
 async function bindInput(page, reach, path, title, value) {
   await page.getByRole('button', {name: 'Bind ' + path, exact: true}).press('Enter');
-  await reach(title);
+  if (reach) await reach(title);
   const dialog = page.getByRole('dialog', {name: 'Bind ' + path});
   await dialog.getByRole('textbox', {name: 'Value for ' + path}).fill(value);
   const [response] = await Promise.all([
@@ -116,6 +116,111 @@ async function readInput(page, owner) {
     const {fns} = await response.json();
     return fns.find(row => row.id === id)?.['structured-input'];
   }, owner);
+}
+
+async function renameInput(page, path, newName) {
+  const label = 'Rename ' + path;
+  await page.getByRole('button', {name: label, exact: true}).press('Enter');
+  const dialog = page.getByRole('dialog', {name: label});
+  const name = dialog.getByRole('textbox', {name: 'New name for ' + path});
+  assert.equal(await name.inputValue(), path.split('.').at(-1));
+  if (newName === 'nickname') {
+    if (process.env.GD_STRUCTURED_RENAME_SCREENSHOT) {
+      await page.screenshot({path: process.env.GD_STRUCTURED_RENAME_SCREENSHOT, animations: 'disabled'});
+    }
+    if (process.env.GRAPHDEN_A11Y_SOURCE) {
+      await page.addScriptTag({path: process.env.GRAPHDEN_A11Y_SOURCE});
+      const {violations} = await dialog.evaluate(element => window.axe.run(element, {
+        runOnly: {type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']},
+      }));
+      assert.deepEqual(violations.map(({id, nodes}) => ({id, targets: nodes.map(node => node.target)})), []);
+    }
+  }
+  await name.fill(newName);
+  const preview = page.waitForResponse(res => new URL(res.url()).pathname === '/api/structured-input/preview'
+    && res.request().postDataJSON()?.action === 'rename');
+  const apply = page.waitForResponse(res => new URL(res.url()).pathname === '/api/structured-input/apply'
+    && res.request().postDataJSON()?.action === 'rename');
+  apply.catch(() => {});
+  await dialog.getByRole('button', {name: 'Rename', exact: true}).click();
+  const checked = await preview;
+  assert.equal(checked.status(), 200, JSON.stringify(await checked.json()));
+  const response = await apply;
+  const renamed = [...path.split('.').slice(0, -1), newName];
+  const result = await response.json();
+  assert.equal(result.committed, true, JSON.stringify(result));
+  assert.deepEqual(result.path, renamed);
+  return renamed.join('.');
+}
+
+async function exerciseScopedEdit(page, sampleCard, owner) {
+  const original = 'profile.profile.name';
+  const legacyHoles = await page.evaluate(async root => {
+    const response = await window.authFetch(window.API.api_graph_layout, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({'root-id': root, expansions: {}}),
+    });
+    if (!response.ok) throw new Error('Could not read the sample layout');
+    const {edges} = await response.json();
+    return edges.filter(({data}) => data.source === 'fn-' + root && data.isUnset && !data.lambdaArg);
+  }, owner);
+  assert.deepEqual(legacyHoles, []);
+  await openDisclosure(sampleCard.getByRole('button', {name: 'Structured inputs', exact: true}), 'Enter');
+  const profileName = /^profile(?: \(optional\))? — Type:/;
+  const profile = page.getByRole('button', {name: profileName}).first();
+  await openDisclosure(profile);
+  const panel = await profile.getAttribute('aria-controls');
+  await openDisclosure(page.locator(`[id="${panel}"]`).getByRole('button', {name: profileName}));
+  const command = {'fn-id': owner, action: 'rename', path: original.split('.'), 'new-name': 'nickname'};
+  const preview = await inputCommand(page, 'preview', command);
+  assert.equal(preview.status, 200);
+  const path = await renameInput(page, original, 'nickname');
+  const stale = await inputCommand(page, 'apply', {...command, 'expected-state': preview.body['expected-state']});
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.type, 'input/stale-preview');
+  await page.getByRole('button', {name: 'Bind ' + path, exact: true}).waitFor();
+  const trigger = sampleCard.locator('.ancestor-line[data-level="0"] .fn-run-trigger');
+  const form = page.getByRole('form', {name: 'Run function'});
+  await trigger.click();
+  await form.getByRole('textbox', {name: 'nickname', exact: true}).fill('Renamed Ada');
+  await form.getByRole('textbox', {name: 'suffix', exact: true}).fill('team');
+  await form.getByRole('textbox', {name: 'mark', exact: true}).fill('!');
+  assert.equal(await form.getByRole('textbox', {name: 'name', exact: true}).count(), 0);
+  const args = {profile: {profile: {nickname: 'Renamed Ada'}}, style: {suffix: 'team', callback: {mark: '!'}}};
+  assert.equal(await runWithArgs(page, form, owner, args), 'Hello Renamed Ada! · team');
+  const bindingId = await bindInput(page, null, path, null, 'Scoped name');
+  const before = (await readInput(page, owner)).occupied.find(row => row['binding-id'] === bindingId);
+  assert.deepEqual(before.path, path.split('.'));
+  await page.getByText('Has configured inputs', {exact: true}).waitFor();
+  assert.equal(await page.getByRole('button', {name: 'Edit profile', exact: true}).count(), 0);
+
+  await page.getByRole('button', {name: 'Edit ' + path, exact: true}).press('Enter');
+  const edit = page.getByRole('dialog', {name: 'Edit ' + path});
+  await edit.getByRole('textbox').fill('Revised name');
+  const [response] = await Promise.all([
+    page.waitForResponse(res => new URL(res.url()).pathname === '/api/structured-input/apply'),
+    edit.getByRole('button', {name: 'Save', exact: true}).click(),
+  ]);
+  assert.equal(response.request().postDataJSON()['binding-id'], bindingId);
+  assert.equal((await response.json()).committed, true);
+  const after = (await readInput(page, owner)).occupied.find(row => row['binding-id'] === bindingId);
+  assert.notEqual(after['version-id'], before['version-id']);
+  await page.waitForFunction(({owner, bindingId, version}) =>
+    window.gdStructuredInputFor?.(owner)?.occupied?.some(field =>
+      field['binding-id'] === bindingId && field['version-id'] === version),
+  {owner, bindingId, version: after['version-id']});
+
+  assert.equal(await renameInput(page, path, 'name'), original);
+  const restored = (await readInput(page, owner)).occupied.find(row => row['binding-id'] === bindingId);
+  assert.deepEqual(restored.path, original.split('.'));
+  assert.equal(restored['version-id'], after['version-id']);
+  await removeInput(page, original, bindingId);
+  const reopened = await readInput(page, owner);
+  assert.equal(reopened.occupied.some(row => row['binding-id'] === bindingId), false);
+  assert.deepEqual(reopened.fields.find(row => row.name === 'profile').fields[0].fields[0]['bind-path'],
+    original.split('.'));
+  await page.getByRole('button', {name: 'Edit profile', exact: true}).waitFor();
+  console.log('Renamed scoped input passed Run, Bind, Edit, name reset and Remove');
 }
 
 async function exerciseWhole(page, reach, sampleCard, sample, branch) {
@@ -256,6 +361,7 @@ async function exerciseComputed(page, reach, sampleCard, sample, branch) {
   await mark.fill('?');
   assert.equal(await runWithArgs(page, form, sample.id, {...args, style: {...args.style, callback: {mark: '?'}}}),
     'Hello Ada? · team');
+  await exerciseScopedEdit(page, sampleCard, sample.id);
 }
 
 async function exerciseRecord(page, reach, sampleCard, sample, branch) {

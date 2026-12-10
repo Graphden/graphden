@@ -238,7 +238,8 @@
       (reduce min stamps))))
 
 
-(defn- list-uses
+(defn list-uses
+  "Map each immutable original list item to its emitted constructor path and birth revision."
   [source emitted migrated-lists root]
   (let [versions (group-by :item-id (:binding-list-item-version source))
         shape [:binding-id :position :ref-fn-id :value :literal :projection-slot-id]]
@@ -258,7 +259,8 @@
           (:binding-list-item source))))
 
 
-(defn- replay-address
+(defn replay-address
+  "Expand original list-item occurrences to the constructor and operand UUID path."
   [list-uses [uses fields]]
   [(into [] (mapcat #(get-in list-uses [% :path] [%])) uses) fields])
 
@@ -375,16 +377,27 @@
                      signatures base)))))
 
 
+(defn original-schema
+  "Run original resolver queries in the same isolated, lazily seeded ABI."
+  [packages]
+  (let [aliases (atom {})
+        rich (atom {:by-id {} :by-name {}})
+        per-org (atom {})
+        seeded (delay (when packages (seed-packages! packages)))]
+    (fn [query]
+      (binding [types/*type-aliases-override* aliases
+                registry/*rich-types-override* rich
+                registry/*per-org-rich-override* per-org]
+        @seeded
+        (query)))))
+
+
 (defn- addresses
   "Find all unchanged paths of a literal or reference. Require
    the same native readers for every definition inheriting the writer."
-  [source cross-references packages migrated-lists plan]
+  [source cross-references with-schema migrated-lists plan]
   (when-let [writers (seq (filter #(and (cross-references (:id %)) (value-expression? %)) (:binding source)))]
-    (binding [types/*type-aliases-override* (atom {})
-              registry/*rich-types-override* (atom {:by-id {} :by-name {}})
-              registry/*per-org-rich-override* (atom {})]
-      (when packages (seed-packages! packages))
-      (value-addresses source writers migrated-lists cross-references plan))))
+    (with-schema #(value-addresses source writers migrated-lists cross-references plan))))
 
 
 (defn- stamped-row
@@ -422,11 +435,11 @@
 (defn replay
   "Lower proven single readers directly. Keep a shared writer in its
    declaration and let its readers project the same evaluated value."
-  [source plan cross-references packages]
+  [source plan cross-references packages & [with-schema]]
   (let [emitted-refs (into #{} (keep #(when (= "ref" (:expression-kind %)) (:id %)))
                            (get-in plan [:additions :input-binding]))
         migrated-lists (into #{} (keep #(when (and (:list-append %) (emitted-refs (:id %))) (:id %))) (:binding source))
-        found (addresses source cross-references packages migrated-lists plan)
+        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan)
         bindings (into {} (map (juxt :id identity)) (:binding source))
         types (into {} (map (juxt :id :type-fn-id)) (:slot source))
         versions (group-by :binding-id (:binding-version source))

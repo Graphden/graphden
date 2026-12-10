@@ -71,6 +71,40 @@
       (is (= :stale-input-surface (:code (ex-data error)))))))
 
 
+(deftest renamed-reference-input-keeps-its-physical-reader-test
+  (let [{:keys [owner edge input-name context]} (ref-fixture)
+        name-row (random-uuid)
+        ctx (assoc-in context [:bindings name-row]
+                      {:id name-row :fn-id owner :scope-path [edge] :target-path [input-name]
+                       :public-name "nickname" :value-present false})
+        graph (analysis/analyze-effective-input ctx owner)
+        public (:public-input graph)
+        address [[owner [edge]] [input-name]]
+        state (surface/bind-input ctx public {:user {:nickname "Ada"}} options)]
+    (is (= {:user {:nickname :text}} (get-in public [:root :type])))
+    (is (= address (get-in public [:routes [:user :nickname] :address])))
+    (is (nil? (get-in public [:routes [:user :name]])))
+    (is (= "Ada" (get-in state [address :expression :value])))))
+
+
+(deftest renamed-record-member-preserves-the-whole-value-interface-test
+  (let [[owner root record person name alias] (repeatedly 6 random-uuid)
+        ctx (context/build-context
+              {:fns {owner {:input-type-fn-id root}}
+               :members {root [{:slot-id person :position 0}] record [{:slot-id name :position 0}]}
+               :fields {person {:id person :name "person" :type-fn-id record :required true}
+                        name {:id name :name "name" :type-fn-id (ids/primitive-fn-id :text) :required true}}
+               :bindings {alias {:id alias :fn-id owner :scope-path [] :target-path [person name]
+                                 :public-name "nickname" :value-present false}}})
+        graph (analysis/analyze-effective-input ctx owner)
+        public (:public-input graph)
+        state (surface/bind-input ctx public {:person [:value {:nickname "Ada"}]} options)]
+    (is (= {:person {:nickname :text}} (get-in public [:root :type])))
+    (is (= {:name "Ada"} (get-in state [[[owner []] [person]] :expression :value])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (surface/bind-input ctx public {:person [:value {:name "Ada"}]} options)))))
+
+
 (deftest partial-record-surface-binds-only-unoccupied-children-test
   (let [[owner root person-type person name age binding] (repeatedly 7 random-uuid)
         primitives (ids/primitive-fn-ids)

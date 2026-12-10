@@ -33,7 +33,12 @@
     (letfn [(visit
               [node path]
               (let [address [scope path]
-                    edge (edge-at address)]
+                    edge (edge-at address)
+                    declared-name (:name node)
+                    public-name (when (::public-names? graph) (some-> (:public-name node) keyword))
+                    names (cond-> {:name (or public-name declared-name)}
+                            (and public-name (not= public-name declared-name))
+                            (assoc :declared-name declared-name))]
                 (cond
                   (contains? (:hidden-input-addresses graph) address) nil
                   (= :bound (:state node))
@@ -41,24 +46,24 @@
                     (let [child (scope-input graph edge-at (second (:to edge)))
                           required? (boolean (some :required-now? (:fields child)))]
                       (when (seq (:fields child))
-                        {:kind :reference-inputs :name (:name node)
-                         :input-scope (:to edge) :result-address address :result-type (:type node)
-                         :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
-                         :reference-mode (:mode edge)
-                         :required required? :required-now? required?
-                         :type (:type child) :fields (:fields child)})))
+                        (merge names {:kind :reference-inputs
+                                      :input-scope (:to edge) :result-address address :result-type (:type node)
+                                      :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
+                                      :reference-mode (:mode edge)
+                                      :required required? :required-now? required?
+                                      :type (:type child) :fields (:fields child)}))))
                   :else
                   (let [fields (when (:fields node)
                                  (named-fields (into [] (keep #(visit % (conj path (:id %)))) (:fields node))))
-                        route {:kind (if (empty? path) :input-record :input-field)
-                               :name (:name node) :origin-field-id (:id node) :address address
-                               :type (if fields (residual-type (:type node) fields) (:type node))
-                               :completion-type (:type node) :required (:required node)
-                               :required-now? (:required-now? node)
-                               :whole-bindable? (and (= :free (:state node))
-                                                     (or (nil? fields)
-                                                         (and (= (count fields) (count (:fields node)))
-                                                              (every? :whole-bindable? fields))))}]
+                        route (merge names {:kind (if (empty? path) :input-record :input-field)
+                                            :origin-field-id (:id node) :address address
+                                            :type (if fields (residual-type (:type node) fields) (:type node))
+                                            :completion-type (:type node) :required (:required node)
+                                            :required-now? (:required-now? node)
+                                            :whole-bindable? (and (= :free (:state node))
+                                                                  (or (nil? fields)
+                                                                      (and (= (count fields) (count (:fields node)))
+                                                                           (every? :whole-bindable? fields))))})]
                     (when-not (and (seq (:fields node)) (empty? fields))
                       (cond-> route fields (assoc :fields fields)))))))]
       (or (visit node []) {:kind :input-record :type {} :fields []}))))
@@ -90,7 +95,7 @@
   (context/call-with-types
     ctx
     (fn []
-      (let [root (input-at-scope graph [])]
+      (let [root (input-at-scope (assoc graph ::public-names? true) [])]
         {:snapshot-id (:snapshot-id ctx) :fn-id (:fn-id graph) :root root
          :routes (route-ledger root)
          :scope-contracts (into {} (map (fn [[path node]]
@@ -113,12 +118,31 @@
       names)))
 
 
+(defn- declared-record-value
+  [{:keys [fields]} value]
+  (if (and (map? value) (seq fields))
+    (let [aliases (into {} (keep (fn [{:keys [name declared-name]}]
+                                   (when declared-name [name declared-name]))) fields)
+          by-name (into {} (map (juxt :name identity)) fields)
+          old-names (into #{} (remove by-name) (vals aliases))]
+      (when (some old-names (keys value))
+        (context/reject! :unknown-public-input {}))
+      (reduce-kv (fn [record name field-value]
+                   (assoc record (get aliases name name)
+                          (declared-record-value (by-name name) field-value)))
+                 {} value))
+    value))
+
+
 (defn- bind-route
   [surface state node form options]
   (when-not (:whole-bindable? node)
     (context/reject! :occupied-public-input {:address (:address node)}))
   (let [[scope path] (:address node)
         contract (get-in surface [:scope-contracts scope])
+        form (if (and (vector? form) (= :value (first form)) (= 2 (count form)))
+               [:value (declared-record-value node (second form))]
+               form)
         full-form (reduce (fn [form name] {name form}) form (reverse (field-names contract path)))
         expression (syntax/parse-expression contract scope full-form options)]
     (input/bind-input contract state scope expression)))

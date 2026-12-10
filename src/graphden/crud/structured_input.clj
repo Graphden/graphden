@@ -58,8 +58,10 @@
   (when-not (or (concealed-type? result-type)
                 (if fields (concealed-container? type) (concealed-type? type)))
     (let [bindable? (and (free-field-route editable-routes path) (not (concealed-type? type)))
+          renameable? (and (<= 1 (count path) 64) (= :input-field (get-in editable-routes [path :kind])))
           info (cond-> (select-keys node [:kind :name :required :required-now?])
-                 bindable? (assoc :bind-path path :type type))]
+                 bindable? (assoc :bind-path path :type type)
+                 renameable? (assoc :rename-path path))]
       (if fields
         (cond-> (assoc info :fields (into [] (keep #(wire-node editable-routes (conj path (:name %)) %)) fields))
           (= :reference-inputs (:kind node)) (dissoc :required :required-now?))
@@ -155,20 +157,37 @@
                            (not (or (concealed-container? (:type node))
                                     (concealed-container? (:type declared)))))
                       (let [declared-fields (into {} (map (juxt :id identity)) (:fields declared))]
-                        (mapcat (fn [{:keys [id name] :as child}]
-                                  (visit uses scope (conj ids id) (conj names name) child (get declared-fields id)))
+                        (mapcat (fn [{:keys [id name public-name] :as child}]
+                                  (visit uses scope (conj ids id) (conj names (or (some-> public-name keyword) name))
+                                         child (get declared-fields id)))
                                 (:fields node))))))))]
       (vec (visit-scope [] [])))))
+
+
+(defn rename-address
+  "Resolve a visible free field or an owned occupied field to its stable address."
+  [ctx {:keys [fn-id] :as graph} path]
+  (when (and (<= 1 (count path) 64) (checked-projection? graph))
+    (let [view (project-analysis graph true)
+          field (reduce (fn [node name] (some #(when (= name (:name %)) %) (:fields node))) view path)]
+      (or (when (= path (:rename-path field))
+            (get-in graph [:public-input :routes path :address]))
+          (when-let [{:keys [binding-id]} (some #(when (= path (:path %)) %) (visible-occupied-fields ctx graph))]
+            (let [{:keys [scope-path target-path]} (rows/normalize (get-in ctx [:bindings binding-id]))]
+              [[fn-id scope-path] target-path]))))))
 
 
 (defn- occupied-editor-fields
   [storage ctx graph]
   (let [fields (visible-occupied-fields ctx graph)
+        used (into #{} (mapcat #(rows/uuid-path (:scope-path %))) (vals (:bindings ctx)))
         versions (input-storage/binding-versions storage (into {} (map (fn [{:keys [binding-id]}]
                                                                          [binding-id (get-in ctx [:bindings binding-id :fn-id])])) fields))]
     (into [] (keep (fn [field]
-                     (when-let [version (get versions (:binding-id field))]
-                       (assoc field :version-id version)))) fields)))
+                     (let [id (:binding-id field)]
+                       (when-let [version (get versions id)]
+                         (cond-> (assoc field :version-id version)
+                           (used id) (assoc :has-scoped-bindings true)))))) fields)))
 
 
 (defn editable-binding?
@@ -179,8 +198,8 @@
 
 
 (defn- editing-authorized?
-  [exec-ctx storage ctx root]
-  (when (and (or access/*offline?* (authoring/editable-child? exec-ctx storage ctx root)) (vs/versioned-storage? storage)
+  [storage ctx root]
+  (when (and (or access/*offline?* (authoring/editable-input? storage ctx root)) (vs/versioned-storage? storage)
              (not (pkg/package-owned-fn? storage root)))
     (try
       (binding [vs/*enforce-require-merge?* true]
@@ -217,7 +236,7 @@
                              (let [ctx (read-view/collect snapshot root authorize!)
                                    runnable (when exec-ctx (run/runnable-input exec-ctx ctx root))
                                    graph (or (:analysis runnable) (analyze ctx root))
-                                   editable? (and editor? (editing-authorized? exec-ctx snapshot ctx root))]
+                                   editable? (and editor? (editing-authorized? snapshot ctx root))]
                                (context/call-with-types
                                  ctx
                                  (fn []

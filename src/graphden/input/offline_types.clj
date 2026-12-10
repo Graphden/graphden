@@ -21,7 +21,7 @@
   [packages source]
   (let [base-defs (into {} (map (fn [[name definition]] [name (assoc (dissoc definition :impl) :name name)]))
                         (:base-fn-defs packages))
-        {:keys [fn-defs defs-by-name name->id]}
+        {:keys [fn-defs defs-by-name name->id] :as prepared}
         (parse/prepare-module (:fn-defs packages) (sync/compute-all-fn-name-ids packages) base-defs)
         definitions (into {} (map (juxt :fn-id identity)) fn-defs)
         definitions (into definitions (map (fn [[name definition]]
@@ -49,7 +49,7 @@
                                      (catch clojure.lang.ExceptionInfo _ nil))))))))
                    (:fn-slot source))
      :names name->id
-     :declarations fn-defs}))
+     :declarations fn-defs :prepared prepared}))
 
 
 (defn- nominal-names

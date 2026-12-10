@@ -280,10 +280,7 @@
     (let [n "app.common.tests"
           owner (ids/fn-id n :_t-get-route)
           callback (ids/fn-id n :_t-echo-handler)
-          forms (into [] (mapcat (fn [[path names]] (fixtures/declarations (str "packages/" path "/fns.edn") names)))
-                      [["core/refinements" #{:keyword-or-text}] ["core/collections" #{:assoc :assoc-empty :assoc-fn :list}]
-                       ["core/logic" #{:const}] ["app-base/common" #{:assoc-handler :method-map :route}]
-                       ["app-base/routes-method" #{:get-route}] ["app-base/tests" #{:_t-echo-handler :_t-get-route}]])
+          forms (fixtures/route-declarations)
           prove allocated/retained-read?
           alias-read (atom nil)
           {:keys [impls roots legacy-call graph result pkg]}

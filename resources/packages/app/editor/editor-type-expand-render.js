@@ -624,25 +624,28 @@ function renderInlineExpansionInto(host, rich, path, ctx) {
   }
 }
 
+function appendStructuredInputAction(row, target, action, verb, field) {
+  if (!target || !Array.isArray(field.path) || !field.path.length) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'arg-type-chip';
+  button.textContent = verb;
+  button.setAttribute('aria-label', verb + ' ' + field.path.join('.'));
+  button.addEventListener('click', event => {
+    event.stopPropagation();
+    if (target.isCurrent()) openStructuredInputPopover(button, target, action, field);
+  });
+  row.insertBefore(button, row.querySelector('.type-inline-child'));
+}
+
 function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes, structuredBind}) {
   for (const field of inputDescriptor.fields) {
     const label = field.required === false ? field.name + ' (optional)' : field.name;
     const type = field.fields ? (field.kind === 'reference-inputs' ? 'Reference inputs' : 'Record') : field.type;
     const row = buildInlineTypeRow(label, type, path + '/input/' + encodeURIComponent(field.name), ancestorTypes,
       {fieldLabel: label, inputDescriptor: field.fields ? field : null, structuredBind});
-    const bindPath = field['bind-path'];
-    if (structuredBind && Array.isArray(bindPath) && bindPath.length) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'arg-type-chip';
-      button.textContent = 'Bind';
-      button.setAttribute('aria-label', 'Bind ' + bindPath.join('.'));
-      button.addEventListener('click', event => {
-        event.stopPropagation();
-        if (structuredBind.isCurrent()) openStructuredInputPopover(button, structuredBind, 'bind', {path: bindPath, type: field.type});
-      });
-      row.insertBefore(button, row.querySelector('.type-inline-child'));
-    }
+    appendStructuredInputAction(row, structuredBind, 'bind', 'Bind', {path: field['bind-path'], type: field.type});
+    appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field['rename-path']});
     host.appendChild(row);
   }
 }
@@ -659,20 +662,18 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
     if (!Array.isArray(field.path) || !field.path.length || !field['binding-id'] || !field['version-id'] || field.type == null) continue;
     const label = field.path.join('.');
     const row = buildInlineTypeRow(label, field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
-    for (const [action, verb] of [['edit', 'Edit'], ['remove', 'Remove']]) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'arg-type-chip';
-      button.textContent = verb;
-      button.setAttribute('aria-label', verb + ' ' + label);
-      button.addEventListener('click', event => {
-        event.stopPropagation();
-        if (structuredBind.isCurrent()) openStructuredInputPopover(button, structuredBind, action, {
-          path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id'],
-        });
-      });
-      row.insertBefore(button, row.querySelector('.type-inline-child'));
+    appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field.path});
+    if (field['has-scoped-bindings']) {
+      const state = document.createElement('span');
+      state.className = 'arg-type-chip arg-type-chip-readonly';
+      state.textContent = 'Has configured inputs';
+      row.insertBefore(state, row.querySelector('.type-inline-child'));
+      group.appendChild(row);
+      continue;
     }
+    const binding = {path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id']};
+    appendStructuredInputAction(row, structuredBind, 'edit', 'Edit', binding);
+    appendStructuredInputAction(row, structuredBind, 'remove', 'Remove', binding);
     group.appendChild(row);
   }
   host.appendChild(group);

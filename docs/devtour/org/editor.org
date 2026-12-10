@@ -396,21 +396,21 @@ The argument type popover reads names and field types from the resolved record s
 :MINS: 1.9
 :END:
 
-The current root card opens the server's remaining input projection in the existing type popover. A captured projection is usable only while its root is current. Nested reference inputs have their own group. A writable offline fixture supplies named paths for free leaves and checked path and version facts for occupied literals.
+The current root card opens the server's remaining input projection in the existing type popover. A captured projection is usable only while its root is current. Nested reference inputs have their own group. A writable declaration supplies named paths for free fields and checked path and version facts for its occupied fields.
 
 - source :: [[file:../../../resources/packages/app/editor/editor-overlay-strips.js::function appendStructuredInputStrip(overlay, fnId) {][resources/packages/app/editor/editor-overlay-strips.js:72]]
 - see also :: [[file:editor.org::#editor/recordExpansionFields][recordExpansionFields]], [[file:crud.org::#crud/read-input][read-input]]
-- referenced from :: [[file:crud.org::#crud/read-input][read-input]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
+- referenced from :: [[file:crud.org::#crud/read-input][read-input]], [[file:layout.org::#layout/build-graph-elements][build-graph-elements]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 
 * 30. openStructuredInputPopover
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
 :LINE: 2
-:MINS: 6.9
+:MINS: 7.7
 :END:
 
-Uses the shared inline edit popover to bind, edit or remove a literal leaf confirmed by the current subtree. Edit and removal compare the displayed version with the preview. The editor repeats the exact command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
+Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
 - source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:2]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]]

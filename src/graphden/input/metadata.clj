@@ -185,6 +185,14 @@
     node))
 
 
+(defn- check-public-names!
+  [contract]
+  (doseq [{:keys [fields]} (tree-seq :fields :fields contract)
+          :let [names (map #(or (some-> (:public-name %) keyword) (:name %)) fields)]
+          :when (not= (count names) (count (set names)))]
+    (context/reject! :ambiguous-public-input {})))
+
+
 (defn apply-overlays
   "Apply declared and inherited metadata before checking occupancy. Required
    flags only strengthen; type overrides use existing subtype/unification
@@ -194,30 +202,32 @@
   (let [rank (zipmap declaration-order (range))
         ordered (sort-by (juxt #(get rank (:origin-fn-id %) Long/MAX_VALUE)
                                #(count (:target-path %)) (comp str :id)) rows)]
-    (reduce
-      (fn [{:keys [contract substitution] :as result} row]
-        (doseq [flag [:required :terminal]]
-          (when-not (or (nil? (get row flag)) (boolean? (get row flag)))
-            (context/reject! :invalid-field-policy {:binding-id (:id row) :policy flag})))
-        (let [path (:target-path row)
-              node (descriptor/node-at contract path)
-              _ (when (and (:required node) (false? (:required row)))
-                  (context/reject! :required-widening {:address [scope path]}))
-              {:keys [node proof]} (narrow-type ctx node row scope check-expression substitution)
-              _ (when-not (contains? #{:checked :deferred} (:status proof))
-                  (context/reject! :invalid-checker-result {:address [scope path]}))
-              updated (with-default-source
-                        (merge node (into {} (filter (comp some? val))
-                                          (select-keys row [:required :terminal :description])))
-                        row scope)]
-          (-> result
-              (assoc :contract (descriptor/update-node contract path (constantly updated))
-                     :substitution (:substitution proof))
-              (cond-> (:type-override-fn-id row) (assoc-in [:proofs (:id row)] (cond-> (assoc proof :address [scope path] :binding-id (:id row)
-                                                                                              :type-override-fn-id (:type-override-fn-id row)
-                                                                                              :asserted-type (:type node)
-                                                                                              :policy-row (select-keys row [:id :fn-id :origin-fn-id :scope-path :target-path :type-override-fn-id]))
-                                                                                 (or (= :checked (:status proof))
-                                                                                     (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))))
-                                                                                 (assoc :type-policy :accepted)))))))
-      {:contract contract :substitution {} :proofs {}} ordered)))
+    (let [result (reduce
+                   (fn [{:keys [contract substitution] :as result} row]
+                     (doseq [flag [:required :terminal]]
+                       (when-not (or (nil? (get row flag)) (boolean? (get row flag)))
+                         (context/reject! :invalid-field-policy {:binding-id (:id row) :policy flag})))
+                     (let [path (:target-path row)
+                           node (descriptor/node-at contract path)
+                           _ (when (and (:required node) (false? (:required row)))
+                               (context/reject! :required-widening {:address [scope path]}))
+                           {:keys [node proof]} (narrow-type ctx node row scope check-expression substitution)
+                           _ (when-not (contains? #{:checked :deferred} (:status proof))
+                               (context/reject! :invalid-checker-result {:address [scope path]}))
+                           updated (with-default-source
+                                     (merge node (into {} (filter (comp some? val))
+                                                       (select-keys row [:required :terminal :description :public-name])))
+                                     row scope)]
+                       (-> result
+                           (assoc :contract (descriptor/update-node contract path (constantly updated))
+                                  :substitution (:substitution proof))
+                           (cond-> (:type-override-fn-id row) (assoc-in [:proofs (:id row)] (cond-> (assoc proof :address [scope path] :binding-id (:id row)
+                                                                                                           :type-override-fn-id (:type-override-fn-id row)
+                                                                                                           :asserted-type (:type node)
+                                                                                                           :policy-row (select-keys row [:id :fn-id :origin-fn-id :scope-path :target-path :type-override-fn-id]))
+                                                                                              (or (= :checked (:status proof))
+                                                                                                  (and (= :deferred (:status proof)) (= :runtime-type-obligation (:reason proof))))
+                                                                                              (assoc :type-policy :accepted)))))))
+                   {:contract contract :substitution {} :proofs {}} ordered)]
+      (when (some :public-name rows) (check-public-names! (:contract result)))
+      result)))

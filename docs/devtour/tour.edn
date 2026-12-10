@@ -486,17 +486,15 @@
            production writer. Restore refuses to erase changes made after the rehearsal."
      :see [[:storage "validate-view!"]]}
     {:ns graphden.input.migration-renames :defn evidence
-     :say "Matches the scalar rename to its parent field, alias membership and original binding ID.
-           With matching primitive types, the planner can preserve paired versions or a single
-           root-transaction creation followed by position edits on the root or a direct fork.
-           The membership keeps its position history and the projection keeps its binding history.
-           Histories that need a merge cutoff or a second binding policy return a diagnostic."
+     :say "Matches an expression-free rename to its native field, alias membership and original
+           binding ID. The planner also checks composed parents that reach one unshadowed native
+           field, including an inherited callable type pin. The membership keeps its position
+           history and the projection keeps its binding history."
      :see [[:storage "apply!"]]}
     {:ns graphden.versioning.storage.input :defn validate-view!
-     :say "Checks scoped field paths and occupied-prefix conflicts among supplied rows, including
-           inherited origins. The offline writer and merge transaction call this validator under
-           locks. It deliberately leaves recursive reference availability, type/HOF classification
-           and execution to later transition stages; it is not the effective remaining-input calculation."
+     :say "Checks scoped field paths, occupied prefixes and public name collisions, including
+           inherited rows. The writer and merge transaction call this validator under locks.
+           The input analyzer checks recursive reference availability and callable types."
      :see [[:types "remaining-input"]]}
     {:ns graphden.storage.protocol.core :defn Storage
      :say "Defines the storage lifecycle [protocol](#term/protocol): initialize a backend with a data
@@ -1021,6 +1019,11 @@
            before capturing a fresh authorized closure. The apply command compares the winning
            version basis, checks the proposed literal with the analyzer and inserts one row."
      :see [[:crud "read-input"] [:types "analyze-effective-input"]]}
+    {:ns graphden.crud.structured-input-rename :defn proposal
+     :say "Resolves the visible input path to its stable address and verifies the new name
+           resolves to that same address. A separate versioned row carries the public name.
+           Restoring the declared or inherited name removes the local override."
+     :see [[:crud "with-plan"] [:types "analyze-effective-input"]]}
     {:ns graphden.input.storage :defn with-current-binding!
      :say "Opens the semantic graph writer transaction before acquiring the structured binding
            lock. Resolves the winner for this branch with fresh memos and checks the expected
@@ -1029,9 +1032,9 @@
     {:ns graphden.crud.structured-input-http :defn dispatch
      :say "The graph route fixes the phase and supplies the authenticated request context.
            A direct child of a boot-certified package input inherits its immutable fields.
-           Each named write requires fresh source and branch authorization. Bind, edit and remove have separate
-           preview bases, and stale or unavailable commands receive value-free errors."
-     :see [[:crud "with-current-binding!"] [:crud "with-plan"]]}
+           Each named write requires fresh source and branch authorization. Each action has its
+           own preview basis. Stale or unavailable commands receive value-free errors."
+     :see [[:crud "with-current-binding!"] [:crud "with-plan"] [:crud "proposal"]]}
     {:ns graphden.crud.entities :defn create-entity
      :say "Creates one row through the generic write API. It checks the caller's
            [capability](#term/auth), validates the proposed change with `write-rej`, writes through
@@ -1519,8 +1522,10 @@
     {:ns graphden.layout.graph :defn build-graph-elements
      :say "Walks the requested node expansions with cycle protection and collects graph elements.
            Post-processing adds optional-argument and [HOF](#term/hof) badges, adjusts
-           captured-argument edges, removes duplicate overlays, and attaches display facts. The result
-           supplies the client's node and edge lists."}
+           captured-argument edges, and removes duplicate overlays. A root with a structured
+           input shows its free fields in the structured input strip. The canvas retains
+           lambda parameters supplied by an enclosing call."
+     :see [[:editor "appendStructuredInputStrip"]]}
     {:ns graphden.layout.builder-helpers :defn emit-root-deep-frees!
      :say "Adds placeholders for required public inputs reached through bound references, including
            required [HOF](#term/hof) [captures](#term/capture) reported by
@@ -1767,14 +1772,14 @@
     {:file "resources/packages/app/editor/editor-overlay-strips.js" :defn appendStructuredInputStrip
      :say "The current root card opens the server's remaining input projection in the existing
            type popover. A captured projection is usable only while its root is current. Nested
-           reference inputs have their own group. A writable offline fixture supplies named
-           paths for free leaves and checked path and version facts for occupied literals."
+           reference inputs have their own group. A writable declaration supplies named paths
+           for free fields and checked path and version facts for its occupied fields."
      :see [[:editor "recordExpansionFields"] [:crud "read-input"]]}
 
     {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn openStructuredInputPopover
-     :say "Uses the shared inline edit popover to bind, edit or remove a literal leaf confirmed
+     :say "Uses the shared inline popover to bind, edit, remove or rename an input confirmed
            by the current subtree. Edit and removal compare the displayed version with the
-           preview. The editor repeats the exact command with its preview basis, then reloads
+           preview. The editor repeats the command with its preview basis, then reloads
            the graph. A refused proposal keeps the draft in the popover."
      :see [[:editor "appendStructuredInputStrip"] [:crud "with-plan"]]}
 

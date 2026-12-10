@@ -716,8 +716,9 @@
                     (trusted-native (fn-id :capture-feed) :capture-feed feed-args list-type
                                     (fn [args _] (runtime/resolve-arg args :items)))
                     (trusted-native (fn-id :capture-join) :capture-join join-args :text
-                                    (fn [args _] (str (runtime/resolve-arg args :item)
-                                                      (runtime/resolve-arg args :suffix)))))
+                                    (fn [args _]
+                                      (str (runtime/resolve-arg args :item)
+                                           (runtime/resolve-arg args :suffix)))))
           use-ids (into {} (map (juxt :slot-id :id)) (:binding legacy))
           use-feeder (use-ids (record-ids/slot-id (fn-id :map) :coll))
           use-join (use-ids (record-ids/slot-id (fn-id :map) :func))
@@ -737,7 +738,7 @@
       (is (= {:status :applied} (offline/apply! base (offline/artifact (offline/snapshot base)))))
       (let [input (migration/derived-id :input-type owner)]
         (sp/create-entities storage :fn-slot [{:fn-id input :slot-id items :position 2}
-                                             {:fn-id input :slot-id suffix :position 3}])
+                                              {:fn-id input :slot-id suffix :position 3}])
         (sp/create-entities storage :input-binding [(project use-feeder items items)
                                                     (project use-feeder suffix suffix)
                                                     (project use-join capture suffix)]))
@@ -910,6 +911,63 @@
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
+(deftest offline-forwarded-field-keeps-its-declaration-and-direct-use
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.direct-forward"
+          fid (partial record-ids/fn-id module)
+          owner (fid :forward)
+          child (fid :inherit-forward)
+          decls [{:name :pass :args {:value {:type :text}} :return-type :text}
+                 {:name :read :args {:payload {:type :text}} :return-type :text}
+                 {:name :forward :parent :pass :args {:value :read :payload {:type :text}}}
+                 {:name :inherit-forward :parent :forward}]
+          earlier (:id (sp/create-entity storage :fn {:name "before-forward"}))
+          _ (install-original! storage module [:text] decls)
+          natives (native-registry (trusted-native (fid :pass) :pass {:value :text} :text
+                                                   (fn [args _] (runtime/resolve-arg args :value)))
+                                   (trusted-native (fid :read) :read {:payload :text} :text
+                                                   (fn [args _] (runtime/resolve-arg args :payload))))
+          snapshot (offline/snapshot base)
+          alias (record-ids/slot-id owner :payload)
+          target (record-ids/slot-id (fid :read) :payload)
+          use (:id (first (filter #(= owner (:fn-id %)) (:binding snapshot))))
+          member (first (filter #(= alias (:slot-id %)) (:fn-slot snapshot)))
+          artifact (offline/artifact snapshot)
+          projection (first (filter #(= [use] (:scope-path %)) (get-in artifact [:plan :additions :input-binding])))
+          stamped (first (filter #(= (:id projection) (:input-binding-id %))
+                                 (get-in artifact [:plan :additions :input-binding-version])))
+          version (first (filter #(= (:id member) (:fn-slot-id %)) (:fn-slot-version snapshot)))
+          stamps [:branch-id :change-id :change-revision :created-at :author-id :author-label]
+          args {:payload "from caller"}
+          cold #(exec-context/create-context {:storage storage :base-fns natives})
+          old (mapv #(exec/execute-with-named-args (cold) % args) [owner child])]
+      (is (= ["from caller" "from caller"] old))
+      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+      (is (= [owner [use] [target] [] [alias]] ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) projection)))
+      (is (= (:id projection) (migration/binding-origin (:plan artifact) [owner [use]] [target])))
+      (is (= (select-keys version stamps) (select-keys stamped stamps)))
+      (is (= {:status :applied} (offline/apply! base artifact)))
+      (let [revision (:change-revision version)
+            at (fn [rev]
+                 (get-in (resolution/winning-candidates-at base :input-binding [(:id projection)]
+                                                           (:branch-id version) rev)
+                         [(:id projection) :version]))]
+        (is (= earlier (:fn-id (first (filter #(= (dec revision) (:change-revision %)) (:fn-version snapshot))))))
+        (is (nil? (at (dec revision))))
+        (is (= (:id stamped) (:id (at revision)))))
+      (is (= old (mapv (fn [id]
+                         (let [ctx (cold) {:keys [invoke]} (structured-run/plan ctx id args)]
+                           (invoke args ctx))) [owner child])))
+      (is (= {:status :restored} (offline/restore! base artifact)))
+      (is (= (migration/fingerprint snapshot) (migration/fingerprint (offline/snapshot base))))
+      (sp/create-entity storage :binding {:fn-id child :slot-id alias :value-present true :value "local"})
+      (is (= "local" (exec/execute-with-named-args (cold) child {})))
+      (let [blocked (offline/artifact (offline/snapshot base))]
+        (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (get-in blocked [:plan :exceptions])))
+        (is (not-any? #(= (:id projection) (:id %)) (get-in blocked [:plan :additions :input-binding])))))))
+
+
 (deftest offline-artifact-finds-scoped-values-at-cloned-reference-addresses
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)
@@ -976,12 +1034,12 @@
       (is (= (:id writer) (migration/binding-origin (:plan artifact) [owner [(:id edge)]] [target])))
       (is (= {:status :applied} (offline/apply! base artifact)))
       (let [actual (mapv (fn [st]
-                          (let [cold (context st)
-                                {:keys [invoke]} (structured-run/plan cold owner {})]
-                            (is (= [(:id edge)]
-                                   (:scope-path (rows/normalize (sp/read-entity st :input-binding (:id writer))))))
-                            (invoke {} cold)))
-                        [storage branch])]
+                           (let [cold (context st)
+                                 {:keys [invoke]} (structured-run/plan cold owner {})]
+                             (is (= [(:id edge)]
+                                    (:scope-path (rows/normalize (sp/read-entity st :input-binding (:id writer))))))
+                             (invoke {} cold)))
+                         [storage branch])]
         (is (= ["before" "after"] original actual)))
       (is (= 2 @calls))
       (let [cold (context storage)

@@ -409,7 +409,12 @@
                                       :required false})
               _    (setup/attach-slot! storage (:id base) (:id slot) 0)
               c    (setup/create-composed-fn! storage "lg-opt-fn" (:id base))
-              result (layout storage (:id c))
+              root (:id c)
+              graph (lg/load-graph-entities-uncached storage)
+              with-input (update graph :fns (fn [rows]
+                                              (mapv #(cond-> % (= root (:id %)) (assoc :input-type-fn-id root)) rows)))
+              result (lc/compute-layout graph root {})
+              structured (lc/compute-layout with-input root {})
               edge (some (fn [e]
                            (let [d (:data e)]
                              (when (and (:isUnset d) (= "opt" (:argName d))) d)))
@@ -424,6 +429,9 @@
           (is (:optionalArg edge) "the edge carries the :optionalArg flag")
           (is (:isPlaceholder node) "its target is a placeholder node")
           (is (:optionalArg node) "the node carries the flag too (styles the + binder)")
+          (is (seq (:nodes structured)))
+          (is (not-any? (comp :isUnset :data) (:edges structured)))
+          (is (not-any? (comp :isPlaceholder :data) (:nodes structured)))
           (is (no-badge-arrays? result)
               "no node resurrects the retired :optionalArgs/:hofCapturedArgs arrays"))
         (finally (sp/close storage))))))

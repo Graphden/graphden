@@ -2,6 +2,7 @@
   "Offline v2 resolved-view invariants. The live v1 writer remains unchanged."
   (:require
     [graphden.input.authority :as authority]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -93,6 +94,33 @@
     row))
 
 
+(defn- name-address
+  [{:keys [scope-path target-path]}]
+  [scope-path (pop target-path)])
+
+
+(defn- validate-public-names!
+  [{:keys [fns fields members] :as view} owner name-rows]
+  (when (seq name-rows)
+    (let [order (inheritance/declaration-order view owner)
+          visible (mapcat name-rows order)]
+      (doseq [[[scope parent] overlays] (group-by name-address visible)]
+        (let [anchor {:fn-id owner :org-id (get-in fns [owner :org-id])}
+              target (scoped-owner view anchor scope)
+              declarations (if (seq scope) (inheritance/declaration-order view target) order)
+              containers (if (seq parent)
+                           [(resolve-path! view anchor scope parent)]
+                           (map #(or (get-in fns [% :input-type-fn-id]) %) declarations))
+              sibling-ids (into #{} (map :slot-id) (mapcat members containers))
+              target-names (when (seq scope)
+                             (filter #(= [[] parent] (name-address %)) (mapcat name-rows declarations)))
+              by-id (into {} (map (fn [row] [(peek (:target-path row)) (:public-name row)]))
+                          (concat target-names overlays))
+              names (map #(or (by-id %) (get-in fields [% :name])) sibling-ids)]
+          (when-not (= (count names) (count (set names)))
+            (reject! :ambiguous-public-name)))))))
+
+
 (defn validate-view!
   "Each definition includes inherited occupied paths; shared diamond origins
    deduplicate, independent intersecting bindings conflict. Type fits remain
@@ -102,11 +130,17 @@
    closure checker exists. No ref evaluation occurs here."
   [{:keys [fns bindings] :as view}]
   (let [normalized (mapv #(validate-row! view %) (vals bindings))
-        by-owner (group-by :fn-id normalized)]
+        by-owner (group-by :fn-id normalized)
+        name-rows (group-by :fn-id (filter :public-name normalized))]
+    (doseq [[_ names] (group-by (juxt :fn-id :scope-path :target-path) (mapcat val name-rows))]
+      (when (next names)
+        (reject! :competing-public-names)))
     (doseq [fn-id (keys fns)]
       (let [parent-ids (disj (ancestor-ids fns fn-id) fn-id)
             inherited (mapcat by-owner parent-ids)
             own (get by-owner fn-id)]
+        (when (or (contains? name-rows fn-id) (some name-rows parent-ids))
+          (validate-public-names! view fn-id name-rows))
         (doseq [seal (filter :terminal inherited)
                 row own
                 :when (and (= (:scope-path seal) (:scope-path row))

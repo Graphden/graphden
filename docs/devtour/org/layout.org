@@ -40,13 +40,14 @@ Derives each function's visible argument rows from inherited [[file:glossary.org
 :PROPERTIES:
 :CUSTOM_ID: layout/build-graph-elements
 :FILE: src/graphden/layout/graph.clj
-:LINE: 994
-:MINS: 5.5
+:LINE: 1007
+:MINS: 5.7
 :END:
 
-Walks the requested node expansions with cycle protection and collects graph elements. Post-processing adds optional-argument and [[file:glossary.org::#term/hof][HOF]] badges, adjusts captured-argument edges, removes duplicate overlays, and attaches display facts. The result supplies the client's node and edge lists.
+Walks the requested node expansions with cycle protection and collects graph elements. Post-processing adds optional-argument and [[file:glossary.org::#term/hof][HOF]] badges, adjusts captured-argument edges, and removes duplicate overlays. A root with a structured input shows its free fields in the structured input strip. The canvas retains lambda parameters supplied by an enclosing call.
 
-- source :: [[file:../../../src/graphden/layout/graph.clj::(defn build-graph-elements][src/graphden/layout/graph.clj:994]]
+- source :: [[file:../../../src/graphden/layout/graph.clj::(defn build-graph-elements][src/graphden/layout/graph.clj:1007]]
+- see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
 - referenced from :: [[file:editor.org::#editor/fetchBackendLayout][fetchBackendLayout]]
 
 * 4. emit-root-deep-frees!

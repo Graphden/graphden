@@ -7,7 +7,9 @@
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-forward :as forward]
     [graphden.input.offline-lists :as lists]
+    [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
@@ -43,8 +45,8 @@
 
 
 (defn- list-plan
-  [source plan field-domains]
-  (if-let [{:keys [issue bindings versions additions]} (when field-domains (lists/plan source field-domains))]
+  [plan list-result]
+  (if-let [{:keys [issue bindings versions additions]} list-result]
     (if issue
       (update plan :exceptions conj issue)
       (let [origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
@@ -64,34 +66,39 @@
 (defn- package-plan
   [source package-names]
   (let [packages (when (seq package-names) (loader/load-packages package-names))
+        with-schema (scoped/original-schema packages)
         field-domains (when packages (types/package-fields packages source))
         structural-aliases (when field-domains (types/structural-aliases field-domains source))
         nominals (when field-domains (types/canonical-nominals field-domains source))
         canonical (if nominals (migration/target-snapshot source {:changes nominals}) source)
-        plan (-> (migration/plan canonical (set (keys structural-aliases)))
+        list-result (when field-domains (lists/plan source field-domains))
+        forwards (forward/claims source with-schema {:lists list-result :domains field-domains})
+        aliases (reference-alias/claims source (:prepared field-domains) with-schema)
+        plan (-> (migration/plan canonical (set (keys structural-aliases)) forwards aliases)
                  (assoc :source-fingerprint (migration/fingerprint source))
                  (update :changes #(merge-with into % nominals))
                  (types/attach-aliases structural-aliases))
-        plan (list-plan source plan field-domains)
+        plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        {:keys [addresses additions]} (scoped/replay source plan cross-references packages)]
-    (if (seq addresses)
-      (let [locate (fn [id row]
-                     (if-let [[scope path] (addresses id)]
-                       (assoc row :scope-path scope :target-path path)
-                       row))]
-        (-> plan
-            (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                            (not (and (= :cross-reference-input code) (addresses id)))) %))
-            (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
-            (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
-            (update :additions #(merge-with into % additions))
-            (update-in [:mapping :binding-origins]
-                       #(into {} (map (fn [[[[owner _] _ :as address] id]]
-                                        (if-let [[scope path] (addresses id)]
-                                          [[[owner scope] path] id]
-                                          [address id]))) %))))
-      plan)))
+        {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema)]
+    (forward/verify-addresses
+      (if (seq addresses)
+        (let [locate (fn [id row]
+                       (if-let [[scope path] (addresses id)]
+                         (assoc row :scope-path scope :target-path path)
+                         row))]
+          (-> plan
+              (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                              (not (and (= :cross-reference-input code) (addresses id)))) %))
+              (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
+              (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
+              (update :additions #(merge-with into % additions))
+              (update-in [:mapping :binding-origins]
+                         #(into {} (map (fn [[[[owner _] _ :as address] id]]
+                                          (if-let [[scope path] (addresses id)]
+                                            [[[owner scope] path] id]
+                                            [address id]))) %))))
+        plan) forwards)))
 
 
 (defn- source-plan

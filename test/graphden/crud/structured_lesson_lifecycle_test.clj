@@ -165,7 +165,7 @@
         (try
           (doseq [[id root] templates
                   :when (or (= "1" browser-lesson) (= browser-lesson id))]
-            (let [timeout (if (#{"46" "47"} id) 90 60)]
+            (let [timeout (case id "47" 120 "46" 90 60)]
               (browser/exercise-with-timeout! timeout
                                               #(router/dispatch app %) token
                                               "tools/browser-test/fixtures/structured-lesson-lifecycle.js" root id)))

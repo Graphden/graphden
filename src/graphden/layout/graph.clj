@@ -991,6 +991,19 @@
                   nodes)}))
 
 
+(defn- without-structured-root-placeholders
+  [{:keys [nodes edges] :as graph} root-id]
+  (let [source-id (str "fn-" root-id)
+        obsolete (into #{} (keep (fn [{:keys [data]}]
+                                   (when (and (= source-id (:source data)) (:isUnset data) (not (:lambdaArg data)))
+                                     (:target data))))
+                       edges)]
+    (if (seq obsolete)
+      {:nodes (filterv #(not (obsolete (get-in % [:data :id]))) nodes)
+       :edges (filterv #(not (obsolete (get-in % [:data :target]))) edges)}
+      graph)))
+
+
 (defn build-graph-elements
   "Build graph elements (nodes, edges) from selected function.
    Returns {:nodes [...] :edges [...]}"
@@ -1067,7 +1080,9 @@
     (let [final-nodes (annotate-optionals (:nodes @state) state)
           final-edges (migrate-captured-edges
                         (:edges @state)
-                        (:captured-edge-migrations @state))]
-      (group-sequence-edges
-        (dedup-overlays final-nodes final-edges (:arg-map lookups))
-        lookups))))
+                        (:captured-edge-migrations @state))
+          graph (dedup-overlays final-nodes final-edges (:arg-map lookups))
+          graph (if (get-in fn-map [root-fn-id :input-type-fn-id])
+                  (without-structured-root-placeholders graph root-fn-id)
+                  graph)]
+      (group-sequence-edges graph lookups))))

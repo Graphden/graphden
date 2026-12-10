@@ -18,6 +18,7 @@
         mirror (schema/entity-fields s :input-binding-version)]
     (is (= :ref (get-in base [:fn-id :type])))
     (is (= :uuid (get-in mirror [:fn-id :type])))
+    (is (= :text (get-in base [:public-name :type]) (get-in mirror [:public-name :type])))
     (is (not (contains? mirror :org-id)))
     (is (= (disj (set (keys base)) :org-id)
            (versioned/version-data-fields :input-binding)))
@@ -84,3 +85,36 @@
           (rows/normalize (dissoc row :projection-scope-path))))
     (is (thrown? clojure.lang.ExceptionInfo
           (input-storage/validate-row! (assoc-in view [:fields source :org-id] "other") row)))))
+
+
+(deftest competing-public-names-cannot-enter-one-branch-view
+  (let [[owner descriptor type field left right] (repeatedly 6 random-uuid)
+        row {:id left :fn-id owner :scope-path [] :target-path [field] :public-name "first"}
+        view {:fns {owner {:id owner :input-type-fn-id descriptor} descriptor {:id descriptor} type {:id type}}
+              :fields {field {:id field :type-fn-id type}}
+              :members {descriptor [{:slot-id field}]}
+              :bindings {left row}}
+        conflict (assoc-in view [:bindings right] (assoc row :id right :public-name "second"))
+        issue (try (input-storage/validate-view! conflict)
+                   (catch clojure.lang.ExceptionInfo error (ex-data error)))]
+    (is (= view (input-storage/validate-view! view)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (rows/normalize (assoc row :expression-kind "value" :value-present true :value "saved"))))
+    (is (= :competing-public-names (:code issue)))))
+
+
+(deftest renaming-an-inherited-field-cannot-hide-a-descendant-field
+  (let [[parent child parent-type child-type text original other alias] (repeatedly 8 random-uuid)
+        row {:id alias :fn-id parent :scope-path [] :target-path [original] :public-name "chosen"}
+        view {:fns {parent {:id parent :input-type-fn-id parent-type}
+                    child {:id child :input-type-fn-id child-type :parent-ids [parent]}
+                    parent-type {:id parent-type} child-type {:id child-type} text {:id text}}
+              :fields {original {:id original :type-fn-id text :name "original"}
+                       other {:id other :type-fn-id text :name "chosen"}}
+              :members {parent-type [{:slot-id original}] child-type [{:slot-id other}]}
+              :bindings {alias row}}
+        issue (try (input-storage/validate-view! view)
+                   (catch clojure.lang.ExceptionInfo error (ex-data error)))
+        safe (assoc-in view [:bindings alias :public-name] "different")]
+    (is (= :ambiguous-public-name (:code issue)))
+    (is (= safe (input-storage/validate-view! safe)))))

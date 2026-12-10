@@ -285,33 +285,37 @@
   "Prepare an additive artifact from RAW identity and version rows. Inherited
    memberships retain each original branch/revision; no latest-only rewrite.
    Unsupported cases block apply, while still producing an inventory report."
-  [snapshot & [erased-aliases]]
+  [snapshot & [erased-aliases forwards reference-aliases]]
   (let [snapshot (into {} (map (fn [[k records]] [k (vec (sort-by (comp str :id) records))])) snapshot)
         fns (into {} (map (juxt :id identity)) (:fn snapshot))
         executable-ids (into #{} (comp (filter executable?) (map :id)) (:fn snapshot))
         by-owner (group-by :fn-id (:fn-slot snapshot))
         memberships (into (sorted-map) (map (fn [id] [id (vec (mapcat by-owner (sort-by str (closure fns id))))])) executable-ids)
+        dormant (into {} (map (juxt :membership-id identity)) reference-aliases)
+        copies (if (seq dormant) (update-vals memberships #(filterv (fn [m] (not (dormant (:id m)))) %)) memberships)
         renamed (renames/evidence snapshot fns by-owner erased-aliases)
         problems (vec (sort-by stable-edn
                                (into (exceptions snapshot fns executable-ids memberships
-                                                 (into #{} (keep :membership-id) (vals renamed)))
+                                                 (into (into (set (keys dormant)) (map :membership) forwards) (keep :membership-id) (vals renamed)))
                                      (keep :exception) (vals renamed))))
         descriptors (mapv #(input-type-record (get fns %)) (sort-by str executable-ids))
         descriptor-versions (mapv descriptor-version (filter #(contains? executable-ids (:fn-id %)) (:fn-version snapshot)))
-        copied-members (vec (membership-copies fns memberships))
-        copied-versions (vec (membership-versions memberships (:fn-slot-version snapshot)))
+        copied-members (vec (membership-copies fns copies))
+        copied-versions (vec (membership-versions copies (:fn-slot-version snapshot)))
         changes {:fn (mapv #(assoc (get fns %) :input-type-fn-id (derived-id :input-type %))
                            (sort-by str executable-ids))
                  :fn-version (mapv #(assoc % :input-type-fn-id (derived-id :input-type (:fn-id %)))
                                    (filter #(contains? executable-ids (:fn-id %)) (:fn-version snapshot)))}
         additions {:fn descriptors :fn-version descriptor-versions
                    :fn-slot copied-members :fn-slot-version copied-versions
-                   :input-binding (mapv #(path-binding renamed % false) (:binding snapshot))
-                   :input-binding-version (mapv #(path-binding renamed % true) (:binding-version snapshot))}]
+                   :input-binding (into (mapv #(path-binding renamed % false) (:binding snapshot)) (map :row) forwards)
+                   :input-binding-version (into (mapv #(path-binding renamed % true) (:binding-version snapshot)) (mapcat :versions) forwards)}]
     {:format :graphden/structured-input-storage-v2
      :source-fingerprint (fingerprint snapshot)
      :exceptions problems :changes changes :additions additions
-     :mapping (identity-mapping memberships (:binding snapshot))}))
+     :mapping (cond-> (update (identity-mapping copies (:binding snapshot)) :binding-origins
+                              #(into % (map (fn [{:keys [row]}] [[[(:fn-id row) (:scope-path row)] (:target-path row)] (:id row)])) forwards))
+                (seq dormant) (assoc :occupied-reference-aliases dormant))}))
 
 
 (defn binding-origin
@@ -338,6 +342,7 @@
   [row]
   (when-not (and (empty? (:scope-path row)) (= 1 (count (:target-path row)))
                  (contains? #{nil "value" "ref"} (:expression-kind row))
+                 (nil? (:public-name row))
                  (nil? (:projection-scope-path row)) (nil? (:projection-path row)))
     (throw (ex-info "This v2 binding has no legacy projection"
                     {:type :input/no-legacy-projection})))

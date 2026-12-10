@@ -29,6 +29,7 @@
    :type-override-fn-id {:uuid #uuid "501481d4-24fb-55cb-9b5e-590607349086" :type :ref :ref-entity :fn :nullable? true}
    :required {:uuid #uuid "aeb68721-bc30-5ae1-808d-7e2638438c03" :type :bool :nullable? true}
    :terminal {:uuid #uuid "0be490a8-5769-5e51-bdc9-c058337281f3" :type :bool :nullable? true}
+   :public-name {:uuid #uuid "13a17b56-1c3e-4ac7-a36a-92e401e1862e" :type :text :nullable? true}
    :description {:uuid #uuid "dcc96533-82d7-5cdf-a597-d2af8845e7c9" :type :text :nullable? true}
    :org-id {:uuid #uuid "1de647ba-76b5-5cb7-a02c-290d243db6d5" :type :text :nullable? true}})
 
@@ -48,6 +49,7 @@
            :type-override-fn-id #uuid "1d5b7da9-45e7-5b66-b071-27ae68352f17"
            :required #uuid "54f0a9b3-c936-59e5-9dc5-853068eee4e4"
            :terminal #uuid "359f896d-8d35-5a36-aa82-2540c881cd69"
+           :public-name #uuid "f54f9fd9-d018-4d43-b9ed-a8a8338ce905"
            :description #uuid "91572671-8c96-59b0-9352-b154a6182277"}
    :tweaks {:fn-id {:indexed? true} :ref-fn-id {:indexed? true}}})
 

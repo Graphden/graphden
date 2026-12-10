@@ -72,7 +72,8 @@
     (when (and target (nil? target-version))
       (throw (ex-info "The selected reference is unavailable" {:type :authz/forbidden})))
     {:action action :binding-version binding-version :target-version target-version
-     :expression (select-keys row [:expression-kind :value-present :value :ref-fn-id :scope-path :target-path])}))
+     :expression (cond-> (select-keys row [:expression-kind :value-present :value :ref-fn-id :scope-path :target-path])
+                   (:public-name row) (assoc :public-name (:public-name row)))}))
 
 
 (defn current-binding!

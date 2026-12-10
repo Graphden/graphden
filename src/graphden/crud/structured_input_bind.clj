@@ -43,17 +43,25 @@
   (if (string? id) (parse-uuid id) id))
 
 
+(defn named-path
+  "Normalize the wire form of a declared input path."
+  [path]
+  (when-not (and (vector? path) (<= 1 (count path) 64))
+    (reject! :input/invalid-command "Supply a path of declared input names"))
+  (mapv field-name path))
+
+
 (defn- normalize-command
   [{:keys [fn-id path ref-fn-id] :as command}]
   (let [owner (command-id fn-id)
         reference? (contains? command :ref-fn-id)
         target (command-id ref-fn-id)]
-    (when-not (and (uuid? owner) (vector? path) (<= 1 (count path) 64)
+    (when-not (and (uuid? owner)
                    (not= reference? (contains? command :value))
                    (or (not reference?) (uuid? target))
                    (every? #{:fn-id :path :value :ref-fn-id :expected-state} (keys command)))
       (reject! :input/invalid-command "Supply a function, path and one literal or function reference"))
-    (cond-> (assoc command :fn-id owner :path (mapv field-name path))
+    (cond-> (assoc command :fn-id owner :path (named-path path))
       reference? (assoc :ref-fn-id target))))
 
 
@@ -154,8 +162,8 @@
 
 (defn writable-context
   "Reauthorize the root and collect the sources visible on the writer connection."
-  ([exec-ctx storage fn-id] (writable-context exec-ctx storage fn-id nil))
-  ([exec-ctx storage fn-id detached]
+  ([storage fn-id] (writable-context storage fn-id nil))
+  ([storage fn-id detached]
    (writer/assert-write-authorized! storage :fn {} fn-id)
    (when-let [reason (pkg/write-rejection storage :fn {:id fn-id})]
      (reject! :authz/forbidden reason))
@@ -165,7 +173,7 @@
    (let [policy (tenancy/browser-source-policy storage)
          frozen (if detached (read-view/collect-for-removal storage fn-id detached policy)
                     (read-view/collect storage fn-id policy))]
-     (when-not (or access/*offline?* (authoring/editable-child? exec-ctx storage frozen fn-id))
+     (when-not (or access/*offline?* (authoring/editable-input? storage frozen fn-id))
        (reject! :authz/forbidden "Structured input editing is unavailable"))
      frozen)))
 
@@ -173,7 +181,7 @@
 (defn- owner-plan
   [exec-ctx storage {:keys [fn-id ref-fn-id] :as command} apply?]
   (let [exec-ctx (assoc exec-ctx :storage storage)
-        owner (writable-context exec-ctx storage fn-id)
+        owner (writable-context storage fn-id)
         ctx (if ref-fn-id (reference-context exec-ctx storage fn-id ref-fn-id) owner)
         basis (preview-basis storage ctx command)
         _ (when (and apply? (not= basis (:expected-state command)))

@@ -88,7 +88,7 @@
   (and (= "projection" (:expression-kind row)) (seq (:scope-path row))
        (= 1 (count (:target-path row)) (count (:projection-path row)))
        (= [] (:projection-scope-path row))
-       (not-any? some? (map row [:type-override-fn-id :required :description :terminal]))))
+       (not-any? some? (map row [:type-override-fn-id :required :description :terminal :public-name]))))
 
 
 (defn- declares-input?

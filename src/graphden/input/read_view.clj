@@ -91,8 +91,7 @@
             slots (exact-rows storage :slot (into #{} (map :slot-id) members))
             edges (if detached
                     (map (fn [row]
-                           (if (and (= detached [(:fn-id row) (:id row)]) (= "ref" (:expression-kind row))
-                                    (empty? (:scope-path row)))
+                           (if (and (= detached [(:fn-id row) (:id row)]) (= "ref" (:expression-kind row)))
                              (dissoc row :ref-fn-id)
                              row)) bindings)
                     bindings)

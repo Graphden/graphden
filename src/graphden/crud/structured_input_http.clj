@@ -6,6 +6,7 @@
     [graphden.crud.request :as request]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-rename :as rename]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.system.branch-router :as router]
@@ -22,7 +23,8 @@
                [409 "The input changed. Review a fresh preview"]
                (:input/leaf-unavailable :input/no-change :input/binding-conflict :branch/merge-required)
                [409 "The selected input cannot be changed"]
-               (:types/nominal-reference :types/check-failed :input/unproven-bind :input/unresolved-contract :input/invalid-binding)
+               (:types/nominal-reference :types/check-failed :input/unproven-bind :input/unresolved-contract
+                                         :input/invalid-binding :input/invalid-row)
                [422 "The structured input change could not be verified"]
                (:input/invalid-command :input/version-required :validation-error/malformed-json)
                [400 "The structured input request is invalid"]
@@ -45,6 +47,8 @@
       (case [phase action]
         ["preview" "bind"] (bind/preview ctx input)
         ["apply" "bind"] (bind/bind! ctx input)
+        ["preview" "rename"] (rename/preview ctx input)
+        ["apply" "rename"] (rename/apply! ctx input)
         (["preview" "edit"] ["preview" "remove"]) (change/preview ctx (keyword action) input)
         (["apply" "edit"] ["apply" "remove"]) (change/apply! ctx (keyword action) input)
         (refusal :input/invalid-command)))
@@ -74,6 +78,6 @@
                                                              "content-type" "application/json")))]
             (or (when (string? (:body response))
                   (select-keys (json/parse-string (:body response) true)
-                               [:ok :committed :fn-id :binding-id :expected-state :expected-version :error :type]))
+                               [:ok :committed :fn-id :binding-id :path :expected-state :expected-version :error :type]))
                 (refusal :authz/forbidden)))
           (refusal :authz/forbidden))))))

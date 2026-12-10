@@ -185,13 +185,14 @@
                                         :allow-platform-overwrite {:type "boolean" :description "Explicitly allow shadowing platform (package-synced) fn-defs on the branch. Default false."}}
                            :required ["branch" "fn-defs"]}}
             {:name "configure-input"
-             :description "Preview or apply Bind, Edit or Remove for a structured input on a working branch. Read the field names with describe-fn. Apply repeats the same command with the preview's expected-state and, for Edit or Remove, expected-version."
+             :description "Preview or apply Bind, Edit, Remove or Rename for a structured input on a working branch. Read the field names with describe-fn. Rename takes the current input path and a new-name for the final field. Apply repeats the same command with the preview's expected-state and, for Edit or Remove, expected-version."
              :inputSchema {:type "object"
                            :properties {:branch {:type "string"}
                                         :phase {:enum ["preview" "apply"]}
-                                        :action {:enum ["bind" "edit" "remove"]}
+                                        :action {:enum ["bind" "edit" "remove" "rename"]}
                                         :fn-id {:type "string"}
                                         :path {:type "array" :items {:type "string"}}
+                                        :new-name {:type "string"}
                                         :binding-id {:type "string"}
                                         :value {}
                                         :ref-fn-id {:type "string"}

@@ -10,6 +10,24 @@
     [graphden.packages.records.slot-resolution :as slots]))
 
 
+(defn reader-state
+  "Original classified ports, translations and public readers on one reference use."
+  [index root callee]
+  {:arguments (bindings/collect-bindings root index)
+   :callee-arguments (bindings/collect-bindings callee index)
+   :environment (concat (bindings/collect-env-bindings root index) (bindings/collect-env-bindings callee index))
+   :aliases (renames/compute-rename-aliases root index)
+   :translation (renames/build-ref-renames callee root index)
+   :surface (surface/surface-entries root index)
+   :callee-surface (surface/surface-entries callee index)})
+
+
+(defn same-readers?
+  [before after edge field]
+  (= after (update before :arguments
+                   (partial mapv #(if (= edge %) (assoc % :ext-name field) %)))))
+
+
 (defn- resolve-readers
   [context owner target records]
   (let [defs (:defs-by-name context)
@@ -18,16 +36,8 @@
                    (remove #(= (:fn-id owner) (:fn-id %)) (map defs lineage)))
         kinds (group-by :kind (into rows records))
         index (lookups/build-lookups {:fns (:fn kinds) :slots (:slot kinds) :fn-slots (:fn-slot kinds)
-                                      :bindings (:binding kinds) :list-items (:binding-list-item kinds)})
-        root (:fn-id owner)
-        callee (:fn-id target)]
-    {:arguments (bindings/collect-bindings root index)
-     :callee-arguments (bindings/collect-bindings callee index)
-     :environment (concat (bindings/collect-env-bindings root index) (bindings/collect-env-bindings callee index))
-     :aliases (renames/compute-rename-aliases root index)
-     :translation (renames/build-ref-renames callee root index)
-     :surface (surface/surface-entries root index)
-     :callee-surface (surface/surface-entries callee index)}))
+                                      :bindings (:binding kinds) :list-items (:binding-list-item kinds)})]
+    (reader-state index (:fn-id owner) (:fn-id target))))
 
 
 (defn- without-view
@@ -76,8 +86,7 @@
                    (= :free (:kind reader)) (= exposed-name (:ext-name reader) (:ext-name entry)) (empty? siblings)
                    (empty? more) (uuid? (:slot-id entry)) (not= alias-id (:slot-id entry))
                    (= [entry] (filterv #(= exposed-name (:ext-name %)) surface))
-                   (= after-readers (update before-readers :arguments
-                                            (partial mapv #(if (= edge %) (assoc % :ext-name field) %)))))
+                   (same-readers? before-readers after-readers edge field))
           {:field field :alias exposed-name :alias-slot field-row :membership member
            :callable-reader? (true? (:is-fn reader))
            :reference-binding-id binding-id :target-id (:fn-id target) :occupied-address [[owner []] [(:slot-id edge)]]

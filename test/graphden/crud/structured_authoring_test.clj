@@ -194,7 +194,7 @@
                                    [(:id child) (:id binding)]))
         proposal {:fn-id owner :binding-id binding-id :action "remove"}]
     (try
-      (is (= 403 (:http (command origin token "preview" (assoc proposal :fn-id descendant)))))
+      (is (= 409 (:http (command origin token "preview" (assoc proposal :fn-id descendant)))))
       (is (= 409 (:http (command origin token "preview" proposal))))
       (is (= 409 (:http (command origin token "preview" (assoc proposal :action "edit" :value "would orphan")))))
       (is (= uppercase (:ref-fn-id (sp/read-entity storage :input-binding binding-id))))
@@ -204,7 +204,7 @@
 
 
 (defn- remove-hidden-reference!
-  [origin token storage seams denied owner binding-id]
+  [origin token storage seams denied owner binding-id target]
   (let [proposal {:fn-id owner :action "remove" :binding-id binding-id}
         profile (ids/slot-id lesson/root :profile)
         record (:type-fn-id (sp/read-entity storage :slot profile))
@@ -219,8 +219,8 @@
               (swap! reads conj (:id row))
               (when (= @forbidden (:id row)) (throw (ex-info "Denied" {:type :authz/forbidden})))))))
       (is (= 403 (:http (command origin token "preview" proposal))))
-      (reset! forbidden uppercase)
-      (reset! denied uppercase)
+      (reset! forbidden target)
+      (reset! denied target)
       (is (= 403 (:http (command origin token "preview" (assoc proposal :action "edit" :value "hidden")))))
       (reset! reads [])
       (let [preview (command origin token "preview" proposal)
@@ -229,7 +229,7 @@
         (is (= #{:ok :action :fn-id :binding-id :expected-state :expected-version :http} (set (keys preview))))
         (is (true? (:committed result)) (pr-str result))
         (is (= #{:ok :committed :action :fn-id :binding-id :http} (set (keys result))))
-        (is (not-any? #{uppercase} @reads))
+        (is (not-any? #{target} @reads))
         (is (nil? (sp/read-entity storage :input-binding binding-id))))
       (finally (reset! seams original) (reset! denied nil)))))
 
@@ -277,26 +277,29 @@
     (is (true? (:committed (change! origin token (assoc edit :ref-fn-id uppercase)))))
     (is (= [id "ref" uppercase nil false] ((juxt :id :expression-kind :ref-fn-id :value :value-present) (read-expression))))
     (retained-reference! origin token storage child id)
-    (remove-hidden-reference! origin token storage seams denied child id)
+    (remove-hidden-reference! origin token storage seams denied child id uppercase)
     (is (= "free" (run-profile-name origin token child {:name "free"})))))
 
 
 (defn- exercise-scoped-reference-input!
-  [origin token storage owner reference-id]
+  [origin token storage seams denied owner reference-id]
   (let [path ["profile" "name" "string"]
         view #(subtree origin token owner)
         name-group #(some (fn [field] (when (= "name" (:name field)) field)) (get-in (view) [:fields 0 :fields]))
         child-route #(first (:fields (name-group)))
-        bind {:fn-id owner :action "bind" :path path :value "scoped"}]
+        bind {:fn-id owner :action "bind" :path path :value "scoped"}
+        target (:id (first (sp/query-entities storage :fn {:name "changeable-uppercase"})))]
     (is (= path (:bind-path (child-route))))
     (let [bound (change! origin token bind)]
       (when (is (true? (:committed bound)) (pr-str bound))
         (let [id (parse-uuid (:binding-id bound))
               occupied #(some (fn [field] (when (= path (:path field)) field)) (:occupied (view)))
+              reference #(some (fn [field] (when (= (str reference-id) (:binding-id field)) field)) (:occupied (view)))
               edit {:fn-id owner :binding-id id :action "edit" :value "changed"}
               row (rows/normalize (sp/read-entity storage :input-binding id))]
           (is (= [owner [reference-id]] ((juxt :fn-id :scope-path) row)))
           (is (= (str id) (:binding-id (occupied))))
+          (is (true? (:has-scoped-bindings (reference))))
           (is (= "SCOPED" (run-profile-name origin token owner {:email "e"})))
           (let [version (:version-id (occupied))
                 edited (change! origin token edit)]
@@ -305,7 +308,11 @@
           (is (= "CHANGED" (run-profile-name origin token owner {:email "e"})))
           (is (true? (:committed (change! origin token {:fn-id owner :binding-id id :action "remove"}))))
           (is (= path (:bind-path (child-route))))
-          (is (nil? (occupied))))))))
+          (is (nil? (occupied)))
+          (is (nil? (:has-scoped-bindings (reference))))))
+      (let [reference (change! origin token (-> bind (dissoc :value) (assoc :ref-fn-id target)))]
+        (when (is (true? (:committed reference)) (pr-str reference))
+          (remove-hidden-reference! origin token storage seams denied owner (parse-uuid (:binding-id reference)) target))))))
 
 
 (defn- exercise-reference!
@@ -354,7 +361,7 @@
       (is (= 409 (:http (command origin token "apply" apply-args))))
       (is (= {:id "a" :email "e" :name "ADA"} (:result result)) (pr-str result))
       (when (:id row)
-        (exercise-scoped-reference-input! origin token storage child (:id row))
+        (exercise-scoped-reference-input! origin token storage seams denied child (:id row))
         (exercise-reference-changes! origin token storage seams denied child (:id row))))))
 
 
@@ -530,6 +537,26 @@
       (finally (ig/halt-key! :exec/api-routes-js-cache api-cache)))))
 
 
+(defn- exercise-local-input-contract!
+  [origin token storage]
+  (let [name (str "profile-with-own-input-" (subs (str (random-uuid)) 0 8))
+        created (extend-native origin token name lesson/root)
+        child (:id (first (sp/query-entities storage :fn {:name name})))
+        path ["profile" "name"]]
+    (when (is (<= 200 (:status created) 299))
+      (binding [access/*offline?* true]
+        (let [parent-input (:input-type-fn-id (sp/read-entity storage :fn lesson/root))
+              members (sp/query-entities storage :fn-slot {:fn-id parent-input})
+              record (:id (sp/create-entity storage :fn {}))]
+          (sp/create-entities storage :fn-slot
+                              (mapv #(assoc (select-keys % [:slot-id :position :input-default]) :fn-id record) members))
+          (sp/update-entity storage :fn child {:input-type-fn-id record})))
+      (is (some #(= path (:bind-path %)) (get-in (subtree origin token child) [:fields 0 :fields])))
+      (let [bound (change! origin token {:fn-id child :action "bind" :path path :value "Inherited path"})]
+        (is (true? (:committed bound)) (pr-str bound))
+        (is (= "Inherited path" (run-profile-name origin token child {:email "e"})))))))
+
+
 (defn- mcp-input!
   [origin token args]
   (let [response (request origin token :post "/mcp"
@@ -603,6 +630,7 @@
         (exercise-whole-record! origin token storage)
         (exercise-whole-reference! origin token storage)
         (exercise-pair! origin token storage)
+        (exercise-local-input-contract! origin token storage)
         (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
           (exercise-reference-picker! origin handler token storage ctx)))
       (finally (stop)))))

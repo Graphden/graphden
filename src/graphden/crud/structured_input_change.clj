@@ -98,7 +98,7 @@
 (defn- plan
   [exec-ctx storage action {:keys [fn-id binding-id ref-fn-id expected-state expected-version] :as command}]
   (let [exec-ctx (assoc exec-ctx :storage storage)
-        base (bind/writable-context exec-ctx storage fn-id (when (= :remove action) binding-id))
+        base (bind/writable-context storage fn-id (when (= :remove action) binding-id))
         raw (or (:detached-binding base) (get-in base [:bindings binding-id]))
         row (or (structured/own-command-row fn-id raw)
                 (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))

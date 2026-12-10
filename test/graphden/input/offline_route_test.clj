@@ -1,0 +1,90 @@
+(ns ^:integration ^:serial graphden.input.offline-route-test
+  (:require
+    [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.executor.composition.core :as composition]
+    [graphden.executor.context :as context]
+    [graphden.executor.interface :as executor]
+    [graphden.executor.registry.core :as registry]
+    [graphden.executor.test-setup :as setup]
+    [graphden.input.compile :as compiled]
+    [graphden.input.offline :as offline]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-package-fixtures :as fixtures]
+    [graphden.packages.loader :as loader]
+    [graphden.packages.native-abi :as native]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]
+    [graphden.storage.protocol.core :as sp]
+    [graphden.tenancy.context :as tenancy]
+    [graphden.types.core :as types]
+    [graphden.versioning.storage.core :as vs]))
+
+
+(use-fixtures :once (setup/create-container-fixture))
+
+
+(defn- calls-after-route-returns
+  [run]
+  (let [[path methods] (run)
+        handler (get-in methods ["get" "handler"])]
+    [path (set (keys methods)) (mapv (fn [request] @(future (handler request))) [nil false {:unrelated false}])]))
+
+
+(deftest original-get-route-migrates-its-stored-handler
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})
+            types/*type-aliases-override* (atom {:keyword-or-text [:union :keyword :text]})]
+    (let [storage (setup/create-versioned-test-storage)]
+      (try
+        (let [forms (fixtures/route-declarations)
+              natives (select-keys @fixtures/web-base-definitions [:assoc :list :const])
+              packages {:base-fn-defs natives :fn-defs (filterv #(not (natives (:name %))) forms)}
+              records (parse/parse-prepared-module (parse/prepare-module forms {} {}))
+              _ (doseq [[name d] natives] (registry/record-rich-types! (ids/fn-id (:namespace d) name) name d))
+              signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) records)
+              implementations (update-vals natives :impl)
+              trusted (update-vals signatures (fn [sig] {:signature sig :impl (implementations (:name sig))}))
+              root (ids/fn-id "app.common.tests" :_t-get-route)
+              method-map (ids/fn-id "app.common" :method-map)
+              route (ids/fn-id "app.common" :route)
+              alias (ids/slot-id method-map :handler)
+              member (ids/fn-slot-id method-map alias)
+              new-ctx #(context/create-context {:storage storage :base-fns implementations})]
+          (composition/write-records! storage records (loader/sync-namespaces! storage (set (map :namespace forms))))
+          (let [before (calls-after-route-returns #(executor/execute-with-named-args (new-ctx) root {}))
+                base (vs/unwrap storage)
+                original (offline/snapshot base)]
+            (is (= ["/t" #{"get"} [nil false {:unrelated false}]] before))
+            (with-redefs [loader/load-packages (constantly packages)]
+              (let [migrate #(offline/artifact % {:package-names ["core" "app-base"]})
+                    artifact (migrate original)
+                    plan (:plan artifact)
+                    proof (get-in plan [:mapping :occupied-reference-aliases member])
+                    use (ids/binding-id method-map (ids/slot-id (ids/fn-id "core.collections" :assoc) :value))
+                    inner (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)
+                    [item] (filter #(= method-map (:ref-fn-id %)) (:binding-list-item original))
+                    [history] (filter #(= (:id item) (:item-id %)) (:binding-list-item-version original))
+                    changed (assoc history :id (random-uuid) :position 0 :change-revision (inc (:change-revision history)))
+                    [projection] (filter #(and (= route (:fn-id %))
+                                               (= [(:binding-id item) (:id item)] (:scope-path %))
+                                               (= [(ids/slot-id method-map :method)] (:target-path %)))
+                                         (get-in plan [:additions :input-binding]))]
+                (is (= [[method-map [use]] [inner]] (:reader-address proof)))
+                (is (= [(ids/slot-id route :method)] (:projection-path projection)))
+                (is (not-any? #(= alias (:slot-id %)) (get-in plan [:additions :fn-slot])))
+                (is (not-any? #(= alias (:slot-id %)) (get-in plan [:additions :fn-slot-version])))
+                (is (some #(= :list-item-structure-history-required (:code %))
+                          (get-in (migrate (update original :binding-list-item-version conj changed)) [:plan :exceptions])))
+                (let [write (assoc (first (:binding-version original)) :id (random-uuid) :slot-id alias)
+                      altered (:plan (migrate (update original :binding-version conj write)))]
+                  (is (nil? (get-in altered [:mapping :occupied-reference-aliases member])))
+                  (is (some #(= [:rename-projection-required method-map] ((juxt :code :id) %)) (:exceptions altered))))
+                (is (empty? (:exceptions plan)) (pr-str (:exceptions plan)))
+                (when (empty? (:exceptions plan))
+                  (is (= {:status :applied} (offline/apply! base artifact)))
+                  (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
+                  (let [cold (new-ctx)
+                        frozen (view/collect storage root (tenancy/browser-source-policy storage))
+                        {:keys [invoke]} (compiled/compile-stored frozen root trusted)]
+                    (is (= before (calls-after-route-returns #(invoke {} cold))))))))))
+        (finally (sp/close storage))))))

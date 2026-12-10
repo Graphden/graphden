@@ -1,0 +1,119 @@
+(ns graphden.input.offline-revisions
+  "Resolve original single-branch graphs for offline reader proofs."
+  (:require
+    [clojure.edn :as edn]
+    [clojure.java.io :as io]
+    [graphden.executor.compile.lookups :as lookups]
+    [graphden.input.migration :as migration]
+    [graphden.util.ns-path :as ns-path]
+    [graphden.versioning.storage.resolution :as resolution]))
+
+
+(def ^:private retired-inline-records
+  ;; These source-addressed package definitions were removed by the package
+  ;; update. Old versioned references may still carry their synthetic UUIDs.
+  (delay
+    (-> "migrations/structured-input/legacy-package-history.edn" io/resource slurp edn/read-string :records)))
+
+
+(def ^:private kinds [:fn :fn-slot :binding :binding-list-item])
+
+
+(defn- version-index
+  [source]
+  (into {}
+        (map (fn [kind]
+               (let [{:keys [version-entity version-id-field]} (resolution/entity-config kind)]
+                 [kind (update-vals (group-by version-id-field (source version-entity))
+                                    #(sort-by :created-at %))])))
+        kinds))
+
+
+(defn- rows-at
+  [source kind histories revision]
+  (let [id-key (:version-id-field (resolution/entity-config kind))]
+    (into []
+          (keep (fn [{:keys [id] :as row}]
+                  (if-let [history (histories id)]
+                    (when-let [event (last (filter #(<= (:change-revision %) revision) history))]
+                      (when-not (resolution/tombstone? event)
+                        (merge row (resolution/extract-version-data event id-key))))
+                    row)))
+          (source kind))))
+
+
+(defn- archived-rows
+  [source versions package-namespaces]
+  (let [rows @retired-inline-records
+        persisted? (fn [kind]
+                     (into (set (keys (versions kind))) (map :id) (source kind)))
+        archived-fns (remove (comp (persisted? :fn) :id)
+                             (filter #(package-namespaces (:namespace-id %)) (:fn rows)))
+        archived-owners (set (map :id archived-fns))
+        attached (fn [kind]
+                   (let [known (persisted? kind)]
+                     (into [] (filter #(and (archived-owners (:fn-id %)) (not (known (:id %)))))
+                           (rows kind))))
+        members (attached :fn-slot)
+        bindings (attached :binding)
+        slots (into #{} (map :slot-id) (concat members bindings))
+        existing-slots (persisted? :slot)]
+    {:fn archived-fns
+     :fn-slot members
+     :binding bindings
+     :slot (into []
+                 (filter #(and (slots (:id %)) (not (existing-slots (:id %)))))
+                 (:slot rows))}))
+
+
+(defn reader-history
+  "Return the original revisions and a lazy graph per cutoff. Archived inline
+   definitions can fill removed source UUIDs at older cutoffs only."
+  [source package-namespaces]
+  (let [[root & siblings] (:branch source)
+        versions (mapcat #(source (:version-entity (resolution/entity-config %))) kinds)]
+    (when (and root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source))
+               (seq versions)
+               (every? #(and (= (:id root) (:branch-id %)) (uuid? (:change-id %))
+                             (pos-int? (:change-revision %)) (some? (:created-at %))
+                             (not-any? % [:merge-edge-id :merge-source-version-id :merge-selected-version-id]))
+                       versions))
+      (let [cuts (into (sorted-set) (map :change-revision) versions)
+            latest (last cuts)
+            histories (version-index source)
+            archive (delay (when (seq package-namespaces)
+                             (archived-rows source histories package-namespaces)))
+            paths (ns-path/path-map (:ns source))
+            graph (memoize (fn [revision]
+                             (let [extra (when (< revision latest) @archive)
+                                   rows (fn [kind] (into (rows-at source kind (histories kind) revision) (get extra kind)))]
+                               (assoc (lookups/build-lookups {:fns (rows :fn)
+                                                              :slots (into (:slot source) (:slot extra))
+                                                              :fn-slots (rows :fn-slot)
+                                                              :bindings (rows :binding)
+                                                              :list-items (rows :binding-list-item)})
+                                      :namespace-paths paths))))]
+        {:graph graph :cuts cuts :latest latest
+         :births (update-vals (histories :fn) #(reduce min (map :change-revision %)))}))))
+
+
+(def ^:private literal-shape
+  [:id :fn-id :slot-id :value-present :value :ref-fn-id :resolver-fn-id
+   :required :terminal :type-override-fn-id :list-append :list-closed])
+
+
+(defn same-readers?
+  "Check a literal writer and its reader addresses at every cutoff for the
+   descendant. Start with the live graph before loading historical graphs."
+  [{:keys [graph cuts latest births]} owner binding expected readers]
+  (when-let [birth (get births owner)]
+    (let [address ((juxt :fn-id :slot-id) binding)
+          shape (mapv binding literal-shape)
+          matches? (fn [cut]
+                     (let [original (graph cut)
+                           writer (get-in original [:binding-by-fn-slot address])]
+                       (and (get-in original [:fn-map owner])
+                            writer (migration/same-edn? shape (mapv writer literal-shape))
+                            (= expected (readers original owner writer)))))]
+      (and (matches? latest)
+           (every? matches? (subseq cuts >= birth < latest))))))

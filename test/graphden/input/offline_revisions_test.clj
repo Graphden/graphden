@@ -1,0 +1,45 @@
+(ns graphden.input.offline-revisions-test
+  (:require
+    [clojure.test :refer [deftest is testing]]
+    [graphden.input.offline-revisions :as revisions]))
+
+
+(deftest original-reader-proof-checks-every-live-cutoff
+  (let [root (random-uuid)
+        owner (random-uuid)
+        child (random-uuid)
+        slot (random-uuid)
+        writer {:id (random-uuid) :fn-id owner :slot-id slot :value-present true :value nil}
+        row {:id child :name "before" :parent-ids [owner]}
+        stamp (fn [revision created fields]
+                (assoc fields :id (random-uuid) :branch-id root :change-id (random-uuid)
+                       :change-revision revision :created-at created))
+        writer-version (stamp 1 #inst "2026-01-01" (assoc writer :binding-id (:id writer)))
+        child-birth (stamp 2 #inst "2026-01-02" {:fn-id child :name "before"})
+        child-edit (stamp 3 #inst "2026-01-03" {:fn-id child :name "changed"})
+        child-last (stamp 4 #inst "2026-01-04" {:fn-id child :name "before"})
+        source {:branch [{:id root}] :fn [{:id owner} row] :binding [writer]
+                :fn-version [child-last child-birth child-edit] :binding-version [writer-version]}
+        history #(revisions/reader-history % #{})
+        address #{[slot]}
+        stable (fn [_ _ _] address)
+        check (fn [data readers] (revisions/same-readers? (history data) child writer address readers))]
+    (testing "a child inherits the writer only from its birth onward"
+      (let [traced (atom [])]
+        (is (check source (fn [graph id row]
+                            (swap! traced conj [(get-in graph [:fn-map id :name])
+                                                (:value-present row) (:value row)])
+                            address)))
+        (is (= [["before" true nil] ["before" true nil] ["changed" true nil]] @traced))))
+    (testing "a changed reader at an intermediate cutoff prevents replay"
+      (is (false? (check source (fn [graph id _]
+                                  (when (= "before" (get-in graph [:fn-map id :name])) address))))))
+    (testing "a writer edit or a tombstone prevents replay"
+      (let [edit (stamp 3 #inst "2026-01-03" (assoc writer :binding-id (:id writer) :value false))
+            cleared (assoc writer-version :id (random-uuid) :created-at #inst "2026-01-03"
+                           :change-revision 3 :deleted-at #inst "2026-01-03")
+            restored (stamp 4 #inst "2026-01-04" (assoc writer :binding-id (:id writer)))]
+        (is (false? (check (update source :binding-version conj edit restored) stable)))
+        (is (false? (check (update source :binding-version conj cleared restored) stable)))))
+    (testing "unknown branch topology cannot prove a history"
+      (is (nil? (check (update source :branch conj {:id (random-uuid) :base-branch-id root}) stable))))))

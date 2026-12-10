@@ -9,6 +9,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-public-bindings :as public-bindings]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -177,6 +178,20 @@
           (set addresses))))))
 
 
+(defn- descendant-readers-match?
+  [layout index binding expected]
+  (if-let [addresses (reader-addresses layout index binding)]
+    (= expected addresses)
+    (when (bindings/value-binding? binding)
+      (revisions/same-readers?
+        @(:reader-history layout) (:owner index) binding expected
+        (fn [graph owner writer]
+          (when-let [trace (routes/literal-reader-index graph owner writer)]
+            (reader-addresses (assoc layout :graph graph)
+                              (merge index trace {:graph graph :retry-literal-trace? false})
+                              writer)))))))
+
+
 (defn- public-arguments
   [{:keys [graph members fields implicit]} owner]
   (let [routes (surface/surface-entries owner graph)
@@ -309,7 +324,7 @@
 
 
 (defn- value-addresses
-  [source writers migrated-lists cross-references plan history domains]
+  [source writers migrated-lists cross-references plan history domains package-namespaces]
   (let [[root & other-roots] (filter #(nil? (:base-branch-id %)) (:branch source))
         branch-ids (into #{} (map :id) (:branch source))]
     (when (and root (empty? other-roots) (empty? (:branch-merge source))
@@ -351,6 +366,7 @@
                                         #(when (every? (comp pos-int? :change-revision) %)
                                            (reduce min (map :change-revision %))))
             layout {:graph graph :implicit implicit
+                    :reader-history (delay (revisions/reader-history source package-namespaces))
                     :literal-index (memoize (partial routes/literal-reader-index graph))
                     :bindings-by-id emitted
                     :fields fields
@@ -386,7 +402,7 @@
                                            (every? (fn [child]
                                                      (let [child-index (index child)
                                                            needed (bindings-needed layout producer child-index supplied-index child binding)]
-                                                       (and (= addresses (reader-addresses layout child-index binding))
+                                                       (and (descendant-readers-match? layout child-index binding addresses)
                                                             (= captures (:captures needed))
                                                             (= public (:public needed))
                                                             (= implicit (:implicit needed)))))
@@ -436,9 +452,10 @@
 (defn- addresses
   "Find all unchanged paths of a literal or reference. Require
    the same native readers for every definition inheriting the writer."
-  [source cross-references with-schema migrated-lists plan history domains]
+  [source cross-references with-schema migrated-lists plan history domains packages]
   (when-let [writers (seq (filter #(and (cross-references (:id %)) (value-expression? %)) (:binding source)))]
-    (with-schema #(value-addresses source writers migrated-lists cross-references plan history domains))))
+    (let [package-namespaces (into #{} (map :namespace) (:fn-defs packages))]
+      (with-schema #(value-addresses source writers migrated-lists cross-references plan history domains package-namespaces)))))
 
 
 (defn- stamped-row
@@ -501,7 +518,7 @@
   (let [emitted-refs (into #{} (keep #(when (= "ref" (:expression-kind %)) (:id %)))
                            (get-in plan [:additions :input-binding]))
         migrated-lists (into #{} (keep #(when (and (:list-append %) (emitted-refs (:id %))) (:id %))) (:binding source))
-        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan history domains)
+        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan history domains packages)
         bindings (into {} (map (juxt :id identity)) (:binding source))
         types (into {} (map (juxt :id :type-fn-id)) (:slot source))
         versions (group-by :binding-id (:binding-version source))

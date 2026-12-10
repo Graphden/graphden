@@ -69,7 +69,8 @@
 
 
 (defn evidence
-  "Certify single-parent, same-primitive renames with no stored expression.
+  "Certify single-parent scalar renames with no stored expression. A rename
+   of an erased generic field can carry its own explicit primitive type.
    Return verified alias memberships or a history exception for an otherwise
    eligible binding. Alternate value bindings and scoped inputs stay blocked."
   [{:keys [slot binding fn-slot binding-version fn-slot-version branch branch-merge]} fns by-owner]
@@ -79,6 +80,7 @@
         membership-versions (group-by :fn-slot-id fn-slot-version)
         topology {:branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
+        any-id (ids/primitive-fn-id :any)
         allowed-types (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null])]
     (into {}
           (keep (fn [{owner :fn-id alias-id :slot-id member-id :id :as membership}]
@@ -89,7 +91,10 @@
                         [origin & duplicate] (get bindings [owner destination])]
                     (when (and (uuid? destination) (string? name) (uuid? parent) (empty? others)
                                (not= (:name source) name) (nil? (:source-slot-id source))
-                               (allowed-types type-id) (= type-id (:type-fn-id source))
+                               (allowed-types type-id)
+                               (or (= type-id (:type-fn-id source))
+                                   (and (= any-id (:type-fn-id source))
+                                        (= type-id (:type-override-fn-id origin))))
                                (false? (:required field)) (= alias-id (ids/slot-id owner name))
                                (= member-id (ids/fn-slot-id owner alias-id))
                                (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))

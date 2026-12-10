@@ -6,7 +6,9 @@
     [clojure.walk :as walk]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-lists :as lists]
     [graphden.storage.graph-writer :as writer]
+    [graphden.storage.protocol.config :as storage-config]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.input :as input-storage]
     [graphden.versioning.storage.resolution :as resolution])
@@ -34,12 +36,37 @@
           migration/snapshot-entities)))
 
 
-(defn artifact
-  [source]
+(defn- source-plan
+  [source package-names]
   (let [plan (migration/plan source)]
-    {:plan plan :source source
-     :target-fingerprint (when (empty? (:exceptions plan))
-                           (migration/fingerprint (migration/target-snapshot source plan)))}))
+    (if-let [{:keys [issue bindings versions additions]} (when (seq package-names)
+                                                           (lists/plan source package-names))]
+      (if issue
+        (update plan :exceptions conj issue)
+        (let [origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
+                                       (when (bindings id) [[[fn-id scope-path] target-path] id])))
+                            (:input-binding additions))]
+          (-> plan
+              (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                              (not (and (= :list-builder-required code) (bindings id)))) %))
+              (update-in [:additions :input-binding] #(filterv (comp not bindings :id) %))
+              (update-in [:additions :input-binding-version] #(filterv (comp not versions :id) %))
+              (update :additions #(merge-with into % additions))
+              (update-in [:mapping :binding-origins]
+                         #(into (into {} (remove (comp bindings val)) %) origins)))))
+      plan)))
+
+
+(defn artifact
+  "Capture an additive plan. Use the supplied shipped package set to recover
+   the original list element declarations behind erased storage types."
+  ([source] (artifact source nil))
+  ([source {:keys [package-names]}]
+   (let [plan (source-plan source package-names)]
+     (cond-> {:plan plan :source source
+              :target-fingerprint (when (empty? (:exceptions plan))
+                                    (migration/fingerprint (migration/target-snapshot source plan)))}
+       (seq package-names) (assoc :package-names (vec package-names))))))
 
 
 (defn encode
@@ -64,7 +91,7 @@
 
 
 (defn- check-artifact!
-  [{:keys [plan source target-fingerprint]}]
+  [{:keys [plan source target-fingerprint package-names]}]
   (when (seq (:exceptions plan))
     (throw (ex-info "Migration has unsupported definitions"
                     {:type :input/migration-incomplete :exceptions (:exceptions plan)})))
@@ -73,24 +100,22 @@
                  (= target-fingerprint (migration/fingerprint (migration/target-snapshot source plan)))
                  ;; Regenerate the plan: callers cannot smuggle extra mutations
                  ;; behind checksums that they recomputed themselves.
-                 (= plan (migration/plan source)))
+                 (= plan (source-plan source package-names)))
     (throw (ex-info "Migration artifact failed its source/plan checks"
                     {:type :input/invalid-artifact}))))
 
 
 (def ^:private addition-order
-  [:fn :fn-version :fn-slot :fn-slot-version :input-binding :input-binding-version])
+  [:fn :fn-version :slot :fn-slot :fn-slot-version :input-binding :input-binding-version])
 
 
 (defn- write-plan!
   [storage {:keys [changes additions]}]
   (doseq [entity addition-order
-          :let [rows (get additions entity)]
-          :when (seq rows)]
-    (sp/create-entities storage entity rows))
+          rows (partition-all storage-config/*max-batch-size* (get additions entity))]
+    (sp/create-entities storage entity (vec rows)))
   (doseq [entity [:fn :fn-version]
-          :let [rows (get changes entity)]
-          :when (seq rows)]
+          rows (partition-all storage-config/*max-batch-size* (get changes entity))]
     (sp/update-entities storage entity (mapv #(select-keys % [:id :input-type-fn-id]) rows))))
 
 
@@ -132,11 +157,10 @@
                        (doseq [entity [:fn :fn-version]
                                :let [changed-ids (set (map :id (get-in plan [:changes entity])))
                                      originals (filterv #(contains? changed-ids (:id %)) (get source entity))]
-                               :when (seq originals)]
-                         (sp/update-entities storage entity (mapv #(hash-map :id (:id %) :input-type-fn-id nil) originals)))
+                               rows (partition-all storage-config/*max-batch-size* originals)]
+                         (sp/update-entities storage entity (mapv #(hash-map :id (:id %) :input-type-fn-id nil) rows)))
                        (doseq [entity (reverse addition-order)
-                               :let [ids (mapv :id (get-in plan [:additions entity]))]
-                               :when (seq ids)]
-                         (sp/delete-entities storage entity ids))
+                               ids (partition-all storage-config/*max-batch-size* (map :id (get-in plan [:additions entity])))]
+                         (sp/delete-entities storage entity (vec ids)))
                        (assert-fingerprint! (:source-fingerprint plan) (migration/fingerprint (snapshot storage)))
                        {:status :restored})))

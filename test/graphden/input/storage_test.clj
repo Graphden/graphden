@@ -460,7 +460,10 @@
             by-kind (group-by :kind records)
             binding-ids (into #{} (map :binding-id) fragments)
             versions (sp/query-entities base :binding-version {:binding-id (vec binding-ids)})
-            migrated-versions (list-records/replay-binding-versions fragments records versions)
+            source-item-versions (sp/query-entities base :binding-list-item-version {:binding-id (vec binding-ids)})
+            binding-versions (concat (list-records/replay-binding-versions fragments records versions)
+                                     (list-records/replay-item-versions fragments records source-item-versions))
+            constructor-versions (group-by :kind (list-records/replay-constructor-versions fragments records versions))
             executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
             membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
             expected (mapv #(exec/execute-with-named-args old % {}) roots)
@@ -476,13 +479,13 @@
                                (sp/create-entity st :fn input)
                                (sp/update-entity st :fn (:id owner) {:input-type-fn-id (:id input)})
                                (sp/create-entity st :fn-slot (migration/input-membership-record owner membership)))
-                             (doseq [kind [:fn :slot :fn-slot :input-binding]
-                                     row (get by-kind kind)]
-                               (sp/create-entity (if (and (= kind :input-binding) (binding-ids (:id row)))
-                                                   (:base-storage st)
-                                                   st)
-                                                 kind (dissoc row :kind)))
-                             (sp/create-entities (:base-storage st) :input-binding-version migrated-versions)))
+                             (let [raw (:base-storage st)]
+                               (doseq [kind [:fn :slot :fn-slot :input-binding]
+                                       row (get by-kind kind)]
+                                 (sp/create-entity raw kind (dissoc row :kind)))
+                               (doseq [kind [:fn-version :fn-slot-version :input-binding-version]]
+                                 (sp/create-entities raw kind (mapv #(dissoc % :kind) (get constructor-versions kind))))
+                               (sp/create-entities raw :input-binding-version binding-versions))))
         (let [owner (first roots)
               first-binding (some #(when (= owner (:fn-id %)) (:id %)) (:binding legacy))
               {:keys [builder-id tail-id]} (list-builder/origin owner (:id field) first-binding)]
@@ -522,6 +525,40 @@
             (is (= (select-keys original stamp) (select-keys persisted stamp))))
           (is (= ["one" "two" "three" "four"] (run storage)))
           (is (= ["edited" "two" "three" "four"] (run branch))))))))
+
+
+(deftest offline-artifact-applies-and-restores-published-list-chains
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "core.arithmetic"
+          native (record-ids/fn-id module :sub)
+          root (record-ids/fn-id module :sample-subtract)
+          declarations [{:name :sub :args {:nums {:type [:list :numeric]}} :return-type :numeric}
+                        {:name :sample-prefix :parent :sub :args {:nums [20 3]}}
+                        {:name :sample-subtract :parent :sample-prefix
+                         :args {:nums {:append [2 4] :closed true}}}]
+          legacy (install-original! storage module [:numeric :sequence] declarations with-variation-list-identities)
+          natives (trusted-native native :sub {:nums '[:list :numeric]} :numeric
+                                  (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :sub :impl]))
+          branch (vs/switch-branch storage (:id (vs/create-branch! storage "different-subtrahend")))
+          edited (:id (some #(when (= 3 (:value %)) %) (:binding-list-item legacy)))
+          _ (sp/update-entity branch :binding-list-item edited {:value 5})
+          contexts #(mapv (fn [st] (exec-context/create-context {:storage st :base-fns natives})) [storage branch])
+          original (mapv #(exec/execute-with-named-args % root {}) (contexts))
+          source (offline/snapshot base)
+          artifact (-> (offline/artifact source {:package-names ["core"]}) offline/encode offline/decode)]
+      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+      (is (= {:status :applied} (offline/apply! base artifact)))
+      (is (= {:status :already-applied} (offline/apply! base artifact)))
+      (let [old-ids (into #{} (map :id) (concat (:binding legacy) (:binding-list-item legacy)))
+            migrated (mapv (fn [cold]
+                             (let [{:keys [invoke]} (structured-run/plan cold root {})]
+                               (invoke {} cold)))
+                           (contexts))]
+        (is (= [11 9] original migrated))
+        (is (= old-ids (set (keys (sp/read-entities storage :input-binding old-ids))))))
+      (is (= {:status :restored} (offline/restore! base artifact)))
+      (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))
 
 
 (deftest resolved-callback-capture-survives-stored-run-test
@@ -724,10 +761,13 @@
     (let [module "test.generic-rename"
           native (record-ids/fn-id module :pass)
           root (record-ids/fn-id module :renamed)
+          narrowed (record-ids/fn-id module :narrowed)
           storage (vs/wrap-with-versioning base)
-          stored (install-original! storage module [:any]
+          stored (install-original! storage module [:any :text]
                                     [{:name :pass :args {:value {:type 'a :required false}} :return-type 'a}
-                                     {:name :renamed :parent :pass :args {:value {:as :payload}}}])
+                                     {:name :renamed :parent :pass :args {:value {:as :payload}}}
+                                     {:name :narrowed :parent :pass
+                                      :args {:value {:as :label :type :text}}}])
           natives (trusted-native native :pass {:value 'a} 'a
                                   (fn [args _] (runtime/resolve-arg args :value)))
           context #(exec-context/create-context {:storage storage :base-fns natives})
@@ -743,7 +783,12 @@
         (is (= "projection" (:expression-kind (sp/read-entity storage :input-binding (:id row)))))
         (is (= [nil nil false ["one" 2] {:nested "text"}] expected))
         (doseq [[args result] (map vector cases expected)]
-          (is (= result (invoke args cold))))))))
+          (is (= result (invoke args cold))))
+        (let [args {:label "published shape"}
+              {:keys [invoke]} (structured-run/plan cold narrowed args)]
+          (is (= "published shape" (exec/execute-with-named-args old narrowed args)
+                 (invoke args cold)))
+          (is (= :execution-error/type-mismatch (attempt #(invoke {:label 42} cold)))))))))
 
 
 (defn- install-retry-pause!

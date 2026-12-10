@@ -13,6 +13,7 @@
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]
+    [graphden.schema.versioned.schema :as versioned]
     [graphden.types.core.shapes :as shapes]))
 
 
@@ -157,6 +158,39 @@
                      (select-keys edge [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present])
                      {:input-binding-id binding-id})))
           versions)))
+
+
+(defn- constructor-origins
+  [fragments]
+  (into {}
+        (mapcat (fn [{:keys [builder-id tail-id binding-id tail]}]
+                  (cond-> [[builder-id binding-id]
+                           [(:id (migration/input-type-record {:id builder-id})) binding-id]]
+                    (= :closed tail) (conj [(ids/binding-id builder-id tail-id) binding-id]))))
+        fragments))
+
+
+(defn replay-constructor-versions
+  "Introduce immutable generated declarations at the first proven append on
+   each branch. Call with binding revisions already checked by replay-binding-versions."
+  [fragments records append-versions]
+  (let [origins (constructor-origins fragments)
+        births (->> append-versions (group-by (juxt :binding-id :branch-id)) vals
+                    (map #(first (sort-by (juxt :created-at :id) %)))
+                    (group-by :binding-id))]
+    (into []
+          (mapcat (fn [{:keys [kind id fn-id] :as row}]
+                    (let [version-kind (versioned/version-entity-for kind)
+                          original (origins (if (= :fn-slot kind) fn-id id))]
+                      (when (and version-kind original)
+                        (let [data (select-keys row (versioned/version-data-fields kind))
+                              identity-key (versioned/version-id-field-for kind)]
+                          (map (fn [birth]
+                                 (assoc (merge data (version-stamp birth))
+                                        :kind version-kind :id (migration/derived-id :list-constructor-version id (:id birth))
+                                        identity-key id))
+                               (get births original)))))))
+          records)))
 
 
 (defn- version-expression

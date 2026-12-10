@@ -48,7 +48,11 @@
     :source (field "core.collections" :assoc :value) :default-nil? true}
    (field "core.system" :ring-response :body)
    {:before :text :before-id (ids/primitive-fn-id :text) :after [:union :null :text]
-    :source (field "core.collections" :assoc :value) :default-nil? true}})
+    :source (field "core.collections" :assoc :value) :default-nil? true}
+   (field "app.common" :route :method)
+   {:before :keyword-or-text :before-id (ids/fn-id "core.refinements" :keyword-or-text)
+    :after [:union :null :keyword :text] :before-required true :after-required false
+    :source (field "app.common" :method-map :method) :default-nil? true}})
 
 
 (def ^:private nullable-collections
@@ -145,8 +149,9 @@
   (let [id (when (= :slot (:kind row)) (revision-id row))
         matched (some #(when (and % (= (:type-fn-id row) (resolve-type (:after %)))) %)
                       [(nullable-collections id) (revisions id)])]
-    (if-let [{:keys [before after descriptions]} matched]
+    (if-let [{:keys [before after descriptions before-required after-required]} matched]
       (with-meta (cond-> (assoc row :type-fn-id (resolve-type before))
+                   (and (some? before-required) (= after-required (:required row))) (assoc :required before-required)
                    (and descriptions (= (:id row) id) (= (:description row) (second descriptions))) (assoc :description (first descriptions)))
         (assoc (meta row) ::logical-type after))
       row)))

@@ -41,10 +41,10 @@
                                      prior (history/prior-declaration-type slot-id type)]
                                  (when (and (= slot-id (ids/slot-id fn-id name)) type)
                                    (try
-                                     (let [canonical (record-types/resolve-type-ref type name->id)]
-                                       (when (or (= type-fn-id canonical)
-                                                 (and prior (= type-fn-id (record-types/resolve-type-ref prior name->id))))
-                                         [slot-id {:id slot-id :type type :type-id type-fn-id :canonical? (= type-fn-id canonical)
+                                     (let [canonical? (= type-fn-id (record-types/resolve-type-ref type name->id))
+                                           prior? (and prior (= type-fn-id (record-types/resolve-type-ref prior name->id)))]
+                                       (when (or canonical? prior?)
+                                         [slot-id {:id slot-id :type type :type-id type-fn-id :canonical? canonical? :prior? prior?
                                                    :module (:namespace definition) :row row :membership membership}]))
                                      (catch clojure.lang.ExceptionInfo _ nil))))))))
                    (:fn-slot source))
@@ -306,6 +306,7 @@
         lineage (fn-versions owner)]
     (when (and root revision (migration/same-edn? type (:after revision))
                (= type-id (or (:before-id revision) (record-types/resolve-type-ref (:before revision) names)))
+               (or (not (contains? revision :before-required)) (= (:before-required revision) (:required row)))
                (= module (paths (:namespace-id (fns owner))))
                birth (empty? more) (seq lineage)
                (= (select-keys birth [:fn-id :slot-id :position :input-default])
@@ -322,12 +323,14 @@
   [{:keys [names] :as context} {:keys [type module row membership] :as field}]
   (when-let [{:keys [revision] :as policy} (published-field-revision context field)]
     (when (:before-id revision)
-      (assoc (dissoc policy :revision)
-             :binding-id (ids/binding-id (:fn-id membership) (:source-slot-id row))
-             :binding-type (precise/schema type names module)
-             :binding-physical (record-types/resolve-type-ref type names)
-             :default-nil? (and (:default-nil? revision) (false? (:required row))
-                                (nil? (:input-default membership)))))))
+      (cond-> (assoc (dissoc policy :revision)
+                     :default-nil? (and (:default-nil? revision)
+                                        (false? (get revision :after-required (:required row)))
+                                        (nil? (:input-default membership))))
+        (not (contains? revision :after-required))
+        (assoc :binding-id (ids/binding-id (:fn-id membership) (:source-slot-id row))
+               :binding-type (precise/schema type names module)
+               :binding-physical (record-types/resolve-type-ref type names))))))
 
 
 (defn structural-aliases

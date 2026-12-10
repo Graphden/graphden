@@ -219,6 +219,32 @@
       (is (#'routes/unused-root-reference? graph root writer)))))
 
 
+(deftest forwarding-ignores-only-unread-deferred-callbacks
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [module "origin-forwarding"
+          fid (partial ids/fn-id module)
+          forms [{:name :pass :args {:value :any} :return-type :any}
+                 {:name :lookup :args {:org :any :name :any} :return-type :any}
+                 {:name :callback :parent :lookup :lambda-params [:org :name]}
+                 {:name :lookup-reader :parent :pass :args {:value {:as :selector}}}
+                 {:name :frame :parent :pass
+                  :args {:selector {:type [:fn {:org :any :name :any} :any]}}}
+                 {:name :unread :parent :frame :args {:value {:value true} :selector :callback}}
+                 {:name :read :parent :frame :args {:value :lookup-reader :selector :callback}}
+                 {:name :outer-unread :parent :pass :args {:value :unread}}
+                 {:name :outer-read :parent :pass :args {:value :read}}]
+          prepared (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})
+          rows (group-by :kind (parse/parse-prepared-module prepared))
+          graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                        :bindings (:binding rows) :list-items (:binding-list-item rows)})
+          trace #(routes/forwarding-origin-index graph (fid %) {})
+          sparse-reason #(some-> % :answers (get ::routes/origins) :error ex-data :reason)]
+      (is (= :sparse-callback-presence (sparse-reason (routes/origin-cell-index graph (fid :outer-unread)))))
+      (is (:complete? (trace :outer-unread)))
+      (is (= :sparse-callback-presence (sparse-reason (trace :outer-read)))))))
+
+
 (deftest deferred-reference-capture-retains-the-original-shadow-without-forcing
   (let [{:keys [raw root signatures calls legacy]} (fanout/fixture true)]
     (binding [registry/*rich-types-override* (atom {:by-id signatures :by-name {}})

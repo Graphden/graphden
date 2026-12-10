@@ -83,13 +83,15 @@
   (and source (scalars (:type-fn-id field)) (uuid? (:source-slot-id source)) (= (:name field) (:name source))
        (= (:org-id field) (:org-id source)) (= (ids/primitive-fn-id :any) (:type-fn-id source))
        (false? (:required source)) (true? (:required field))
-       (get-in domains [:fields (:id field) :canonical?])
+       (let [{:keys [canonical? prior?]} (get-in domains [:fields (:id field)])]
+         (or canonical? prior?))
        (get-in domains [:fields (:id source) :canonical?])))
 
 
 (defn- trace
-  [graph owner entries supplied marker alias source {:keys [edge target native]}]
-  (let [index (routes/origin-cell-index graph owner (surface/translate-arguments entries supplied))]
+  [graph owner entries supplied marker alias source {:keys [edge target native revision]}]
+  (let [indexer (if revision routes/forwarding-origin-index routes/origin-cell-index)
+        index (indexer graph owner (surface/translate-arguments entries supplied))]
     (when (:complete? index)
       (let [reads (filter (fn [{:keys [origin reader]}]
                             (or (#{alias source} (:slot-id reader))

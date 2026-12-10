@@ -1193,6 +1193,64 @@
             (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))))
 
 
+(deftest offline-list-forwarding-preserves-an-optional-route-method
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          collection "core.collections"
+          route-module "app.common"
+          native-list {:namespace collection :name :list
+                       :args {:items {:type [:list :any]}} :return-type [:list :any]}
+          native-assoc {:namespace collection :name :assoc
+                        :args {:map {:type :any} :key {:type :any :required false} :value {:type :any}}
+                        :return-type :any}
+          verb {:namespace "core.refinements" :name :keyword-or-text :union [:keyword :text]}
+          method-map {:namespace route-module :name :method-map :parent :assoc
+                      :args {:map {} :key {:as :method} :value {:value true}}}
+          route {:namespace route-module :name :route :parent :list
+                 :args {:items {:append [:method-map] :closed true} :method {:type :keyword-or-text}}}
+          get-route {:namespace route-module :name :get-route :parent :route :args {:method {:value :get}}}
+          original [verb native-list native-assoc method-map route get-route]
+          records (parse/parse-prepared-module (parse/prepare-module original {} {}))
+          current (assoc-in route [:args :method] {:type [:union :null :keyword :text] :required false})
+          packages {:fn-defs [verb method-map current get-route]
+                    :base-fn-defs {:list native-list :assoc native-assoc}}
+          route-id (record-ids/fn-id route-module :route)
+          get-id (record-ids/fn-id route-module :get-route)
+          method-id (record-ids/slot-id route-id :method)
+          natives (native-registry
+                    (trusted-native (record-ids/fn-id collection :list) :list {:items [:list :any]} [:list :any]
+                                    (fn [args _] (vec (runtime/resolve-arg args :items))))
+                    (trusted-native (record-ids/fn-id collection :assoc) :assoc {:map :any :key :any :value :any} :any
+                                    (fn [args _] (assoc (runtime/resolve-arg args :map)
+                                                       (runtime/resolve-arg args :key)
+                                                       (runtime/resolve-arg args :value)))))
+          ctx #(exec-context/create-context {:storage storage :base-fns natives})
+          cases [{} {:method nil} {:method "GET"} {:method :post}]]
+      (tx/in-transaction storage
+                         (fn [st]
+                           (doseq [kind [:any :bool :jsonb :keyword :null :sequence :text]]
+                             (sp/create-entity st :fn {:id (record-ids/primitive-fn-id kind) :name (name kind)}))
+                           (composition/write-records! st records (package-loader/sync-namespaces! st (set (map :namespace original))))))
+      (let [source (offline/snapshot base)
+            method-row (sp/read-entity storage :slot method-id)
+            expected (mapv #(exec/execute-with-named-args (ctx) route-id %) cases)
+            expected-get (exec/execute-with-named-args (ctx) get-id {})]
+        (with-redefs [package-loader/load-packages (constantly packages)]
+          (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
+            (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+            (is (= {:status :applied} (offline/apply! base artifact)))
+            (is (true? (:required method-row)))
+            (is (= method-row (sp/read-entity storage :slot method-id)))
+            (let [invoke (compile-from-storage storage route-id natives)
+                  invoke-get (compile-from-storage storage get-id natives)]
+              (is (= [[{nil true}] [{nil true}] [{"GET" true}] [{:post true}]]
+                     expected (mapv #(invoke % (ctx)) cases)))
+              (is (= [{:get true}] expected-get (invoke-get {} (ctx))))
+              (is (= :execution-error/type-mismatch (attempt #(invoke {:method false} (ctx))))))
+            (is (= {:status :restored} (offline/restore! base artifact)))
+            (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))))
+
+
 (deftest offline-artifact-preserves-a-native-sequence-binder-on-a-renamed-field
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

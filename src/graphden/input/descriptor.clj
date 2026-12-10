@@ -6,6 +6,7 @@
     [graphden.input.core :as input]
     [graphden.input.field-default :as field-default]
     [graphden.input.format :as format]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
@@ -49,10 +50,13 @@
        (not-any? row [:base-fn-id :element-fn-id :input-type-fn-id :return-type-fn-id])))
 
 
-(defn- field-types
+(defn- field-contracts
   [{:keys [fns members fields] :as ctx} owner seen]
   (update-vals (receipt/checked (get fns owner) (get members owner) fields #(records/resolve-type-ref % {}))
-               #(receipt/decode % (fn [id] (type-body ctx id seen)) consume-node!)))
+               (fn [token]
+                 (merge {:type (receipt/decode token (fn [id] (type-body ctx id seen)) consume-node!)}
+                        (when-some [required (:after-required (history/resolve-token token))]
+                          {:required required})))))
 
 
 (defn- stored-body
@@ -67,8 +71,9 @@
                           (if-some [constraint (:constraint row)] [:refine base constraint] base))
       (:element-fn-id row) [:list (resolve-type (:element-fn-id row))]
       (receipt/receipt? (:constraint row))
-      (let [precise (field-types ctx type-id seen)]
-        (into {} (map (fn [field] [(keyword (:name field)) (get precise (:id field) (resolve-type (:type-fn-id field)))]))
+      (let [precise (field-contracts ctx type-id seen)]
+        (into {} (map (fn [field] [(keyword (:name field)) (or (get-in precise [(:id field) :type])
+                                                              (resolve-type (:type-fn-id field)))]))
               (field-rows ctx type-id)))
       (vector? (:constraint row)) (nominal/decode (:constraint row) resolve-type consume-node!)
       (empty-record-row? row)
@@ -165,10 +170,10 @@
 
 
 (defn- declared-field-node
-  [ctx type-id field source seen precise]
+  [ctx type-id field source seen precise-type]
   (let [field-type-id (:type-fn-id field)
-        node (if (contains? precise (:id field))
-               (let [rich (types/resolve-alias (get precise (:id field)))]
+        node (if precise-type
+               (let [rich (types/resolve-alias precise-type)]
                  (when-not (types/well-formed? rich) (context/reject! :invalid-type-body {:type-id type-id}))
                  (cond-> {:type-id field-type-id :type rich}
                    (types/union-type? rich) (assoc :alternatives (vec (types/union-members rich)))))
@@ -186,7 +191,7 @@
   (let [owner (or (membership-owner ctx type-id #{})
                   (context/reject! :missing-field-identities {:type-id type-id}))
         fields (field-rows ctx owner)
-        precise (field-types ctx owner seen)
+        precise (field-contracts ctx owner seen)
         names (mapv #(keyword (:name %)) fields)
         ids (mapv :id fields)]
     (when-not (and (= (set names) (set (keys rich)))
@@ -195,7 +200,9 @@
       (context/reject! :field-identity-mismatch {:type-id type-id}))
     (mapv (fn [field]
             (let [name (keyword (:name field))
-                  child (declared-field-node ctx type-id field (get rich name) seen precise)]
+                  contract (precise (:id field))
+                  field (merge field (select-keys contract [:required]))
+                  child (declared-field-node ctx type-id field (get rich name) seen (:type contract))]
               (when-not (= (get rich name) (:type child))
                 (context/reject! :field-type-mismatch {:type-id type-id :field-id (:id field)}))
               (merge (if-some [envelope (:input-default field)]

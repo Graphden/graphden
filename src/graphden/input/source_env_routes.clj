@@ -253,6 +253,8 @@
   ([graph owner supplied entry requested-path subtree?]
    (origin-index* graph owner supplied entry requested-path subtree? nil))
   ([graph owner supplied entry requested-path subtree? focus]
+   (origin-index* graph owner supplied entry requested-path subtree? focus false))
+  ([graph owner supplied entry requested-path subtree? focus forwarding?]
    (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
@@ -325,15 +327,17 @@
                            (assoc :callable (callable-writer graph fid writer))))
                  origin))
              (reference
-               [fid env binding edge callbacks uses]
+               [fid env binding edge callbacks uses lexical-caller]
                (when (or (not focus) (carries-writer? env))
                  (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
                    (if (and (:is-fn binding) (not (:produces-callable? binding)))
                      (let [{:keys [arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
                        (if (and sparse? (not (native-complete-map? graph fid binding parameters)))
-                         (when-not (and (= :value (first focus)) (= fid owner) (empty? uses)
-                                        (:env-name binding)
-                                        (unused-root-reference? graph owner binding))
+                         (when-not (and (:env-name binding)
+                                        (or (and (= :value (first focus)) (= fid owner) (empty? uses)
+                                                 (unused-root-reference? graph owner binding))
+                                            (and forwarding? (some? lexical-caller)
+                                                 (unused-root-reference? graph fid binding lexical-caller))))
                            (fail! #{::origins} (ex-info "Unproved original reader routing"
                                                         {:type ::unsupported :reason :sparse-callback-presence}))
                            arguments)
@@ -371,7 +375,8 @@
                    (when transfers (vswap! transfers assoc :active state))
                    (try
                      (when-not (get-in graph [:fn-map fid]) (reject! :owner))
-                     (let [caller (renames/apply-rename-aliases caller (renames/compute-rename-aliases fid graph))
+                     (let [incoming caller
+                           caller (renames/apply-rename-aliases incoming (renames/compute-rename-aliases fid graph))
                            native (bindings/collect-bindings fid graph)
                            writers (bindings/collect-env-bindings fid graph)
                            routes (mapv (partial writer-routes graph fid native) writers)
@@ -410,7 +415,7 @@
                                           origin (writer-context! fid caller env callbacks uses writer route-ids)
                                           edge (when (and (:is-fn writer) (not (:produces-callable? writer)))
                                                  [fid (:slot-id writer) (:ref-id writer) (:binding-id origin)])
-                                          arguments (reference fid scope writer edge callbacks uses)
+                                          arguments (reference fid scope writer edge callbacks uses incoming)
                                           child-uses (conj uses (:binding-id origin))
                                           child-callbacks (cond-> callbacks edge (conj edge))]
                                       (vswap! invocations update origin (fnil conj #{})
@@ -427,7 +432,7 @@
                                       writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
                                       local (if writer (#'eager/binding-scope env caller ext-name (writer-routes graph fid native writer)) env)]
                                   (when (visit-path? (conj uses (:id row)))
-                                    (walk ref-id (reference fid local binding edge callbacks uses)
+                                    (walk ref-id (reference fid local binding edge callbacks uses nil)
                                           (cond-> callbacks edge (conj edge))
                                           (conj uses (:id row)) active)))
                            :seq (visit-items! active fid env callbacks uses binding)
@@ -471,12 +476,21 @@
 
 
 (defn- unused-root-reference?
-  [graph owner writer]
-  (let [row (raw-entry-row graph writer)]
-    (when (and (= :ref (:kind writer)) (uuid? (:id row))
-               (bindings/ref-binding? row))
-      (let [index (origin-index* graph owner {} {:mode :named} nil false [:ref (:id row)])]
-        (and (:complete? index) (empty? (:reads index)))))))
+  ([graph owner writer] (unused-root-reference? graph owner writer {}))
+  ([graph owner writer supplied]
+   (let [row (raw-entry-row graph writer)]
+     (when (and (= :ref (:kind writer)) (uuid? (:id row))
+                (bindings/ref-binding? row))
+       (let [index (origin-index* graph owner supplied {:mode :named} nil false [:ref (:id row)])]
+         (and (:complete? index) (empty? (:reads index))))))))
+
+
+(defn forwarding-origin-index
+  "Trace lexical readers of a public forwarding field. A sparse, deferred
+   environment callback can be skipped only when a separate focused walk
+   from its allocation in the same caller environment proves zero readers."
+  [graph owner supplied]
+  (origin-index* graph owner supplied {:mode :named} nil false nil true))
 
 
 (defn literal-reader-index

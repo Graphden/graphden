@@ -1349,8 +1349,8 @@
    (`purge/purgeable-identity-ids`; slots and branch-less rows carry no
    versions, so none is \"elsewhere\"). A self-referencing entity repeats
    until nothing more frees up — a fn referenced only by another purged
-   fn (a return type, a parent), a rename-view slot's source once the
-   view is gone. Returns the set of ids deleted."
+   fn (a return type, a parent), a rename-view slot's source, or a reference
+   whose scoped inputs have just been removed. Returns the set of ids deleted."
   [st branch-id entity-name candidates version-id-field]
   (loop [candidates (vec candidates)
          purged #{}]
@@ -1361,7 +1361,7 @@
         purged
         (let [purged (into purged p)]
           (sp/delete-entities st entity-name p)
-          (if (#{:fn :slot} entity-name)
+          (if (#{:fn :slot :input-binding} entity-name)
             (recur (into [] (remove purged) candidates) purged)
             purged))))))
 

@@ -1267,14 +1267,27 @@
 (deftest branch-only-binding-reclamation-test
   (with-storage [base (base-storage)]
     (let [v (vs/wrap-with-versioning base)
-          {:keys [user name] :as ids} (seed! v)
+          {:keys [input user name email] :as ids} (seed! v)
+          target (:id (sp/create-entity v :fn {:name "shared-target" :input-type-fn-id input}))
           branch (vs/create-branch! v "temporary")
           feature (vs/switch-branch v (:id branch))
-          row (sp/create-entity feature :input-binding (literal ids [user name] "temporary"))]
+          row (sp/create-entity feature :input-binding (literal ids [user name] "temporary"))
+          owner (:id (sp/create-entity feature :fn {:name "temporary-owner" :input-type-fn-id input}))
+          edge (sp/create-entity feature :input-binding
+                                 {:fn-id owner :scope-path [] :target-path [user email]
+                                  :expression-kind "ref" :ref-fn-id target})
+          scoped (sp/create-entity feature :input-binding
+                                   (assoc (literal ids [user name] "scoped temporary")
+                                          :fn-id owner :scope-path [(:id edge)]))]
       (is (nil? (sp/read-entity v :input-binding (:id row))))
+      (binding [vs/*tombstone-delete?* true]
+        (sp/delete-entity feature :input-binding (:id scoped)))
       (vs/delete-branch! v (:id branch))
-      (is (nil? (sp/read-entity base :input-binding (:id row))))
-      (is (= [] (sp/query-entities base :input-binding-version {:input-binding-id (:id row)}))))))
+      (doseq [id (map :id [row edge scoped])]
+        (is (nil? (sp/read-entity base :input-binding id)))
+        (is (= [] (sp/query-entities base :input-binding-version {:input-binding-id id}))))
+      (is (nil? (sp/read-entity base :fn owner)))
+      (is (some? (sp/read-entity base :fn target))))))
 
 
 (deftest scoped-reference-origins-remain-shared-and-protected-test

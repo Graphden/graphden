@@ -369,7 +369,7 @@
    loader simply hands impl-fn through."
   [fn-def impl-entry]
   (let [{:keys [impl return-type-rule slot-types-rule nav-types-rule local-type-rules local-type-rule-aliases
-                taint-propagate? lazy-seq-args compile-time-value?]}
+                taint-propagate? lazy-seq-args compile-time-value? materialized-result?]}
         (impl-entry->parts impl-entry)]
     (cond-> {:args (normalize-args (or (:input fn-def) (:args fn-def)))
              :return-type (:return-type fn-def)
@@ -402,6 +402,7 @@
       ;; time and bake `(constantly result)` into the closure (see
       ;; compile_eager). Used by `:cell` for a registry-persistent atom.
       compile-time-value?   (assoc :compile-time-value? true)
+      materialized-result?  (assoc :materialized-result? true)
       ;; `:tags` — declarative capability / shape markers; consumed by
       ;; policy callers (e.g. admin-only-vault gate) via
       ;; `registry/fn-names-with-tag`. See `record-rich-types!`.

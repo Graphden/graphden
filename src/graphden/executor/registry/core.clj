@@ -514,6 +514,9 @@
                    ;; `:taint-propagate?` — checker applies marker-taint
                    ;; propagation centrally on this base-fn's results.
                    (:taint-propagate? fn-def)  (assoc :taint-propagate? true)
+                   ;; Traversing the native result's checked fields does
+                   ;; not force delayed computations.
+                   (:materialized-result? fn-def) (assoc :materialized-result? true)
                    ;; `:lazy-seq-args` — slot names where each ITEM in the
                    ;; seq slot's list arrives as a `delay`, so a consumer
                    ;; like `:cond` can step past an unforced item.

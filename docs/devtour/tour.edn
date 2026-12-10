@@ -877,7 +877,7 @@
            trusted implementations alongside their frozen signatures and owns the execution
            authorization boundary. The compiler checks a supplied unary callable in its own
            cell when a verified native projection carries it as a value. Direct nil predicates
-           validate exact nullable record results. A native map can validate the typed prefix
+           validate exact nullable records from materialized native results. A native map can validate the typed prefix
            returned by native take after the prefix has been realized."
      :see [[:types "resolve-closure"] [:types "analyze-effective-input"]]}
     {:ns graphden.types.core.shapes :defn primitives

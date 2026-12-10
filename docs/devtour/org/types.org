@@ -342,7 +342,7 @@ Matches a frozen stored declaration to the host's native implementation by UUID.
 :MINS: 1.4
 :END:
 
-Runs the structured-input checker on an authorized stored snapshot and prepares a named invocation closure for the ordinary executor. The caller supplies the trusted implementations alongside their frozen signatures and owns the execution authorization boundary. The compiler checks a supplied unary callable in its own cell when a verified native projection carries it as a value. Direct nil predicates validate exact nullable record results. A native map can validate the typed prefix returned by native take after the prefix has been realized.
+Runs the structured-input checker on an authorized stored snapshot and prepares a named invocation closure for the ordinary executor. The caller supplies the trusted implementations alongside their frozen signatures and owns the execution authorization boundary. The compiler checks a supplied unary callable in its own cell when a verified native projection carries it as a value. Direct nil predicates validate exact nullable records from materialized native results. A native map can validate the typed prefix returned by native take after the prefix has been realized.
 
 - source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-stored][src/graphden/input/compile.clj:112]]
 - see also :: [[file:types.org::#types/resolve-closure][resolve-closure]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
@@ -637,7 +637,7 @@ Checks definitions in [[file:glossary.org::#term/topological-order][dependency o
 :CUSTOM_ID: types/record-rich-types!
 :FILE: src/graphden/executor/registry/core.clj
 :LINE: 449
-:MINS: 10.4
+:MINS: 10.6
 :END:
 
 Stores each function's computed argument types, return type, and [[file:glossary.org::#term/effect][effects]] in the [[file:glossary.org::#term/rich-types][rich-types registry]]. Compiler decisions, runtime checks, [[file:glossary.org::#term/secret][secret redaction]], and editor labels read this data. Writes target the active branch's registry, so checking one branch does not overwrite another branch's types.
@@ -650,11 +650,11 @@ Stores each function's computed argument types, return type, and [[file:glossary
 :PROPERTIES:
 :CUSTOM_ID: types/rich-type-of-id
 :FILE: src/graphden/executor/registry/core.clj
-:LINE: 663
+:LINE: 666
 :MINS: 1.3
 :END:
 
 Looks up [[file:glossary.org::#term/rich-types][rich type information]] by function ID. Names may repeat across namespaces and are not a unique identity. The remaining name index supports [[file:glossary.org::#term/base-function][base functions]] and older call sites; new consumers should use IDs. See the [[file:../../../docs/adr/ADR-identity-model.md][identity model]].
 
-- source :: [[file:../../../src/graphden/executor/registry/core.clj::(defn rich-type-of-id][src/graphden/executor/registry/core.clj:663]]
+- source :: [[file:../../../src/graphden/executor/registry/core.clj::(defn rich-type-of-id][src/graphden/executor/registry/core.clj:666]]
 - same file :: [[file:types.org::#types/record-rich-types!][record-rich-types!]]

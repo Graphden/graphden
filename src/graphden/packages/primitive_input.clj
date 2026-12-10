@@ -149,7 +149,7 @@
         declared-args (into {} (map (juxt :name (comp types/resolve-alias :type))) (get-in parsed [:contract :fields]))
         declared-return (types/resolve-alias (get-in parsed [:source :return-type]))
         abi-keys [:args :return :effects :return-type-rule :slot-types-rule :nav-types-rule
-                  :taint-propagate? :lazy-seq-args :lambda-params :compile-time-value?]]
+                  :taint-propagate? :lazy-seq-args :lambda-params :compile-time-value? :materialized-result?]]
     (when-not (and (owned/owned-impl? id impl) (owned/owned-impl? abi-fn-id impl)
                    (identical? impl (get impls (:name witness)))
                    (= #{} (:effects witness)) (set? (:execution witness)) (contains? (:execution witness) :jvm-server)

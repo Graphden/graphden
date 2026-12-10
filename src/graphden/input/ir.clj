@@ -205,7 +205,7 @@
 
 
 (defn- invoked-null-test-type
-  "A native nil predicate can validate the exact nullable record it receives."
+  "A native nil predicate can validate an exact, materialized nullable record."
   [analysis expressions scopes [scope path :as address] expected]
   (when (types/union-type? expected)
     (let [arms (set (types/union-members expected))
@@ -215,12 +215,15 @@
                  (#{:nil? :some?} name))
         (let [id (ids/fn-id "core.logic" name)
               producer (list-domain/value-scope analysis expressions address)
+              entry (get-in scopes [producer :root-entry])
               bound (get-in analysis [:scopes (second scope) :bindings address])]
           (when (and (= path [(ids/slot-id id :value)])
                      (list-domain/native? analysis scopes scope id '{:value a} :bool #{})
-                     producer (= expected (:type (get expressions address)) (:expected-type bound)
-                                 (get-in bound [:reference :actual-type])
-                                 (get-in analysis [:scopes (second producer) :signature :return]))
+                     producer (true? (:materialized-result? entry))
+                     (list-domain/native? analysis scopes producer (:fn-id entry) (:args entry) (:return entry) (:effects entry))
+                     (= expected (:type (get expressions address)) (:expected-type bound)
+                        (get-in bound [:reference :actual-type])
+                        (get-in analysis [:scopes (second producer) :signature :return]))
                      (validatable-type? expected))
             expected))))))
 

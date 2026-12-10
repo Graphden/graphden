@@ -55,7 +55,7 @@
 
 
 (def impls
-  {:_load-fn-change-page _load-fn-change-page
+  {:_load-fn-change-page {:impl _load-fn-change-page :materialized-result? true}
    :load-fn-history-diff load-fn-history-diff
    :_preview-fn-history-restore _preview-fn-history-restore
    :_commit-fn-history-restore _commit-fn-history-restore})

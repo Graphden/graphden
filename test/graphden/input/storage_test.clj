@@ -1066,6 +1066,34 @@
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
+(deftest offline-artifact-retains-a-published-native-field-revision
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "core.collections"
+          owner (record-ids/fn-id module :contains?)
+          slot (record-ids/slot-id owner :coll)
+          before '[:union :null [:map a :any] [:list :any]]
+          after '[:union :null [:map a :any] [:list :any] [:set :any]]
+          native {:name :contains? :namespace module :return-type :bool
+                  :args {:coll {:type before} :key {:type :any}}}
+          _ (install-original! storage module [:any :bool :null] [native])
+          packages {:fn-defs [] :base-fn-defs {:contains? (assoc-in native [:args :coll :type] after)}}
+          impl (fn [args _] (contains? (runtime/resolve-arg args :coll) (runtime/resolve-arg args :key)))
+          natives (trusted-native owner :contains? {:coll after :key :any} :bool impl)
+          ctx #(exec-context/create-context {:storage storage :base-fns natives})
+          source (offline/snapshot base)
+          cases [{:coll {:a false} :key :a} {:coll #{:a} :key :a} {:coll nil :key :a}]]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
+          (is (empty? (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (is (= (record-ids/primitive-fn-id :any) (:type-fn-id (sp/read-entity storage :slot slot))))
+          (let [invoke (compile-from-storage storage owner natives)]
+            (is (= [true true false] (mapv #(invoke % (ctx)) cases))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
 (deftest offline-artifact-keeps-erased-alias-types-in-their-original-slot
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

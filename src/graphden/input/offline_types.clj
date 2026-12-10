@@ -294,34 +294,44 @@
           (:fn-slot source))))
 
 
-(defn- revised-alias
+(defn- published-field-revision
   [{:keys [fn-versions fns names paths root versions]}
    {:keys [type type-id module row membership]}]
-  (let [revision (history/revision row)
+  (let [token (when (history/revision-id row)
+                (history/token (with-meta row {::history/logical-type type})))
+        revision (history/resolve-token token)
         owner (:fn-id membership)
         stamps [:branch-id :change-id :change-revision]
         [birth & more] (versions (:id membership))
-        lineage (fn-versions owner)
-        token [history/tag (str (history/revision-id row))]]
-    (when (and root revision (= type (:after revision)) (= type-id (:before-id revision))
-               (= revision (dissoc (history/resolve-token token) :id))
+        lineage (fn-versions owner)]
+    (when (and root revision (migration/same-edn? type (:after revision))
+               (= type-id (or (:before-id revision) (record-types/resolve-type-ref (:before revision) names)))
                (= module (paths (:namespace-id (fns owner))))
                birth (empty? more) (seq lineage)
+               (= (select-keys birth [:fn-id :slot-id :position :input-default])
+                  (select-keys membership [:fn-id :slot-id :position :input-default]))
                (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
                              (uuid? (:change-id %)) (pos-int? (:change-revision %)))
                        (cons birth lineage))
                (= (select-keys birth stamps)
                   (select-keys (apply min-key :change-revision lineage) stamps)))
-      {:type token :physical type-id
-       :binding-id (ids/binding-id owner (:source-slot-id row))
-       :binding-type (precise/schema type names module)
-       :binding-physical (record-types/resolve-type-ref type names)
-       :default-nil? (and (:default-nil? revision) (false? (:required row))
-                          (nil? (:input-default membership)))})))
+      {:type token :physical type-id :revision revision})))
+
+
+(defn- revised-alias
+  [{:keys [names] :as context} {:keys [type module row membership] :as field}]
+  (when-let [{:keys [revision] :as policy} (published-field-revision context field)]
+    (when (:before-id revision)
+      (assoc (dissoc policy :revision)
+             :binding-id (ids/binding-id (:fn-id membership) (:source-slot-id row))
+             :binding-type (precise/schema type names module)
+             :binding-physical (record-types/resolve-type-ref type names)
+             :default-nil? (and (:default-nil? revision) (false? (:required row))
+                                (nil? (:input-default membership)))))))
 
 
 (defn structural-aliases
-  [{:keys [fields names] :as domains} source]
+  [{:keys [fields names native-ids] :as domains} source]
   (let [versions (group-by :fn-slot-id (:fn-slot-version source))
         [branch & other-branches] (:branch source)
         topology (when (and (empty? other-branches) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
@@ -332,10 +342,15 @@
                          :paths (ns-path/path-map (:ns source))}]
     (into (generic-native-aliases domains source)
           (keep (fn [[id {:keys [type type-id module row membership canonical?] :as field}]]
-                  (when (and (:source-slot-id row)
-                             (vector? type) (#{:list :map :tuple :union :refine} (first type))
-                             (not (types/type-any? #(or (types/type-var? %) (types/fn-type? %)) type))
-                             (every? #(= (:position membership) (:position %)) (versions (:id membership))))
+                  (cond
+                    (and (nil? (:source-slot-id row)) (native-ids (:fn-id membership)))
+                    (when-let [policy (published-field-revision history-context field)]
+                      [id (assoc (dissoc policy :revision) :native? true)])
+
+                    (and (:source-slot-id row)
+                         (vector? type) (#{:list :map :tuple :union :refine} (first type))
+                         (not (types/type-any? #(or (types/type-var? %) (types/fn-type? %)) type))
+                         (every? #(= (:position membership) (:position %)) (versions (:id membership))))
                     (when-let [policy (if canonical?
                                         (if (precise/erased-primitive? type type-id)
                                           {:type (precise/schema type names module) :physical type-id}
@@ -394,8 +409,9 @@
                             rows))
           entries (->> (get-in plan [:additions :fn-slot])
                        (keep (fn [{:keys [slot-id id fn-id position]}]
-                               (when-let [{:keys [type physical]} (and (projected slot-id) (aliases slot-id))]
-                                 [fn-id [(str slot-id) (str physical) (str id) position type]])))
+                               (let [{:keys [type physical native?]} (aliases slot-id)]
+                                 (when (and type (or native? (projected slot-id)))
+                                   [fn-id [(str slot-id) (str physical) (str id) position type]]))))
                        (group-by first))
           receipts (reduce-kv (fn [result owner domains]
                                 (update result owner (fn [[_ fields]] [receipt/binding-tag (or fields []) domains])))

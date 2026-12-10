@@ -38,3 +38,27 @@
     (is (nil? (proof index (assoc stamp (id :inner) 3))))
     (let [type-id (get-in graph [:slot-map (ids/slot-id (id :invoke-inner) :nested) :type-fn-id])]
       (is (nil? (proof index (assoc stamp type-id Long/MAX_VALUE)))))))
+
+
+(deftest ordinary-value-writers-can-contain-verified-callbacks
+  (let [module "nested.producer"
+        id (partial ids/fn-id module)
+        forms [{:name :pass :args {:body :any} :return-type :any}
+               {:name :consume :args {:value :text} :return-type :text}
+               {:name :invoke-inner :args {:nested [:fn {:part :text} :text]} :return-type :text}
+               {:name :render :args {:part :text} :return-type :text}
+               {:name :inner :parent :render :lambda-params [:part]}
+               {:name :producer :parent :invoke-inner :args {:nested :inner}}
+               {:name :route :parent :pass :args {:body :consume :value :producer}}]
+        grouped (group-by :kind (parse/parse-prepared-module (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})))
+        graph (lookups/build-lookups {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped) :bindings (:binding grouped)})
+        owner (id :route)
+        writer (ids/binding-id owner (ids/slot-id (id :consume) :value))
+        nested (ids/binding-id (id :producer) (ids/slot-id (id :invoke-inner) :nested))
+        index (routes/origin-cell-index graph owner)
+        stamp (zipmap (concat (keys (:fn-map graph)) (vals (ids/primitive-fn-ids))) (repeat 1))
+        proof #(get (frames/evidence graph owner %1 (delay %2) {writer 2}) writer)]
+    (is (:complete? index))
+    (is (= #{nested} (set (map peek (proof index stamp)))))
+    (is (nil? (proof (dissoc index :invocations) stamp)))
+    (is (nil? (proof index (assoc stamp (id :inner) 3))))))

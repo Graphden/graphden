@@ -69,28 +69,50 @@
 
 
 (defn- verified-edges
-  [graph abi history birth root frames reads]
+  [graph abi history {:keys [birth owner callback-root value-frame]} frames reads]
   (let [instances (into #{} (keep invocation) frames)
         grouped (group-by (comp (juxt :edge :uses :callbacks) :origin) reads)]
-    (when (and (some (comp seq last) instances) (instances [root [] []]) birth
-               (every? #(or (= [root [] []] %) (= root (first (last %)))) instances)
+    (when (and birth
+               (if callback-root
+                 (and (some (comp seq last) instances) (instances [callback-root [] []])
+                      (every? #(or (= [callback-root [] []] %) (= callback-root (first (last %)))) instances))
+                 (and value-frame (seq instances) (some #{value-frame} frames)))
                (every? instances (keys grouped))
                (every? #(represented? abi % (grouped %)) instances)
-               (every? #(<= (@history % Long/MAX_VALUE) birth) (dependencies graph (first root) frames)))
+               (every? #(<= (@history % Long/MAX_VALUE) birth) (dependencies graph owner frames)))
       (into #{} (map first) instances))))
+
+
+(defn- writer-frame
+  [graph owner index {:keys [kind slot-id ref-id is-fn produces-callable?] :as port}]
+  (let [id (:id (::bindings/origin (meta port)))]
+    (cond
+      (routes/callable-writer graph owner port)
+      {:callback-root [owner slot-id ref-id id]}
+
+      (and (= kind :ref) (uuid? id) (not is-fn) (not produces-callable?))
+      (let [origin {:kind :writer :writer-kind :ref :fn-id owner :slot-id slot-id :binding-id id
+                    :uses [] :callbacks [] :transport :deferred}
+            frame [ref-id [id] []]]
+        (when (some #(and (= :captured-value (:evaluation %))
+                          (= {:fn-id ref-id :uses [id] :callbacks []} (:frame %)))
+                    (get-in index [:invocations origin]))
+          {:value-frame frame})))))
 
 
 (defn evidence
   "Return the exact allocated edges in a writer's subtree only when every
    invocation has its own native readers and the frame history is stable."
   [graph owner index history births]
-  (when (and history (:complete? index) (some #(next (last %)) (:original-frames index)))
-    (when-let [ports (seq (keep #(routes/callable-writer graph owner %) (bindings/collect-env-bindings owner graph)))]
-      (let [by-use (group-by (comp first second) (:original-frames index))
-            positions (group-by (comp first :uses :reader) (filter #(= :positional (get-in % [:origin :kind])) (:reads index)))
-            abi (memoize (partial signature graph))]
-        (into {} (keep (fn [{:keys [row]}]
-                         (let [id (:id row)]
-                           (when-let [edges (verified-edges graph abi history (births id) [owner (:slot-id row) (:ref-fn-id row) id]
-                                                            (by-use id) (positions id))]
-                             [id edges])))) ports)))))
+  (when (and history (:complete? index) (some (comp seq last) (:original-frames index)))
+    (let [by-use (group-by (comp first second) (:original-frames index))
+          positions (group-by (comp first :uses :reader) (filter #(= :positional (get-in % [:origin :kind])) (:reads index)))
+          abi (memoize (partial signature graph))]
+      (into {}
+            (keep (fn [port]
+                    (when-let [frame (writer-frame graph owner index port)]
+                      (let [id (:id (::bindings/origin (meta port)))]
+                        (when-let [edges (verified-edges graph abi history (assoc frame :birth (births id) :owner owner)
+                                                         (by-use id) (positions id))]
+                          [id edges])))))
+            (bindings/collect-env-bindings owner graph)))))

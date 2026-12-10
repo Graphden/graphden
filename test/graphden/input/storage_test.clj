@@ -749,6 +749,42 @@
         (is (= :input/compile-rejected (attempt #(run (assoc (first cases) :func "occupied")))))))))
 
 
+(deftest migrated-value-writer-invokes-its-nested-callback
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.nested-producer"
+          id (partial record-ids/fn-id module)
+          callback [:fn {:part :text} :text #{} #{:jvm-server}]
+          forms [{:name :pass :args {:body :text} :return-type :text}
+                 {:name :consume :args {:value :text} :return-type :text}
+                 {:name :invoke-inner :args {:nested callback} :return-type :text}
+                 {:name :render :args {:part :text} :return-type :text}
+                 {:name :inner :parent :render :lambda-params [:part]}
+                 {:name :producer :parent :invoke-inner :args {:nested :inner}}
+                 {:name :route :parent :pass :args {:body :consume :value :producer}}]
+          _ (install-original! storage module [:text :fn] forms)
+          calls (atom [])
+          natives (native-registry
+                    (trusted-native (id :pass) :pass {:body :text} :text (fn [args _] (runtime/resolve-arg args :body)))
+                    (trusted-native (id :consume) :consume {:value :text} :text (fn [args _] (runtime/resolve-arg args :value)))
+                    (trusted-native (id :invoke-inner) :invoke-inner {:nested callback} :text
+                                    (fn [args _] ((runtime/resolve-arg args :nested) "part")))
+                    (trusted-native (id :render) :render {:part :text} :text
+                                    (fn [args _]
+                                      (let [value (runtime/resolve-arg args :part)]
+                                        (swap! calls conj value)
+                                        (str value "!")))))
+          ctx #(exec-context/create-context {:storage storage :base-fns natives})
+          observe (fn [run] (reset! calls []) [(run) @calls])
+          expected (observe #(exec/execute-with-named-args (ctx) (id :route) {}))
+          artifact (offline/artifact (offline/snapshot base))]
+      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+      (is (= {:status :applied} (offline/apply! base artifact)))
+      (let [cold (ctx)
+            invoke (compile-from-storage storage (id :route) natives)]
+        (is (= ["part!" ["part"]] expected (observe #(invoke {} cold))))))))
+
+
 (deftest offline-artifact-replays-paired-scalar-rename-history
   (with-storage [base (base-storage)]
     (let [versioned (vs/wrap-with-versioning base)

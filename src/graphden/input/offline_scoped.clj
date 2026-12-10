@@ -7,6 +7,7 @@
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.executor.registry.core :as registry]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-frames :as frames]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -37,7 +38,7 @@
 
 (defn- producer-shape
   "Describe value-producing ports and the bindings that fix their shape."
-  [graph migrated-lists target]
+  [graph migrated-lists target callback-edges]
   (letfn [(list-shape
             [{:keys [list-binding-ids items]} parents]
             (when (and (seq list-binding-ids) (every? migrated-lists list-binding-ids))
@@ -66,7 +67,7 @@
                                            (and (uuid? origin-id) (value-expression? origin))
                                            (cond
                                              (= :value (:kind port)) {:dependencies #{origin-id}}
-                                             (plain-reference? port)
+                                             (or (plain-reference? port) (contains? callback-edges [id (:slot-id port) (:ref-id port) origin-id]))
                                              (some-> (visit (:ref-id port) (conj parents id))
                                                      (update :dependencies conj origin-id))))))
                                      ports)]
@@ -78,9 +79,12 @@
   [index]
   (into {}
         (keep (fn [[edge reads]]
-                (let [outer (remove #(let [origin (:origin %)]
-                                       (or (= edge (first (:uses origin)))
-                                           (and (= :positional (:kind origin)) (= edge (peek (:edge origin))))))
+                (let [proven (get-in index [:callback-edges edge])
+                      outer (remove #(let [origin (:origin %)]
+                                       (if (and proven (= :positional (:kind origin)))
+                                         (contains? proven (:edge origin))
+                                         (or (= edge (first (:uses origin)))
+                                             (and (= :positional (:kind origin)) (= edge (peek (:edge origin)))))))
                                     reads)]
                   (when (and edge (every? (fn [{:keys [origin]}]
                                             (and (= :writer (:kind origin)) (empty? (:uses origin))
@@ -188,8 +192,8 @@
 
 
 (defn- public-captures
-  [layout index writer]
-  (when (:complete? index)
+  [layout index writer edges]
+  (when (and (:complete? index) (= edges (get-in index [:callback-edges writer])))
     (let [reads (filter #(= writer (first (get-in % [:reader :uses]))) (:reads index))
           captures
           (mapv (fn [{:keys [origin reader]}]
@@ -203,7 +207,7 @@
                                 (when-let [fields (reader-field layout reader)]
                                   {:source (:value origin)
                                    :address [(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]}))
-                    :positional (when (= writer (peek (:edge origin))) {})
+                    :positional (when (or (= writer (peek (:edge origin))) (contains? edges (:edge origin))) {})
                     nil))
                 reads)]
       (when (and (seq captures) (every? some? captures))
@@ -217,13 +221,14 @@
   [{:keys [graph] :as layout} producer index supplied-index owner {:keys [ref-fn-id id]}]
   (if-not ref-fn-id
     {:dependencies #{} :captures #{}}
-    (let [port (some #(when (= id (:id (::bindings/origin (meta %)))) %) (bindings/collect-env-bindings owner graph))]
-      (when (or (plain-reference? port) (represented-callback? graph index owner port))
-        (when-let [{:keys [open? dependencies]} (producer ref-fn-id)]
+    (let [port (some #(when (= id (:id (::bindings/origin (meta %)))) %) (bindings/collect-env-bindings owner graph))
+          edges (get-in index [:callback-edges id])]
+      (when (or (plain-reference? port) edges (represented-callback? graph index owner port))
+        (when-let [{:keys [open? dependencies]} (producer ref-fn-id edges)]
           (when-let [captures (if open?
                                 (if-let [writers (get-in index [:captured-writers id])]
                                   {:captures writers}
-                                  (public-captures layout (supplied-index owner) id))
+                                  (public-captures layout (supplied-index owner) id edges))
                                 {:captures #{}})]
             (assoc captures :dependencies dependencies)))))))
 
@@ -293,7 +298,7 @@
 
 
 (defn- value-addresses
-  [source writers migrated-lists cross-references plan]
+  [source writers migrated-lists cross-references plan history]
   (let [[root & other-roots] (filter #(nil? (:base-branch-id %)) (:branch source))
         branch-ids (into #{} (map :id) (:branch source))]
     (when (and root (empty? other-roots) (empty? (:branch-merge source))
@@ -309,9 +314,12 @@
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           owners (filter candidates (lookups/inheritance-chain* id graph))))
                                 {} (:fn source))
+            versions (group-by :binding-id (:binding-version source))
+            births (memoize (fn [id] (when-let [rows (versions id)] (historical-identity (first rows) rows))))
+            with-edges (fn [id index] (assoc index :callback-edges (frames/evidence graph id index history births)))
             index (memoize (fn [id]
-                             (let [index (routes/origin-cell-index graph id)]
-                               (assoc (select-keys index [:complete? :readers-by-origin :graph :owner])
+                             (let [index (with-edges id (routes/origin-cell-index graph id))]
+                               (assoc (select-keys index [:complete? :readers-by-origin :graph :owner :callback-edges])
                                       :allow-lexical-callbacks? true
                                       :list-uses list-uses
                                       :captured-writers (captured-writers index)
@@ -329,9 +337,9 @@
                                                    scoped-rows))}
             supplied-index (memoize (fn [id]
                                       (when-let [args (seq (public-arguments layout id))]
-                                        (routes/origin-cell-index graph id (into {} args)))))
+                                        (with-edges id (routes/origin-cell-index graph id (into {} args))))))
             context {:graph graph :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
-                     :versions (group-by :binding-id (:binding-version source))
+                     :versions versions
                      :versions-by-field (group-by (juxt :fn-id :slot-id) (:binding-version source))
                      :root-branch (:id root) :migrated-lists migrated-lists :list-uses list-uses}]
         (complete-captures
@@ -395,9 +403,9 @@
 (defn- addresses
   "Find all unchanged paths of a literal or reference. Require
    the same native readers for every definition inheriting the writer."
-  [source cross-references with-schema migrated-lists plan]
+  [source cross-references with-schema migrated-lists plan history]
   (when-let [writers (seq (filter #(and (cross-references (:id %)) (value-expression? %)) (:binding source)))]
-    (with-schema #(value-addresses source writers migrated-lists cross-references plan))))
+    (with-schema #(value-addresses source writers migrated-lists cross-references plan history))))
 
 
 (defn- stamped-row
@@ -435,11 +443,11 @@
 (defn replay
   "Lower proven single readers directly. Keep a shared writer in its
    declaration and let its readers project the same evaluated value."
-  [source plan cross-references packages & [with-schema]]
+  [source plan cross-references packages & [with-schema history]]
   (let [emitted-refs (into #{} (keep #(when (= "ref" (:expression-kind %)) (:id %)))
                            (get-in plan [:additions :input-binding]))
         migrated-lists (into #{} (keep #(when (and (:list-append %) (emitted-refs (:id %))) (:id %))) (:binding source))
-        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan)
+        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan history)
         bindings (into {} (map (juxt :id identity)) (:binding source))
         types (into {} (map (juxt :id :type-fn-id)) (:slot source))
         versions (group-by :binding-id (:binding-version source))

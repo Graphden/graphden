@@ -7,6 +7,7 @@
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-reference-alias :as reference-alias]
@@ -80,7 +81,8 @@
                  (types/attach-aliases structural-aliases))
         plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema)]
+        history (frames/original-history source forward/history)
+        {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema history)]
     (forward/verify-addresses
       (if (seq addresses)
         (let [locate (fn [id row]

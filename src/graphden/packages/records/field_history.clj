@@ -18,6 +18,8 @@
 (def ^:private contains-collection (field "core.collections" :contains? :coll))
 (def ^:private every-predicate (field "core.hof" :every? :pred))
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
+(def ^:private response-headers [:union :null [:map [:union :keyword :text] :text]])
+(def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
 
 (def ^:private revisions
@@ -38,7 +40,15 @@
    (field "web.crud" :_types-candidates-parsed-shape :allowed-effects)
    {:before [:union :null [:list [:union :keyword :null]]] :after [:union :null [:set [:union :keyword :null]]]}
    present-names
-   {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}})
+   {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}
+   (field "core.system" :ring-response-shape :headers)
+   {:before :text-map :before-id text-map :after response-headers}
+   (field "core.system" :_ring-response--w-headers :headers)
+   {:before :text-map :before-id text-map :after response-headers
+    :source (field "core.collections" :assoc :value) :default-nil? true}
+   (field "core.system" :ring-response :body)
+   {:before :text :before-id (ids/primitive-fn-id :text) :after [:union :null :text]
+    :source (field "core.collections" :assoc :value) :default-nil? true}})
 
 
 (def ^:private nullable-collections

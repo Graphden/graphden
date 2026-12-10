@@ -107,7 +107,7 @@
 
 
 (defn- historical-fields
-  [{:keys [definition-by-id records-of]} owner-id]
+  [{:keys [definition-by-id records-of context]} owner-id]
   (when-let [definition (get definition-by-id owner-id)]
     (let [rows (records-of definition)
           members (group-by :slot-id (filter #(and (= :fn-slot (:kind %)) (= owner-id (:fn-id %))) rows))]
@@ -119,8 +119,12 @@
                         (when-not (and (= :slot (:kind row)) (= field (ids/slot-id owner-id (:name row)))
                                        (= (:id member) (ids/fn-slot-id owner-id field)) (empty? others))
                           (context/reject! :precise-field-membership-required {:field-id field}))
-                        [field {:source-owner owner-id :original-row row :original-membership member
-                                :type (::history/logical-type (meta row))}])))) rows))))
+                        (let [type (::history/logical-type (meta row))
+                              spec {:as (keyword (:name row)) :type type}]
+                          [field {:source-owner owner-id :original-row row :original-membership member :type type
+                                  :omitted-nil? (and (:default-nil? (history/revision row)) (false? (:required row))
+                                                     (some #(= spec %) (vals (:args definition)))
+                                                     (rename/nil-default-supported? context type))}]))))) rows))))
 
 
 (defn adapt

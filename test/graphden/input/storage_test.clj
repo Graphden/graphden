@@ -12,6 +12,7 @@
     [graphden.executor.compile.bindings :as compile-bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
+    [graphden.executor.composition.core :as composition]
     [graphden.executor.context :as exec-context]
     [graphden.executor.interface :as exec]
     [graphden.executor.runtime :as runtime]
@@ -1092,6 +1093,71 @@
             (is (= :execution-error/type-mismatch (attempt #(invoke {:payload [42]} cold)))))
           (is (= {:status :restored} (offline/restore! base artifact)))
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
+(deftest offline-artifact-retains-response-headers-and-optional-body
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          type {:namespace "core.refinements" :name :text-map :map {:key :text :value :text}}
+          native {:namespace "core.collections" :name :assoc
+                  :args {:map {:type :any} :key {:type :any} :value {:type :any}} :return-type :any}
+          shape {:namespace "core.system" :name :ring-response-shape :type {:headers :text-map}}
+          builder {:namespace "core.system" :name :_ring-response--w-headers :parent :assoc
+                   :args {:map {} :key {:value :headers} :value {:as :headers :type :text-map}}}
+          body {:namespace "core.system" :name :ring-response :parent :assoc
+                :args {:map :_ring-response--w-headers :key {:value :body} :value {:as :body :type :text}}}
+          closed {:namespace "core.system" :name :test-headers :parent :_ring-response--w-headers
+                  :args {:headers {:value {"Content-Type" "application/json"}}}}
+          forms [type native shape builder body closed]
+          records (parse/parse-prepared-module (parse/prepare-module forms {} {}))
+          domain [:union :null [:map [:union :keyword :text] :text]]
+          packages {:fn-defs [type (assoc-in shape [:type :headers] domain)
+                              (assoc-in builder [:args :value :type] domain)
+                              (assoc-in body [:args :value :type] [:union :null :text]) closed]
+                    :base-fn-defs {:assoc native}}
+          assoc-id (record-ids/fn-id "core.collections" :assoc)
+          response-id (record-ids/fn-id "core.system" :ring-response-shape)
+          builder-id (record-ids/fn-id "core.system" :_ring-response--w-headers)
+          body-id (record-ids/fn-id "core.system" :ring-response)
+          result-id (record-ids/fn-id "core.system" :test-headers)
+          slot (record-ids/slot-id builder-id :headers)
+          natives (trusted-native assoc-id :assoc {:map :any :key :any :value :any} :any
+                                  (fn [args _]
+                                    (assoc (runtime/resolve-arg args :map)
+                                           (runtime/resolve-arg args :key)
+                                           (runtime/resolve-arg args :value))))
+          context #(exec-context/create-context {:storage storage :base-fns natives})]
+      (tx/in-transaction storage
+                         (fn [st]
+                           (doseq [kind [:any :jsonb :keyword :text :null]]
+                             (sp/create-entity st :fn {:id (record-ids/primitive-fn-id kind) :name (name kind)}))
+                           (composition/write-records! st records (package-loader/sync-namespaces! st (set (map :namespace forms))))))
+      (let [source (offline/snapshot base)
+            expected (exec/execute-with-named-args (context) result-id {})
+            cases [[{} {}]
+                   [{:headers nil :body nil} {:map {:headers nil} :body nil}]
+                   [{:headers {:X-Test "x"} :body "text"}
+                    {:map {:headers {:X-Test "x"}} :body "text"}]]
+            legacy (mapv #(exec/execute-with-named-args (context) body-id (first %)) cases)]
+        (with-redefs [package-loader/load-packages (constantly packages)]
+          (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
+            (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+            (is (= {:status :applied} (offline/apply! base artifact)))
+            (is (= (record-ids/fn-id "core.refinements" :text-map)
+                   (:type-fn-id (sp/read-entity storage :slot slot))))
+            (let [view (input-view/collect storage response-id (tenancy/browser-source-policy storage))]
+              (is (= {:headers domain} (:type (descriptor/resolve-descriptor view response-id)))))
+            (let [invoke (compile-from-storage storage builder-id natives)
+                  respond (compile-from-storage storage body-id natives)
+                  closed (compile-from-storage storage result-id natives)]
+              (is (= {:headers {:Content-Type "application/json"}} expected (closed {} (context))))
+              (doseq [headers [nil {"Content-Type" "text/plain"} {:Content-Type "text/plain"}]]
+                (is (= {:headers headers} (invoke {:headers headers} (context)))))
+              (is (= legacy (mapv #(respond (second %) (context)) cases)))
+              (is (= :execution-error/type-mismatch (attempt #(respond {:body false} (context)))))
+              (is (= :execution-error/type-mismatch (attempt #(invoke {:headers {:Content-Type 42}} (context))))))
+            (is (= {:status :restored} (offline/restore! base artifact)))
+            (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))))
 
 
 (deftest offline-artifact-preserves-a-native-sequence-binder-on-a-renamed-field

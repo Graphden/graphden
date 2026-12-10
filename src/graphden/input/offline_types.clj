@@ -294,19 +294,65 @@
           (:fn-slot source))))
 
 
+(defn- revised-alias
+  [{:keys [fn-versions fns names paths root versions]}
+   {:keys [type type-id module row membership]}]
+  (let [revision (history/revision row)
+        owner (:fn-id membership)
+        stamps [:branch-id :change-id :change-revision]
+        [birth & more] (versions (:id membership))
+        lineage (fn-versions owner)
+        token [history/tag (str (history/revision-id row))]]
+    (when (and root revision (= type (:after revision)) (= type-id (:before-id revision))
+               (= revision (dissoc (history/resolve-token token) :id))
+               (= module (paths (:namespace-id (fns owner))))
+               birth (empty? more) (seq lineage)
+               (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                             (uuid? (:change-id %)) (pos-int? (:change-revision %)))
+                       (cons birth lineage))
+               (= (select-keys birth stamps)
+                  (select-keys (apply min-key :change-revision lineage) stamps)))
+      {:type token :physical type-id
+       :binding-id (ids/binding-id owner (:source-slot-id row))
+       :binding-type (precise/schema type names module)
+       :binding-physical (record-types/resolve-type-ref type names)
+       :default-nil? (and (:default-nil? revision) (false? (:required row))
+                          (nil? (:input-default membership)))})))
+
+
 (defn structural-aliases
   [{:keys [fields names] :as domains} source]
-  (let [versions (group-by :fn-slot-id (:fn-slot-version source))]
+  (let [versions (group-by :fn-slot-id (:fn-slot-version source))
+        [branch & other-branches] (:branch source)
+        topology (when (and (empty? other-branches) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+                   (:id branch))
+        history-context {:root topology :names names :versions versions
+                         :fn-versions (group-by :fn-id (:fn-version source))
+                         :fns (into {} (map (juxt :id identity)) (:fn source))
+                         :paths (ns-path/path-map (:ns source))}]
     (into (generic-native-aliases domains source)
-          (keep (fn [[id {:keys [type type-id module row membership canonical?]}]]
-                  (when (and (:source-slot-id row) canonical?
+          (keep (fn [[id {:keys [type type-id module row membership canonical?] :as field}]]
+                  (when (and (:source-slot-id row)
                              (vector? type) (#{:list :map :tuple :union :refine} (first type))
                              (not (types/type-any? #(or (types/type-var? %) (types/fn-type? %)) type))
                              (every? #(= (:position membership) (:position %)) (versions (:id membership))))
-                    [id (if (precise/erased-primitive? type type-id)
-                          {:type (precise/schema type names module) :physical type-id}
-                          {})])))
+                    (when-let [policy (if canonical?
+                                        (if (precise/erased-primitive? type type-id)
+                                          {:type (precise/schema type names module) :physical type-id}
+                                          {})
+                                        (revised-alias history-context field))]
+                      [id policy]))))
           fields)))
+
+
+(defn- revise-projection-type
+  [aliases {:keys [id input-binding-id expression-kind projection-path projection-scope-path type-override-fn-id] :as row}]
+  (let [{:keys [physical binding-id binding-physical]} (aliases (first projection-path))]
+    (if (and binding-physical (= binding-id (or input-binding-id id))
+             (= type-override-fn-id physical) (= "projection" expression-kind)
+             (= [] projection-scope-path) (= 1 (count projection-path)))
+      (assoc row :type-override-fn-id binding-physical)
+      row)))
 
 
 (defn- binding-receipts
@@ -315,9 +361,11 @@
         (keep (fn [[owner rows]]
                 (let [policies (into {}
                                      (keep (fn [{:keys [id expression-kind projection-path type-override-fn-id target-path]}]
-                                             (when-let [{:keys [type physical]} (aliases (first projection-path))]
-                                               (when (and (= "projection" expression-kind) (= physical type-override-fn-id))
-                                                 [id {:type type :type-override-fn-id physical :target-path target-path}]))))
+                                             (when-let [{:keys [type physical binding-type binding-physical]} (aliases (first projection-path))]
+                                               (when (and (= "projection" expression-kind)
+                                                          (= (or binding-physical physical) type-override-fn-id))
+                                                 [id {:type (or binding-type type)
+                                                      :type-override-fn-id type-override-fn-id :target-path target-path}]))))
                                      rows)]
                   (when-let [entries (seq (domains/authored owner rows policies identity))]
                     [(:id (migration/input-type-record {:id owner})) (vec entries)]))))
@@ -327,11 +375,23 @@
 (defn attach-aliases
   [plan aliases]
   (if-let [aliases (seq (filter (comp :type val) aliases))]
-    (let [bindings (get-in plan [:additions :input-binding])
-          aliases (into {} aliases)
-          projected (into #{} (keep #(when (= "projection" (:expression-kind %))
-                                       (first (:projection-path %))))
+    (let [aliases (into {} aliases)
+          revise (partial revise-projection-type aliases)
+          plan (-> plan
+                   (update-in [:additions :input-binding] #(mapv revise %))
+                   (update-in [:additions :input-binding-version] #(mapv revise %)))
+          bindings (get-in plan [:additions :input-binding])
+          projected (into #{} (keep (fn [{:keys [id expression-kind projection-path]}]
+                                      (let [slot (first projection-path)
+                                            expected (get-in aliases [slot :binding-id] id)]
+                                        (when (and (= "projection" expression-kind) (= id expected)) slot))))
                           bindings)
+          defaults (into #{} (filter #(get-in aliases [% :default-nil?])) projected)
+          defaulted (fn [rows]
+                      (mapv #(cond-> %
+                               (and (defaults (:slot-id %)) (nil? (:input-default %)))
+                               (assoc :input-default {:value nil}))
+                            rows))
           entries (->> (get-in plan [:additions :fn-slot])
                        (keep (fn [{:keys [slot-id id fn-id position]}]
                                (when-let [{:keys [type physical]} (and (projected slot-id) (aliases slot-id))]
@@ -347,6 +407,8 @@
                              (assoc row :constraint constraint)
                              row)) rows))]
       (-> plan
+          (update-in [:additions :fn-slot] defaulted)
+          (update-in [:additions :fn-slot-version] defaulted)
           (update-in [:additions :fn] (partial attach :id))
           (update-in [:additions :fn-version] (partial attach :fn-id))))
     plan))

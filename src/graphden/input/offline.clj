@@ -84,7 +84,8 @@
         plan (-> (migration/plan canonical (set (keys structural-aliases)) forwards aliases replacements)
                  (assoc :source-fingerprint (migration/fingerprint source))
                  (update :changes #(merge-with into % nominals))
-                 (types/attach-aliases structural-aliases))
+                 (types/attach-aliases structural-aliases)
+                 (types/attach-type-values field-domains source))
         plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains))]

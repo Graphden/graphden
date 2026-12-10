@@ -19,6 +19,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.scopes :as scopes]
     [graphden.input.surface :as surface]
+    [graphden.input.type-values :as type-values]
     [graphden.input.variables :as variables]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
@@ -26,9 +27,9 @@
 
 
 (defn- expression-of
-  [row scope]
+  [ctx row scope]
   (case (:expression-kind row)
-    "value" (cond-> {:kind :value :value (:value row)}
+    "value" (cond-> {:kind :value :value (type-values/resolve-literal row #(:type (descriptor/resolve-descriptor ctx %)))}
               (:resolver-fn-id row) (assoc :resolver-fn-id (:resolver-fn-id row)))
     "ref" {:kind :ref :fn-id (:ref-fn-id row)}
     "projection" {:kind :projection :scope [(first scope) (into (or (:origin-use-path row) []) (:projection-scope-path row))]
@@ -65,7 +66,7 @@
   [ctx scope contract row]
   (let [path (:target-path row)
         expected (:type (descriptor/node-at contract path))
-        expression (expression-of row scope)
+        expression (expression-of ctx row scope)
         dispatch (case (:kind expression)
                    :ref (reference-mode ctx scope (:id row) (:fn-id expression) expected)
                    :value (if-let [target (:resolver-fn-id row)]

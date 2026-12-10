@@ -5,6 +5,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
+    [graphden.input.type-values :as type-values]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -14,6 +15,7 @@
     [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]
     [graphden.types.nominal :as nominal]
+    [graphden.types.validator :as validator]
     [graphden.util.ns-path :as ns-path]))
 
 
@@ -258,6 +260,53 @@
          (immutable-born-row? (fns base) (fn-versions base) branch cutoff shape)
          (immutable-born-row? membership (member-versions (:id membership)) branch cutoff
                               [:fn-id :slot-id :position :input-default]))))
+
+
+(defn attach-type-values
+  "Lower a literal named type to an exact dependency of the native validator.
+   The original binding IDs and snapshots remain available for rollback."
+  [plan {:keys [native-ids fields] :as domains} source]
+  (let [[root & other-branches] (:branch source)
+        branch (:id root)]
+    (if (and (uuid? branch) (empty? other-branches) (nil? (:base-branch-id root)) (empty? (:branch-merge source))
+             (contains? native-ids type-values/validator-id)
+             (get-in fields [type-values/validator-field :canonical?]))
+      (let [fns (into {} (map (juxt :id identity)) (:fn source))
+            paths (ns-path/path-map (:ns source))
+            named (nominal-names (:fn source) paths)
+            published (into {} (map (juxt (comp :id first) first)) (published-nominal-rows domains paths fns))
+            fn-versions (group-by :fn-id (:fn-version source))
+            originals (into {} (map (juxt :id identity)) (:binding source))
+            versions (group-by :binding-id (:binding-version source))
+            shape [:name :constraint :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id]
+            binding-shape [:fn-id :slot-id :value :value-present :ref-fn-id :resolver-fn-id]
+            policies
+            (into {}
+                  (keep (fn [{:keys [id value] :as row}]
+                          (when (and (keyword? value) (not (types/primitive? value))
+                                     (type-values/validator-literal? row))
+                            (let [[type-id & ambiguous] (named value)
+                                  type-row (fns type-id)
+                                  original (originals id)
+                                  history (versions id)
+                                  birth (some->> history (map :change-revision) (filter pos-int?) seq (apply min))]
+                              (when (and (empty? ambiguous) (published type-id) birth (empty? (:parent-ids type-row))
+                                         (= value (:value original)) (= type-values/validator-field (:slot-id original))
+                                         (immutable-born-row? original history branch birth binding-shape)
+                                         (immutable-born-row? type-row (fn-versions type-id) branch birth shape)
+                                         (migration/same-edn? (mapv type-row shape) (mapv (published type-id) shape))
+                                         (binding [types/*type-aliases-override* (atom {})]
+                                           (try (validator/checked-type (:constraint type-row)) true
+                                                (catch clojure.lang.ExceptionInfo _ false))))
+                                [id [nominal/tag (str type-id)]])))))
+                  (get-in plan [:additions :input-binding]))
+            revise (fn [id-key rows]
+                     (mapv (fn [row]
+                             (if-let [value (policies (id-key row))] (assoc row :value value) row)) rows))]
+        (-> plan
+            (update-in [:additions :input-binding] (partial revise :id))
+            (update-in [:additions :input-binding-version] (partial revise :input-binding-id))))
+      plan)))
 
 
 (defn- generic-native-aliases

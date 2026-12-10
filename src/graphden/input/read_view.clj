@@ -6,6 +6,7 @@
     [graphden.input.authority :as authority]
     [graphden.input.context :as context]
     [graphden.input.list-constructor-receipt :as receipt]
+    [graphden.input.type-values :as type-values]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]
@@ -65,6 +66,7 @@
                 (mapcat :parent-ids fns)
                 (mapcat (juxt :input-type-fn-id :return-type-fn-id :base-fn-id :element-fn-id) fns)
                 (map :type-fn-id slots)
+                (keep type-values/reference-id bindings)
                 (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id) bindings))))
 
 
@@ -91,8 +93,8 @@
             slots (exact-rows storage :slot (into #{} (map :slot-id) members))
             edges (if detached
                     (map (fn [row]
-                           (if (and (= detached [(:fn-id row) (:id row)]) (= "ref" (:expression-kind row)))
-                             (dissoc row :ref-fn-id)
+                           (if (= detached [(:fn-id row) (:id row)])
+                             (dissoc row :ref-fn-id :value)
                              row)) bindings)
                     bindings)
             found (set (keys (:fns view)))

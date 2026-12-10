@@ -15,6 +15,7 @@
     [graphden.executor.composition.core :as composition]
     [graphden.executor.context :as exec-context]
     [graphden.executor.interface :as exec]
+    [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.access :as access]
     [graphden.input.compile :as input-compile]
@@ -43,6 +44,8 @@
     [graphden.storage.protocol.postgres-test-helpers :as th]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
+    [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]
     [graphden.versioning.identity-repair :as identity-repair]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.input :as input-storage]
@@ -1189,6 +1192,49 @@
                 (is (= [false false] ((juxt :required :required-now?) (get routes [:map :headers])))))
               (is (= :execution-error/type-mismatch (attempt #(respond {:body false} (context)))))
               (is (= :execution-error/type-mismatch (attempt #(invoke {:headers {:Content-Type 42}} (context))))))
+            (is (= {:status :restored} (offline/restore! base artifact)))
+            (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))))
+
+
+(deftest offline-validator-resolves-a-named-type-from-its-stored-identity
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          native (assoc (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :ensure-type]) :name :ensure-type)
+          type {:namespace "core.refinements" :name :keyword-map :map {:key :keyword :value :any}}
+          checked {:namespace "test.validated-literal" :name :checked :parent :ensure-type
+                   :args {:type {:value :keyword-map}}}
+          forms [type (dissoc native :impl) checked]
+          records (parse/parse-prepared-module (parse/prepare-module forms {} {}))
+          packages {:fn-defs [type checked] :base-fn-defs {:ensure-type native}}
+          native-id (record-ids/fn-id "core.logic" :ensure-type)
+          owner (record-ids/fn-id "test.validated-literal" :checked)
+          type-id (record-ids/fn-id "core.refinements" :keyword-map)
+          signature (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})]
+                      (registry/record-rich-types! native-id :ensure-type native)
+                      (get-in @registry/*rich-types-override* [:by-id native-id]))
+          natives (with-meta {:ensure-type (:impl native)} {::owned/native-signatures {native-id signature}})
+          context #(exec-context/create-context {:storage storage :base-fns natives})]
+      (tx/in-transaction storage
+                         (fn [st]
+                           (doseq [kind [:any :jsonb :keyword]]
+                             (sp/create-entity st :fn {:id (record-ids/primitive-fn-id kind) :name (name kind)}))
+                           (composition/write-records! st records (package-loader/sync-namespaces! st (set (map :namespace forms))))))
+      (let [source (offline/snapshot base)
+            literal (first (filter #(= owner (:fn-id %)) (:binding source)))
+            run-old (fn [value] (exec/execute-with-named-args (context) owner {:value value}))
+            valid {:a false}
+            invalid {"a" false}
+            expected (binding [types/*type-aliases-override* (atom {:keyword-map [:map :keyword :any]})]
+                       [(run-old valid) (attempt #(run-old invalid))])]
+        (with-redefs [package-loader/load-packages (constantly packages)]
+          (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
+            (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+            (is (= {:status :applied} (offline/apply! base artifact)))
+            (is (= :keyword-map (:value (sp/read-entity base :binding (:id literal)))))
+            (is (= [nominal/tag (str type-id)] (:value (sp/read-entity storage :input-binding (:id literal)))))
+            (let [invoke (compile-from-storage storage owner natives)
+                  run #(invoke {:value %} (context))]
+              (is (= [valid :execution-error/type-mismatch] expected [(run valid) (attempt #(run invalid))])))
             (is (= {:status :restored} (offline/restore! base artifact)))
             (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))))
 

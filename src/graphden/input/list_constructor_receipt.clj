@@ -14,18 +14,28 @@
 (def tag "graphden.input/list-constructor/1")
 
 
+(def ^:private append-only-tag "graphden.input/list-constructor/2")
+
+
+(defn append-only?
+  [descriptor-receipt]
+  (and (vector? descriptor-receipt) (= append-only-tag (first descriptor-receipt))))
+
+
 (defn receipt
-  [{:keys [owner-id target-id items]} element-id return-id type]
+  [{:keys [owner-id target-id items tail]} element-id return-id type]
   (let [element (types/list-elem type)
         schema (if (and (keyword? element) (not (some #{element} (conj ids/primitive-names :never))))
                  [:list [:graphden.input/nominal (str element-id)]] type)]
-    [tag (str owner-id) (str target-id) (str element-id) (str return-id)
+    [(if (= :append-only tail) append-only-tag tag)
+     (str owner-id) (str target-id) (str element-id) (str return-id)
      (mapv #(not= :projection (:kind %)) items) (migration/stable-edn schema)]))
 
 
 (defn- identities
   [descriptor-receipt]
-  (when (and (vector? descriptor-receipt) (= tag (first descriptor-receipt)))
+  (when (and (vector? descriptor-receipt)
+             (or (= tag (first descriptor-receipt)) (append-only? descriptor-receipt)))
     (let [[_ owner target element returned required schema] descriptor-receipt
           ids (when (and (= 7 (count descriptor-receipt)) (every? string? [owner target element returned]))
                 (mapv parse-uuid [owner target element returned]))]
@@ -34,7 +44,8 @@
                      (string? schema) (< (count schema) 65536))
         (context/reject! :invalid-list-constructor {}))
       (merge (builder/origin (first ids) (second ids))
-             {:element-id (nth ids 2) :return-id (nth ids 3) :required required :schema schema}))))
+             {:element-id (nth ids 2) :return-id (nth ids 3) :required required :schema schema
+              :append-only? (append-only? descriptor-receipt)}))))
 
 
 (defn dependency-ids

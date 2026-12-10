@@ -21,7 +21,8 @@
 
 (defn implementation
   [ctx base]
-  (when-let [{:keys [builder-id owner-id element-id return-id required list-type nominal-element?]} (receipt/parsed-origin ctx (get-in ctx [:fns base :constraint]))]
+  (when-let [{:keys [builder-id owner-id element-id return-id required list-type nominal-element? append-only?]}
+             (receipt/parsed-origin ctx (get-in ctx [:fns base :constraint]))]
     (let [{:keys [parent-ids input-type-fn-id return-type-fn-id]} (get-in ctx [:fns base])
           fields (:fields (descriptor/resolve-contract ctx base))
           members (sort-by :position (get-in ctx [:members input-type-fn-id]))
@@ -59,7 +60,8 @@
          :root-entry (cond-> {:fn-id base :args args :return return-type :effects #{}
                               :execution #{:jvm-server} :taint-propagate? true}
                        polymorphic? (assoc :return-type-rule result-type))
-         :generated-list {:owner-id owner-id :operands operands :infer-return? polymorphic?}
+         :generated-list (cond-> {:owner-id owner-id :operands operands :infer-return? polymorphic?}
+                           append-only? (assoc :append-only? true))
          :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)
          :argument-declarations (into {} (map (fn [field] [(:name field) (assoc field :type (get args (:name field)))])) fields)
          :native-schema (native/schema base fields args return-type-fn-id return-type)

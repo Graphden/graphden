@@ -58,6 +58,22 @@
   (is (= :invalid-list-chain (reason #(let [[head] (fixture [] [])] (builder/link-fragments [head head]))))))
 
 
+(deftest append-only-continuation-round-trips-through-declarations
+  (let [[head child] (fixture [1 2] {:append [3]})
+        append-only (assoc head :tail :append-only)
+        field {:id (:target-id head) :type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        owners (mapv :owner-id [append-only child])
+        records (list-records/materialize-chain [append-only child] field {})
+        recovered (list-records/recover-chain owners (:id field) field {} records)
+        source (builder/emit-fragment append-only {})]
+    (is (= (dissoc append-only :owner-id :target-id)
+           (builder/parse-fragment (:binding-id head) source {})))
+    (is (= [append-only child] (:fragments recovered)))
+    (is (nil? (:open-continuation (builder/link-fragments [append-only]))))
+    (is (= [(:binding-id head)] (get-in recovered [:bindings 1 :scope-path])))
+    (is (= [(:tail-id head)] (get-in recovered [:bindings 1 :target-path])))))
+
+
 (deftest source-planner-records-the-authored-chain-only
   (let [base {:namespace "demo" :name :consume :args {:xs {:type [:list :any]}} :return-type :any}
         head {:namespace "demo" :name :head :parent :consume :args {:xs [1]}}

@@ -192,7 +192,7 @@
 (defn- original-list
   [{:keys [items tail] :as spec} spelling input]
   (when (and (list-origin? spelling) (map? spec) (= #{:items :tail} (set (keys spec)))
-             (vector? items) (#{:open :closed} tail))
+             (vector? items) (#{:open :append-only :closed} tail))
     (let [[_ wrapper overrides authored-tail] spelling
           originals (mapv #(original-list-item %2 (get overrides %1) input) (range) items)
           closed? (= :closed (or authored-tail tail))]
@@ -493,6 +493,7 @@
 (defn- list-spelling
   [raw tail]
   (let [bare? (vector? raw)
+        tail (if (= :append-only tail) :open tail)
         items (if bare? raw (:append raw))
         authored-tail (if (and (not bare?) (true? (:closed raw))) :closed :open)]
     (when (or (= authored-tail tail) (and (= :open authored-tail) (= :closed tail)))

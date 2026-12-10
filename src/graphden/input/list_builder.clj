@@ -65,7 +65,7 @@
    (let [{:keys [items tail] :as spec} (second form)
          builder-id (fragment-id binding-id)]
      (when-not (and (map? spec) (= #{:items :tail} (set (keys spec)))
-                    (vector? items) (contains? #{:open :closed} tail))
+                    (vector? items) (contains? #{:open :append-only :closed} tail))
        (reject! :invalid-list-builder))
      {:binding-id binding-id :builder-id builder-id :tail tail
       :tail-id (ids/slot-id builder-id :tail)
@@ -196,6 +196,14 @@
                    :expression-kind "value" :value [] :value-present true}))
 
 
+(defn invocation-tail-default
+  "An append-only builder accepts authored continuations. When this use has
+   no continuation, invocation consumes an empty tail."
+  [fn-id {:keys [base-fn-id generated-list argument-paths]}]
+  (when (and (= base-fn-id fn-id) (:append-only? generated-list))
+    (empty-tail-binding {:builder-id fn-id :tail-id (first (:tail argument-paths))})))
+
+
 (defn certified-terminal-row
   "Identify the original invocation at the generated builder's own address."
   [ctx id [root path] contract implementation]
@@ -231,7 +239,7 @@
     (if-let [{:keys [owner-id target-id binding-id builder-id tail] :as current} (first remaining)]
       (do
         (when-not (and (= (origin owner-id target-id) (select-keys current [:owner-id :target-id :binding-id :builder-id :tail-id]))
-                       (contains? #{:open :closed} tail) (not-any? #{binding-id} path)
+                       (contains? #{:open :append-only :closed} tail) (not-any? #{binding-id} path)
                        (or (nil? prior) (= target-id (:target-id prior))))
           (reject! :invalid-list-chain))
         (when (= :closed (:tail prior)) (reject! :closed-list-continuation))

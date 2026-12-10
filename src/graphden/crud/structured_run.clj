@@ -173,7 +173,7 @@
       (let [frozen (view/collect storage root authorize!)
             {:keys [invoke surface targets] :as prepared} (prepare (assoc ctx :storage storage) frozen root)
             graph-hash (source-hash frozen)]
-        (arguments/route-values surface args)
+        (arguments/route-values surface (if (nil? args) {} args))
         (when-let [check! (:validate-args! prepared)] (check! args))
         (assoc (dissoc prepared :analysis :surface :targets :validate-args!) :fn-version-id (lookup/resolve-fn-version-id (assoc ctx :storage storage) root)
                :graph-hash graph-hash

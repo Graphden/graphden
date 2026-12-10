@@ -10,14 +10,17 @@
     [graphden.crud.structured-run :as structured-run]
     [graphden.executor.compile.bindings :as compile-bindings]
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.renames :as renames]
     [graphden.executor.context :as exec-context]
     [graphden.executor.interface :as exec]
     [graphden.executor.runtime :as runtime]
     [graphden.input.access :as access]
+    [graphden.input.compile :as input-compile]
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
+    [graphden.input.read-view :as input-view]
     [graphden.input.references :as input-refs]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-edit]
@@ -106,6 +109,41 @@
     {::owned/native-signatures
      {id {:fn-id id :name name :args args :return result
           :effects #{} :execution #{:jvm-server}}}}))
+
+
+(defn- native-registry
+  [& groups]
+  (with-meta (apply merge groups)
+    {::owned/native-signatures (apply merge (map (comp ::owned/native-signatures meta) groups))}))
+
+
+(defn- compile-from-storage
+  [storage owner natives]
+  (let [signatures (::owned/native-signatures (meta natives))
+        trusted (into {} (map (fn [[id signature]] [id {:signature signature :impl (get natives (:name signature))}]))
+                      signatures)
+        frozen (input-view/collect storage owner (tenancy/browser-source-policy storage))]
+    (:invoke (input-compile/compile-stored frozen owner trusted))))
+
+
+(defn- install-original!
+  [storage module primitives declarations]
+  (let [legacy (->> declarations
+                    (mapv #(assoc % :namespace module))
+                    (#(parse/prepare-module % {} {}))
+                    parse/parse-prepared-module
+                    (group-by :kind))]
+    (tx/in-transaction storage
+                       (fn [st]
+                         (let [ns-id (:id (sp/create-entity st :ns {:name module}))]
+                           (doseq [type primitives]
+                             (sp/create-entity st :fn {:id (record-ids/primitive-fn-id type) :name (name type)}))
+                           (doseq [kind [:fn :slot :fn-slot :binding :binding-list-item]
+                                   row (get legacy kind)]
+                             (sp/create-entity st kind
+                                               (cond-> (dissoc row :kind)
+                                                 (and (= :fn kind) (:name row)) (assoc :namespace-id ns-id)))))))
+    legacy))
 
 
 (deftest viewer-graph-subtree-projects-only-remaining-inputs-test
@@ -379,7 +417,7 @@
         (mapv (fn [items]
                 (let [{:keys [fn-id slot-id list-closed]} (bindings (:binding-id (first items)))]
                   (assoc (list-builder/origin fn-id slot-id)
-                         :tail (if list-closed :closed :open)
+                         :tail (if list-closed :closed :append-only)
                          :items (mapv #(assoc (select-keys % [:id :position :value]) :kind :value) items))))
               (partition-by :binding-id (:items port)))]
     (assert (= :seq (:kind port)))
@@ -395,37 +433,25 @@
           list-id (record-types/resolve-type-ref list-type {})
           native (record-ids/fn-id module :collect)
           sealed (record-ids/fn-id module :sealed)
+          roots (mapv (partial record-ids/fn-id module) [:prefix :add-middle :sealed])
           declarations [{:name :collect :args {:items list-type} :return-type list-type}
                         {:name :prefix :parent :collect :args {:items {:append ["one" "two"]}}}
                         {:name :add-middle :parent :prefix :args {:items {:append ["three"]}}}
                         {:name :sealed :parent :add-middle :args {:items {:append ["four"] :closed true}}}]
-          legacy (->> declarations
-                      (mapv #(assoc % :namespace module))
-                      (#(parse/prepare-module % {} {}))
-                      parse/parse-prepared-module
-                      (group-by :kind))
-          ns-id (:id (sp/create-entity storage :ns {:name module}))
-          _ (doseq [type [:text :sequence]]
-              (sp/create-entity storage :fn {:id (record-ids/primitive-fn-id type) :name (name type)}))
+          legacy (install-original! storage module [:text :sequence] declarations)
           natives (trusted-native native :collect {:items list-type} list-type
                                   (fn [args _] (vec (runtime/resolve-arg args :items))))]
-      (tx/in-transaction storage
-                         (fn [st]
-                           (doseq [kind [:fn :slot :fn-slot :binding :binding-list-item]
-                                   row (get legacy kind)]
-                             (sp/create-entity st kind
-                                               (cond-> (dissoc row :kind)
-                                                 (= :fn kind) (assoc :namespace-id ns-id))))))
       (let [old (exec-context/create-context {:storage storage :base-fns natives})
             field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
             records (group-by :kind (resolved-literal-list legacy sealed field))
             executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
             membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
-            expected (exec/execute-with-named-args old sealed {})
+            expected (mapv #(exec/execute-with-named-args old % {}) roots)
             item-ids (into #{} (map :id) (:binding-list-item legacy))]
-        (is (= ["one" "two" "three" "four"] expected))
-        (is (= :execution-error/unknown-arg-name
-               (attempt #(exec/execute-with-named-args old sealed {:items ["outside"]}))))
+        (is (= [["one" "two"] ["one" "two" "three"] ["one" "two" "three" "four"]] expected))
+        (doseq [root roots]
+          (is (= :execution-error/unknown-arg-name
+                 (attempt #(exec/execute-with-named-args old root {:items ["outside"]})))))
         (tx/in-transaction storage
                            (fn [st]
                              (doseq [owner executable
@@ -436,12 +462,120 @@
                              (doseq [kind [:fn :slot :fn-slot :input-binding]
                                      row (get records kind)]
                                (sp/create-entity st kind (dissoc row :kind)))))
+        (let [cold (exec-context/create-context {:storage storage :base-fns natives})]
+          (doseq [[root result] (map vector roots expected)]
+            (doseq [args [nil {}]]
+              (let [plan (structured-run/plan cold root args)]
+                (is (= result ((:invoke plan) args cold)))))
+            (is (= :input/compile-rejected
+                   (attempt #(structured-run/plan cold root {:items ["outside"]})))))
+          (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids))))))))))
+
+
+(deftest resolved-callback-capture-survives-stored-run-test
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.resolved-callback"
+          fn-id (partial record-ids/fn-id module)
+          apply-id (fn-id :apply-transform)
+          join-id (fn-id :join)
+          owner (fn-id :transform)
+          callback [:fn {:part :text} :text #{} #{:jvm-server}]
+          apply-args {:transform callback :part :text :suffix :text :enabled :bool}
+          join-args {:part :text :suffix :text}
+          forms [{:name :apply-transform :args apply-args :return-type :text}
+                 {:name :join :args join-args :return-type :text}
+                 {:name :transform :parent :apply-transform :args {:transform :join}}]
+          legacy (install-original! storage module [:text :bool :fn] forms)
+          calls (atom [])
+          apply-base (trusted-native apply-id :apply-transform apply-args :text
+                                     (fn [args _]
+                                       (if (runtime/resolve-arg args :enabled)
+                                         (let [f (runtime/resolve-arg args :transform)
+                                               part (runtime/resolve-arg args :part)]
+                                           (str (f (str part "-1")) "|" (f (str part "-2"))))
+                                         "skipped")))
+          join-base (trusted-native join-id :join join-args :text
+                                    (fn [args _]
+                                      (let [pair (mapv #(runtime/resolve-arg args %) [:part :suffix])]
+                                        (swap! calls conj pair)
+                                        (apply str pair))))
+          natives (native-registry apply-base join-base)
+          callback-port (record-ids/slot-id apply-id :transform)
+          suffix-port (record-ids/slot-id join-id :suffix)
+          outer-suffix (record-ids/slot-id apply-id :suffix)
+          graph (lookups/build-lookups {:fns (:fn legacy) :slots (:slot legacy)
+                                        :fn-slots (:fn-slot legacy) :bindings (:binding legacy)})
+          port (some #(when (= callback-port (:slot-id %)) %) (compile-bindings/collect-bindings owner graph))
+          use-id (:id (some #(when (= [owner callback-port join-id] ((juxt :fn-id :slot-id :ref-fn-id) %)) %)
+                            (:binding legacy)))
+          cases [{:part "outer" :suffix "!" :enabled true}
+                 {:part "" :suffix "-" :enabled true}
+                 {:part "outer" :suffix "" :enabled true}
+                 {:part "unused" :suffix "unused" :enabled false}]
+          observe (fn [run args] (reset! calls []) [(run args) @calls])]
+      (is (= [:ref join-id true] ((juxt :kind :ref-id :is-fn) port)))
+      (is (= [:part] (renames/hof-lambda-params join-id callback-port port owner graph)))
+      (let [old (exec-context/create-context {:storage storage :base-fns natives})
+            v1 #(exec/execute-with-named-args old owner %)
+            expected (mapv #(observe v1 %) cases)
+            artifact (offline/artifact (offline/snapshot base))
+            projection {:fn-id owner :scope-path [use-id] :target-path [suffix-port]
+                        :expression-kind "projection" :value-present false
+                        :projection-scope-path [] :projection-path [outer-suffix]}]
+        (is (= ["outer-1!|outer-2!" [["outer-1" "!"] ["outer-2" "!"]]] (first expected)))
+        (is (= ["skipped" []] (peek expected)))
+        (is (= {:status :applied} (offline/apply! base artifact)))
+        (sp/create-entity storage :input-binding projection)
         (let [cold (exec-context/create-context {:storage storage :base-fns natives})
-              plan (structured-run/plan cold sealed {})]
-          (is (= expected ((:invoke plan) {} cold)))
-          (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
-          (is (= :input/compile-rejected
-                 (attempt #(structured-run/plan cold sealed {:items ["outside"]})))))))))
+              invoke (compile-from-storage storage owner natives)
+              v2 #(invoke % cold)]
+          (is (= expected (mapv #(observe v2 %) cases)))
+          (is (= :execution-error/unknown-arg-name (attempt #(v1 (assoc (first cases) :transform "occupied")))))
+          (is (= :input/compile-rejected (attempt #(v2 (assoc (first cases) :transform "occupied")))))
+          (is (= :unsupported-run-signature
+                 (try (structured-run/plan cold owner (first cases))
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))))
+
+
+(deftest migrated-sibling-references-preserve-shared-effect-demand-test
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.resolved-demand"
+          fn-id (partial record-ids/fn-id module)
+          source (fn-id :read)
+          owner (fn-id :shared)
+          consumer-args {:enabled :bool :left :text :right :text}
+          forms [{:name :join-when :args consumer-args :return-type :text}
+                 {:name :read :args {} :return-type :text}
+                 {:name :shared :parent :join-when :args {:left :read :right :read}}]
+          legacy (install-original! storage module [:bool :text] forms)
+          reads (atom 0)
+          reader (vary-meta (trusted-native source :read {} :text
+                                            (fn [_ _] (str (swap! reads inc))))
+                            assoc-in [::owned/native-signatures source :effects] #{:io})
+          consumer (trusted-native (fn-id :join-when) :join-when consumer-args :text
+                                   (fn [args _]
+                                     (if (runtime/resolve-arg args :enabled)
+                                       (str (runtime/resolve-arg args :left)
+                                            (runtime/resolve-arg args :right))
+                                       "skipped")))
+          natives (native-registry consumer reader)
+          old (exec-context/create-context {:storage storage :base-fns natives})
+          observe (fn [run]
+                    (mapv (fn [enabled]
+                            (reset! reads 0)
+                            [(run {:enabled enabled}) @reads])
+                          [false true false true]))
+          expected (observe #(exec/execute-with-named-args old owner %))
+          artifact (offline/artifact (offline/snapshot base))]
+      (is (= [["skipped" 0] ["11" 1] ["skipped" 0] ["11" 1]] expected))
+      (is (= {:status :applied} (offline/apply! base artifact)))
+      (let [cold (exec-context/create-context {:storage storage :base-fns natives})
+            v2 (compile-from-storage storage owner natives)
+            ids (set (map :id (:binding legacy)))]
+        (is (= expected (observe #(v2 % cold))))
+        (is (= ids (set (keys (sp/read-entities storage :input-binding ids)))))))))
 
 
 (deftest offline-artifact-replays-paired-scalar-rename-history

@@ -92,7 +92,7 @@
         surface (assoc (:public-input analysis) :whole-record-inputs whole-record-inputs)]
     (executor/named-input-closure
       (fn [supplied ctx]
-        (let [[values sources] (arguments/route-sources surface supplied)]
+        (let [[values sources] (arguments/route-sources surface (if (nil? supplied) {} supplied))]
           (invoke values sources ctx))))))
 
 

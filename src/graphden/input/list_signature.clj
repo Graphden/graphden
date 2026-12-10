@@ -90,8 +90,9 @@
         :owner-bindings (filterv #(and (= owner-id (:fn-id %)) (= "projection" (:expression-kind %))) contribution)
         :list-implementation
         (cond-> {:base-fn-id builder-id :root-entry root-entry
-                 :generated-list {:owner-id owner-id :operands (mapv :name (pop fields))
-                                  :infer-return? polymorphic?}
+                 :generated-list (cond-> {:owner-id owner-id :operands (mapv :name (pop fields))
+                                          :infer-return? polymorphic?}
+                                   (= :append-only (:tail fragment)) (assoc :append-only? true))
                  :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)}
           (and (= merge-maps-slot target-id) (= '[:list [:union :null [:map a :any]]] type))
           (assoc :argument-declarations (into {} (map (juxt :name identity)) fields)))}))))

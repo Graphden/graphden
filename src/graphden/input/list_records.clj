@@ -140,10 +140,14 @@
                          (and (= owner-id (:fn-id %)) (= use-path (:scope-path %))
                               (contains? field-ids (first (:target-path %))))) (:input-binding rows-by-kind))
         seal-id (ids/binding-id builder-id tail-id)
-        declarations (concat (filter #(contains? #{builder-id input-id} (:id %)) (:fn rows-by-kind))
+        constructors (filter #(contains? #{builder-id input-id} (:id %)) (:fn rows-by-kind))
+        declarations (concat constructors
                              (filter #(contains? field-ids (:id %)) (:slot rows-by-kind))
                              memberships (remove #(= seal-id (:id %)) own))
-        tail (if (some #(= seal-id (:id %)) own) :closed :open)]
+        tail (cond
+               (some #(= seal-id (:id %)) own) :closed
+               (some #(receipt/append-only? (:constraint %)) constructors) :append-only
+               :else :open)]
     (recover (assoc origin :tail tail) field name->id declarations use-path)))
 
 

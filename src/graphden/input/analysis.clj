@@ -140,6 +140,7 @@
                          (concat (map #(assoc % :origin-use-path (second scope)) bindings) additional-rows
                                  (get-in ctx [::use-bindings fn-id])))
              terminal (or (get legacy-list-ends scope)
+                          (lists/invocation-tail-default fn-id (get implementations fn-id))
                           (lists/certified-terminal-row ctx fn-id scope contract (get implementations fn-id)))
              local (filterv #(empty? (:scope-path %)) owned)
              local (if (and (= fn-id (:fn-id terminal)) (not-any? #(= (:target-path terminal) (:target-path %)) local))

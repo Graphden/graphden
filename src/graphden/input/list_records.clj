@@ -26,8 +26,10 @@
    its entire declared schema and exact physical type FK."
   [{:keys [id type type-id] :as field} names]
   (if-let [branch (and (shapes/union-type? type) (history/vector-binding-type id type))]
-    (do
-      (when-not (= type-id (types/resolve-type-ref type names)) (reject! :list-element-declarations-required))
+    (let [prior (history/prior-declaration-type id type)]
+      (when-not (or (= type-id (types/resolve-type-ref type names))
+                    (and prior (= type-id (types/resolve-type-ref prior names))))
+        (reject! :list-element-declarations-required))
       (assoc field :type branch :type-id (types/resolve-type-ref branch names)))
     field))
 

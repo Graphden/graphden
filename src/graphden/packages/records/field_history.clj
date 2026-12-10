@@ -57,6 +57,13 @@
     (if (and after (= declared after)) before declared)))
 
 
+(defn prior-declaration-type
+  "Return the published predecessor for this exact field and declaration."
+  [slot declared]
+  (let [{:keys [before after]} (or (nullable-collections slot) (revisions slot))]
+    (when (and after (= declared after)) before)))
+
+
 (defn vector-binding-type
   "Keep the original append semantics when the slot now also admits nil."
   [slot type]

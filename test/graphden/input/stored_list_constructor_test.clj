@@ -6,13 +6,31 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as record-types]
     [graphden.packages.sync :as sync]
     [graphden.types.core :as types]))
+
+
+(deftest only-the-published-list-field-can-reuse-its-previous-type-id
+  (let [field-id (ids/slot-id (ids/fn-id "core.hof" :every?) :coll)
+        sequence-id (ids/primitive-fn-id :sequence)
+        nullable-collection '[:union :null [:list a] [:set a]]
+        current (record-types/resolve-type-ref nullable-collection {})
+        field {:id field-id :type nullable-collection :type-id sequence-id}]
+    (doseq [descriptor [field (assoc field :type-id current)]]
+      (is (= {:id field-id :type '[:list a] :type-id sequence-id}
+             (list-records/constructor-field descriptor {}))))
+    (doseq [descriptor [(assoc field :id (random-uuid) :type '[:union [:list a] [:set a]])
+                        (assoc field :type-id (ids/primitive-fn-id :text))]]
+      (is (= :list-element-declarations-required
+             (try (list-records/constructor-field descriptor {}) nil
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
 
 
 (use-fixtures :each (fn [run]

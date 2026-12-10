@@ -50,6 +50,7 @@
                    (:fn-slot source))
      :names name->id
      :declarations fn-defs :prepared prepared
+     :native-definitions (vals base-defs)
      :native-ids (into #{} (map (fn [[name definition]] (ids/fn-id (:namespace definition) name))) base-defs)}))
 
 
@@ -100,7 +101,7 @@
 (defn- record-receipts
   [{:keys [aliases fields fns members member-versions names birth]} definition original]
   (let [owner (first original)
-        staged (precise/record-declaration definition original names)
+        staged (precise/record-declaration definition original names (:id owner))
         row (first (:declaration-records staged))
         slot-shape [:id :name :type-fn-id :required :source-slot-id :org-id]
         member-shape [:fn-id :slot-id :position :input-default]
@@ -127,9 +128,29 @@
           entries)))
 
 
+(defn- published-record-rows
+  [{:keys [declarations names native-definitions]} fns paths]
+  (concat
+    (keep (fn [{:keys [fn-id namespace type] :as definition}]
+            (when (and (map? type) (seq type) (not-any? definition [:parent :parents :return-type])
+                       (= namespace (paths (:namespace-id (fns fn-id)))))
+              [definition (parse/parse-fn-def definition names)]))
+          declarations)
+    (keep (fn [{:keys [name namespace return-type] :as native}]
+            (when (and (map? return-type) (seq return-type))
+              (let [[base & rows] (parse/parse-fn-def native names)
+                    return-id (:return-type-fn-id base)
+                    stored-base (fns (ids/fn-id namespace name))
+                    return-row (some #(when (and (= :fn (:kind %)) (= return-id (:id %))) %) rows)]
+                (when (and return-row (= return-id (:return-type-fn-id stored-base))
+                           (= namespace (paths (:namespace-id stored-base))))
+                  [{:namespace namespace :type return-type} (into [return-row] (remove #(= return-row %)) rows)]))))
+          native-definitions)))
+
+
 (defn canonical-record-domains
   "Restore published structural field domains on unchanged record identities."
-  [{:keys [declarations names]} source]
+  [{:keys [names] :as domains} source]
   (let [fns (into {} (map (juxt :id identity)) (:fn source))
         fields (into {} (map (juxt :id identity)) (:slot source))
         members (group-by :fn-id (:fn-slot source))
@@ -138,21 +159,20 @@
         paths (ns-path/path-map (:ns source))
         proof {:fields fields :fns fns :member-versions member-versions :names names
                :aliases (nominal-names (:fn source) paths)}
-        shape [:name :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
+        shape [:name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
         member-shape [:id :fn-id :slot-id :position :input-default]
         rewrites
-        (keep (fn [{:keys [fn-id namespace type] :as definition}]
-                (let [row (fns fn-id)
+        (keep (fn [[definition original]]
+                (let [fn-id (:id (first original))
+                      row (fns fn-id)
                       lineage (versions fn-id)]
-                  (when (and (map? type) (seq type) (not-any? definition [:parent :parents :return-type])
-                             row (nil? (:constraint row)) (empty? (:parent-ids row))
-                             (= namespace (paths (:namespace-id row))) (seq lineage)
+                  (when (and row (nil? (:constraint row)) (empty? (:parent-ids row)) (seq lineage)
+                             (or (:name row) (not-any? row [:namespace-id :org-id]))
                              (every? #(and (nil? (:deleted-at %))
                                            (pos-int? (:change-revision %))
                                            (migration/same-edn? (mapv row shape) (mapv % shape))) lineage))
                     (try
-                      (let [original (parse/parse-fn-def definition names)
-                            own-members (filter #(and (= :fn-slot (:kind %)) (= fn-id (:fn-id %))) original)
+                      (let [own-members (filter #(and (= :fn-slot (:kind %)) (= fn-id (:fn-id %))) original)
                             stored-members (members fn-id)
                             birth (select-keys (apply min-key :change-revision lineage) [:branch-id :change-id :change-revision])]
                         (when (and (migration/same-edn? (mapv row shape) (mapv (first original) shape))
@@ -164,9 +184,14 @@
                               [(assoc row :constraint constraint)
                                (mapv #(assoc % :constraint constraint) lineage)]))))
                       (catch clojure.lang.ExceptionInfo _ nil)))))
-              declarations)]
-    {:fn (mapv first rewrites)
-     :fn-version (into [] (mapcat second) rewrites)}))
+              (published-record-rows domains fns paths))
+        unambiguous (into []
+                          (keep (fn [[_ results]]
+                                  (let [[expected & alternatives] results]
+                                    (when (every? #(migration/same-edn? expected %) alternatives) expected))))
+                          (group-by (comp :id first) rewrites))]
+    {:fn (mapv first unambiguous)
+     :fn-version (into [] (mapcat second) unambiguous)}))
 
 
 (defn canonical-nominals

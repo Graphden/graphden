@@ -1038,6 +1038,33 @@
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
+(deftest offline-artifact-retains-the-domain-of-a-native-inline-return
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.inline-return"
+          owner (record-ids/fn-id module :return-rows)
+          result-type {:rows [:list {:key :text}]}
+          native {:name :return-rows :namespace module :args {} :return-type result-type}
+          _ (install-original! storage module [:text :sequence] [native])
+          output {:rows [{:key "example"}]}
+          impl (fn [_ _] output)
+          natives (trusted-native owner :return-rows {} result-type impl)
+          packages {:fn-defs [] :base-fn-defs {:return-rows (assoc native :impl impl)}}
+          ctx #(exec-context/create-context {:storage storage :base-fns natives})
+          expected (exec/execute-with-named-args (ctx) owner {})
+          source (offline/snapshot base)]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (offline/artifact source {:package-names ["test"]})]
+          (is (empty? (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (let [return-id (:return-type-fn-id (sp/read-entity storage :fn owner))
+                view (input-view/collect storage owner (tenancy/browser-source-policy storage))]
+            (is (= result-type (:type (descriptor/resolve-descriptor view return-id))))
+            (is (= output expected ((compile-from-storage storage owner natives) {} (ctx)))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
 (deftest offline-artifact-keeps-erased-alias-types-in-their-original-slot
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

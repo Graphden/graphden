@@ -149,15 +149,16 @@
 
 (defn record-declaration
   "Derive the complete local receipt from independently prepared original
-   record rows; reused by emission and the separate named source proof."
-  [definition original-rows names]
-  (let [owner (ids/fn-id (:namespace definition) (:name definition))
-        environment {:definition-by-id {owner definition} :records-of (constantly original-rows)
-                     :context {:name->id names}}
-        plans (merge (into {} (original-fields environment owner)) (historical-fields environment owner))
-        rows (persisted/encode-rows original-rows names (:namespace definition))]
-    {:precise-fields plans
-     :declaration-records (if (seq plans) (attach rows owner plans names nil) rows)}))
+   record rows. A trusted inline return supplies its already parsed ID."
+  ([definition original-rows names]
+   (record-declaration definition original-rows names (ids/fn-id (:namespace definition) (:name definition))))
+  ([definition original-rows names owner]
+   (let [environment {:definition-by-id {owner definition} :records-of (constantly original-rows)
+                      :context {:name->id names}}
+         plans (merge (into {} (original-fields environment owner)) (historical-fields environment owner))
+         rows (persisted/encode-rows original-rows names (:namespace definition))]
+     {:precise-fields plans
+      :declaration-records (if (seq plans) (attach rows owner plans names nil) rows)})))
 
 
 (defn correction-type-id

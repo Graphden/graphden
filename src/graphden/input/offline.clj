@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.config :as storage-config]
@@ -39,29 +40,32 @@
 
 
 (defn- list-plan
-  [source packages]
-  (let [plan (migration/plan source)]
-    (if-let [{:keys [issue bindings versions additions]} (when packages (lists/plan source packages))]
-      (if issue
-        (update plan :exceptions conj issue)
-        (let [origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
-                                       (when (bindings id) [[[fn-id scope-path] target-path] id])))
-                            (:input-binding additions))]
-          (-> plan
-              (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                              (not (and (= :list-builder-required code) (bindings id)))) %))
-              (update-in [:additions :input-binding] #(filterv (comp not bindings :id) %))
-              (update-in [:additions :input-binding-version] #(filterv (comp not versions :id) %))
-              (update :additions #(merge-with into % additions))
-              (update-in [:mapping :binding-origins]
-                         #(into (into {} (remove (comp bindings val)) %) origins)))))
-      plan)))
+  [source plan field-domains]
+  (if-let [{:keys [issue bindings versions additions]} (when field-domains (lists/plan source field-domains))]
+    (if issue
+      (update plan :exceptions conj issue)
+      (let [origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
+                                     (when (bindings id) [[[fn-id scope-path] target-path] id])))
+                          (:input-binding additions))]
+        (-> plan
+            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                            (not (and (= :list-builder-required code) (bindings id)))) %))
+            (update-in [:additions :input-binding] #(filterv (comp not bindings :id) %))
+            (update-in [:additions :input-binding-version] #(filterv (comp not versions :id) %))
+            (update :additions #(merge-with into % additions))
+            (update-in [:mapping :binding-origins]
+                       #(into (into {} (remove (comp bindings val)) %) origins)))))
+    plan))
 
 
 (defn- source-plan
   [source package-names]
   (let [packages (when (seq package-names) (loader/load-packages package-names))
-        plan (list-plan source packages)
+        field-domains (when packages (types/package-fields packages source))
+        erased-aliases (when field-domains (types/erased-aliases field-domains source))
+        plan (-> (migration/plan source (set (keys erased-aliases)))
+                 (types/attach-aliases erased-aliases))
+        plan (list-plan source plan field-domains)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         {:keys [addresses additions]} (scoped/replay source plan cross-references packages)]
     (if (seq addresses)

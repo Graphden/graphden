@@ -7,46 +7,12 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
-    [graphden.packages.records.field-history :as field-history]
-    [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
-    [graphden.packages.records.slot-resolution :as slots]
-    [graphden.packages.records.types :as record-types]
-    [graphden.packages.sync :as sync]
     [graphden.types.core :as types]))
 
 
 (defn- reject!
   [code id]
   (throw (ex-info "Cannot replay a published list" {:type :input/list-builder :code code :id id})))
-
-
-(defn- package-contracts
-  [packages source]
-  (let [base-defs (update-vals (:base-fn-defs packages) #(dissoc % :impl))
-        base-defs (into {} (map (fn [[name definition]] [name (assoc definition :name name)])) base-defs)
-        {:keys [fn-defs defs-by-name name->id]}
-        (parse/prepare-module (:fn-defs packages) (sync/compute-all-fn-name-ids packages) base-defs)
-        definitions (into {} (map (juxt :fn-id identity)) fn-defs)
-        definitions (into definitions (map (fn [[name definition]]
-                                             [(ids/fn-id (:namespace definition) name) definition])) base-defs)
-        fields (into {} (map (juxt :id identity)) (:slot source))
-        contracts (into {}
-                        (keep (fn [{:keys [fn-id slot-id]}]
-                                (when-let [{:keys [name type-fn-id]} (fields slot-id)]
-                                  (when-let [definition (definitions fn-id)]
-                                    (let [spec (get-in definition [:args (keyword name)])
-                                          type (or (when (some? spec) (if (vector? spec) spec (slots/arg-spec-type spec)))
-                                                   (slots/slot-type-of (slots/own-ref definition defs-by-name)
-                                                                       (keyword name) defs-by-name))
-                                          prior (field-history/prior-declaration-type slot-id type)]
-                                      (when (and (= slot-id (ids/slot-id fn-id name))
-                                                 (field-history/vector-binding-type slot-id type)
-                                                 (some #(= type-fn-id (record-types/resolve-type-ref % name->id))
-                                                       (cond-> [type] prior (conj prior))))
-                                        [slot-id {:id slot-id :type type :type-id type-fn-id}]))))))
-                        (:fn-slot source))]
-    {:fields contracts :names name->id}))
 
 
 (defn- resolved-ports
@@ -116,7 +82,7 @@
 
 
 (defn- replay
-  [source packages appends]
+  [source contracts appends]
   (let [branches (into #{} (map :id) (:branch source))
         [root & other-roots] (filter #(nil? (:base-branch-id %)) (:branch source))
         root-branch (:id root)
@@ -131,9 +97,7 @@
                    (every? #(or (not (:list-append %)) (contains? bindings (:binding-id %)))
                            (:binding-version source)))
       (reject! :list-constructor-history-required nil))
-    (let [_ (sync/register-type-aliases! (:fn-defs packages))
-          contracts (package-contracts packages source)
-          graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+    (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                         :bindings (:binding source) :list-items (:binding-list-item source)})
           ports (memoize (partial resolved-ports graph))
           fragments (into {} (map (fn [{:keys [id fn-id] :as binding}]
@@ -150,12 +114,12 @@
 (defn plan
   "Prove immutable list layout against shipped declarations and raw history.
    Layout edits and branch merge histories still require revision-specific replay."
-  [source packages]
+  [source contracts]
   (when-let [appends (seq (filter :list-append (:binding source)))]
     (binding [types/*type-aliases-override* (atom {})
               registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               registry/*per-org-rich-override* (atom {})]
-      (try (replay source packages appends)
+      (try (replay source contracts appends)
            (catch clojure.lang.ExceptionInfo error
              (let [{:keys [type code id]} (ex-data error)]
                (if (= :input/list-builder type)

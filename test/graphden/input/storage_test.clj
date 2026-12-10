@@ -813,6 +813,35 @@
           (is (= :execution-error/type-mismatch (attempt #(invoke {:label "plain"} cold)))))))))
 
 
+(deftest offline-artifact-keeps-erased-alias-types-in-their-original-slot
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.erased-alias"
+          native (record-ids/fn-id module :pass)
+          owner (record-ids/fn-id module :renamed)
+          slot (record-ids/slot-id owner :payload)
+          list-type [:list :text]
+          declarations [{:name :pass :args {:value {:type list-type}} :return-type list-type}
+                        {:name :renamed :parent :pass :args {:value {:as :payload :type list-type}}}]
+          _ (install-original! storage module [:text :sequence] declarations)
+          natives (trusted-native native :pass {:value list-type} list-type
+                                  (fn [args _] (runtime/resolve-arg args :value)))
+          source (offline/snapshot base)
+          published {:fn-defs (mapv #(assoc % :namespace module) declarations) :base-fn-defs {}}]
+      (with-redefs [package-loader/load-packages (constantly published)]
+        (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
+          (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (is (= (record-ids/primitive-fn-id :sequence) (:type-fn-id (sp/read-entity storage :slot slot))))
+          (let [cold (exec-context/create-context {:storage storage :base-fns natives})
+                args {:payload ["typed value"]}
+                {:keys [invoke]} (structured-run/plan cold owner args)]
+            (is (= ["typed value"] (invoke args cold)))
+            (is (= :execution-error/type-mismatch (attempt #(invoke {:payload [42]} cold)))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
 (deftest offline-artifact-finds-scoped-values-at-cloned-reference-addresses
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

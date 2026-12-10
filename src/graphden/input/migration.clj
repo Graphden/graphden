@@ -285,13 +285,13 @@
   "Prepare an additive artifact from RAW identity and version rows. Inherited
    memberships retain each original branch/revision; no latest-only rewrite.
    Unsupported cases block apply, while still producing an inventory report."
-  [snapshot]
+  [snapshot & [erased-aliases]]
   (let [snapshot (into {} (map (fn [[k records]] [k (vec (sort-by (comp str :id) records))])) snapshot)
         fns (into {} (map (juxt :id identity)) (:fn snapshot))
         executable-ids (into #{} (comp (filter executable?) (map :id)) (:fn snapshot))
         by-owner (group-by :fn-id (:fn-slot snapshot))
         memberships (into (sorted-map) (map (fn [id] [id (vec (mapcat by-owner (sort-by str (closure fns id))))])) executable-ids)
-        renamed (renames/evidence snapshot fns by-owner)
+        renamed (renames/evidence snapshot fns by-owner erased-aliases)
         problems (vec (sort-by stable-edn
                                (into (exceptions snapshot fns executable-ids memberships
                                                  (into #{} (keep :membership-id) (vals renamed)))

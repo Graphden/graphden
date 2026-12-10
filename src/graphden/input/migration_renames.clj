@@ -96,7 +96,8 @@
    of an erased generic field can carry its own explicit value type.
    Return verified alias memberships or a history exception for an otherwise
    eligible binding. Alternate value bindings and scoped inputs stay blocked."
-  [{:keys [slot binding fn-slot fn-version binding-version fn-slot-version branch branch-merge]} fns by-owner]
+  [{:keys [slot binding fn-slot fn-version binding-version fn-slot-version branch branch-merge]}
+   fns by-owner & [erased-aliases]]
   (let [fields (into {} (map (juxt :id identity)) slot)
         bindings (group-by (juxt :fn-id :slot-id) binding)
         binding-versions (group-by :binding-id binding-version)
@@ -115,7 +116,7 @@
                         [origin & duplicate] (get bindings [owner destination])]
                     (when (and (uuid? destination) (string? name) (uuid? parent) (empty? others)
                                (not= (:name source) name) (nil? (:source-slot-id source))
-                               (or (primitives type-id) (nominal-data? type-id))
+                               (or (primitives type-id) (nominal-data? type-id) (contains? erased-aliases alias-id))
                                (or (= type-id (:type-fn-id source))
                                    (and (= any-id (:type-fn-id source))
                                         (= type-id (:type-override-fn-id origin))))

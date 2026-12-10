@@ -1182,6 +1182,11 @@
               (doseq [headers [nil {"Content-Type" "text/plain"} {:Content-Type "text/plain"}]]
                 (is (= {:headers headers} (invoke {:headers headers} (context)))))
               (is (= legacy (mapv #(respond (second %) (context)) cases)))
+              (let [view (input-view/collect storage body-id (tenancy/browser-source-policy storage))
+                    trusted {assoc-id {:impl (:assoc natives) :signature (get (::owned/native-signatures (meta natives)) assoc-id)}}
+                    routes (get-in (input-compile/analyze-stored view body-id trusted) [:analysis :public-input :routes])]
+                (is (= [false false] ((juxt :required :required-now?) (get routes [:body]))))
+                (is (= [false false] ((juxt :required :required-now?) (get routes [:map :headers])))))
               (is (= :execution-error/type-mismatch (attempt #(respond {:body false} (context)))))
               (is (= :execution-error/type-mismatch (attempt #(invoke {:headers {:Content-Type 42}} (context))))))
             (is (= {:status :restored} (offline/restore! base artifact)))

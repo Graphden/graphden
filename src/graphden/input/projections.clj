@@ -232,18 +232,21 @@
 
 (defn apply-demands
   "A required projected value requires its source, including optional record
-   ancestors. Existing source occupancy still wins. Chained routes propagate
-   demand without marking an unrelated reference use required."
+   ancestors, unless the source has a concrete default. Existing source
+   occupancy still wins. Chained routes propagate demand without marking an
+   unrelated reference use required."
   [graph]
   (let [demands (group-by (comp second first) (required-sources (concat (:projections graph) (:input-routes graph))))
         scopes (into {}
                      (map (fn [[path node]]
                             (let [contract (reduce (fn [contract [_ field-path]]
-                                                     (reduce (fn [contract length]
-                                                               (descriptor/update-node
-                                                                 contract (subvec field-path 0 length)
-                                                                 #(assoc % :required true)))
-                                                             contract (range 1 (inc (count field-path)))))
+                                                     (if (contains? (descriptor/node-at contract field-path) :default)
+                                                       contract
+                                                       (reduce (fn [contract length]
+                                                                 (descriptor/update-node
+                                                                   contract (subvec field-path 0 length)
+                                                                   #(assoc % :required true)))
+                                                               contract (range 1 (inc (count field-path))))))
                                                    (:configured-contract node) (get demands path))
                                   scope [(:fn-id graph) path]
                                   remaining (input/remaining-input contract (:bindings node) scope)

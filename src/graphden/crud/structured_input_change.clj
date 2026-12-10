@@ -40,9 +40,11 @@
 
 
 (defn- open-path
-  [ctx owner row]
-  (let [opened (structured/analyze ctx owner)
-        address [[owner []] (:target-path row)]
+  [exec-ctx ctx owner row]
+  (let [opened (or (when (seq (:scope-path row))
+                     (:analysis (run/runnable-input exec-ctx ctx owner)))
+                   (structured/analyze ctx owner))
+        address [[owner (:scope-path row)] (:target-path row)]
         path (some #(when (= address (:address (val %))) (key %))
                    (get-in opened [:public-input :routes]))]
     (bind/visible-field opened path)
@@ -73,12 +75,12 @@
     ctx
     (fn []
       (when (= action :edit)
-        (let [before (if (:ref-fn-id row)
-                       (:analysis (run/runnable-input exec-ctx ctx fn-id))
-                       (structured/analyze ctx fn-id))]
+        (let [before (or (when (or (:ref-fn-id row) (seq (:scope-path row)))
+                           (:analysis (run/runnable-input exec-ctx ctx fn-id)))
+                         (structured/analyze ctx fn-id))]
           (when-not (structured/editable-binding? ctx before binding-id)
             (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))))
-      (open-path (update ctx :bindings dissoc binding-id) fn-id row))))
+      (open-path exec-ctx (update ctx :bindings dissoc binding-id) fn-id row))))
 
 
 (defn- replacement
@@ -87,7 +89,8 @@
     (reject! :input/no-change "Supply a different expression"))
   (let [opened (update ctx :bindings dissoc binding-id)
         new-row (bind/checked-row exec-ctx opened (assoc command :path path) binding-id)]
-    (when-not (= (:target-path new-row) (:target-path row))
+    (when-not (= ((juxt :scope-path :target-path) new-row)
+                 ((juxt :scope-path :target-path) row))
       (reject! :input/leaf-unavailable "This input field changed"))
     (merge {:value nil :ref-fn-id nil} (select-keys new-row [:expression-kind :ref-fn-id :value :value-present]))))
 

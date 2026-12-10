@@ -45,11 +45,11 @@
 
 
 (defn free-field-route
-  "Select an own, free field addressed by the declared public names."
+  "Select a free field addressed by the declared public names."
   [routes path]
   (let [route (get routes path)]
     (when (and (<= 1 (count path) 64) (= :input-field (:kind route))
-               (:whole-bindable? route) (empty? (get-in route [:address 0 1])))
+               (:whole-bindable? route))
       route)))
 
 
@@ -108,11 +108,11 @@
 
 
 (defn own-command-row
-  "Only an own root expression without configuration can be edited or removed."
+  "Only an expression authored by the selected function can be edited or removed."
   [root raw]
   (when (= root (:fn-id raw))
     (let [row (rows/normalize raw)]
-      (when (and (empty? (:scope-path row)) (contains? #{"value" "ref"} (:expression-kind row))
+      (when (and (contains? #{"value" "ref"} (:expression-kind row))
                  (not-any? #(some? (get row %)) [:resolver-fn-id :type-override-fn-id :required :terminal :description]))
         row))))
 
@@ -121,7 +121,8 @@
   [ctx root scope address path node declared]
   (let [{:keys [binding-id origin-fn-id expected-type]} (get-in scope [:bindings address])
         row (when (= root origin-fn-id) (own-command-row root (get-in ctx [:bindings binding-id])))]
-    (when (and row (= (second address) (:target-path row))
+    (when (and row (= [(get-in address [0 1]) (second address)]
+                      ((juxt :scope-path :target-path) row))
                (<= 1 (count path) 64)
                (= :checked (get-in scope [:proofs address :status]))
                (some? expected-type) (= expected-type (:type node))
@@ -131,22 +132,33 @@
 
 (defn- visible-occupied-fields
   [ctx {:keys [fn-id hidden-input-addresses] :as graph}]
-  (let [{:keys [configured-contract declared-contract] :as scope} (get-in graph [:scopes []])]
-    (letfn [(visit
-              [ids names node declared]
-              (let [address [[fn-id []] ids]]
+  (let [children (into {} (keep (fn [{:keys [from to]}]
+                                  (let [child (second to)]
+                                    (when (contains? (:scopes graph) child) [from child]))))
+                       (:dependencies graph))]
+    (letfn [(visit-scope
+              [uses names]
+              (let [{:keys [configured-contract declared-contract] :as scope} (get-in graph [:scopes uses])]
+                (visit uses scope [] names configured-contract declared-contract)))
+            (visit
+              [uses scope ids names node declared]
+              (let [address [[fn-id uses] ids]]
                 (when (and node declared (some? (:type declared)) (some? (:type node))
                            (not (contains? hidden-input-addresses address)))
-                  (if-let [fact (occupied-field ctx fn-id scope address names node declared)]
-                    [fact]
-                    (when (and (:fields node)
-                               (not (or (concealed-container? (:type node))
-                                        (concealed-container? (:type declared)))))
+                  (let [fact (occupied-field ctx fn-id scope address names node declared)
+                        child (children address)]
+                    (cond
+                      (and child (not-any? concealed-type? [(:type node) (:type declared)]))
+                      (cond-> (vec (visit-scope child names)) fact (conj fact))
+                      fact [fact]
+                      (and (:fields node)
+                           (not (or (concealed-container? (:type node))
+                                    (concealed-container? (:type declared)))))
                       (let [declared-fields (into {} (map (juxt :id identity)) (:fields declared))]
                         (mapcat (fn [{:keys [id name] :as child}]
-                                  (visit (conj ids id) (conj names name) child (get declared-fields id)))
+                                  (visit uses scope (conj ids id) (conj names name) child (get declared-fields id)))
                                 (:fields node))))))))]
-      (vec (visit [] [] configured-contract declared-contract)))))
+      (vec (visit-scope [] [])))))
 
 
 (defn- occupied-editor-fields

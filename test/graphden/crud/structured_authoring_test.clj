@@ -281,6 +281,33 @@
     (is (= "free" (run-profile-name origin token child {:name "free"})))))
 
 
+(defn- exercise-scoped-reference-input!
+  [origin token storage owner reference-id]
+  (let [path ["profile" "name" "string"]
+        view #(subtree origin token owner)
+        name-group #(some (fn [field] (when (= "name" (:name field)) field)) (get-in (view) [:fields 0 :fields]))
+        child-route #(first (:fields (name-group)))
+        bind {:fn-id owner :action "bind" :path path :value "scoped"}]
+    (is (= path (:bind-path (child-route))))
+    (let [bound (change! origin token bind)]
+      (when (is (true? (:committed bound)) (pr-str bound))
+        (let [id (parse-uuid (:binding-id bound))
+              occupied #(some (fn [field] (when (= path (:path field)) field)) (:occupied (view)))
+              edit {:fn-id owner :binding-id id :action "edit" :value "changed"}
+              row (rows/normalize (sp/read-entity storage :input-binding id))]
+          (is (= [owner [reference-id]] ((juxt :fn-id :scope-path) row)))
+          (is (= (str id) (:binding-id (occupied))))
+          (is (= "SCOPED" (run-profile-name origin token owner {:email "e"})))
+          (let [version (:version-id (occupied))
+                edited (change! origin token edit)]
+            (is (true? (:committed edited)) (pr-str edited))
+            (is (not= version (:version-id (occupied)))))
+          (is (= "CHANGED" (run-profile-name origin token owner {:email "e"})))
+          (is (true? (:committed (change! origin token {:fn-id owner :binding-id id :action "remove"}))))
+          (is (= path (:bind-path (child-route))))
+          (is (nil? (occupied))))))))
+
+
 (defn- exercise-reference!
   [origin token storage seams denied]
   (let [name "profile-with-uppercase-name"
@@ -326,7 +353,9 @@
       (is (= 409 (:http (command origin token "preview" action))))
       (is (= 409 (:http (command origin token "apply" apply-args))))
       (is (= {:id "a" :email "e" :name "ADA"} (:result result)) (pr-str result))
-      (when (:id row) (exercise-reference-changes! origin token storage seams denied child (:id row))))))
+      (when (:id row)
+        (exercise-scoped-reference-input! origin token storage child (:id row))
+        (exercise-reference-changes! origin token storage seams denied child (:id row))))))
 
 
 (defn- exercise-whole-record!

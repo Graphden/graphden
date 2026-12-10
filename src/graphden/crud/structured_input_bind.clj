@@ -89,7 +89,7 @@
 
 
 (defn visible-field
-  "Resolve a visible, free field in the function's own input scope."
+  "Resolve a visible, free field in the selected function or one of its uses."
   [graph path]
   (let [view (structured/project-analysis graph true)
         wire (reduce (fn [node name] (some #(when (= name (:name %)) %) (:fields node))) view path)

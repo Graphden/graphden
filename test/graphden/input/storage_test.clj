@@ -7,15 +7,24 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.structured-input-bind :as bind-command]
+    [graphden.crud.structured-run :as structured-run]
+    [graphden.executor.compile.bindings :as compile-bindings]
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.context :as exec-context]
+    [graphden.executor.interface :as exec]
+    [graphden.executor.runtime :as runtime]
     [graphden.input.access :as access]
+    [graphden.input.list-builder :as list-builder]
+    [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
     [graphden.input.references :as input-refs]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-edit]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as record-ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.types :as record-types]
     [graphden.schema.graph.schema :as graph]
     [graphden.schema.malli.core :as malli]
     [graphden.schema.protocol.protocol :as schema]
@@ -90,6 +99,15 @@
   (try (f) :ok (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
 
 
+(defn- trusted-native
+  [id name args result impl]
+  (owned/record-owned-impls! {id impl})
+  (with-meta {name impl}
+    {::owned/native-signatures
+     {id {:fn-id id :name name :args args :return result
+          :effects #{} :execution #{:jvm-server}}}}))
+
+
 (deftest viewer-graph-subtree-projects-only-remaining-inputs-test
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)
@@ -150,7 +168,11 @@
           {:keys [owner input user name]} (seed! main)
           branch (vs/create-branch! main "structured-preview")
           storage (vs/switch-branch main (:id branch))
-          ctx (exec-context/create-context {:storage storage :base-fns {}})
+          natives (trusted-native owner :send {:user {:name :text :email :text}} :text
+                                  (fn [args _]
+                                    (let [user (runtime/resolve-arg args :user)]
+                                      (str (:name user) " <" (:email user) ">"))))
+          ctx (exec-context/create-context {:storage storage :base-fns natives})
           main-ctx (exec-context/create-context {:storage main :base-fns {}})
           protected (vs/create-branch! main "structured-protected" {:require-merge? true})
           protected-ctx (assoc ctx :storage (vs/switch-branch main (:id protected)))
@@ -187,7 +209,13 @@
       (let [[row :as rows] (sp/query-entities storage :input-binding {})]
         (is (= 1 (count rows)))
         (is (= [user name] (:target-path (rows/normalize row))))
-        (is (= "Alice" (:value row)))))))
+        (is (= "Alice" (:value row))))
+      (let [cold (exec-context/create-context {:storage storage :base-fns natives})
+            args {:user {:email "alice@example.test"}}
+            plan (structured-run/plan cold owner args)]
+        (is (= "Alice <alice@example.test>" ((:invoke plan) args cold)))
+        (is (= :input/compile-rejected
+               (attempt #(structured-run/plan cold owner (assoc-in args [:user :name] "Alice")))))))))
 
 
 (deftest structured-bind-keeps-explicit-nil-false-and-opaque-maps-test
@@ -302,7 +330,7 @@
 (deftest offline-artifact-preserves-history-and-restores-test
   (with-storage [base (base-storage)]
     (let [v (vs/wrap-with-versioning base)
-          t (sp/create-entity v :fn {:name "text"})
+          t (sp/create-entity v :fn {:id (record-ids/primitive-fn-id :text) :name "text"})
           f (sp/create-entity v :fn {:name "legacy" :return-type-fn-id (:id t)})
           slot (sp/create-entity v :slot {:name "name" :type-fn-id (:id t)})
           _ (sp/create-entity v :fn-slot {:fn-id (:id f) :slot-id (:id slot) :position 0})
@@ -311,6 +339,11 @@
           branch (vs/create-branch! v "history")
           feature (vs/switch-branch v (:id branch))
           _ (sp/update-entity feature :binding (:id old) {:value "after"})
+          owner (:id f)
+          natives (trusted-native owner :legacy {:name :text} :text
+                                  (fn [args _] (runtime/resolve-arg args :name)))
+          contexts (fn [] (mapv #(exec-context/create-context {:storage % :base-fns natives}) [v feature]))
+          original-results (mapv #(exec/execute-with-named-args % owner {}) (contexts))
           source (offline/snapshot base)
           artifact (-> source offline/artifact offline/encode offline/decode)]
       (is (= [] (get-in artifact [:plan :exceptions])))
@@ -319,12 +352,96 @@
       (is (= {:status :already-applied} (offline/apply! base artifact)))
       (is (= "before" (:value (sp/read-entity v :input-binding (:id old)))))
       (is (= "after" (:value (sp/read-entity feature :input-binding (:id old)))))
+      (is (= ["before" "after"] original-results))
+      (doseq [[ctx expected] (map vector (contexts) original-results)]
+        (let [plan (structured-run/plan ctx owner {})]
+          (is (uuid? (:fn-version-id plan)))
+          (is (= expected ((:invoke plan) {} ctx))))
+        (is (= :input/compile-rejected
+               (attempt #(structured-run/plan ctx owner {:name "occupied"})))))
       (let [framework [:id :branch-id :created-at :deleted-at :change-id :change-revision :author-id :author-label]
             original (set (map #(select-keys % framework) (:binding-version source)))
             migrated (set (map #(select-keys % framework) (sp/query-entities base :input-binding-version {})))]
         (is (= original migrated)))
       (is (= {:status :restored} (offline/restore! base artifact)))
       (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))
+
+
+(defn- resolved-literal-list
+  "Lower a resolved literal list without reconstructing the source EDN."
+  [legacy root field]
+  (let [graph (lookups/build-lookups {:fns (:fn legacy) :slots (:slot legacy)
+                                      :fn-slots (:fn-slot legacy) :bindings (:binding legacy)
+                                      :list-items (:binding-list-item legacy)})
+        bindings (into {} (map (juxt :id identity)) (:binding legacy))
+        [port] (compile-bindings/collect-bindings root graph)
+        fragments
+        (mapv (fn [items]
+                (let [{:keys [fn-id slot-id list-closed]} (bindings (:binding-id (first items)))]
+                  (assoc (list-builder/origin fn-id slot-id)
+                         :tail (if list-closed :closed :open)
+                         :items (mapv #(assoc (select-keys % [:id :position :value]) :kind :value) items))))
+              (partition-by :binding-id (:items port)))]
+    (assert (= :seq (:kind port)))
+    (assert (every? #(nil? (:ref-fn-id %)) (:items port)))
+    (list-records/materialize-chain fragments field {})))
+
+
+(deftest resolved-list-uses-the-same-stored-run-as-authored-input-test
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.resolved-list"
+          list-type [:list :text]
+          list-id (record-types/resolve-type-ref list-type {})
+          native (record-ids/fn-id module :collect)
+          sealed (record-ids/fn-id module :sealed)
+          declarations [{:name :collect :args {:items list-type} :return-type list-type}
+                        {:name :prefix :parent :collect :args {:items {:append ["one" "two"]}}}
+                        {:name :add-middle :parent :prefix :args {:items {:append ["three"]}}}
+                        {:name :sealed :parent :add-middle :args {:items {:append ["four"] :closed true}}}]
+          legacy (->> declarations
+                      (mapv #(assoc % :namespace module))
+                      (#(parse/prepare-module % {} {}))
+                      parse/parse-prepared-module
+                      (group-by :kind))
+          ns-id (:id (sp/create-entity storage :ns {:name module}))
+          _ (doseq [type [:text :sequence]]
+              (sp/create-entity storage :fn {:id (record-ids/primitive-fn-id type) :name (name type)}))
+          natives (trusted-native native :collect {:items list-type} list-type
+                                  (fn [args _] (vec (runtime/resolve-arg args :items))))]
+      (tx/in-transaction storage
+                         (fn [st]
+                           (doseq [kind [:fn :slot :fn-slot :binding :binding-list-item]
+                                   row (get legacy kind)]
+                             (sp/create-entity st kind
+                                               (cond-> (dissoc row :kind)
+                                                 (= :fn kind) (assoc :namespace-id ns-id))))))
+      (let [old (exec-context/create-context {:storage storage :base-fns natives})
+            field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
+            records (group-by :kind (resolved-literal-list legacy sealed field))
+            executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
+            membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
+            expected (exec/execute-with-named-args old sealed {})
+            item-ids (into #{} (map :id) (:binding-list-item legacy))]
+        (is (= ["one" "two" "three" "four"] expected))
+        (is (= :execution-error/unknown-arg-name
+               (attempt #(exec/execute-with-named-args old sealed {:items ["outside"]}))))
+        (tx/in-transaction storage
+                           (fn [st]
+                             (doseq [owner executable
+                                     :let [input (migration/input-type-record owner)]]
+                               (sp/create-entity st :fn input)
+                               (sp/update-entity st :fn (:id owner) {:input-type-fn-id (:id input)})
+                               (sp/create-entity st :fn-slot (migration/input-membership-record owner membership)))
+                             (doseq [kind [:fn :slot :fn-slot :input-binding]
+                                     row (get records kind)]
+                               (sp/create-entity st kind (dissoc row :kind)))))
+        (let [cold (exec-context/create-context {:storage storage :base-fns natives})
+              plan (structured-run/plan cold sealed {})]
+          (is (= expected ((:invoke plan) {} cold)))
+          (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
+          (is (= :input/compile-rejected
+                 (attempt #(structured-run/plan cold sealed {:items ["outside"]})))))))))
 
 
 (deftest offline-artifact-replays-paired-scalar-rename-history

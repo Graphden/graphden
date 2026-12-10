@@ -78,10 +78,16 @@
         (let [host (id :both)
               field (ids/slot-id host :func)
               type-id (get-in graph [:slot-map field :type-fn-id])
+              namespace-id (random-uuid)
+              stored (-> graph
+                         (assoc-in [:fn-map host :namespace-id] namespace-id)
+                         (assoc :namespace-paths {namespace-id n}))
               check (fn [g edge] (#'routes/native-complete-map? g root edge [:x :y]))
               edge {:base-name :func :slot-id field}]
           (binding [registry/*rich-types-override* (atom {:by-id signatures :by-name {}})]
             (is (check graph edge))
+            (is (check stored edge))
+            (is (not (check (assoc-in stored [:namespace-paths namespace-id] "foreign") edge)))
             (is (not (check graph (assoc edge :env-name :func))))
             (is (not (check (assoc-in graph [:fn-map host :namespace-id] "foreign") edge)))
             (is (not (check (assoc-in graph [:slot-map field :type-fn-id] (ids/primitive-fn-id :any)) edge)))

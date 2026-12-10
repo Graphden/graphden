@@ -77,23 +77,62 @@
         shape-fields [:constraint :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id]]
     (memoize
       (fn [id]
-        (let [row (fns id)]
+        (let [row (fns id)
+              role (record-types/type-row-role row (seq (by-owner id)))
+              standalone-collection? (and (= :primitive role)
+                                          (nil? (:input-type-fn-id row))
+                                          (vector? (:constraint row))
+                                          (#{:map :tuple} (first (:constraint row))))]
           (when (and row
-                     (#{:refinement :list :union :variant :record}
-                      (record-types/type-row-role row (seq (by-owner id))))
+                     (or (#{:refinement :list :union :variant :record} role) standalone-collection?)
                      (every? #(= (select-keys row shape-fields) (select-keys % shape-fields))
                              (type-versions id)))
             (try
               (let [shape (record-types/stored-type-ref id lookups)]
                 (and (types/well-formed? shape)
                      (not (types/type-any? #(or (#{:fn :fn-ref} %) (types/fn-type? %)
-                                                (types/marker-type? %)) shape))))
+                                                (types/marker-type? %)
+                                                (and standalone-collection? (types/type-var? %))) shape))))
               (catch clojure.lang.ExceptionInfo _ false))))))))
 
 
+(defn- paired-chain-origin
+  [topology versions parent-binding child-binding]
+  (let [[parent & parent-tail] (get versions (:id parent-binding))
+        [child & child-tail] (get versions (:id child-binding))
+        root (:branch-id child)]
+    (when (and parent child (empty? parent-tail) (empty? child-tail)
+               (= root (:branch-id parent))
+               (contains? (:branches topology) root) (nil? (get-in topology [:branches root]))
+               (not ((:merge-branches topology) root))
+               (nil? (:deleted-at parent)) (nil? (:deleted-at child))
+               (pos-int? (:change-revision parent)) (pos-int? (:change-revision child))
+               (<= (:change-revision parent) (:change-revision child))
+               (inst? (:created-at parent)) (instance? (class (:created-at parent)) (:created-at child))
+               (not (pos? (compare (:created-at parent) (:created-at child)))))
+      (:id parent-binding))))
+
+
+(defn- checked-chains
+  [candidates]
+  (letfn [(certified?
+            [id ancestors]
+            (when-let [{:keys [predecessor exception]} (candidates id)]
+              (and (nil? exception) (not (ancestors id))
+                   (or (nil? predecessor)
+                       (let [[parent alias] predecessor]
+                         (and (= alias (get-in candidates [parent :alias-id]))
+                              (certified? parent (conj ancestors id))))))))]
+    (into {}
+          (keep (fn [[id row]]
+                  (when (or (:exception row) (certified? id #{}))
+                    [id (dissoc row :predecessor)])))
+          candidates)))
+
+
 (defn evidence
-  "Certify single-parent scalar renames with no stored expression. A rename
-   of an erased generic field can carry its own explicit value type.
+  "Certify single-parent renames with no stored expression. A rename can
+   continue an independently checked alias or pin an erased generic field.
    Return verified alias memberships or a history exception for an otherwise
    eligible binding. Alternate value bindings and scoped inputs stay blocked."
   [{:keys [slot binding fn-slot fn-version binding-version fn-slot-version branch branch-merge]}
@@ -107,30 +146,37 @@
         any-id (ids/primitive-fn-id :any)
         primitives (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null :jsonb])
         nominal-data? (nominal-data-types fns fields by-owner fn-version)]
-    (into {}
-          (keep (fn [{owner :fn-id alias-id :slot-id member-id :id :as membership}]
-                  (let [{destination :source-slot-id type-id :type-fn-id name :name :as field} (get fields alias-id)
-                        source (get fields destination)
-                        owner-row (get fns owner)
-                        [parent & others] (:parent-ids owner-row)
-                        [origin & duplicate] (get bindings [owner destination])]
-                    (when (and (uuid? destination) (string? name) (uuid? parent) (empty? others)
-                               (not= (:name source) name) (nil? (:source-slot-id source))
-                               (or (primitives type-id) (nominal-data? type-id) (contains? erased-aliases alias-id))
-                               (or (= type-id (:type-fn-id source))
-                                   (and (= any-id (:type-fn-id source))
-                                        (= type-id (:type-override-fn-id origin))))
-                               (false? (:required field)) (= alias-id (ids/slot-id owner name))
-                               (= member-id (ids/fn-slot-id owner alias-id))
-                               (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))
-                               (empty? (:parent-ids (get fns parent))) (empty? (get bindings [parent destination]))
-                               (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))
-                               (= 1 (count (filter #(= destination (get-in fields [(:slot-id %) :source-slot-id]))
-                                                   (get by-owner owner))))
-                               (uuid? (:id origin)) (empty? duplicate)
-                               (rename-binding? type-id origin))
-                      [(:id origin)
-                       (if-let [code (history-issue type-id membership origin membership-versions binding-versions topology)]
-                         {:exception {:code code :entity :binding :id (:id origin)}}
-                         {:alias-id alias-id :membership-id member-id})]))))
-          fn-slot)))
+    (checked-chains
+      (into {}
+            (keep (fn [{owner :fn-id alias-id :slot-id member-id :id :as membership}]
+                    (let [{destination :source-slot-id type-id :type-fn-id name :name :as field} (get fields alias-id)
+                          source (get fields destination)
+                          owner-row (get fns owner)
+                          [parent & others] (:parent-ids owner-row)
+                          [origin & duplicate] (get bindings [owner destination])
+                          native-parent? (empty? (:parent-ids (get fns parent)))
+                          [prior & prior-tail] (get bindings [parent (:source-slot-id source)])
+                          predecessor (when (and (not native-parent?) (:source-slot-id source) (empty? prior-tail))
+                                        (paired-chain-origin topology binding-versions prior origin))]
+                      (when (and (uuid? destination) (string? name) (uuid? parent) (empty? others)
+                                 (not= (:name source) name)
+                                 (or (and native-parent? (nil? (:source-slot-id source))) (uuid? predecessor))
+                                 (or (primitives type-id) (nominal-data? type-id) (contains? erased-aliases alias-id))
+                                 (or (= type-id (:type-fn-id source))
+                                     (and (= any-id (:type-fn-id source))
+                                          (= type-id (:type-override-fn-id origin))))
+                                 (false? (:required field)) (= alias-id (ids/slot-id owner name))
+                                 (= member-id (ids/fn-slot-id owner alias-id))
+                                 (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))
+                                 (empty? (get bindings [parent destination]))
+                                 (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))
+                                 (= 1 (count (filter #(= destination (get-in fields [(:slot-id %) :source-slot-id]))
+                                                     (get by-owner owner))))
+                                 (uuid? (:id origin)) (empty? duplicate)
+                                 (rename-binding? type-id origin))
+                        [(:id origin)
+                         (if-let [code (history-issue type-id membership origin membership-versions binding-versions topology)]
+                           {:exception {:code code :entity :binding :id (:id origin)}}
+                           {:alias-id alias-id :membership-id member-id
+                            :predecessor (when predecessor [predecessor destination])})]))))
+            fn-slot))))

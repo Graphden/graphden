@@ -3,6 +3,7 @@
   (:require
     [graphden.input.binding-domains :as domains]
     [graphden.input.migration :as migration]
+    [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
@@ -11,7 +12,9 @@
     [graphden.packages.records.types :as record-types]
     [graphden.packages.sync :as sync]
     [graphden.types.core :as types]
-    [graphden.types.field-receipt :as receipt]))
+    [graphden.types.field-receipt :as receipt]
+    [graphden.types.nominal :as nominal]
+    [graphden.util.ns-path :as ns-path]))
 
 
 (defn package-fields
@@ -28,10 +31,13 @@
                    (keep (fn [{:keys [fn-id slot-id] :as membership}]
                            (when-let [{:keys [name type-fn-id] :as row} (fields slot-id)]
                              (when-let [definition (definitions fn-id)]
-                               (let [spec (get-in definition [:args (keyword name)])
+                               (let [field (keyword name)
+                                     owner (slots/own-ref definition defs-by-name)
+                                     spec (get-in definition [:args field])
                                      type (or (when (some? spec) (if (vector? spec) spec (slots/arg-spec-type spec)))
-                                              (slots/slot-type-of (slots/own-ref definition defs-by-name)
-                                                                  (keyword name) defs-by-name))
+                                              (slots/slot-type-of owner field defs-by-name)
+                                              (when (:source-slot-id row)
+                                                (slots/rename-source-type owner field defs-by-name)))
                                      prior (history/prior-declaration-type slot-id type)]
                                  (when (and (= slot-id (ids/slot-id fn-id name)) type)
                                    (try
@@ -42,10 +48,76 @@
                                                    :module (:namespace definition) :row row :membership membership}]))
                                      (catch clojure.lang.ExceptionInfo _ nil))))))))
                    (:fn-slot source))
-     :names name->id}))
+     :names name->id
+     :declarations fn-defs}))
 
 
-(defn erased-aliases
+(defn- nominal-names
+  [rows paths]
+  (reduce (fn [index {:keys [id name namespace-id parent-ids return-type-fn-id]}]
+            (if (and (string? name) (empty? parent-ids) (nil? return-type-fn-id))
+              (cond-> (update index (keyword name) (fnil conj #{}) id)
+                (paths namespace-id) (update (keyword (paths namespace-id) name) (fnil conj #{}) id))
+              index))
+          {} rows))
+
+
+(defn- attest-nominals
+  [aliases body]
+  (let [origins (volatile! #{})]
+    (nominal/walk-type body
+                       (fn [leaf]
+                         (when-let [id (nominal/nominal-id leaf)]
+                           (vswap! origins conj id))
+                         (when (and (keyword? leaf) (not (types/primitive? leaf)) (not= :never leaf))
+                           (let [[id & more] (aliases leaf)]
+                             (when-not (and id (empty? more))
+                               (throw (ex-info "Published type name has no unique storage identity"
+                                               {:type :input/ambiguous-published-type})))
+                             (vswap! origins conj id)))
+                         leaf)
+                       (constantly nil) 0)
+    @origins))
+
+
+(defn canonical-nominals
+  "Resolve published legacy structural types to exact stored type IDs.
+   Rewrite a version lineage only when the original declaration and every
+   stored body agree."
+  [{:keys [declarations names]} source]
+  (let [fns (into {} (map (juxt :id identity)) (:fn source))
+        memberships (set (map :fn-id (:fn-slot source)))
+        versions (group-by :fn-id (:fn-version source))
+        paths (ns-path/path-map (:ns source))
+        aliases (nominal-names (:fn source) paths)
+        shape [:name :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
+        rewrite (fn [{:keys [fn-id namespace] :as declaration}]
+                  (when (some declaration [:union :map :tuple :variant])
+                    (when-let [{:keys [parent-ids namespace-id] :as row} (fns fn-id)]
+                      (let [original (first (parse/parse-fn-def declaration names))
+                            history (versions fn-id)]
+                        (when (and (= namespace (paths namespace-id))
+                                   (empty? parent-ids) (not (memberships fn-id))
+                                   (seq history) (migration/same-edn? (mapv original shape) (mapv row shape))
+                                   (every? #(and (nil? (:deleted-at %))
+                                                 (migration/same-edn? (mapv row shape) (mapv % shape)))
+                                           history))
+                          (try
+                            (let [encoded (first (persisted/encode-rows [original] names namespace))
+                                  body (:constraint encoded)
+                                  references (persisted/references encoded)]
+                              (when (and (not (migration/same-edn? (:constraint original) body))
+                                         (= (attest-nominals aliases (:constraint original)) references)
+                                         (every? fns references))
+                                [(assoc row :constraint body)
+                                 (mapv #(assoc % :constraint body) history)]))
+                            (catch clojure.lang.ExceptionInfo _ nil)))))))
+        changed (keep rewrite declarations)]
+    {:fn (mapv first changed)
+     :fn-version (into [] (mapcat second) changed)}))
+
+
+(defn structural-aliases
   [{:keys [fields names]} source]
   (let [versions (group-by :fn-slot-id (:fn-slot-version source))]
     (into {}
@@ -53,9 +125,10 @@
                   (when (and (:source-slot-id row) canonical?
                              (vector? type) (#{:list :map :tuple :union :refine} (first type))
                              (not (types/type-any? #(or (types/type-var? %) (types/fn-type? %)) type))
-                             (precise/erased-primitive? type type-id)
                              (every? #(= (:position membership) (:position %)) (versions (:id membership))))
-                    [id {:type (precise/schema type names module) :physical type-id}])))
+                    [id (if (precise/erased-primitive? type type-id)
+                          {:type (precise/schema type names module) :physical type-id}
+                          {})])))
           fields)))
 
 
@@ -76,8 +149,9 @@
 
 (defn attach-aliases
   [plan aliases]
-  (if (seq aliases)
+  (if-let [aliases (seq (filter (comp :type val) aliases))]
     (let [bindings (get-in plan [:additions :input-binding])
+          aliases (into {} aliases)
           projected (into #{} (keep #(when (= "projection" (:expression-kind %))
                                        (first (:projection-path %))))
                           bindings)

@@ -4,6 +4,7 @@
   (:require
     [clojure.edn :as edn]
     [clojure.walk :as walk]
+    [graphden.executor.native-callback-maps :as callbacks]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
     [graphden.input.offline-lists :as lists]
@@ -22,7 +23,9 @@
     (java.sql
       Timestamp)
     (java.time
-      Instant)))
+      Instant)
+    (java.util
+      IdentityHashMap)))
 
 
 (defn snapshot
@@ -58,13 +61,17 @@
     plan))
 
 
-(defn- source-plan
+(defn- package-plan
   [source package-names]
   (let [packages (when (seq package-names) (loader/load-packages package-names))
         field-domains (when packages (types/package-fields packages source))
-        erased-aliases (when field-domains (types/erased-aliases field-domains source))
-        plan (-> (migration/plan source (set (keys erased-aliases)))
-                 (types/attach-aliases erased-aliases))
+        structural-aliases (when field-domains (types/structural-aliases field-domains source))
+        nominals (when field-domains (types/canonical-nominals field-domains source))
+        canonical (if nominals (migration/target-snapshot source {:changes nominals}) source)
+        plan (-> (migration/plan canonical (set (keys structural-aliases)))
+                 (assoc :source-fingerprint (migration/fingerprint source))
+                 (update :changes #(merge-with into % nominals))
+                 (types/attach-aliases structural-aliases))
         plan (list-plan source plan field-domains)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         {:keys [addresses additions]} (scoped/replay source plan cross-references packages)]
@@ -85,6 +92,12 @@
                                           [[[owner scope] path] id]
                                           [address id]))) %))))
       plan)))
+
+
+(defn- source-plan
+  [source package-names]
+  (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
+    (package-plan source package-names)))
 
 
 (defn artifact
@@ -146,7 +159,7 @@
     (sp/create-entities storage entity (vec rows)))
   (doseq [entity [:fn :fn-version]
           rows (partition-all storage-config/*max-batch-size* (get changes entity))]
-    (sp/update-entities storage entity (mapv #(select-keys % [:id :input-type-fn-id]) rows))))
+    (sp/update-entities storage entity (mapv #(select-keys % [:id :input-type-fn-id :constraint]) rows))))
 
 
 (defn- assert-fingerprint!
@@ -188,7 +201,8 @@
                                :let [changed-ids (set (map :id (get-in plan [:changes entity])))
                                      originals (filterv #(contains? changed-ids (:id %)) (get source entity))]
                                rows (partition-all storage-config/*max-batch-size* originals)]
-                         (sp/update-entities storage entity (mapv #(hash-map :id (:id %) :input-type-fn-id nil) rows)))
+                         (sp/update-entities storage entity (mapv #(merge {:input-type-fn-id nil}
+                                                                          (select-keys % [:id :input-type-fn-id :constraint])) rows)))
                        (doseq [entity (reverse addition-order)
                                ids (partition-all storage-config/*max-batch-size* (map :id (get-in plan [:additions entity])))]
                          (sp/delete-entities storage entity (vec ids)))

@@ -534,16 +534,21 @@
           native (record-ids/fn-id module :sub)
           root (record-ids/fn-id module :sample-subtract)
           nested-root (record-ids/fn-id module :nested-subtract)
+          scoped-root (record-ids/fn-id module :scoped-subtract)
           pass (record-ids/fn-id module :pass-number)
           receive (record-ids/fn-id module :receive-number)
+          operand (record-ids/fn-id module :number-from-input)
           declarations [{:name :sub :args {:nums {:type [:list :numeric]}} :return-type :numeric}
                         {:name :sample-prefix :parent :sub :args {:nums [20 3]}}
                         {:name :sample-subtract :parent :sample-prefix
                          :args {:nums {:append [2 4] :closed true}}}
                         {:name :pass-number :args {:number {:type :numeric}} :return-type :numeric}
                         {:name :receive-number :args {:payload {:type :numeric}} :return-type :numeric}
+                        {:name :number-from-input :args {:operand {:type :numeric}} :return-type :numeric}
                         {:name :nested-subtract :parent :pass-number
-                         :args {:number :receive-number :payload :sample-subtract}}]
+                         :args {:number :receive-number :payload :sample-subtract}}
+                        {:name :scoped-subtract :parent :sample-prefix
+                         :args {:nums {:append [:number-from-input] :closed true} :operand 4}}]
           legacy (install-original! storage module [:numeric :sequence] declarations with-variation-list-identities)
           natives (native-registry
                     (trusted-native native :sub {:nums '[:list :numeric]} :numeric
@@ -551,13 +556,16 @@
                     (trusted-native pass :pass-number {:number :numeric} :numeric
                                     (fn [args _] (runtime/resolve-arg args :number)))
                     (trusted-native receive :receive-number {:payload :numeric} :numeric
-                                    (fn [args _] (runtime/resolve-arg args :payload))))
+                                    (fn [args _] (runtime/resolve-arg args :payload)))
+                    (trusted-native operand :number-from-input {:operand :numeric} :numeric
+                                    (fn [args _] (runtime/resolve-arg args :operand))))
           branch (vs/switch-branch storage (:id (vs/create-branch! storage "different-subtrahend")))
           edited (:id (some #(when (= 3 (:value %)) %) (:binding-list-item legacy)))
           _ (sp/update-entity branch :binding-list-item edited {:value 5})
           contexts #(mapv (fn [st] (exec-context/create-context {:storage st :base-fns natives})) [storage branch])
           original (mapv #(exec/execute-with-named-args % root {}) (contexts))
           original-nested (mapv #(exec/execute-with-named-args % nested-root {}) (contexts))
+          original-scoped (mapv #(exec/execute-with-named-args % scoped-root {}) (contexts))
           source (offline/snapshot base)
           artifact (-> (offline/artifact source {:package-names ["core"]}) offline/encode offline/decode)]
       (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
@@ -569,6 +577,12 @@
                     (invoke {} cold)))]
         (is (= [11 9] original (mapv #(run root %) (contexts))))
         (is (= [11 9] original-nested (mapv #(run nested-root %) (contexts))))
+        (is (= [13 11] original-scoped (mapv #(run scoped-root %) (contexts))))
+        (let [item (some #(when (= operand (:ref-fn-id %)) %) (:binding-list-item legacy))
+              literal (some #(when (and (= scoped-root (:fn-id %)) (= 4 (:value %))) %) (:binding legacy))
+              migrated (rows/normalize (sp/read-entity storage :input-binding (:id literal)))]
+          (is (= 3 (count (:scope-path migrated))))
+          (is (= (:id item) (peek (:scope-path migrated)))))
         (is (= old-ids (set (keys (sp/read-entities storage :input-binding old-ids))))))
       (is (= {:status :restored} (offline/restore! base artifact)))
       (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))
@@ -776,15 +790,22 @@
           root (record-ids/fn-id module :renamed)
           narrowed (record-ids/fn-id module :narrowed)
           nominal (record-ids/fn-id module :nominal)
+          mapped (record-ids/fn-id module :mapped)
+          chained (record-ids/fn-id module :chained)
           storage (vs/wrap-with-versioning base)
-          stored (install-original! storage module [:any :text]
+          stored (install-original! storage module [:any :text :keyword]
                                     [{:name :local-label :refine {:base :text :constraint [:matches "^named-"]}}
+                                     {:name :local-map :map {:key :keyword :value :text}}
                                      {:name :pass :args {:value {:type 'a :required false}} :return-type 'a}
                                      {:name :renamed :parent :pass :args {:value {:as :payload}}}
                                      {:name :narrowed :parent :pass
                                       :args {:value {:as :label :type :text}}}
+                                     {:name :chained :parent :narrowed
+                                      :args {:label {:as :caption :type :text}}}
                                      {:name :nominal :parent :pass
-                                      :args {:value {:as :label :type :local-label}}}])
+                                      :args {:value {:as :label :type :local-label}}}
+                                     {:name :mapped :parent :pass
+                                      :args {:value {:as :entries :type :local-map}}}])
           natives (trusted-native native :pass {:value 'a} 'a
                                   (fn [args _] (runtime/resolve-arg args :value)))
           context #(exec-context/create-context {:storage storage :base-fns natives})
@@ -810,7 +831,54 @@
               {:keys [invoke]} (structured-run/plan cold nominal args)]
           (is (= "named-value" (exec/execute-with-named-args old nominal args)
                  (invoke args cold)))
-          (is (= :execution-error/type-mismatch (attempt #(invoke {:label "plain"} cold)))))))))
+          (is (= :execution-error/type-mismatch (attempt #(invoke {:label "plain"} cold)))))
+        (let [args {:entries {:hello "world"}}
+              {:keys [invoke]} (structured-run/plan cold mapped args)]
+          (is (= (:entries args) (exec/execute-with-named-args old mapped args)
+                 (invoke args cold)))
+          (is (= :execution-error/type-mismatch (attempt #(invoke {:entries {:hello 42}} cold)))))
+        (let [args {:caption "second rename"}
+              {:keys [invoke]} (structured-run/plan cold chained args)]
+          (is (= "second rename" (exec/execute-with-named-args old chained args)
+                 (invoke args cold))))))))
+
+
+(deftest offline-artifact-canonicalizes-published-nominal-branches
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.published-nominal"
+          id (partial record-ids/fn-id module)
+          target (id :renamed)
+          declarations [{:name :local-map :map {:key :keyword :value :text}}
+                        {:name :optional-map :union [:null :local-map]}
+                        {:name :value :args {:value {:type 'a :required false}} :return-type 'a}
+                        {:name :renamed :parent :value :args {:value {:as :entries :type :optional-map}}}]
+          _ (install-original! storage module [:null :any :text :keyword] declarations)
+          source (offline/snapshot base)
+          packages {:fn-defs (mapv #(assoc % :namespace module) declarations) :base-fn-defs {}}
+          natives (trusted-native (id :value) :value {:value 'a} 'a
+                                  (fn [args _] (runtime/resolve-arg args :value)))
+          context #(exec-context/create-context {:storage storage :base-fns natives})
+          cases [{:entries nil} {:entries {:hello "world"}}]
+          expected (mapv #(exec/execute-with-named-args (context) target %) cases)]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (-> (offline/artifact source {:package-names ["test"]}) offline/encode offline/decode)]
+          (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (let [type-id (id :optional-map)
+                branch (sp/read-entity storage :fn type-id)
+                canonical (:constraint branch)
+                cold (context)]
+            (is (= [:union :null] (subvec canonical 0 2)))
+            (is (= (str (id :local-map)) (second (last canonical))))
+            (is (= expected
+                   (mapv (fn [args] (let [{:keys [invoke]} (structured-run/plan cold target args)] (invoke args cold)))
+                         cases)))
+            (is (= :execution-error/type-mismatch
+                   (attempt #(let [{:keys [invoke]} (structured-run/plan cold target {:entries {:hello 42}})]
+                               (invoke {:entries {:hello 42}} cold))))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
 (deftest offline-artifact-keeps-erased-alias-types-in-their-original-slot
@@ -853,6 +921,7 @@
           captured (fn-id :captured)
           renamed (fn-id :through-rename)
           caller-captured (fn-id :caller-captured)
+          nested-captured (fn-id :nested-captured)
           target (record-ids/slot-id (fn-id :receive) :payload)
           declarations [{:name :pass :args {:value {:type :text}} :return-type :text}
                         {:name :pass-with-seed :args {:value {:type :text} :seed {:type :text}} :return-type :text}
@@ -868,6 +937,10 @@
                          :args {:value :receive :payload :produce-from-seed :seed "from declaration"}}
                         {:name :caller-captured :parent :pass-with-seed
                          :args {:value :receive :payload :produce-from-seed}}
+                        {:name :nested-produce :parent :pass
+                         :args {:value :produce-from-seed :seed "nested declaration"}}
+                        {:name :nested-captured :parent :pass
+                         :args {:value :receive :payload :nested-produce}}
                         {:name :through-rename :parent :pass :args {:value :receive-named :label "through alias"}}]
           legacy (install-original! storage module [:text :sequence] declarations with-variation-list-identities)
           writer (some #(when (= [owner target] ((juxt :fn-id :slot-id) %)) %) (:binding legacy))
@@ -897,6 +970,7 @@
           original-renamed (exec/execute-with-named-args (context storage) renamed {})
           seeds [{:seed "first call"} {:seed "second call"}]
           original-caller (mapv #(exec/execute-with-named-args (context storage) caller-captured %) seeds)
+          original-nested (exec/execute-with-named-args (context storage) nested-captured {})
           artifact (-> base offline/snapshot offline/artifact offline/encode offline/decode)]
       (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
       (is (= (:id writer) (migration/binding-origin (:plan artifact) [owner [(:id edge)]] [target])))
@@ -915,6 +989,7 @@
             invoke-shared (:invoke (structured-run/plan cold shared {}))
             invoke-captured (:invoke (structured-run/plan cold captured {}))
             invoke-renamed (:invoke (structured-run/plan cold renamed {}))
+            invoke-nested (:invoke (structured-run/plan cold nested-captured {}))
             stored-writer (rows/normalize (sp/read-entity storage :input-binding (:id shared-writer)))
             projected (filter #(= "projection" (:expression-kind %))
                               (sp/query-entities storage :input-binding {:fn-id shared}))]
@@ -922,6 +997,7 @@
         (is (= ["computed" "computed"] original-shared (invoke-shared {} cold)))
         (is (= "from declaration" original-captured (invoke-captured {} cold)))
         (is (= "through alias" original-renamed (invoke-renamed {} cold)))
+        (is (= "nested declaration" original-nested (invoke-nested {} cold)))
         (is (= ["first call" "second call"] original-caller
                (mapv (fn [args]
                        (let [{:keys [invoke]} (structured-run/plan cold caller-captured args)]
@@ -932,6 +1008,56 @@
         (is (= #{(:target-path stored-writer)}
                (set (map (comp :projection-path rows/normalize) projected))))
         (is (= 4 @calls))))))
+
+
+(deftest offline-artifact-replays-a-shared-lexical-callback
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "core.hof"
+          id (partial record-ids/fn-id module)
+          callback [:fn {:item :text} :text #{} #{:jvm-server}]
+          list-type [:list :text]
+          pair-type [:list list-type]
+          map-args {:func callback :coll list-type}
+          pair-args {:left list-type :right list-type}
+          join-args {:item :text}
+          owner (id :root)
+          declarations [{:name :join :args join-args :return-type :text}
+                        {:name :cb :parent :join :lambda-params [:item]}
+                        {:name :map :args map-args :return-type list-type}
+                        {:name :left-call :parent :map :args {:coll {:value ["left"]}}}
+                        {:name :right-call :parent :map :args {:coll {:value ["right"]}}}
+                        {:name :pair :args pair-args :return-type pair-type}
+                        {:name :root :parent :pair
+                         :args {:left :left-call :right :right-call :func {:ref :cb :type callback}}}]
+          source (install-original! storage module [:text :sequence :fn] declarations)
+          callable (some #(when (= (id :cb) (:ref-fn-id %)) %) (:binding source))
+          observed (atom [])
+          map-impl (get-in (package-loader/load-packages ["core"]) [:base-fn-defs :map :impl])
+          natives (native-registry
+                    (trusted-native (id :join) :join join-args :text
+                                    (fn [args _] (runtime/resolve-arg args :item)))
+                    (trusted-native (id :map) :map map-args list-type
+                                    (fn [args ctx]
+                                      (swap! observed conj (runtime/resolve-arg args :func))
+                                      (map-impl args ctx)))
+                    (trusted-native (id :pair) :pair pair-args pair-type
+                                    (fn [args _] (mapv #(runtime/resolve-arg args %) [:left :right]))))
+          context #(exec-context/create-context {:storage storage :base-fns natives})
+          original (exec/execute-with-named-args (context) owner {})
+          artifact (-> base offline/snapshot offline/artifact offline/encode offline/decode)]
+      (is (= [["left"] ["right"]] original))
+      (is (and (= 2 (count @observed)) (apply identical? @observed)))
+      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+      (when (empty? (get-in artifact [:plan :exceptions]))
+        (is (= {:status :applied} (offline/apply! base artifact)))
+        (reset! observed [])
+        (let [cold (context)
+              {:keys [invoke]} (structured-run/plan cold owner {})
+              writer (rows/normalize (sp/read-entity storage :input-binding (:id callable)))]
+          (is (= [] (:scope-path writer)))
+          (is (= original (invoke {} cold)))
+          (is (and (= 2 (count @observed)) (apply identical? @observed))))))))
 
 
 (defn- install-retry-pause!

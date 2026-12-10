@@ -36,7 +36,8 @@
           names (set parameters)]
       (and proven (empty? duplicates) (string? (:namespace native)) (simple-keyword? (:name native))
            (= id (:fn-id native) (ids/fn-id (:namespace native) (:name native)))
-           (= [namespace-id name] [(:namespace native) (some-> native :name clojure.core/name)])
+           (= [(get (:namespace-paths graph) namespace-id namespace-id) name]
+              [(:namespace native) (some-> native :name clojure.core/name)])
            (uuid? return-type-fn-id) (nil? base-fn-id) (nil? element-fn-id) (empty? (get-in graph [:bindings-by-fn id]))
            (= (:id field) slot-id (ids/slot-id id base-name)) (= (clojure.core/name base-name) (:name field))
            (= [id slot-id (ids/fn-slot-id id slot-id)] ((juxt :fn-id :slot-id :id) member))
@@ -430,13 +431,29 @@
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
 
 
+(defn- propagate-origin
+  [graph owner binding-id edge known callbacks]
+  (when-not (:produces-callable? edge)
+    (if (:is-fn edge)
+      (when (= [owner (:slot-id edge) (:ref-id edge) binding-id] (first callbacks))
+        (when-let [{:keys [positional]} (callable-writer graph owner edge)]
+          ;; The legacy HOF translation leaves existing physical keys intact.
+          ;; A positional parameter may replace its physical keys on every call.
+          [(apply dissoc known (keys positional)) (next callbacks)]))
+      [(reduce-kv (fn [m target source]
+                    (if (true? (get known source)) (assoc m target true) (dissoc m target)))
+                  known (renames/build-ref-renames (:ref-id edge) owner graph))
+       callbacks])))
+
+
 (defn writer-at-native-read?
   "Must-origin transfer over physical keys. The incoming named and UUID keys
    are arbitrary. Only unconditional original writes and value-call renames
-   can establish a known physical origin. Keyword fallback supplies no proof."
-  [{:keys [graph owner]} writer-id {:keys [fn-id uses callbacks slot-id]}]
-  (when (and (uuid? writer-id) (uuid? slot-id) (empty? callbacks))
-    (loop [fid owner remaining uses incoming {}]
+   can establish a known physical origin. A certified lexical callback keeps
+   those known keys which no positional parameter can overwrite."
+  [{:keys [graph owner allow-lexical-callbacks? list-uses]} writer-id {:keys [fn-id uses callbacks slot-id]}]
+  (when (and (uuid? writer-id) (uuid? slot-id) (or allow-lexical-callbacks? (empty? callbacks)))
+    (loop [fid owner remaining uses incoming {} callback-path callbacks]
       (let [native (bindings/collect-bindings fid graph)
             writers (bindings/collect-env-bindings fid graph)
             known (reduce (fn [m w]
@@ -445,21 +462,28 @@
                               (reduce #(if hit? (assoc %1 %2 true) (dissoc %1 %2)) m
                                       (writer-routes graph fid native w)))) incoming writers)]
         (if (empty? remaining)
-          (and (= fid fn-id) (true? (get known slot-id)))
+          (and (= fid fn-id) (empty? callback-path) (true? (get known slot-id)))
           (let [id (first remaining)
                 [edge & more] (filter #(and (= :ref (:kind %)) (= id (:id (raw-entry-row graph %))))
-                                      (concat native writers))]
-            (when (and edge (empty? more) (not (:is-fn edge)) (not (:produces-callable? edge)))
+                                      (concat native writers))
+                [item & duplicate] (when (contains? list-uses id)
+                                     (filter #(and (= id (:id %)) (uuid? (:ref-fn-id %))
+                                                   (nil? (:value %)) (nil? (:projection-slot-id %)))
+                                             (mapcat :items (filter #(= :seq (:kind %)) native))))]
+            (cond
+              (and item (empty? duplicate) (nil? edge))
+              (recur (:ref-fn-id item) (subvec remaining 1) known callback-path)
+
+              (and edge (empty? more) (nil? item))
               (let [writer (if (:env-name edge)
                              edge
                              (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers))
                     value-env (if writer
                                 (#'eager/binding-scope known incoming (:env-name writer) (writer-routes graph fid native writer))
-                                known)
-                    child (reduce-kv (fn [m target source]
-                                       (if (true? (get value-env source)) (assoc m target true) (dissoc m target)))
-                                     value-env (renames/build-ref-renames (:ref-id edge) fid graph))]
-                (recur (:ref-id edge) (subvec remaining 1) (select-keys child (filter uuid? (keys child))))))))))))
+                                known)]
+                (when-let [[child callbacks] (propagate-origin graph fid id edge value-env callback-path)]
+                  (recur (:ref-id edge) (subvec remaining 1) (select-keys child (filter uuid? (keys child)))
+                         callbacks))))))))))
 
 
 (defn native-reader-slots

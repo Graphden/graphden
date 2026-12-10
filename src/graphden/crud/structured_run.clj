@@ -58,6 +58,17 @@
     (input/reject! :unsupported-run-signature {})))
 
 
+(defn- internal-callable-fields
+  [{:keys [closures projections]}]
+  (let [source-of (into {} (map (juxt :from :source)) projections)]
+    (fn [scope path]
+      (loop [address [scope path] seen #{}]
+        (or (contains? closures address)
+            (when-not (seen address)
+              (when-let [source (source-of address)]
+                (recur source (conj seen address)))))))))
+
+
 (defn- project-result
   [t value]
   ;; HTTP Run emits ordinary JSON. Preserve a finite scalar in its declared
@@ -81,6 +92,7 @@
         targets (into #{} (map :target-fn-id) (:dependencies analysis))
         _ (authorize-dependencies! ctx targets)
         surface (:public-input analysis)
+        callable-allowed? (internal-callable-fields analysis)
         result-type (input/call-with-types
                       frozen
                       (fn []
@@ -88,8 +100,7 @@
                         (doseq [[use-path {:keys [signature configured-contract]}] (:scopes analysis)]
                           (check-jvm-signature! signature)
                           (when-not comparison?
-                            (check-configured-fields! #(contains? (:closures analysis) [%1 %2])
-                                                      [root use-path] [] configured-contract))
+                            (check-configured-fields! callable-allowed? [root use-path] [] configured-contract))
                           (values/contract (:return signature)))
                         (values/contract (get-in analysis [:scopes [] :signature :return]))))]
     {:analysis (assoc analysis :compiled-input? true) :targets targets

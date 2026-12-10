@@ -32,7 +32,14 @@
         signature (types/callable-signature expected)
         structural-args (when signature (types/fn-args signature))]
     (if (contains? target-info :lambda-params)
-      (let [params (:lambda-params target-info)]
+      (let [params (:lambda-params target-info)
+            ;; Stored parameter names are JSON strings. A closed native
+            ;; invocation contract can compare them as field keys.
+            params (if (and (vector? params) (every? #(or (string? %) (keyword? %)) params)
+                            signature (set? (types/fn-execution signature))
+                            (not (types/type-any? types/type-var? signature)))
+                     (mapv keyword params)
+                     params)]
         (and (vector? params) (<= (count params) 1)
              (every? #(contains? frees %) params)))
       (or (empty? frees)

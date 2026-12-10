@@ -206,6 +206,19 @@
             (is (= #{::routes/origins} (set (keys (:answers cyclic)))))))))))
 
 
+(deftest focused-reference-demand-distinguishes-a-writer-from-its-reader
+  (let [{:keys [graph root]} (original)
+        [writer] (bindings/collect-env-bindings root graph)
+        extra (ids/slot-id (ids/fn-id "origin-cells" :pair) :extra)
+        original-bindings bindings/collect-bindings]
+    (is (not (#'routes/unused-root-reference? graph root writer)))
+    (with-redefs [bindings/collect-bindings
+                  (fn [id g]
+                    (cond->> (original-bindings id g)
+                      (= root id) (remove #(= extra (:slot-id %)))))]
+      (is (#'routes/unused-root-reference? graph root writer)))))
+
+
 (deftest deferred-reference-capture-retains-the-original-shadow-without-forcing
   (let [{:keys [raw root signatures calls legacy]} (fanout/fixture true)]
     (binding [registry/*rich-types-override* (atom {:by-id signatures :by-name {}})

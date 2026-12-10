@@ -160,7 +160,7 @@
 
 (defn- reader-addresses
   [{:keys [literal-index] :as layout} index binding]
-  (let [index (if (and (:budget-exceeded? index) (bindings/value-binding? binding))
+  (let [index (if (and (:retry-literal-trace? index) (bindings/value-binding? binding))
                 (merge index (literal-index (:owner index) binding))
                 index)]
     (when (:complete? index)
@@ -331,7 +331,8 @@
             index (memoize (fn [id]
                              (let [index (with-edges id (routes/origin-cell-index graph id))]
                                (assoc (select-keys index [:complete? :readers-by-origin :graph :owner :callback-edges])
-                                      :budget-exceeded? (= :budget (some-> index :answers ::routes/origins :error ex-data :reason))
+                                      :retry-literal-trace? (#{:budget :sparse-callback-presence}
+                                                             (some-> index :answers ::routes/origins :error ex-data :reason))
                                       :allow-lexical-callbacks? true
                                       :list-uses list-uses
                                       :captured-writers (captured-writers index)

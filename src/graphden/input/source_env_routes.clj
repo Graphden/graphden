@@ -245,11 +245,14 @@
   (and (vector? path) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
 
 
+(declare ^:private unused-root-reference?)
+
+
 (defn- origin-index*
   ([graph owner supplied entry] (origin-index* graph owner supplied entry nil false))
   ([graph owner supplied entry requested-path subtree?]
    (origin-index* graph owner supplied entry requested-path subtree? nil))
-  ([graph owner supplied entry requested-path subtree? literal-writer]
+  ([graph owner supplied entry requested-path subtree? focus]
    (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
@@ -266,7 +269,7 @@
          initializers (volatile! {})
          invocations (volatile! {})
          tokens (volatile! {})
-         transfers (when literal-writer (volatile! {}))]
+         transfers (when focus (volatile! {}))]
      (letfn [(visit-path?
                [uses]
                (or (nil? requested-path)
@@ -287,6 +290,9 @@
                                        (if (>= (count seen) 8192)
                                          (do (fail! #{query} (ex-info "Unproved original reader routing" {:type ::unsupported :reason :budget})) false)
                                          (do (vswap! answers update-in [query :seen] conj state) true)))))) active))
+             (carries-writer?
+               [env]
+               (some #(transfer/selected? focus (origin-cell %)) (vals env)))
              (read!
                ([active fid env callbacks uses id name]
                 (read! active fid env callbacks uses id name nil))
@@ -296,7 +302,7 @@
                       reader (merge {:fn-id fid :slot-id id :name name :callbacks callbacks :uses uses} operand)]
                   (vswap! origins conj origin)
                   (vswap! reads conj {:origin origin :reader reader :queries active})
-                  (when (and transfers (transfer/selected? literal-writer origin))
+                  (when (and transfers (transfer/selected? focus origin))
                     (vswap! transfers update-in [:readers (:active @transfers)] (fnil conj #{})
                             {:origin origin :reader (dissoc reader :uses) :queries active}))
                   (doseq [query active]
@@ -320,23 +326,24 @@
                  origin))
              (reference
                [fid env binding edge callbacks uses]
-               (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
-                 (if (and (:is-fn binding) (not (:produces-callable? binding)))
-                   (let [{:keys [arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
-                     ;; Legacy per-writer queries retain their existing full-map
-                     ;; replay. Only the new all-origin authority is incomplete
-                     ;; without independently proved callback key presence.
-                     (when (and sparse? (not (native-complete-map? graph fid binding parameters)))
-                       (fail! #{::origins} (ex-info "Unproved original reader routing"
-                                                    {:type ::unsupported :reason :sparse-callback-presence})))
-                     arguments)
-                   (reference-environment graph fid env binding parameter))))
+               (when (or (not focus) (carries-writer? env))
+                 (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
+                   (if (and (:is-fn binding) (not (:produces-callable? binding)))
+                     (let [{:keys [arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
+                       (if (and sparse? (not (native-complete-map? graph fid binding parameters)))
+                         (when-not (and (= :value (first focus)) (= fid owner) (empty? uses)
+                                        (:env-name binding)
+                                        (unused-root-reference? graph owner binding))
+                           (fail! #{::origins} (ex-info "Unproved original reader routing"
+                                                        {:type ::unsupported :reason :sparse-callback-presence}))
+                           arguments)
+                         arguments))
+                     (reference-environment graph fid env binding parameter)))))
              (walk
                [fid caller callbacks uses requested]
                (when (and (visit-path? uses)
-                          (or (nil? transfers) (empty? uses)
-                              (some #(transfer/selected? literal-writer (origin-cell %)) (vals caller))))
-                 (let [state (if transfers (transfer/state-key literal-writer origin-cell fid caller callbacks uses)
+                          (or (nil? transfers) (empty? uses) (carries-writer? caller)))
+                 (let [state (if transfers (transfer/state-key focus origin-cell fid caller callbacks uses)
                                  [fid caller callbacks uses])]
                    (when transfers
                      (if (empty? uses)
@@ -463,12 +470,21 @@
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
 
 
+(defn- unused-root-reference?
+  [graph owner writer]
+  (let [row (raw-entry-row graph writer)]
+    (when (and (= :ref (:kind writer)) (uuid? (:id row))
+               (bindings/ref-binding? row))
+      (let [index (origin-index* graph owner {} {:mode :named} nil false [:ref (:id row)])]
+        (and (:complete? index) (empty? (:reads index)))))))
+
+
 (defn literal-reader-index
   "Index one original root literal and replay every physical reader path."
   [graph owner binding]
   (when (and (uuid? (:id binding)) (bindings/value-binding? binding)
              (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
-    (let [result (origin-index* graph owner {} {:mode :named} nil false (:id binding))]
+    (let [result (origin-index* graph owner {} {:mode :named} nil false [:value (:id binding)])]
       (select-keys result [:complete? :readers-by-origin]))))
 
 

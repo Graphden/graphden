@@ -1,12 +1,12 @@
 (ns graphden.input.source-literal-transfer
-  "Replay every occurrence of a selected original literal reader."
+  "Replay every occurrence of a selected original writer's readers."
   (:require
     [graphden.executor.runtime :as runtime]))
 
 
 (defn selected?
-  [writer origin]
-  (= [:writer :value writer []] ((juxt :kind :writer-kind :binding-id :uses) origin)))
+  [[kind writer] origin]
+  (= [:writer kind writer []] ((juxt :kind :writer-kind :binding-id :uses) origin)))
 
 
 (defn state-key

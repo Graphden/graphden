@@ -112,13 +112,13 @@ Synchronizes authored function definitions into function, [[file:glossary.org::#
 :PROPERTIES:
 :CUSTOM_ID: executor/build-lookups
 :FILE: src/graphden/executor/compile/lookups.clj
-:LINE: 123
+:LINE: 125
 :MINS: 6.6
 :END:
 
 Builds lookup maps for functions, [[file:glossary.org::#term/slot][slots]], [[file:glossary.org::#term/binding][bindings]], and list items, including ~:fn-map~, ~:slot-map~, and ~:bindings-by-fn~. Compiler helpers use these indexes instead of repeatedly searching the raw rows. The inheritance-chain cache records the ancestors used to resolve inherited values.
 
-- source :: [[file:../../../src/graphden/executor/compile/lookups.clj::(defn build-lookups][src/graphden/executor/compile/lookups.clj:123]]
+- source :: [[file:../../../src/graphden/executor/compile/lookups.clj::(defn build-lookups][src/graphden/executor/compile/lookups.clj:125]]
 - same file :: [[file:executor.org::#executor/root-fn][root-fn]]
 - referenced from :: [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:packages.org::#packages/resolve-slot-owner][resolve-slot-owner]], [[file:editor.org::#editor/buildLookups][buildLookups]], [[file:editor.org::#editor/export-plan][export-plan]]
 
@@ -126,104 +126,135 @@ Builds lookup maps for functions, [[file:glossary.org::#term/slot][slots]], [[fi
 :PROPERTIES:
 :CUSTOM_ID: executor/root-fn
 :FILE: src/graphden/executor/compile/lookups.clj
-:LINE: 307
+:LINE: 309
 :MINS: 2.0
 :END:
 
 Follows ~parent-ids~ to find the root [[file:glossary.org::#term/base-function][base function]], whose implementation computes the result. A composed [[file:glossary.org::#term/graph-function][graph function]] supplies inherited or overridden arguments to that implementation. These function parents are distinct from the version branches discussed later.
 
-- source :: [[file:../../../src/graphden/executor/compile/lookups.clj::(defn root-fn][src/graphden/executor/compile/lookups.clj:307]]
+- source :: [[file:../../../src/graphden/executor/compile/lookups.clj::(defn root-fn][src/graphden/executor/compile/lookups.clj:309]]
 - same file :: [[file:executor.org::#executor/build-lookups][build-lookups]]
 
 * 10. collect-bindings
 :PROPERTIES:
 :CUSTOM_ID: executor/collect-bindings
 :FILE: src/graphden/executor/compile/bindings.clj
-:LINE: 339
+:LINE: 350
 :MINS: 1.5
 :END:
 
 Classifies the root [[file:glossary.org::#term/slot][slots]] through ~classify-slot~: ~:value~, ~:free~, ~:ref~, ~:seq~, ~:resolved-value~, or ~:fn-ref~. These describe how to obtain each argument: read a value, receive caller input, evaluate a reference, assemble a sequence, use a resolved value, or pass function identity. Results are [[file:glossary.org::#term/memoization][memoized]] in the lookup data for compilation.
 
-- source :: [[file:../../../src/graphden/executor/compile/bindings.clj::(defn collect-bindings][src/graphden/executor/compile/bindings.clj:339]]
+- source :: [[file:../../../src/graphden/executor/compile/bindings.clj::(defn collect-bindings][src/graphden/executor/compile/bindings.clj:350]]
 - see also :: [[file:executor.org::#executor/arg-builder][arg-builder]]
 - same file :: [[file:executor.org::#executor/ref-produces-callable?][ref-produces-callable?]]
+- referenced from :: [[file:executor.org::#executor/resolved-frame][resolved-frame]]
 
 * 11. compile-all
 :PROPERTIES:
 :CUSTOM_ID: executor/compile-all
 :FILE: src/graphden/executor/compile_eager.clj
-:LINE: 1628
+:LINE: 1655
 :MINS: 4.7
 :END:
 
 Compiles functions in [[file:glossary.org::#term/topological-order][dependency order]]: a referenced function must be available before a caller uses it. The process cache is keyed by graph structure, [[file:glossary.org::#term/base-function][base-function]] implementations, and [[file:glossary.org::#term/rich-types][rich type information]]. Types affect whether a referenced function is passed as a callable or evaluated, so different type information must not share the same compiled result.
 
-- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-all][src/graphden/executor/compile_eager.clj:1628]]
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-all][src/graphden/executor/compile_eager.clj:1655]]
 - see also :: [[file:executor.org::#executor/compile-fn][compile-fn]]
-- same file :: [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- same file :: [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
 - referenced from :: [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:types.org::#types/record-rich-types!][record-rich-types!]]
 
 * 12. compile-fn
 :PROPERTIES:
 :CUSTOM_ID: executor/compile-fn
 :FILE: src/graphden/executor/compile_eager.clj
-:LINE: 1328
-:MINS: 8.8
+:LINE: 1472
+:MINS: 0.9
 :END:
 
-Builds one runtime [[file:glossary.org::#term/closure][closure]] ~(fn [fa ctx])~. It prepares argument builders, [[file:glossary.org::#term/binding][bindings]] to inputs outside the root's slots, and name aliases at compile time. At execution time the [[file:glossary.org::#term/closure][closure]] assembles the argument map from caller input and those builders, then calls ~(impl args ctx)~.
+Resolves one function's frame, obtains its native implementation, and compiles the runtime [[file:glossary.org::#term/closure][closure]] ~(fn [fa ctx])~.
 
-- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-fn][src/graphden/executor/compile_eager.clj:1328]]
-- see also :: [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]]
-- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-fn][src/graphden/executor/compile_eager.clj:1472]]
+- see also :: [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
 - referenced from :: [[file:executor.org::#executor/compile-all][compile-all]]
 
-* 13. arg-builder
+* 13. resolved-frame
+:PROPERTIES:
+:CUSTOM_ID: executor/resolved-frame
+:FILE: src/graphden/executor/compile_eager.clj
+:LINE: 1350
+:MINS: 1.8
+:END:
+
+Records native argument order, physical reader IDs, caller names, callback parameters, and routes for environment writers. The data also records reader routes and evaluation order inside list operands.
+
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn resolved-frame][src/graphden/executor/compile_eager.clj:1350]]
+- see also :: [[file:executor.org::#executor/collect-bindings][collect-bindings]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- referenced from :: [[file:executor.org::#executor/compile-fn][compile-fn]]
+
+* 14. compile-resolved-frame
+:PROPERTIES:
+:CUSTOM_ID: executor/compile-resolved-frame
+:FILE: src/graphden/executor/compile_eager.clj
+:LINE: 1372
+:MINS: 7.0
+:END:
+
+Builds the deferred argument computations from resolved frame data and trusted native and child implementations. At invocation, the closure installs the environment and assembles the argument map before calling ~(impl args ctx)~.
+
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn compile-resolved-frame][src/graphden/executor/compile_eager.clj:1372]]
+- see also :: [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- referenced from :: [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]]
+
+* 15. arg-builder
 :PROPERTIES:
 :CUSTOM_ID: executor/arg-builder
 :FILE: src/graphden/executor/compile_eager.clj
-:LINE: 1103
-:MINS: 8.3
+:LINE: 1118
+:MINS: 7.8
 :END:
 
 Builds a [[file:glossary.org::#term/thunk][deferred computation]] for one argument. Values are constants; [[file:glossary.org::#term/free-argument][free arguments]] read caller input by [[file:glossary.org::#term/slot][slot]] ID with a name fallback; references use [[file:glossary.org::#term/thunk][thunks]] or delays; sequences compute their elements lazily. A base implementation therefore evaluates only the arguments it reads, which permits short-circuiting conditionals.
 
-- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn- arg-builder][src/graphden/executor/compile_eager.clj:1103]]
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn- arg-builder][src/graphden/executor/compile_eager.clj:1118]]
 - see also :: [[file:executor.org::#executor/resolve-arg][resolve-arg]]
-- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
-- referenced from :: [[file:executor.org::#executor/execute][execute]], [[file:executor.org::#executor/collect-bindings][collect-bindings]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolve-arg][resolve-arg]], [[file:executor.org::#executor/map-fn][map-fn]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- referenced from :: [[file:executor.org::#executor/execute][execute]], [[file:executor.org::#executor/collect-bindings][collect-bindings]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/resolve-arg][resolve-arg]], [[file:executor.org::#executor/map-fn][map-fn]]
 
-* 14. resolve-impl
+* 16. resolve-impl
 :PROPERTIES:
 :CUSTOM_ID: executor/resolve-impl
 :FILE: src/graphden/executor/compile_eager.clj
 :LINE: 849
-:MINS: 1.0
+:MINS: 0.9
 :END:
 
-Finds the root [[file:glossary.org::#term/base-function][base function]]'s Clojure implementation in ~lookups[:base-fns]~ by name. A missing registration raises ~:compile/missing-impl~. This lookup connects a stored graph definition to executable host code.
+Finds the root [[file:glossary.org::#term/base-function][base function]]'s Clojure implementation in the base function registry by name. A missing registration raises ~:compile/missing-impl~. This lookup connects a stored graph definition to executable host code.
 
 - source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn- resolve-impl][src/graphden/executor/compile_eager.clj:849]]
 - see also :: [[file:executor.org::#executor/defbase][defbase]]
-- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
-- referenced from :: [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/call-with-cache][call-with-cache]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- referenced from :: [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:packages.org::#packages/fn-def->base-fn-def][fn-def->base-fn-def]]
 
-* 15. defbase
+* 17. defbase
 :PROPERTIES:
 :CUSTOM_ID: executor/defbase
 :FILE: src/graphden/executor/defbase.clj
-:LINE: 176
+:LINE: 177
 :MINS: 2.7
 :END:
 
 Defines a base implementation whose argument symbols read from the runtime argument map through ~resolve-arg~. The macro rewrites the declaration into a Clojure function receiving arguments and context, while preserving lazy access to referenced arguments.
 
-- source :: [[file:../../../src/graphden/executor/defbase.clj::(defmacro defbase][src/graphden/executor/defbase.clj:176]]
+- source :: [[file:../../../src/graphden/executor/defbase.clj::(defmacro defbase][src/graphden/executor/defbase.clj:177]]
 - see also :: [[file:executor.org::#executor/resolve-arg][resolve-arg]]
 - referenced from :: [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:packages.org::#packages/add][add]]
 
-* 16. resolve-arg
+* 18. resolve-arg
 :PROPERTIES:
 :CUSTOM_ID: executor/resolve-arg
 :FILE: src/graphden/executor/runtime.clj
@@ -237,7 +268,7 @@ Reads one argument: evaluates a [[file:glossary.org::#term/thunk][thunk]] when n
 - see also :: [[file:executor.org::#executor/arg-builder][arg-builder]]
 - referenced from :: [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/defbase][defbase]]
 
-* 17. record-effect!
+* 19. record-effect!
 :PROPERTIES:
 :CUSTOM_ID: executor/record-effect!
 :FILE: src/graphden/executor/compile_runtime.clj
@@ -252,7 +283,7 @@ An effectful primitive calls this before touching external state. It rejects an 
 - same file :: [[file:executor.org::#executor/execute~2][execute]], [[file:executor.org::#executor/registry][registry]], [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:platform.org::#platform/cloud-forbidden-effects][cloud-forbidden-effects]]
 - referenced from :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]], [[file:editor.org::#editor/evaluate][evaluate]]
 
-* 18. call-with-cache
+* 20. call-with-cache
 :PROPERTIES:
 :CUSTOM_ID: executor/call-with-cache
 :FILE: src/graphden/executor/compile_eager.clj
@@ -263,9 +294,9 @@ An effectful primitive calls this before touching external state. It rejects an 
 Caches referenced-function results during one top-level execution. The key includes the referenced function ID and the relevant [[file:glossary.org::#term/free-argument][free arguments]]; a sentinel distinguishes a cached nil from a missing entry. Reusing a result avoids evaluating the same dependency repeatedly within that call.
 
 - source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn- call-with-cache][src/graphden/executor/compile_eager.clj:729]]
-- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
 
-* 19. map-fn
+* 21. map-fn
 :PROPERTIES:
 :CUSTOM_ID: executor/map-fn
 :FILE: resources/packages/core/hof/impls.clj
@@ -278,7 +309,7 @@ Caches referenced-function results during one top-level execution. The key inclu
 - source :: [[file:../../../resources/packages/core/hof/impls.clj::(defbase map-fn ][resources/packages/core/hof/impls.clj:11]]
 - see also :: [[file:executor.org::#executor/arg-builder][arg-builder]]
 
-* 20. fix-fn
+* 22. fix-fn
 :PROPERTIES:
 :CUSTOM_ID: executor/fix-fn
 :FILE: resources/packages/core/recursion/impls.clj
@@ -290,7 +321,7 @@ Implements explicit recursion. Evaluation dependencies must be acyclic: the per-
 
 - source :: [[file:../../../resources/packages/core/recursion/impls.clj::(defbase fix-fn][resources/packages/core/recursion/impls.clj:20]]
 
-* 21. hof-lambda-params
+* 23. hof-lambda-params
 :PROPERTIES:
 :CUSTOM_ID: executor/hof-lambda-params
 :FILE: src/graphden/executor/compile/renames.clj
@@ -304,36 +335,36 @@ Determines which [[file:glossary.org::#term/free-argument][free arguments]] are 
 - same file :: [[file:executor.org::#executor/build-ref-renames][build-ref-renames]], [[file:executor.org::#executor/compute-rename-aliases][compute-rename-aliases]]
 - referenced from :: [[file:executor.org::#executor/ref-produces-callable?][ref-produces-callable?]], [[file:executor.org::#executor/hof-wrap][hof-wrap]]
 
-* 22. ref-produces-callable?
+* 24. ref-produces-callable?
 :PROPERTIES:
 :CUSTOM_ID: executor/ref-produces-callable?
 :FILE: src/graphden/executor/compile/bindings.clj
-:LINE: 220
+:LINE: 231
 :MINS: 1.9
 :END:
 
 Distinguishes a callback from a constructor that returns a callback. A reference whose registered return type is a function type is evaluated to obtain the callable value. Other references in function-typed slots are wrapped without executing their bodies. The decision follows types and inherited return declarations, never function names. A marked callable keeps its marker in the stored type; invocation propagates that marker to its result and retains the callable's effect requirements. The [[file:../../../docs/tutorial/09-higher-order-functions.md][query constructor example]] uses this distinction to capture connection parameters in an ordinary graph.
 
-- source :: [[file:../../../src/graphden/executor/compile/bindings.clj::(defn- ref-produces-callable?][src/graphden/executor/compile/bindings.clj:220]]
+- source :: [[file:../../../src/graphden/executor/compile/bindings.clj::(defn- ref-produces-callable?][src/graphden/executor/compile/bindings.clj:231]]
 - see also :: [[file:executor.org::#executor/hof-lambda-params][hof-lambda-params]]
 - same file :: [[file:executor.org::#executor/collect-bindings][collect-bindings]]
 - referenced from :: [[file:executor.org::#executor/hof-wrap][hof-wrap]]
 
-* 23. hof-wrap
+* 25. hof-wrap
 :PROPERTIES:
 :CUSTOM_ID: executor/hof-wrap
 :FILE: src/graphden/executor/compile_eager.clj
-:LINE: 1013
+:LINE: 1023
 :MINS: 1.8
 :END:
 
 Prepares an ordinary referenced function as a callable. The wrapper captures the current input values and execution context; its declared callback parameters receive values at each invocation. This is the runtime counterpart of ~:lambda-params~, with no separate environment object in the stored graph. Callable constructors take the evaluation path described by ~ref-produces-callable?~ instead.
 
-- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn- hof-wrap][src/graphden/executor/compile_eager.clj:1013]]
+- source :: [[file:../../../src/graphden/executor/compile_eager.clj::(defn- hof-wrap][src/graphden/executor/compile_eager.clj:1023]]
 - see also :: [[file:executor.org::#executor/hof-lambda-params][hof-lambda-params]], [[file:executor.org::#executor/ref-produces-callable?][ref-produces-callable?]]
-- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]]
+- same file :: [[file:executor.org::#executor/compile-all][compile-all]], [[file:executor.org::#executor/compile-fn][compile-fn]], [[file:executor.org::#executor/resolved-frame][resolved-frame]], [[file:executor.org::#executor/compile-resolved-frame][compile-resolved-frame]], [[file:executor.org::#executor/arg-builder][arg-builder]], [[file:executor.org::#executor/resolve-impl][resolve-impl]], [[file:executor.org::#executor/call-with-cache][call-with-cache]]
 
-* 24. build-ref-renames
+* 26. build-ref-renames
 :PROPERTIES:
 :CUSTOM_ID: executor/build-ref-renames
 :FILE: src/graphden/executor/compile/renames.clj
@@ -348,7 +379,7 @@ Builds the name translation at a reference call. If a caller exposes an argument
 - same file :: [[file:executor.org::#executor/hof-lambda-params][hof-lambda-params]], [[file:executor.org::#executor/compute-rename-aliases][compute-rename-aliases]]
 - referenced from :: [[file:packages.org::#packages/build-rename-slot-records][build-rename-slot-records]]
 
-* 25. compute-rename-aliases
+* 27. compute-rename-aliases
 :PROPERTIES:
 :CUSTOM_ID: executor/compute-rename-aliases
 :FILE: src/graphden/executor/compile/renames.clj

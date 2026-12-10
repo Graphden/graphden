@@ -847,12 +847,11 @@
 
 
 (defn- resolve-impl
-  [fn-id {:keys [fn-map base-fns] :as lookups}]
-  (let [root-name (some-> (l/root-fn fn-id fn-map lookups) :name keyword)]
-    (or (get base-fns root-name)
-        (throw (ex-info (str "No impl for base-fn " (pr-str root-name))
-                        {:type :compile/missing-impl
-                         :fn-id fn-id :base-fn-name root-name})))))
+  [fn-id root-name base-fns]
+  (or (get base-fns root-name)
+      (throw (ex-info (str "No impl for base-fn " (pr-str root-name))
+                      {:type :compile/missing-impl
+                       :fn-id fn-id :base-fn-name root-name}))))
 
 
 (defn- force-value
@@ -869,13 +868,8 @@
     :else v))
 
 
-(defn- seq-item-builder
-  "Compile one binding-list-item into a function of free args and call context.
-   Positional items read the contributing owner's slot on demand. Generated
-   projections also supply its UUID, which must match that owner's membership.
-   Both accept the named free arg when the UUID is absent. Other rows supply
-   a literal (including nil) or invoke their precompiled child callable."
-  [item child-callables lookups owner-fn-id]
+(defn- resolve-list-item
+  [item lookups owner-fn-id]
   (cond
     (or (:projection-slot-id item)
         (and (map? (:value item)) (:as (:value item)) (not (:literal item))))
@@ -885,6 +879,23 @@
           sid (get-in lookups [:slot-by-fn-name [owner k] :id])]
       (when (and projected (not= projected sid))
         (throw (ex-info "Unresolved positional list input" {:type :input/list-builder :code :positional-list-field-mismatch})))
+      (assoc item :read-key [sid k]))
+
+    (and (nil? (:value item)) (:ref-fn-id item))
+    (let [id (:ref-fn-id item)]
+      (assoc item :cache-keys (set (r/cache-projection-frees id lookups))
+             :ref-name (get-in lookups [:fn-map id :name])))
+
+    :else item))
+
+
+(defn- seq-item-builder
+  "Compile one resolved item. Positional readers force on demand; if their
+   UUID is absent, use the associated name in the same frame."
+  [item child-callables]
+  (cond
+    (:read-key item)
+    (let [[sid k] (:read-key item)]
       (if sid
         (fn [fa _ctx]
           (let [v (get fa sid ::miss)]
@@ -899,9 +910,8 @@
           child (or (get child-callables ref-id)
                     (throw (ex-info "compile-eager: seq-item ref-target not compiled"
                                     {:type :compile/missing-child :item item})))
-          ref-frees (set (r/cache-projection-frees ref-id lookups))
-          ref-name (get-in lookups [:fn-map ref-id :name])]
-      (fn [fa ctx] (call-with-cache ref-id ref-frees ref-name child fa ctx)))
+          {:keys [cache-keys ref-name]} item]
+      (fn [fa ctx] (call-with-cache ref-id cache-keys ref-name child fa ctx)))
 
     :else (constantly nil)))
 
@@ -1090,14 +1100,19 @@
     (walk 0)))
 
 
+(defn- compile-resolved-list
+  [items lazy-seq? child-callables]
+  (let [builders (mapv #(seq-item-builder % child-callables) items)]
+    (if lazy-seq?
+      (fn [fa ctx] (map (fn [build] (delay (build fa ctx))) builders))
+      (fn [fa ctx] (lazy-seq-of-values builders fa ctx)))))
+
+
 (defn compile-list-items
   "Compile ordered sequence item descriptors into (fn [free-args ctx]).
    Demand and ref caching follow the consumer's existing delivery policy."
   [owner-id items lazy-seq? child-callables lookups]
-  (let [builders (mapv #(seq-item-builder % child-callables lookups owner-id) items)]
-    (if lazy-seq?
-      (fn [fa ctx] (map (fn [build] (delay (build fa ctx))) builders))
-      (fn [fa ctx] (lazy-seq-of-values builders fa ctx)))))
+  (compile-resolved-list (mapv #(resolve-list-item % lookups owner-id) items) lazy-seq? child-callables))
 
 
 (defn- arg-builder
@@ -1119,11 +1134,11 @@
    `lazy-seq?` slots wrap each item in `delay` for consumers like
    `cond-fn` that step past unforced items via `nnext`."
   [fn-id
-   {:keys [kind ext-name value ref-id is-fn produces-callable? ref-renames
-           items lazy-seq? slot-id binder-fn-id resolver-id stored]
+   {:keys [kind ext-name value ref-id is-fn produces-callable? ref-renames reader-id
+           items lazy-seq? resolver-id stored
+           ref-name cache-keys lambda-params parameter-translation parameter-slots]
     :as bnd}
-   child-callables
-   lookups]
+   child-callables]
   (case kind
     :value (constantly value)
     ;; Identity edge: a ref into a `:fn-ref` slot. The impl receives
@@ -1153,11 +1168,9 @@
     ;; the boundary translator, name keys cover dynamic flows. This
     ;; is the architecture, not a transitional kludge — the two key
     ;; spaces serve different needs.
-    :free  (let [sid (l/effective-reader-slot-id fn-id slot-id lookups)
-                 k ext-name]
-             (fn [fa _ctx]
-               (let [v (get fa sid ::miss)]
-                 (if (identical? v ::miss) (get fa k) v))))
+    :free (fn [fa _ctx]
+            (let [v (get fa reader-id ::miss)]
+              (if (identical? v ::miss) (get fa ext-name) v)))
     ;; Generic resolver: evaluate the resolver graph fn with the stored
     ;; value as its single argument, lazily at first read. Reuses the
     ;; 1-arg callable machinery — a resolver is just a fn usable as a
@@ -1174,9 +1187,7 @@
                     (throw (ex-info "compile-eager: ref-target not yet compiled"
                                     {:type :compile/missing-child
                                      :binding bnd :ref-id ref-id
-                                     :fn-id fn-id})))
-          ref-frees (set (r/cache-projection-frees ref-id lookups))
-          ref-name (get-in lookups [:fn-map ref-id :name])]
+                                     :fn-id fn-id})))]
       (cond
         ;; HOF binding where the slot's structural shape is
         ;; `[:fn {…} …]` and the target is NOT itself a callable-
@@ -1184,10 +1195,7 @@
         ;; call positionally. Value-shape, not delay-shape — the
         ;; impl invokes it directly.
         (and is-fn (not produces-callable?))
-        (let [lambda-params (r/hof-lambda-params ref-id slot-id bnd fn-id lookups)
-              translation (r/build-hof-translation ref-id lambda-params lookups)
-              lambda-slots (r/hof-lambda-slot-routes ref-id lambda-params lookups)]
-          (hof-wrap child lambda-params translation lambda-slots ref-id))
+        (hof-wrap child lambda-params parameter-translation parameter-slots ref-id)
 
         ;; Two collapse into one — both want "invoke child with the
         ;; caller's env, wrap in a thunk for short-circuit":
@@ -1205,19 +1213,19 @@
         ;; can still invoke the value as a 0-arg fn.
         (or produces-callable? (empty? ref-renames))
         (fn [fa ctx]
-          (rt/thunk (fn [] (call-with-cache ref-id ref-frees ref-name child fa ctx))))
+          (rt/thunk (fn [] (call-with-cache ref-id cache-keys ref-name child fa ctx))))
 
         :else
         (fn [fa ctx]
           (rt/thunk (fn []
                       (call-with-cache
-                        ref-id ref-frees ref-name child
+                        ref-id cache-keys ref-name child
                         (reduce-kv (fn [acc callee-name caller-name]
                                      (assoc acc callee-name (get fa caller-name)))
                                    fa ref-renames)
                         ctx))))))
     :seq
-    (compile-list-items (or binder-fn-id fn-id) items lazy-seq? child-callables lookups)
+    (compile-resolved-list items lazy-seq? child-callables)
     (throw (ex-info (str "compile-eager: unsupported binding kind " kind)
                     {:type :compile/unsupported-kind :binding bnd}))))
 
@@ -1253,7 +1261,7 @@
    `:b`'s own free arg is also `:x` reads `:b`'s `:x` from the caller,
    the lexical meaning; reading the shared env there made the thunk
    force itself (an NPE out of the half-realized delay)."
-  [fn-id {:keys [env-name] :as env-bnd} route-ids child-callables lookups]
+  [fn-id {:keys [env-name] :as env-bnd} route-ids child-callables]
   (case (:kind env-bnd)
     ;; Identity edge through an env-binding — same as the root-slot
     ;; case: the value is the target's id, no child, no thunk.
@@ -1266,10 +1274,8 @@
     ;; force time. Lazy when the owning root declared the slot so
     ;; (`:do`'s `:steps`): the consumer forces the delays in order.
     :seq
-    (let [{:keys [items lazy-seq? binder-fn-id]} env-bnd
-          item-builders (mapv #(seq-item-builder % child-callables lookups
-                                                 (or binder-fn-id fn-id))
-                              items)]
+    (let [{:keys [items lazy-seq?]} env-bnd
+          item-builders (mapv #(seq-item-builder % child-callables) items)]
       (if lazy-seq?
         (fn [fa-ref fa ctx]
           (map (fn [b] (delay (b (binding-scope @fa-ref fa env-name route-ids) ctx))) item-builders))
@@ -1277,56 +1283,95 @@
           (lazy-seq-of-values item-builders (binding-scope @fa-ref fa env-name route-ids) ctx))))
 
     :ref
-    (let [{:keys [ref-id is-fn produces-callable? slot-id]} env-bnd
+    (let [{:keys [ref-id is-fn produces-callable? ref-name cache-keys ref-renames
+                  lambda-params parameter-translation parameter-slots]} env-bnd
           child (or (get child-callables ref-id)
                     (throw (ex-info "compile-eager: env-binding ref not yet compiled"
                                     {:type :compile/missing-child
-                                     :env-binding env-bnd :fn-id fn-id})))
-          ref-frees (set (r/cache-projection-frees ref-id lookups))
-          ref-name (get-in lookups [:fn-map ref-id :name])]
+                                     :env-binding env-bnd :fn-id fn-id})))]
       (cond
         ;; HOF env-binding whose target ISN'T itself a callable-
         ;; producer: build the closure-captured Clojure callable.
         ;; Reads `fa-ref` at FORCE time (sibling env-bindings may
         ;; not have populated yet at construction).
         (and is-fn (not produces-callable?))
-        (let [lambda-params (r/hof-lambda-params ref-id slot-id env-bnd fn-id lookups)
-              translation (r/build-hof-translation ref-id lambda-params lookups)
-              lambda-slots (r/hof-lambda-slot-routes ref-id lambda-params lookups)]
-          (fn [fa-ref fa ctx]
-            (tagged-callable ref-id lambda-params
-                             (fn [lambda-args]
-                               (let [fa* (apply-hof-translation
-                                           (apply dissoc (binding-scope @fa-ref fa env-name route-ids) (keys lambda-slots))
-                                           translation)]
-                                 (child (with-hof-lambda-args fa* lambda-args lambda-slots)
-                                        ctx))))))
+        (fn [fa-ref fa ctx]
+          (tagged-callable ref-id lambda-params
+                           (fn [lambda-args]
+                             (let [fa* (apply-hof-translation
+                                         (apply dissoc (binding-scope @fa-ref fa env-name route-ids) (keys parameter-slots))
+                                         parameter-translation)]
+                               (child (with-hof-lambda-args fa* lambda-args parameter-slots)
+                                      ctx)))))
 
         ;; Target evaluates to a callable (`:_router` → reitit
         ;; ring-handler). Same as the regular `arg-builder` :ref
         ;; path: don't hof-wrap a positional callable.
         produces-callable?
         (fn [fa-ref fa ctx]
-          (rt/thunk (fn [] (call-with-cache ref-id ref-frees ref-name child (binding-scope @fa-ref fa env-name route-ids) ctx))))
+          (rt/thunk (fn [] (call-with-cache ref-id cache-keys ref-name child (binding-scope @fa-ref fa env-name route-ids) ctx))))
 
         :else
-        (let [renames (r/build-ref-renames ref-id fn-id lookups)]
-          (if (empty? renames)
-            (fn [fa-ref fa ctx]
-              (rt/thunk (fn [] (call-with-cache ref-id ref-frees ref-name child (binding-scope @fa-ref fa env-name route-ids) ctx))))
-            (fn [fa-ref fa ctx]
-              (rt/thunk (fn []
-                          (let [scope (binding-scope @fa-ref fa env-name route-ids)]
-                            (call-with-cache
-                              ref-id ref-frees ref-name child
-                              (reduce-kv (fn [acc cn cln] (assoc acc cn (get scope cln)))
-                                         scope
-                                         renames)
-                              ctx)))))))))))
+        (if (empty? ref-renames)
+          (fn [fa-ref fa ctx]
+            (rt/thunk (fn [] (call-with-cache ref-id cache-keys ref-name child (binding-scope @fa-ref fa env-name route-ids) ctx))))
+          (fn [fa-ref fa ctx]
+            (rt/thunk (fn []
+                        (let [scope (binding-scope @fa-ref fa env-name route-ids)]
+                          (call-with-cache
+                            ref-id cache-keys ref-name child
+                            (reduce-kv (fn [acc cn cln] (assoc acc cn (get scope cln)))
+                                       scope
+                                       ref-renames)
+                            ctx))))))))))
 
 
-(defn compile-fn
-  "Return `(fn [free-args ctx])` for `fn-id`. `child-callables` is
+(defn- resolved-reference
+  [fn-id lookups {:keys [ref-id is-fn produces-callable? slot-id] :as binding}]
+  (if (and is-fn (not produces-callable?))
+    (let [params (r/hof-lambda-params ref-id slot-id binding fn-id lookups)]
+      (assoc binding :lambda-params params
+             :parameter-translation (r/build-hof-translation ref-id params lookups)
+             :parameter-slots (r/hof-lambda-slot-routes ref-id params lookups)))
+    (cond-> (assoc binding :cache-keys (set (r/cache-projection-frees ref-id lookups))
+                   :ref-name (get-in lookups [:fn-map ref-id :name]))
+      (not produces-callable?) (assoc :ref-renames (r/build-ref-renames ref-id fn-id lookups)))))
+
+
+(defn- resolve-port
+  [fn-id lookups {:keys [kind slot-id binder-fn-id] :as binding}]
+  (case kind
+    :free (assoc binding :reader-id (l/effective-reader-slot-id fn-id slot-id lookups))
+    :ref (resolved-reference fn-id lookups binding)
+    :seq (update binding :items #(mapv (fn [item] (resolve-list-item item lookups (or binder-fn-id fn-id))) %))
+    binding))
+
+
+(defn resolved-frame
+  "Describe the native ports and environment writers selected for an original
+   function. Port and writer order follow the original graph; reader UUIDs
+   and caller names are retained independently. The result contains data
+   only and can be consumed before compiling closures."
+  [fn-id lookups]
+  (let [root (l/root-fn fn-id (:fn-map lookups) lookups)
+        bindings (mapv #(resolve-port fn-id lookups %) (b/collect-bindings fn-id lookups))
+        env-bindings (b/collect-env-bindings fn-id lookups)
+        owned-slots (when (seq env-bindings) (l/fn-owned-slot-ids fn-id lookups))]
+    {:fn-id fn-id
+     :base-fn-id (:id root)
+     :base-fn-name (some-> root :name keyword)
+     :compile-time-value? (compile-time-value-root? fn-id lookups)
+     :bindings bindings
+     :env-bindings (mapv (fn [binding]
+                           (assoc (resolve-port fn-id lookups binding)
+                                  :route-ids (l/env-binding-route-ids fn-id binding bindings owned-slots lookups)))
+                         env-bindings)
+     :rename-aliases (r/compute-rename-aliases fn-id lookups)}))
+
+
+(defn compile-resolved-frame
+  "Return `(fn [free-args ctx])` from resolved frame data and a trusted native
+   implementation. `child-callables` is
    `{fn-id → callable}` for ref-targets, populated in topological
    order by `compile-all`.
 
@@ -1342,113 +1387,95 @@
    `:validation` from the same env layer) sees an empty `:validation`
    slot and reports every well-formed request as rejected, even
    though the API path is correct."
-  ([fn-id lookups]
-   (compile-fn fn-id lookups {}))
+  [{:keys [fn-id env-bindings rename-aliases compile-time-value?] enriched :bindings} impl child-callables]
+  (let [builders (mapv #(arg-builder fn-id % child-callables) enriched)
+        keys-vec (mapv :base-name enriched)
+        n (count builders)
+        env-route-ids (mapv :route-ids env-bindings)
+        env-builders (mapv #(env-arg-builder fn-id % (:route-ids %) child-callables) env-bindings)
+        env-names (mapv :env-name env-bindings)
+        env-routes-by-name (zipmap env-names env-route-ids)
+        ;; A root ref may duplicate its own env initializer (html-page body).
+        ;; Match the target too: a different env ref with the same name
+        ;; (method-map handler) must remain visible to the root ref.
+        env-source-refs (into #{}
+                              (comp (filter #(= :ref (:kind %)))
+                                    (map (juxt :env-name :ref-id)))
+                              env-bindings)
+        env-n (count env-bindings)
+        ;; Top-level entry: install a fresh per-execute call-cache in
+        ;; ctx if none is in scope yet. Nested closure calls inherit
+        ;; the outer cache through ctx, so all siblings memoise on
+        ;; `(ref-id × fa)`. `HashMap` (not `clojure.lang.PersistentMap`)
+        ;; — one-cache-per-call, single-threaded read/write inside one
+        ;; top-level closure.
+        run
+        (fn [fa ctx]
+          (let [;; Prime a fresh per-call cache for sibling `:ref`
+                ;; memoisation, UNLESS:
+                ;;  - one is already in scope (inherited from an enclosing
+                ;;    execute) — reuse it; or
+                ;;  - this is a router-BUILD execute flagged by
+                ;;    `defer-handler-call-cache` — prime NO shared cache and
+                ;;    KEEP the flag, so every nested run down to where the
+                ;;    `:fn` route handlers are `hof-wrap`ped stays cache-less
+                ;;    too (consuming the flag here would let those nested runs
+                ;;    re-prime a cache the handlers then capture). The flag
+                ;;    rides along on the captured ctx, so each later REQUEST
+                ;;    through such a handler also runs cache-less (every `:ref`
+                ;;    a fresh call) — correct + per-principal, trading away
+                ;;    within-request memo for these low-traffic admin routes.
+                ctx (invocation-context ctx)
+                fa (r/apply-rename-aliases fa rename-aliases)
+                ;; The `fa-ref` volatile ONLY exists so env-binding delays can
+                ;; read the post-merge map at force time (forward references
+                ;; between env-bindings). Fns with no env-bindings — the common
+                ;; case — never read it, so skip the per-call allocation entirely.
+                fa' (if (zero? env-n)
+                      fa
+                      (let [fa-ref (volatile! fa)
+                            merged (loop [m fa, i 0]
+                                     (if (< i env-n)
+                                       (let [value ((nth env-builders i) fa-ref fa ctx)
+                                             routes (nth env-route-ids i)]
+                                         (recur (reduce (fn [scope route-id]
+                                                          (assoc scope route-id value))
+                                                        (assoc m (nth env-names i) value)
+                                                        routes)
+                                                (inc i)))
+                                       m))]
+                        (vreset! fa-ref merged)
+                        merged))]
+            (impl (persistent!
+                    (loop [acc (transient {}), i 0]
+                      (if (< i n)
+                        (let [name (nth keys-vec i)
+                              entry (nth enriched i)
+                              ext-name (:ext-name entry)
+                              scope (if (and (= :ref (:kind entry))
+                                             (env-source-refs [ext-name (:ref-id entry)]))
+                                      (binding-scope fa' fa ext-name
+                                                     (get env-routes-by-name ext-name))
+                                      fa')]
+                          (recur (assoc! acc name ((nth builders i) scope ctx))
+                                 (inc i)))
+                        acc)))
+                  ctx)))]
+    ;; `:cell` (and any `:compile-time-value?` base-fn): evaluate once
+    ;; here and bake `(constantly result)`, so the atom persists across
+    ;; every `execute` this compiled registry serves.
+    (if compile-time-value?
+      (compile-time-value-closure fn-id enriched run)
+      run)))
+
+
+(defn compile-fn
+  "Resolve and compile one function from the original graph."
+  ([fn-id lookups] (compile-fn fn-id lookups {}))
   ([fn-id lookups child-callables]
-   (let [impl (resolve-impl fn-id lookups)
-         enriched (mapv (fn [bnd]
-                          (if (and (= :ref (:kind bnd))
-                                   (not (:is-fn bnd)))
-                            (assoc bnd :ref-renames
-                                   (r/build-ref-renames (:ref-id bnd)
-                                                        fn-id
-                                                        lookups))
-                            bnd))
-                        (b/collect-bindings fn-id lookups))
-         builders (mapv #(arg-builder fn-id % child-callables lookups) enriched)
-         keys-vec (mapv :base-name enriched)
-         n (count builders)
-         env-bnds (b/collect-env-bindings fn-id lookups)
-         owned-slot-ids (when (seq env-bnds) (l/fn-owned-slot-ids fn-id lookups))
-         env-route-ids (mapv #(l/env-binding-route-ids fn-id % enriched owned-slot-ids lookups)
-                             env-bnds)
-         env-builders (mapv (fn [env-bnd route-ids]
-                              (env-arg-builder fn-id env-bnd route-ids
-                                               child-callables lookups))
-                            env-bnds env-route-ids)
-         env-names (mapv :env-name env-bnds)
-         env-routes-by-name (zipmap env-names env-route-ids)
-         ;; A root ref may duplicate its own env initializer (html-page body).
-         ;; Match the target too: a different env ref with the same name
-         ;; (method-map handler) must remain visible to the root ref.
-         env-source-refs (into #{}
-                               (comp (filter #(= :ref (:kind %)))
-                                     (map (juxt :env-name :ref-id)))
-                               env-bnds)
-         env-n (count env-bnds)
-         ;; Compile-time-derived runtime aliasing for this fn's own
-         ;; rename slots. When a rename like `{:as :item}` surfaces
-         ;; a deep slot (`:branch-row` from the ref-tree) under a
-         ;; renamed outer name, downstream refs still read by the
-         ;; deep name — `apply-rename-aliases` copies the
-         ;; caller-supplied rename value back to the deep name so
-         ;; the lookup succeeds. Empty aliases (fns without own
-         ;; rename slots — the common case) short-circuit at apply.
-         rename-aliases (r/compute-rename-aliases fn-id lookups)
-         ;; Top-level entry: install a fresh per-execute call-cache in
-         ;; ctx if none is in scope yet. Nested closure calls inherit
-         ;; the outer cache through ctx, so all siblings memoise on
-         ;; `(ref-id × fa)`. `HashMap` (not `clojure.lang.PersistentMap`)
-         ;; — one-cache-per-call, single-threaded read/write inside one
-         ;; top-level closure.
-         run
-         (fn [fa ctx]
-           (let [;; Prime a fresh per-call cache for sibling `:ref`
-                 ;; memoisation, UNLESS:
-                 ;;  - one is already in scope (inherited from an enclosing
-                 ;;    execute) — reuse it; or
-                 ;;  - this is a router-BUILD execute flagged by
-                 ;;    `defer-handler-call-cache` — prime NO shared cache and
-                 ;;    KEEP the flag, so every nested run down to where the
-                 ;;    `:fn` route handlers are `hof-wrap`ped stays cache-less
-                 ;;    too (consuming the flag here would let those nested runs
-                 ;;    re-prime a cache the handlers then capture). The flag
-                 ;;    rides along on the captured ctx, so each later REQUEST
-                 ;;    through such a handler also runs cache-less (every `:ref`
-                 ;;    a fresh call) — correct + per-principal, trading away
-                 ;;    within-request memo for these low-traffic admin routes.
-                 ctx (invocation-context ctx)
-                 fa (r/apply-rename-aliases fa rename-aliases)
-                 ;; The `fa-ref` volatile ONLY exists so env-binding delays can
-                 ;; read the post-merge map at force time (forward references
-                 ;; between env-bindings). Fns with no env-bindings — the common
-                 ;; case — never read it, so skip the per-call allocation entirely.
-                 fa' (if (zero? env-n)
-                       fa
-                       (let [fa-ref (volatile! fa)
-                             merged (loop [m fa, i 0]
-                                      (if (< i env-n)
-                                        (let [value ((nth env-builders i) fa-ref fa ctx)
-                                              routes (nth env-route-ids i)]
-                                          (recur (reduce (fn [scope route-id]
-                                                           (assoc scope route-id value))
-                                                         (assoc m (nth env-names i) value)
-                                                         routes)
-                                                 (inc i)))
-                                        m))]
-                         (vreset! fa-ref merged)
-                         merged))]
-             (impl (persistent!
-                     (loop [acc (transient {}), i 0]
-                       (if (< i n)
-                         (let [name (nth keys-vec i)
-                               entry (nth enriched i)
-                               ext-name (:ext-name entry)
-                               scope (if (and (= :ref (:kind entry))
-                                              (env-source-refs [ext-name (:ref-id entry)]))
-                                       (binding-scope fa' fa ext-name
-                                                      (get env-routes-by-name ext-name))
-                                       fa')]
-                           (recur (assoc! acc name ((nth builders i) scope ctx))
-                                  (inc i)))
-                         acc)))
-                   ctx)))]
-     ;; `:cell` (and any `:compile-time-value?` base-fn): evaluate once
-     ;; here and bake `(constantly result)`, so the atom persists across
-     ;; every `execute` this compiled registry serves.
-     (if (compile-time-value-root? fn-id lookups)
-       (compile-time-value-closure fn-id enriched run)
-       run))))
+   (let [frame (resolved-frame fn-id lookups)
+         impl (resolve-impl fn-id (:base-fn-name frame) (:base-fns lookups))]
+     (compile-resolved-frame frame impl child-callables))))
 
 
 ;; =============================================================================

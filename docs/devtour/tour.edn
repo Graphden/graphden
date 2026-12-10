@@ -361,11 +361,20 @@
      :see [[:executor "compile-fn"]]}
 
     {:ns graphden.executor.compile-eager :defn compile-fn
-     :say "Builds one runtime [closure](#term/closure) `(fn [fa ctx])`. It prepares argument builders,
-           [bindings](#term/binding) to inputs outside the root's slots, and name aliases at compile time.
-           At execution time
-           the [closure](#term/closure) assembles the argument map from caller input and those
-           builders, then calls `(impl args ctx)`."
+     :say "Resolves one function's frame, obtains its native implementation, and compiles the
+           runtime [closure](#term/closure) `(fn [fa ctx])`."
+     :see [[:executor "resolved-frame"] [:executor "compile-resolved-frame"]]}
+
+    {:ns graphden.executor.compile-eager :defn resolved-frame
+     :say "Records native argument order, physical reader IDs, caller names, callback parameters,
+           and routes for environment writers. The data also records reader routes and evaluation
+           order inside list operands."
+     :see [[:executor "collect-bindings"] [:executor "compile-resolved-frame"]]}
+
+    {:ns graphden.executor.compile-eager :defn compile-resolved-frame
+     :say "Builds the deferred argument computations from resolved frame data and trusted native
+           and child implementations. At invocation, the closure installs the environment and
+           assembles the argument map before calling `(impl args ctx)`."
      :see [[:executor "arg-builder"] [:executor "resolve-impl"]]}
 
     {:ns graphden.executor.compile-eager :defn arg-builder
@@ -378,7 +387,7 @@
 
     {:ns graphden.executor.compile-eager :defn resolve-impl
      :say "Finds the root [base function](#term/base-function)'s Clojure implementation in
-           `lookups[:base-fns]` by name. A missing registration raises `:compile/missing-impl`. This
+           the base function registry by name. A missing registration raises `:compile/missing-impl`. This
            lookup connects a stored graph definition to executable host code."
      :see [[:executor "defbase"]]}
 

@@ -105,39 +105,39 @@ Reads a module's [[file:glossary.org::#term/edn][EDN]] definitions while retaini
 :PROPERTIES:
 :CUSTOM_ID: packages/prepare-module
 :FILE: src/graphden/packages/records/parse.clj
-:LINE: 1175
+:LINE: 1174
 :MINS: 3.2
 :END:
 
 Prepares the module shared by production composition and its type sweep. References resolve within their namespace before dependency sorting, and inline functions expand before checker identities are attached. The public ~parse-module~ entry uses these same indexes to resolve inherited [[file:glossary.org::#term/slot][slot]] ownership before emitting stored rows.
 
-- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn prepare-module][src/graphden/packages/records/parse.clj:1175]]
+- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn prepare-module][src/graphden/packages/records/parse.clj:1174]]
 - same file :: [[file:packages.org::#packages/parse-composed][parse-composed]]
 
 * 9. parse-composed
 :PROPERTIES:
 :CUSTOM_ID: packages/parse-composed
 :FILE: src/graphden/packages/records/parse.clj
-:LINE: 738
+:LINE: 736
 :MINS: 4.2
 :END:
 
 Parses a composed function's parents and arguments. A bound argument creates a [[file:glossary.org::#term/binding][binding]] to an inherited [[file:glossary.org::#term/slot][slot]]; a type-only argument declaration can add an own [[file:glossary.org::#term/slot][slot]]. ~resolve-slot-owner~ determines which ancestor owns the targeted [[file:glossary.org::#term/slot][slot]].
 
-- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn- parse-composed][src/graphden/packages/records/parse.clj:738]]
+- source :: [[file:../../../src/graphden/packages/records/parse.clj::(defn- parse-composed][src/graphden/packages/records/parse.clj:736]]
 - same file :: [[file:packages.org::#packages/prepare-module][prepare-module]]
 
 * 10. resolve-slot-owner
 :PROPERTIES:
 :CUSTOM_ID: packages/resolve-slot-owner
 :FILE: src/graphden/packages/records/slot_resolution.clj
-:LINE: 549
+:LINE: 578
 :MINS: 5.1
 :END:
 
 Finds the function that declared an argument's [[file:glossary.org::#term/slot][slot]], searching [[file:glossary.org::#term/inheritance][inheritance]] and referenced-function paths and using types to disambiguate names. The resulting [[file:glossary.org::#term/slot][slot]] ID is stored in the [[file:glossary.org::#term/binding][binding]] so later compilation preserves argument identity.
 
-- source :: [[file:../../../src/graphden/packages/records/slot_resolution.clj::(defn resolve-slot-owner][src/graphden/packages/records/slot_resolution.clj:549]]
+- source :: [[file:../../../src/graphden/packages/records/slot_resolution.clj::(defn resolve-slot-owner][src/graphden/packages/records/slot_resolution.clj:578]]
 - see also :: [[file:executor.org::#executor/build-lookups][build-lookups]]
 - same file :: [[file:packages.org::#packages/build-rename-slot-records][build-rename-slot-records]]
 
@@ -145,13 +145,13 @@ Finds the function that declared an argument's [[file:glossary.org::#term/slot][
 :PROPERTIES:
 :CUSTOM_ID: packages/build-rename-slot-records
 :FILE: src/graphden/packages/records/slot_resolution.clj
-:LINE: 720
+:LINE: 753
 :MINS: 5.1
 :END:
 
 Represents ~{Y {:as :X}}~ by creating an own rename [[file:glossary.org::#term/slot][slot]] linked to the original [[file:glossary.org::#term/slot][slot]] through ~source-slot-id~. Parser, executor, and editor use this link to keep public names separate from underlying [[file:glossary.org::#term/slot][slot]] identity.
 
-- source :: [[file:../../../src/graphden/packages/records/slot_resolution.clj::(defn build-rename-slot-records][src/graphden/packages/records/slot_resolution.clj:720]]
+- source :: [[file:../../../src/graphden/packages/records/slot_resolution.clj::(defn build-rename-slot-records][src/graphden/packages/records/slot_resolution.clj:753]]
 - see also :: [[file:executor.org::#executor/build-ref-renames][build-ref-renames]]
 - same file :: [[file:packages.org::#packages/resolve-slot-owner][resolve-slot-owner]]
 

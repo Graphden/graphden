@@ -202,17 +202,9 @@
   "Keep the physical source row selected by the original classifier. A native
    slot can resolve through an inherited rename onto a different binding FK.
    Environment entries use the closest value-bearing row on their selected slot."
-  [graph owner {:keys [slot-id env-name kind ref-id value]}]
-  (let [row (if env-name
-              (some (fn [id]
-                      (let [row (get-in graph [:binding-by-fn-slot [id slot-id]])]
-                        (when (or (bindings/value-binding? row) (bindings/ref-binding? row)
-                                  (bindings/list-binding? row))
-                          row)))
-                    (lookups/inheritance-chain* owner graph))
-              (#'bindings/effective-binding owner slot-id graph))]
-    (when-not (and (uuid? (:fn-id row)) (uuid? (:slot-id row))
-                   (= (:id row) (ids/binding-id (:fn-id row) (:slot-id row)))
+  [graph {:keys [kind ref-id value] :as entry}]
+  (let [row (::bindings/origin (meta entry))]
+    (when-not (and (uuid? (:id row)) (uuid? (:fn-id row)) (uuid? (:slot-id row))
                    (= row (get-in graph [:binding-by-fn-slot [(:fn-id row) (:slot-id row)]]))
                    (case kind
                      :ref (and (uuid? ref-id) (= ref-id (:ref-fn-id row)))
@@ -228,7 +220,7 @@
   [graph owner writer]
   (when (and (= :ref (:kind writer)) (:env-name writer) (:is-fn writer)
              (not (:produces-callable? writer)))
-    (let [row (raw-entry-row graph owner writer)
+    (let [row (raw-entry-row graph writer)
           slot (get-in graph [:slot-map (:slot-id writer)])
           type-id (or (:type-override-fn-id row) (:type-fn-id slot))
           target (:ref-id writer)
@@ -303,7 +295,7 @@
                       (vswap! answers update-in [query :readers] conj reader))))))
              (writer-context!
                [fid caller env callbacks uses writer route-ids]
-               (let [row (raw-entry-row graph fid writer)
+               (let [row (raw-entry-row graph writer)
                      origin (writer-origin fid callbacks uses writer row)
                      scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
                      mode (cond (= :value (:kind writer)) :literal
@@ -350,7 +342,7 @@
                                                        (ex-info "Unproved original reader routing" {:type ::unsupported :reason :writer}))
                                                 supported))) active writers)
                            env (reduce (fn [result [writer route-ids]]
-                                         (let [row (raw-entry-row graph fid writer)
+                                         (let [row (raw-entry-row graph writer)
                                                cell (writer-origin fid callbacks uses writer row)
                                                token (if (= :deferred (:transport cell))
                                                        (or (get @tokens cell)
@@ -366,7 +358,7 @@
                                :let [needed (disj active [fid (:slot-id writer)])]
                                :when (and (seq needed) (= :ref (:kind writer))
                                           (or (nil? requested-path)
-                                              (visit-path? (conj uses (:id (raw-entry-row graph fid writer))))))]
+                                              (visit-path? (conj uses (:id (raw-entry-row graph writer))))))]
                          (attempt needed
                                   (fn []
                                     (let [scope (#'eager/binding-scope env caller (:env-name writer) route-ids)
@@ -384,7 +376,7 @@
                        (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
                          (case kind
                            :free (read! active fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
-                           :ref (let [row (raw-entry-row graph fid binding)
+                           :ref (let [row (raw-entry-row graph binding)
                                       edge (when (and (:is-fn binding) (not (:produces-callable? binding)))
                                              [fid slot-id ref-id (:id row)])
                                       writer (some #(when (= [ext-name ref-id] [(:env-name %) (:ref-id %)]) %) writers)
@@ -449,13 +441,13 @@
             writers (bindings/collect-env-bindings fid graph)
             known (reduce (fn [m w]
                             (let [hit? (and (= fid owner) (= remaining uses)
-                                            (= writer-id (:id (raw-entry-row graph fid w))))]
+                                            (= writer-id (:id (raw-entry-row graph w))))]
                               (reduce #(if hit? (assoc %1 %2 true) (dissoc %1 %2)) m
                                       (writer-routes graph fid native w)))) incoming writers)]
         (if (empty? remaining)
           (and (= fid fn-id) (true? (get known slot-id)))
           (let [id (first remaining)
-                [edge & more] (filter #(and (= :ref (:kind %)) (= id (:id (raw-entry-row graph fid %)))) native)]
+                [edge & more] (filter #(and (= :ref (:kind %)) (= id (:id (raw-entry-row graph %)))) native)]
             (when (and edge (empty? more) (not (:is-fn edge)) (not (:produces-callable? edge)))
               (let [writer (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers)
                     value-env (if writer

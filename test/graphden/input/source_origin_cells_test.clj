@@ -57,6 +57,33 @@
         (is (empty? (set/intersection writer-readers (:readers absent))))))))
 
 
+(deftest variation-binding-uuids-identify-ref-uses-and-local-writers
+  (let [{:keys [prepared root]} (original)
+        rows (group-by :kind (parse/parse-prepared-module prepared))
+        variation (random-uuid)
+        copied-id (fn [kind id] (ids/uuid-v5 variation (str kind "/" id)))
+        copy-rows (fn [kind all]
+                    (into all (comp (filter #(= root (:fn-id %)))
+                                    (map #(assoc % :fn-id variation :id (copied-id kind (:id %))))) all))
+        root-row (first (filter #(= root (:id %)) (:fn rows)))
+        graph (lookups/build-lookups {:fns (conj (:fn rows) (assoc root-row :id variation))
+                                      :slots (:slot rows)
+                                      :fn-slots (copy-rows "fn-slot" (:fn-slot rows))
+                                      :bindings (copy-rows "binding" (:binding rows))})
+        index (routes/origin-cell-index graph variation)
+        a (ids/fn-id "origin-cells" :a)
+        pair (ids/fn-id "origin-cells" :pair)
+        a-paths (set (map :uses (filter #(= a (:fn-id %)) (:origins index))))
+        [writer] (bindings/collect-env-bindings root graph)
+        writer-id (copied-id "binding" (ids/binding-id root (:slot-id writer)))
+        cell (first (filter #(= writer-id (:binding-id %)) (:origins index)))]
+    (is (:complete? index))
+    (is (= (set (map #(vector (copied-id "binding" (ids/binding-id root (ids/slot-id pair %)))) [:left :third]))
+           a-paths))
+    (is (= [variation []] ((juxt :fn-id :uses) cell)))
+    (is (= #{[writer-id]} (set (map #(get-in % [:frame :uses]) (get-in index [:invocations cell])))))))
+
+
 (deftest one-index-serves-every-root-writer-without-another-resolver-walk
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             registry/*per-org-rich-override* (atom {})]
@@ -126,7 +153,7 @@
             slot (random-uuid)
             row {:id (ids/binding-id produce slot) :fn-id produce :slot-id slot :ref-fn-id produce}
             recursive-graph (assoc-in graph [:binding-by-fn-slot [produce slot]] row)]
-        (with-redefs [bindings/collect-bindings (fn [id g] (if (= id produce) [{:kind :ref :slot-id slot :ref-id produce}] (collect id g)))]
+        (with-redefs [bindings/collect-bindings (fn [id g] (if (= id produce) [(with-meta {:kind :ref :slot-id slot :ref-id produce} {::bindings/origin row})] (collect id g)))]
           (let [cyclic (routes/origin-cell-index recursive-graph root)]
             (is (= expected (routes/reader-ownership graph root writer cyclic)))
             (is (= :budget (some-> cyclic :answers (get ::routes/origins) :error ex-data :reason)))

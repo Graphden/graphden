@@ -86,8 +86,8 @@
         initial {:items [] :list-binding-ids []}]
     (reduce (fn [acc fid]
               (if-let [{:keys [id list-append]} (or (get binding-by-fn-slot [fid slot-id])
-                                                   (when rename-slot-id
-                                                     (get binding-by-fn-slot [fid rename-slot-id])))]
+                                                    (when rename-slot-id
+                                                      (get binding-by-fn-slot [fid rename-slot-id])))]
                 (let [own (get items-by-binding id)]
                   (cond
                     (true? list-append) (-> acc (update :items into own) (update :list-binding-ids conj id))
@@ -258,6 +258,13 @@
             :lazy-seq-args set)))
 
 
+(defn- with-origin
+  "Keep the selected value or ref row for in-memory provenance checks while
+   preserving equality and the serialized format of compiler entries."
+  [entry row]
+  (with-meta entry {::origin row}))
+
+
 (defn- classify-slot
   "Classify one root slot. Returns one of:
      {:kind :value :base-name K :ext-name K :slot-id UUID :value V}
@@ -287,18 +294,18 @@
 
 
       (value-binding? b)
-      {:kind :value :base-name base-name :ext-name ext-name :slot-id slot-id
-       :value (:value b)}
+      (with-origin {:kind :value :base-name base-name :ext-name ext-name :slot-id slot-id
+                    :value (:value b)} b)
 
       (and (ref-binding? b) (fn-ref-slot? slot b fn-id lookups))
       {:kind :fn-ref :base-name base-name :ext-name ext-name :slot-id slot-id
        :ref-id (:ref-fn-id b)}
 
       (ref-binding? b)
-      {:kind :ref :base-name base-name :ext-name ext-name :slot-id slot-id
-       :ref-id (:ref-fn-id b)
-       :is-fn (fn-typed-slot? slot b fn-typed-fn-ids fn-id lookups)
-       :produces-callable? (ref-produces-callable? (:ref-fn-id b) lookups)}
+      (with-origin {:kind :ref :base-name base-name :ext-name ext-name :slot-id slot-id
+                    :ref-id (:ref-fn-id b)
+                    :is-fn (fn-typed-slot? slot b fn-typed-fn-ids fn-id lookups)
+                    :produces-callable? (ref-produces-callable? (:ref-fn-id b) lookups)} b)
 
       (list-binding? b)
       (assoc (list-contents fn-id slot-id (when (not= (:slot-id b) slot-id) (:slot-id b)) lookups)
@@ -398,8 +405,8 @@
                        (or (value-binding? b) (ref-binding? b) (list-binding? b)))
               (cond
                 (value-binding? b)
-                [env-name {:kind :value :env-name env-name
-                           :slot-id slot-id :value (:value b)}]
+                [env-name (with-origin {:kind :value :env-name env-name
+                                        :slot-id slot-id :value (:value b)} b)]
 
                 ;; A LIST binding on a non-root slot — F fills a
                 ;; renamed sequence slot deep in its ref tree
@@ -436,21 +443,21 @@
                            :ref-id (:ref-fn-id b)}]
 
                 (ref-binding? b)
-                [env-name {:kind :ref :env-name env-name
-                           ;; `:slot-id` + `:type-override-fn-id` carry
-                           ;; enough for downstream `hof-lambda-params`
-                           ;; (`compile-eager/env-arg-builder` passes
-                           ;; them through) to resolve the
-                           ;; slot's structural `[:fn {ARGS} RET]` type
-                           ;; — without these the helper would see a
-                           ;; nil slot-id and reject the binding as a
-                           ;; bare-`:fn` slot.
-                           :slot-id slot-id
-                           :type-override-fn-id (:type-override-fn-id b)
-                           :ref-id (:ref-fn-id b)
-                           :is-fn (is-fn-for-slot slot-id slot b)
-                           :produces-callable? (ref-produces-callable?
-                                                 (:ref-fn-id b) lookups)}]))))]
+                [env-name (with-origin {:kind :ref :env-name env-name
+                                        ;; `:slot-id` + `:type-override-fn-id` carry
+                                        ;; enough for downstream `hof-lambda-params`
+                                        ;; (`compile-eager/env-arg-builder` passes
+                                        ;; them through) to resolve the
+                                        ;; slot's structural `[:fn {ARGS} RET]` type
+                                        ;; — without these the helper would see a
+                                        ;; nil slot-id and reject the binding as a
+                                        ;; bare-`:fn` slot.
+                                        :slot-id slot-id
+                                        :type-override-fn-id (:type-override-fn-id b)
+                                        :ref-id (:ref-fn-id b)
+                                        :is-fn (is-fn-for-slot slot-id slot b)
+                                        :produces-callable? (ref-produces-callable?
+                                                              (:ref-fn-id b) lookups)} b)]))))]
     (->> chain
          (mapcat #(get bindings-by-fn % []))
          (keep binding->entry)

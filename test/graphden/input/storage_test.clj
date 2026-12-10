@@ -999,6 +999,68 @@
         (is (not-any? #(= (:id projection) (:id %)) (get-in blocked [:plan :additions :input-binding])))))))
 
 
+(deftest offline-forwarded-field-keeps-each-nested-reference-occurrence
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.nested-forward"
+          fid (partial record-ids/fn-id module)
+          owner (fid :forward)
+          decls [{:name :constant :return-type :text}
+                 {:name :join :args {:left {:type :text} :right {:type :text}} :return-type :text}
+                 {:name :pass :args {:value {:type :text}} :return-type :text}
+                 {:name :read :args {:payload {:type :text}} :return-type :text}
+                 {:name :relay :parent :pass :args {:value :read}}
+                 {:name :forward :parent :join :args {:left :relay :right :relay :payload {:type :text}}}
+                 {:name :pinned :parent :forward :args {:payload "local"}}]
+          _ (install-original! storage module [:text] decls)
+          calls (atom [])
+          natives (native-registry (trusted-native (fid :pass) :pass {:value :text} :text
+                                                   (fn [args _] (runtime/resolve-arg args :value)))
+                                   (trusted-native (fid :read) :read {:payload :text} :text
+                                                   (fn [args _] (let [v (runtime/resolve-arg args :payload)] (swap! calls conj v) v)))
+                                   (trusted-native (fid :join) :join {:left :text :right :text} :text
+                                                   (fn [args _] (str (runtime/resolve-arg args :left) "|" (runtime/resolve-arg args :right)))))
+          cold #(exec-context/create-context {:storage storage :base-fns natives})
+          run (fn [invoke]
+                (reset! calls [])
+                [(mapv (fn [[id args]] (invoke (cold) id args)) [[owner {:payload "caller"}] [(fid :pinned) {}]]) @calls])
+          old (run exec/execute-with-named-args)
+          source (offline/snapshot base)
+          artifact (offline/artifact source)
+          alias (record-ids/slot-id owner :payload)
+          native (record-ids/slot-id (fid :read) :payload)
+          relay (:id (first (filter #(= (fid :relay) (:fn-id %)) (:binding source))))
+          edges (filter #(= owner (:fn-id %)) (:binding source))
+          projected (filter #(= [alias] (:projection-path %)) (get-in artifact [:plan :additions :input-binding]))
+          member (:id (first (filter #(= alias (:slot-id %)) (:fn-slot source))))
+          stamps [:branch-id :change-id :change-revision]
+          born (mapv #(select-keys % stamps) (filter #(= member (:fn-slot-id %)) (:fn-slot-version source)))]
+      (is (= ["caller|caller" "local|local"] (first old)))
+      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+      (is (= 2 (count (set (map :id projected)))))
+      (is (= (set (map #(vector (:id %) relay) edges)) (set (map :scope-path projected))))
+      (doseq [r projected]
+        (is (= [native] (:target-path r)))
+        (is (= born (mapv #(select-keys % stamps)
+                          (filter #(= (:id r) (:input-binding-id %)) (get-in artifact [:plan :additions :input-binding-version]))))))
+      (when (empty? (get-in artifact [:plan :exceptions]))
+        (is (= {:status :applied} (offline/apply! base artifact)))
+        (is (= old (run (fn [ctx id args] ((:invoke (structured-run/plan ctx id args)) args ctx)))))
+        (is (= {:status :restored} (offline/restore! base artifact))))
+      (let [pin (:id (first (filter #(= (fid :pinned) (:fn-id %)) (:binding source))))
+            computed (fn [id-key rows]
+                       (mapv #(if (= pin (id-key %)) (assoc % :ref-fn-id (fid :constant) :value nil :value-present false) %) rows))
+            rebound (-> source (update :binding (partial computed :id)) (update :binding-version (partial computed :binding-id)))
+            blocked (offline/artifact rebound)]
+        (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (get-in blocked [:plan :exceptions])))
+        (is (not-any? #(= [alias] (:projection-path %)) (get-in blocked [:plan :additions :input-binding]))))
+      (let [version (first (filter #(= relay (:binding-id %)) (:binding-version source)))
+            changed (update source :binding-version conj (assoc version :id (random-uuid) :ref-fn-id (fid :join)))
+            blocked (offline/artifact changed)]
+        (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %)) (get-in blocked [:plan :exceptions])))
+        (is (not-any? #(= [alias] (:projection-path %)) (get-in blocked [:plan :additions :input-binding])))))))
+
+
 (deftest offline-artifact-finds-scoped-values-at-cloned-reference-addresses
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

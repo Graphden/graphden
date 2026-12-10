@@ -1,14 +1,16 @@
 (ns graphden.input.offline-forward
-  "Prove a public field forwarded unchanged through one original reference."
+  "Prove public fields forwarded unchanged along original reference paths."
   (:require
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-forward-paths :as paths]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.util.ns-path :as ns-path]))
 
 
 (defn- projection
@@ -157,21 +159,19 @@
 
 (defn- unique-reachable-field?
   [graph owner field alias source]
-  (loop [pending [owner] seen #{}]
+  (loop [pending [owner] seen #{} found? false]
     (if-let [id (peek pending)]
       (let [todo (pop pending)]
         (if (seen id)
-          (recur todo seen)
-          (when (every? (fn [m]
-                          (let [slot (:slot-id m)]
-                            (or (#{alias source} slot) (not= field (get-in graph [:slot-map slot :name])))))
-                        (get-in graph [:fn-slots-by-fn id]))
-            (let [bindings (get-in graph [:bindings-by-fn id])
-                  items (mapcat #(get-in graph [:items-by-binding (:id %)]) bindings)]
-              (recur (into (into todo (get-in graph [:fn-map id :parent-ids]))
-                           (keep :ref-fn-id) (concat bindings items))
-                     (conj seen id))))))
-      true)))
+          (recur todo seen found?)
+          (let [slots (map :slot-id (get-in graph [:fn-slots-by-fn id]))]
+            (when (every? #(or (#{alias source} %) (not= field (get-in graph [:slot-map % :name]))) slots)
+              (let [bindings (get-in graph [:bindings-by-fn id])
+                    items (mapcat #(get-in graph [:items-by-binding (:id %)]) bindings)]
+                (recur (into (into todo (get-in graph [:fn-map id :parent-ids]))
+                             (keep :ref-fn-id) (concat bindings items))
+                       (conj seen id) (or found? (some #{source} slots))))))))
+      found?)))
 
 
 (defn- bound-list-frames
@@ -211,6 +211,21 @@
         (lookups/inheritance-chain* owner graph)))
 
 
+(defn- single-forward
+  [{:keys [graph descendants] :as ctx} member alias source name versions birth list?]
+  (let [owner (:fn-id member)]
+    (when-let [{:keys [edge target scope native revision] :as address}
+               (if list? (list-edge ctx owner source) (direct-edge graph owner source))]
+      (let [lineage (lookups/inheritance-chain* target graph)
+            [dest & duplicates] (filter #(= source (:slot-id %)) (mapcat #(get-in graph [:fn-slots-by-fn %]) lineage))]
+        (when (and dest (empty? duplicates) (nil? (:input-default dest))
+                   (or (nil? revision) (<= revision birth))
+                   (every? (partial stable-use? ctx alias source name address birth) (descendants owner)))
+          [(cond-> (assoc (projection member alias edge scope source versions)
+                          :owners (into #{} (mapcat #(lookups/inheritance-chain* % graph)) (descendants owner)))
+             list? (assoc :receiver {:owners (set lineage) :source source :native native}))])))))
+
+
 (defn- prove
   [{:keys [graph descendants binding-versions member-versions] :as ctx} member]
   (let [{owner :fn-id alias :slot-id} member
@@ -224,24 +239,23 @@
                (= (:org-id field) (:org-id member) (get-in graph [:fn-map owner :org-id]))
                (not (binding-versions [owner alias])) (not (binding-versions [owner src]))
                (not (contains? (lookups/fn-owned-slot-ids owner graph) src))
-               (or list? (directly-references-field? graph owner src)))
-      (when-let [{:keys [edge target scope native revision] :as address} (if list? (list-edge ctx owner src) (direct-edge graph owner src))]
-        (let [target-members (mapcat #(get-in graph [:fn-slots-by-fn %]) (lookups/inheritance-chain* target graph))
-              [dest & duplicates] (filter #(= src (:slot-id %)) target-members)]
-          (when (and dest (or (nil? revision) (<= revision birth)) (empty? duplicates) (nil? (:input-default dest)) (nil? (:input-default member))
-                     (every? (partial stable-use? ctx alias src (:name field) address birth) (descendants owner)))
-            (cond-> (assoc (projection member alias edge scope src versions)
-                           :owners (into #{} (mapcat #(lookups/inheritance-chain* % graph)) (descendants owner)))
-              list? (assoc :receiver {:owners (set (lookups/inheritance-chain* target graph)) :source src :native native}))))))))
+               (nil? (:input-default member)))
+      (if (or list? (directly-references-field? graph owner src))
+        (single-forward ctx member alias src (:name field) versions birth list?)
+        (when (and ((:scalars ctx) (:type-fn-id field))
+                   (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner)))
+          (mapv (fn [{:keys [scope] :as trail}]
+                  (merge (projection member alias [scope [src]] scope src versions) trail))
+                (paths/prove ctx owner alias src (keyword (:name field)) birth)))))))
 
 
 (defn claims
-  "Forward only original public fields with a single native read on an
-   unchanged direct use in the declaring frame and every descendant."
+  "Forward original public fields only along proven native reader paths
+   in the declaring frame and every descendant."
   [source with-schema & [{:keys [lists domains]}]]
   (let [[root & more] (:branch source)
         fields (into {} (map (juxt :id identity)) (:slot source))
-        scalars (when (seq (:bindings lists)) (scalar-types source))
+        scalars (scalar-types source)
         list-fields (when (seq (:bindings lists))
                       (into #{} (keep (fn [[id field]]
                                         (when (list-field? domains scalars field (fields (:source-slot-id field))) id))) fields))
@@ -249,26 +263,26 @@
                              (let [field (fields slot-id)]
                                (or (contains? list-fields slot-id) (same-field? field (fields (:source-slot-id field)))))) (:fn-slot source))]
     (when (and (seq candidates) (uuid? (:id root)) (nil? (:base-branch-id root)) (empty? more) (empty? (:branch-merge source)))
-      (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
-                                          :bindings (:binding source) :list-items (:binding-list-item source)})
+      (let [graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                                 :bindings (:binding source) :list-items (:binding-list-item source)})
+                         :namespace-paths (ns-path/path-map (:ns source)))
             owners (set (map :fn-id candidates))
             descendants (reduce (fn [r {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn source))
-            ctx {:graph graph :descendants descendants :list-fields list-fields
+            list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
+            ctx {:graph graph :descendants descendants :list-fields list-fields :list-rows list-rows :scalars scalars
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
-                 :list-uses (when (seq list-fields)
-                              (scoped/list-uses source (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
-                                                (:bindings lists) (:id root)))
+                 :list-uses (if (seq list-rows) (scoped/list-uses source list-rows (:bindings lists) (:id root)) {})
                  :last-birth (history source (:id root))
                  :fn-birth (update-vals (group-by :fn-id (:fn-version source)) #(when (every? (comp pos-int? :change-revision) %)
                                                                                   (reduce min (map :change-revision %))))
                  :binding-versions (group-by (juxt :fn-id :slot-id) (:binding-version source))
                  :member-versions (group-by :fn-slot-id (:fn-slot-version source))}]
         (with-schema (fn []
-                       (into [] (keep (fn [member]
-                                        (try (prove ctx member)
-                                             (catch clojure.lang.ExceptionInfo _ nil)))) (sort-by :id candidates))))))))
+                       (into [] (mapcat (fn [member]
+                                          (try (prove ctx member)
+                                               (catch clojure.lang.ExceptionInfo _ nil)))) (sort-by :id candidates))))))))
 
 
 (defn verify-addresses
@@ -278,10 +292,11 @@
     (let [rows (get-in plan [:additions :input-binding])
           at-path (group-by (juxt :scope-path :target-path) rows)
           by-id (frequencies (map :id rows))
-          conflicts (for [{:keys [row owners receiver]} forwards
+          conflicts (for [{:keys [row owners receiver steps] :as claim} forwards
                           :let [address [(:scope-path row) (:target-path row)]
                                 visible (filter #(owners (:fn-id %)) (at-path address))]
                           :when (or (not= 1 (by-id (:id row))) (not= [row] (vec visible))
+                                    (and steps (not (paths/visible-trail? at-path claim)))
                                     (and receiver
                                          (let [[r & others] (filter #((:owners receiver) (:fn-id %))
                                                                     (at-path [[] [(:native receiver)]]))]

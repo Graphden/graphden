@@ -105,6 +105,19 @@
                  :args {:string :_request-body :keywordize {:value true}}}
           :else nil}}
 
+  {:name :json-object-has-key?
+   :description "Check whether a JSON object contains a keyword key, including a key whose value is null."
+   :parent :if
+   :args {:test {:parent :is-a?
+                 :args {:value {:as :coll :type :nullable-jsonb} :type {:value :map}}}
+          :then {:parent :contains?
+                 :args {:coll {:parent :ensure-type
+                               :args {:value {:as :coll :type :nullable-jsonb}
+                                      :type {:value [:map :any :any]}}}
+                        :key {:as :key :type :keyword}}}
+          :else false}
+   :return-type :bool}
+
   ;; The body fields every JSON-driven write handler reads, defined ONCE
   ;; — fork / install / publish / update (registry), secret create,
   ;; branch create all spell out `(str (:name body))` otherwise.

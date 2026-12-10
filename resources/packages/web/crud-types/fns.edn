@@ -1370,7 +1370,7 @@
                   :args {:test {:parent :some? :args {:value :_type-form-name-raw}}
                          :then {:parent :to-str :args {:value :_type-form-name-raw}}
                          :else {:value nil}}}
-                 {:parent :contains?
+                 {:parent :json-object-has-key?
                   :args {:coll :_parsed-body :key {:value :description}}}
                  {:parent :get :args {:coll :_parsed-body :key {:value :description} :default nil}}
                  {:parent :vec

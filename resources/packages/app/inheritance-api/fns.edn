@@ -281,7 +281,7 @@
    :parent :if,
    :args
    {:test
-    {:parent :contains?,
+    {:parent :json-object-has-key?,
      :args
      {:coll :_inheritance-wire-body,
       :key {:value :parent-edge-index}}},
@@ -303,7 +303,7 @@
    :parent :if,
    :args
    {:test
-    {:parent :contains?,
+    {:parent :json-object-has-key?,
      :args
      {:coll :_inheritance-wire-body, :key {:value :occurrence-path}}},
     :then
@@ -349,7 +349,7 @@
    :parent :if,
    :args
    {:test
-    {:parent :contains?,
+    {:parent :json-object-has-key?,
      :args
      {:coll :_inheritance-wire-body, :key {:value :namespace-id}}},
     :then
@@ -381,7 +381,7 @@
    :parent :if,
    :args
    {:test
-    {:parent :contains?,
+    {:parent :json-object-has-key?,
      :args
      {:coll :_inheritance-wire-body, :key {:value :proposed-name}}},
     :then
@@ -397,7 +397,7 @@
     :else {:parent :zipmap, :args {:keys [], :vals []}}}}
   {:name :_inheritance-wire-if-expected-state
    :parent :if
-   :args {:test {:parent :contains?
+   :args {:test {:parent :json-object-has-key?
                  :args {:coll :_inheritance-wire-body :key {:value :expected-state}}}}}
   {:name :_inheritance-wire-single-expected,
    :parent :_inheritance-wire-if-expected-state,
@@ -415,7 +415,7 @@
     :else {:parent :zipmap, :args {:keys [], :vals []}}}}
   {:name :_inheritance-wire-if-accepted-orphans
    :parent :if
-   :args {:test {:parent :contains?
+   :args {:test {:parent :json-object-has-key?
                  :args {:coll :_inheritance-wire-body :key {:value :accepted-orphan-binding-ids}}}}}
   {:name :_inheritance-wire-single-orphans,
    :parent :_inheritance-wire-if-accepted-orphans,
@@ -455,7 +455,7 @@
     [{:parent :and,
       :args
       {:values
-       [{:parent :contains?,
+       [{:parent :json-object-has-key?,
          :args
          {:coll :_inheritance-wire-body,
           :key {:value :parent-edge-index}}}
@@ -483,7 +483,7 @@
      {:parent :and,
       :args
       {:values
-       [{:parent :contains?,
+       [{:parent :json-object-has-key?,
          :args
          {:coll :_inheritance-wire-body,
           :key {:value :occurrence-path}}}
@@ -507,7 +507,7 @@
       {:values
        [{:parent :equal?,
          :args {:a :_inheritance-wire-action, :b "variation"}}
-        {:parent :contains?,
+        {:parent :json-object-has-key?,
          :args
          {:coll :_inheritance-wire-body, :key {:value :proposed-name}}}
         {:parent :not,

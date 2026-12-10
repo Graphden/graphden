@@ -629,6 +629,20 @@
    :args {:value {:parent :nil?
                   :args {:value {:parent :parse-json-body :args {:request :_wt-form-request}}}}}}
 
+  {:name :json-object-has-key-finds-a-null-value
+   :parent :assert
+   :args {:value {:parent :json-object-has-key?
+                  :args {:coll {:value {:present nil}} :key :present}}}}
+
+  {:name :json-object-has-key-rejects-missing-keys-and-arrays
+   :parent :assert-eq
+   :args {:actual {:parent :or
+                   :args {:values [{:parent :json-object-has-key?
+                                    :args {:coll {:value {:present false}} :key :absent}}
+                                   {:parent :json-object-has-key?
+                                    :args {:coll {:value [{:present nil}]} :key :present}}]}}
+          :expected false}}
+
   {:name :json-body-name-reads-the-name-field
    :description "`:json-body-name` is `(str (:name body))`."
    :parent :assert-eq

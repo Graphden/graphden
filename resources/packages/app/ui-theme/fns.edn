@@ -37,7 +37,7 @@
    :description "Owner assertion precedes namespace reads. Null parent uses the normal root namespace write guard. Extra fields are refused."
    :args {:values [{:parent :equal? :args {:a :_ui-theme-create-owner :b :current-user-id}}
                    {:parent :equal? :args {:a {:parent :count :args {:coll {:as :input :type :jsonb}}} :b 2}}
-                   {:parent :contains? :args {:coll {:as :input :type :jsonb} :key {:value :namespace-id}}}
+                   {:parent :json-object-has-key? :args {:coll {:as :input :type :jsonb} :key {:value :namespace-id}}}
                    :_ui-theme-create-parent-valid? :_ui-theme-create-depth-valid?]}}
   {:name :_ui-theme-create-refusal :parent :const
    :args {:value {:value {:ok false :reason "create-unavailable" :http-status 403}}}}

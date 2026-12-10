@@ -143,7 +143,7 @@
    :args {:keys [{:value :ok} {:value :key} {:value :value}]}}
 
   {:name :_pref-put-conditional?
-   :parent :contains? :args {:coll :parse-json-body :key {:value :expected}}}
+   :parent :json-object-has-key? :args {:coll :parse-json-body :key {:value :expected}}}
 
   {:name :_pref-put-expected
    :parent :get :args {:coll :parse-json-body :key {:value :expected} :default nil}}

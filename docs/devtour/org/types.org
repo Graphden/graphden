@@ -339,10 +339,10 @@ Matches a frozen stored declaration to the host's native implementation by UUID.
 :CUSTOM_ID: types/compile-stored
 :FILE: src/graphden/input/compile.clj
 :LINE: 112
-:MINS: 1.2
+:MINS: 1.4
 :END:
 
-Runs the structured-input checker on an authorized stored snapshot and prepares a named invocation closure for the ordinary executor. The caller supplies the trusted implementations alongside their frozen signatures and owns the execution authorization boundary. The compiler checks a supplied unary callable in its own cell when a verified native projection carries it as a value.
+Runs the structured-input checker on an authorized stored snapshot and prepares a named invocation closure for the ordinary executor. The caller supplies the trusted implementations alongside their frozen signatures and owns the execution authorization boundary. The compiler checks a supplied unary callable in its own cell when a verified native projection carries it as a value. Direct nil predicates validate exact nullable record results. A native map can validate the typed prefix returned by native take after the prefix has been realized.
 
 - source :: [[file:../../../src/graphden/input/compile.clj::(defn compile-stored][src/graphden/input/compile.clj:112]]
 - see also :: [[file:types.org::#types/resolve-closure][resolve-closure]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]

@@ -204,6 +204,27 @@
   (and (types/record-type? type) (validatable-type? type)))
 
 
+(defn- invoked-null-test-type
+  "A native nil predicate can validate the exact nullable record it receives."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (types/union-type? expected)
+    (let [arms (set (types/union-members expected))
+          record (first (disj arms :null))
+          name (get-in scopes [scope :root-entry :name])]
+      (when (and (= #{:null record} arms) (types/record-type? record)
+                 (#{:nil? :some?} name))
+        (let [id (ids/fn-id "core.logic" name)
+              producer (list-domain/value-scope analysis expressions address)
+              bound (get-in analysis [:scopes (second scope) :bindings address])]
+          (when (and (= path [(ids/slot-id id :value)])
+                     (list-domain/native? analysis scopes scope id '{:value a} :bool #{})
+                     producer (= expected (:type (get expressions address)) (:expected-type bound)
+                                 (get-in bound [:reference :actual-type])
+                                 (get-in analysis [:scopes (second producer) :signature :return]))
+                     (validatable-type? expected))
+            expected))))))
+
+
 (defn- projected-null-test-type
   "Keep the nullable record check at both the native predicate and its
    exact, same-scope value producer."
@@ -624,6 +645,10 @@
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (or (invoked-null-test-type analysis expressions scopes address expected-type)
+                            (let [checked (collection-results/bounded-read-type analysis expressions scopes address expected-type)]
+                              (when (and checked (validatable-type? checked)) checked))))
                       (projected-null-test-type analysis expressions address expected-type)
                       (when (empty? additional-types) (nullable-identity-read-type analysis expressions address expected-type))
                       (when (= :invoke op)

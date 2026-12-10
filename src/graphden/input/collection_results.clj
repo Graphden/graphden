@@ -38,6 +38,24 @@
          (= name (:name declaration)) (false? (:required declaration)))))
 
 
+(defn bounded-read-type
+  "Check the typed input of native map after native take has realized its prefix."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (types/union-type? expected)
+    (let [arms (set (types/union-members expected))
+          list-type (first (disj arms :null))]
+      (when (and (types/list-type? list-type) (= #{:null list-type} arms)
+                 (= path (get-in scopes [scope :argument-paths :coll]))
+                 (native-reader? analysis scopes scope :map))
+        (let [producer (domain/value-scope analysis expressions address)
+              bound (get-in analysis [:scopes (second scope) :bindings address])]
+          (when (and producer (native-reader? analysis scopes producer :take)
+                     (= expected (:type (get expressions address)) (:expected-type bound))
+                     (= [:list :any] (get-in bound [:reference :actual-type])
+                        (get-in analysis [:scopes (second producer) :signature :return])))
+            list-type))))))
+
+
 (defn- typed-default?
   [analysis expressions [scope path :as address]]
   (let [node (descriptor/find-node (get-in analysis [:scopes (second scope) :configured-contract]) path)

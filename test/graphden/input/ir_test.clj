@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.runtime :as runtime]
     [graphden.input.arguments :as arguments]
+    [graphden.input.collection-results :as collection-results]
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.frame :as frame]
     [graphden.input.ir :as ir]
@@ -118,6 +119,36 @@
     (is (nil? (read-type (assoc expressions [scope [(random-uuid)]] (expressions sink)) scopes origin)))
     (is (nil? (read-type expressions (assoc-in scopes [scope :argument-paths :value] [field]) origin)))
     (is (nil? (read-type expressions (assoc-in scopes [serializer :root-entry :return] :any) sink)))))
+
+
+(deftest native-take-prefix-keeps-the-mappers-element-check
+  (let [[owner binding-id] (repeatedly 2 random-uuid)
+        scope [owner []]
+        child [owner [binding-id]]
+        abi (fn [module name args returned]
+              (let [id (ids/fn-id module name)]
+                {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}
+                 :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
+        mapper (abi "core.hof" :map '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b])
+        prefix (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a])
+        target (:base-fn-id prefix)
+        address [scope (get-in mapper [:argument-paths :coll])]
+        rows [:list {:n :int}]
+        expected [:union :null rows]
+        expression {:op :invoke :type expected :scope child :target-id target :binding-id binding-id}
+        binding {:binding-id binding-id :expected-type expected :expression {:kind :ref :fn-id target}
+                 :reference {:mode :value :actual-type [:list :any]}}
+        scopes {scope mapper child prefix}
+        analysis {:scopes {[] {:signature-source mapper :bindings {address binding}}
+                           [binding-id] {:fn-id target :signature-source prefix :signature {:return [:list :any]}}}}
+        read-type #(collection-results/bounded-read-type %1 {address %2} scopes address expected)
+        check (read-type analysis expression)]
+    (is (= rows check))
+    (is (= [{:n 4}] (validator/validate! check [{:n 4}])))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check [{:n "invalid"}])))
+    (is (nil? (read-type analysis (assoc expression :binding-id (random-uuid)))))
+    (is (nil? (read-type (assoc-in analysis [:scopes [binding-id] :signature-source :root-entry :effects] #{:db})
+                         expression)))))
 
 
 (deftest equality-preserves-the-value-domain-of-a-proven-dictionary-lookup

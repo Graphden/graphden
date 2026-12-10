@@ -213,7 +213,8 @@
                                                 (= field (ids/slot-id fn-id field-name))
                                                 (positions/valid-policy? policy))
                                    (reject! :positional-list-field-mismatch))
-                                 (assoc policy :kind :projection :source-id field))
+                                 (cond-> (assoc policy :kind :projection :source-id field)
+                                   (positions/marker? value) (assoc :source-marker (select-keys value [:as :type]))))
 
                                (and (nil? value) ref-fn-id) {:kind :ref :fn-id ref-fn-id}
                                (nil? ref-fn-id) {:kind :value :value value}

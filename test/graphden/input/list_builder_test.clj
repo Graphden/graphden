@@ -152,14 +152,26 @@
     (is (= :append-only (:tail fragment)))
     (is (= [ref-id null-id literal-id read-id] (mapv :id (:items fragment))))
     (is (= [:ref :value :value :projection] (mapv :kind (:items fragment))))
-    (is (= {:id read-id :position 3 :kind :projection :source-id input :description "Input item"}
+    (is (= {:id read-id :position 3 :kind :projection :source-id input
+            :description "Input item" :source-marker {:as :item}}
            (peek (:items fragment))))
     (is (= :positional-list-field-mismatch
            (reason #(builder/resolved-fragment append (update items 3 dissoc :read-key)))))
     (is (= :list-item-origin-mismatch
            (reason #(builder/resolved-fragment append (assoc-in items [1 :id] ref-id)))))
     (is (= :list-item-origin-mismatch
-           (reason #(builder/resolved-fragment append (assoc-in items [1 :binding-id] (random-uuid))))))))
+           (reason #(builder/resolved-fragment append (assoc-in items [1 :binding-id] (random-uuid))))))
+    (let [field {:id target :type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+          records (list-records/materialize-chain [fragment] field {})
+          version-id (random-uuid)
+          old-version {:id version-id :item-id read-id :binding-id binding-id :position 3
+                       :value {:as :item :description "Earlier label"}}
+          replay #(first (list-records/replay-item-versions [fragment] records [%]))
+          version (replay old-version)]
+      (is (= [version-id read-id "projection" [input] "Earlier label" false]
+             ((juxt :id :input-binding-id :expression-kind :projection-path :description :value-present) version)))
+      (is (= :list-item-structure-history-required
+             (reason #(replay (assoc-in old-version [:value :type] :text))))))))
 
 
 (deftest ambiguous-bare-refs-use-their-authoring-namespace

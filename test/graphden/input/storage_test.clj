@@ -458,6 +458,9 @@
             field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
             {:keys [fragments records]} (resolved-list legacy sealed field)
             by-kind (group-by :kind records)
+            binding-ids (into #{} (map :binding-id) fragments)
+            versions (sp/query-entities base :binding-version {:binding-id (vec binding-ids)})
+            migrated-versions (list-records/replay-binding-versions fragments records versions)
             executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
             membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
             expected (mapv #(exec/execute-with-named-args old % {}) roots)
@@ -475,7 +478,11 @@
                                (sp/create-entity st :fn-slot (migration/input-membership-record owner membership)))
                              (doseq [kind [:fn :slot :fn-slot :input-binding]
                                      row (get by-kind kind)]
-                               (sp/create-entity st kind (dissoc row :kind)))))
+                               (sp/create-entity (if (and (= kind :input-binding) (binding-ids (:id row)))
+                                                   (:base-storage st)
+                                                   st)
+                                                 kind (dissoc row :kind)))
+                             (sp/create-entities (:base-storage st) :input-binding-version migrated-versions)))
         (let [owner (first roots)
               first-binding (some #(when (= owner (:fn-id %)) (:id %)) (:binding legacy))
               {:keys [builder-id tail-id]} (list-builder/origin owner (:id field) first-binding)]
@@ -489,8 +496,11 @@
             (is (= :input/compile-rejected
                    (attempt #(structured-run/plan cold root {:items ["outside"]})))))
           (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
-          (let [binding-ids (into #{} (map :id) (:binding legacy))]
-            (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))))
+          (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))
+          (let [stamp [:id :branch-id :created-at :change-id :change-revision]
+                converted (sp/query-entities base :input-binding-version {:input-binding-id (vec binding-ids)})]
+            (is (= (set (map #(select-keys % stamp) versions))
+                   (set (map #(select-keys % stamp) converted))))))
         (let [item-id (some #(when (= "one" (:value %)) (:id %)) (:binding-list-item legacy))
               branch-id (:id (vs/create-branch! storage "change-list-item"))
               branch (vs/switch-branch storage branch-id)

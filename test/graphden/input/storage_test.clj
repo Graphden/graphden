@@ -709,6 +709,33 @@
         (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))
 
 
+(deftest offline-artifact-replays-a-generic-scalar-rename
+  (with-storage [base (base-storage)]
+    (let [module "test.generic-rename"
+          native (record-ids/fn-id module :pass)
+          root (record-ids/fn-id module :renamed)
+          storage (vs/wrap-with-versioning base)
+          stored (install-original! storage module [:any]
+                                    [{:name :pass :args {:value {:type 'a :required false}} :return-type 'a}
+                                     {:name :renamed :parent :pass :args {:value {:as :payload}}}])
+          natives (trusted-native native :pass {:value 'a} 'a
+                                  (fn [args _] (runtime/resolve-arg args :value)))
+          context #(exec-context/create-context {:storage storage :base-fns natives})
+          old (context)
+          cases [{} {:payload nil} {:payload false} {:payload ["one" 2]} {:payload {:nested "text"}}]
+          expected (mapv #(exec/execute-with-named-args old root %) cases)
+          artifact (-> base offline/snapshot offline/artifact offline/encode offline/decode)]
+      (is (empty? (get-in artifact [:plan :exceptions])))
+      (is (= {:status :applied} (offline/apply! base artifact)))
+      (let [cold (context)
+            invoke (compile-from-storage storage root natives)
+            row (first (:binding stored))]
+        (is (= "projection" (:expression-kind (sp/read-entity storage :input-binding (:id row)))))
+        (is (= [nil nil false ["one" 2] {:nested "text"}] expected))
+        (doseq [[args result] (map vector cases expected)]
+          (is (= result (invoke args cold))))))))
+
+
 (defn- install-retry-pause!
   [storage]
   (let [module (edn/read-string (slurp (io/resource "packages/core/concurrency/fns.edn")))

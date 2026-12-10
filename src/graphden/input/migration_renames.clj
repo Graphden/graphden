@@ -79,7 +79,7 @@
         membership-versions (group-by :fn-slot-id fn-slot-version)
         topology {:branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
-        allowed-types (into #{} (map ids/primitive-fn-id) [:text :bool :int :numeric :keyword :uuid :null])]
+        allowed-types (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null])]
     (into {}
           (keep (fn [{owner :fn-id alias-id :slot-id member-id :id :as membership}]
                   (let [{destination :source-slot-id type-id :type-fn-id name :name :as field} (get fields alias-id)

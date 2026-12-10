@@ -10,6 +10,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.env-writer-fanout-test :as fanout]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.source-literal-transfer :as transfer]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -100,16 +101,32 @@
         writers (bindings/collect-env-bindings root graph)
         list-writer (some #(when (= :items (:env-name %)) %) writers)
         value-writer (some #(when (= :payload (:env-name %)) %) writers)
-        value-id (:id (::bindings/origin (meta value-writer)))
+        value-row (::bindings/origin (meta value-writer))
+        value-id (:id value-row)
         index (routes/origin-cell-index graph root)
-        reads (into #{} (mapcat (fn [[origin readers]]
-                                  (when (= value-id (:binding-id origin)) readers)))
-                    (:readers-by-origin index))]
+        selected-reads #(into #{} (mapcat (fn [[origin readers]]
+                                            (when (= value-id (:binding-id origin)) readers)))
+                              (:readers-by-origin %))
+        reads (selected-reads index)
+        replayed (routes/literal-reader-index graph root value-row)]
     (is (:complete? index))
     (is (= :seq (:kind list-writer)))
     (is (= 2 (count reads)))
     (is (= (set (map (comp vector :id) (:items list-writer))) (set (map :uses reads))))
-    (is (every? #(= (fid :read) (:fn-id %)) reads))))
+    (is (every? #(= (fid :read) (:fn-id %)) reads))
+    (is (:complete? replayed))
+    (is (= reads (selected-reads replayed)))
+    (is (false? (:complete? (routes/literal-reader-index (update graph :fn-map dissoc (fid :read)) root value-row))))))
+
+
+(deftest cyclic-transfers-only-block-reachable-readers
+  (let [reader {:reader {:slot-id (random-uuid)}}
+        graph {:root :root
+               :edges {:root #{[:read :leaf] [:other :cycle]} :cycle #{[:next :cycle]}}
+               :readers {:leaf #{reader}}}]
+    (is (= {:reads #{(assoc-in reader [:reader :uses] [:read])}} (transfer/replay graph)))
+    (is (= {:error :transfer-replay-cycle}
+           (transfer/replay (assoc-in graph [:edges :cycle] #{[:next :cycle] [:read :leaf]}))))))
 
 
 (deftest one-index-serves-every-root-writer-without-another-resolver-walk

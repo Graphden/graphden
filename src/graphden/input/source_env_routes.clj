@@ -10,6 +10,7 @@
     [graphden.executor.native-callback-maps :as native-callbacks]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
+    [graphden.input.source-literal-transfer :as transfer]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as types]))
 
@@ -247,6 +248,8 @@
 (defn- origin-index*
   ([graph owner supplied entry] (origin-index* graph owner supplied entry nil false))
   ([graph owner supplied entry requested-path subtree?]
+   (origin-index* graph owner supplied entry requested-path subtree? nil))
+  ([graph owner supplied entry requested-path subtree? literal-writer]
    (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
@@ -262,7 +265,8 @@
          origins (volatile! #{})
          initializers (volatile! {})
          invocations (volatile! {})
-         tokens (volatile! {})]
+         tokens (volatile! {})
+         transfers (when literal-writer (volatile! {}))]
      (letfn [(visit-path?
                [uses]
                (or (nil? requested-path)
@@ -276,10 +280,9 @@
                [active f]
                (try (f) (catch clojure.lang.ExceptionInfo error (fail! active error))))
              (enter!
-               [active fid caller callbacks uses]
+               [active state]
                (into #{} (filter (fn [query]
-                                   (let [{:keys [seen error]} (get @answers query)
-                                         state [fid caller callbacks uses]]
+                                   (let [{:keys [seen error]} (get @answers query)]
                                      (when (and (not error) (not (contains? seen state)))
                                        (if (>= (count seen) 8192)
                                          (do (fail! #{query} (ex-info "Unproved original reader routing" {:type ::unsupported :reason :budget})) false)
@@ -293,6 +296,9 @@
                       reader (merge {:fn-id fid :slot-id id :name name :callbacks callbacks :uses uses} operand)]
                   (vswap! origins conj origin)
                   (vswap! reads conj {:origin origin :reader reader :queries active})
+                  (when (and transfers (transfer/selected? literal-writer origin))
+                    (vswap! transfers update-in [:readers (:active @transfers)] (fnil conj #{})
+                            {:origin origin :reader (dissoc reader :uses) :queries active}))
                   (doseq [query active]
                     (vswap! answers update-in [query :all-reader-ids] conj id)
                     (when (if query (= query [(:fn-id origin) (:slot-id origin)]) (= :absent (:kind origin)))
@@ -327,7 +333,16 @@
                    (reference-environment graph fid env binding parameter))))
              (walk
                [fid caller callbacks uses requested]
-               (when (visit-path? uses) (vswap! pending conj [fid caller callbacks uses requested])))
+               (when (and (visit-path? uses)
+                          (or (nil? transfers) (empty? uses)
+                              (some #(transfer/selected? literal-writer (origin-cell %)) (vals caller))))
+                 (let [state (if transfers (transfer/state-key literal-writer origin-cell fid caller callbacks uses)
+                                 [fid caller callbacks uses])]
+                   (when transfers
+                     (if (empty? uses)
+                       (vswap! transfers assoc :root state)
+                       (vswap! transfers update-in [:edges (:active @transfers)] (fnil conj #{}) [(peek uses) state])))
+                   (vswap! pending conj [fid caller callbacks uses requested state]))))
              (visit-items!
                [active fid env callbacks uses {:keys [slot-id binder-fn-id items]}]
                (let [binder (or binder-fn-id fid)]
@@ -343,9 +358,10 @@
                              id (get-in graph [:slot-by-fn-name [binder name] :id])]
                          (read! active fid env callbacks uses id name operand)))))))
              (visit!
-               [fid caller callbacks uses requested]
-               (let [active (enter! requested fid caller callbacks uses)]
+               [fid caller callbacks uses requested state]
+               (let [active (enter! requested state)]
                  (when (seq active)
+                   (when transfers (vswap! transfers assoc :active state))
                    (try
                      (when-not (get-in graph [:fn-map fid]) (reject! :owner))
                      (let [caller (renames/apply-rename-aliases caller (renames/compute-rename-aliases fid graph))
@@ -424,8 +440,13 @@
              ;; consuming the JVM stack before the checked state budget.
              (vswap! pending #(into (subvec % 0 base) (rseq (subvec % base)))))
            (recur)))
+       (when (and transfers (not-any? :error (vals @answers)))
+         (let [{replayed :reads reason :error} (transfer/replay @transfers)]
+           (if reason
+             (vswap! answers assoc-in [::origins :error] (ex-info "Unproved original reader routing" {:type ::unsupported :reason reason}))
+             (vreset! reads replayed))))
        {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
-        :original-frames (into #{} (map (fn [[id _ callbacks uses]] [id uses callbacks])) (get-in @answers [::origins :seen]))
+        :original-frames (when-not transfers (into #{} (map (fn [[id _ callbacks uses]] [id uses callbacks])) (get-in @answers [::origins :seen])))
         :legacy-query legacy-query
         :legacy-answers (into {} (map #(vector % (legacy-query %))) legacy-queries)
         :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))
@@ -440,6 +461,15 @@
   ([graph owner] (origin-cell-index graph owner {}))
   ([graph owner supplied] (origin-cell-index graph owner supplied {:mode :named}))
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
+
+
+(defn literal-reader-index
+  "Index one original root literal and replay every physical reader path."
+  [graph owner binding]
+  (when (and (uuid? (:id binding)) (bindings/value-binding? binding)
+             (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
+    (let [result (origin-index* graph owner {} {:mode :named} nil false (:id binding))]
+      (select-keys result [:complete? :readers-by-origin]))))
 
 
 (defn- propagate-origin

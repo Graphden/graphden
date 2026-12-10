@@ -158,19 +158,22 @@
 
 
 (defn- reader-addresses
-  [{:keys [graph] :as layout} index binding]
-  (when (:complete? index)
-    (let [readers (into #{}
-                        (mapcat (fn [[origin readers]]
-                                  (when (= (:id binding) (:binding-id origin)) readers)))
-                        (:readers-by-origin index))
-          addresses (mapv (fn [{:keys [uses slot-id fn-id] :as reader}]
-                            (when (and (seq uses) (routes/writer-at-native-read? index (:id binding) reader))
-                              (when-let [fields (reader-field layout reader)]
-                                [uses [slot-id] fn-id fields])))
-                          readers)]
-      (when (and (seq addresses) (every? some? addresses))
-        (set addresses)))))
+  [{:keys [literal-index] :as layout} index binding]
+  (let [index (if (and (:budget-exceeded? index) (bindings/value-binding? binding))
+                (merge index (literal-index (:owner index) binding))
+                index)]
+    (when (:complete? index)
+      (let [readers (into #{}
+                          (mapcat (fn [[origin readers]]
+                                    (when (= (:id binding) (:binding-id origin)) readers)))
+                          (:readers-by-origin index))
+            addresses (mapv (fn [{:keys [uses slot-id fn-id] :as reader}]
+                              (when (and (seq uses) (routes/writer-at-native-read? index (:id binding) reader))
+                                (when-let [fields (reader-field layout reader)]
+                                  [uses [slot-id] fn-id fields])))
+                            readers)]
+        (when (and (seq addresses) (every? some? addresses))
+          (set addresses))))))
 
 
 (defn- public-arguments
@@ -320,12 +323,14 @@
             index (memoize (fn [id]
                              (let [index (with-edges id (routes/origin-cell-index graph id))]
                                (assoc (select-keys index [:complete? :readers-by-origin :graph :owner :callback-edges])
+                                      :budget-exceeded? (= :budget (some-> index :answers ::routes/origins :error ex-data :reason))
                                       :allow-lexical-callbacks? true
                                       :list-uses list-uses
                                       :captured-writers (captured-writers index)
                                       :position-reads (position-reads index)))))
             producer (memoize (partial producer-shape graph migrated-lists))
             layout {:graph graph
+                    :literal-index (memoize (partial routes/literal-reader-index graph))
                     :bindings-by-id emitted
                     :fields (into {} (map (juxt :id identity)) (:slot source))
                     :members (update-vals (group-by :fn-id (get-in plan [:additions :fn-slot]))

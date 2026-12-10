@@ -655,10 +655,11 @@
 
 
 (defn- exercise-optional!
-  [origin token storage]
-  (let [created (extend-native origin token "optional-label-child" optional/root)
+  [origin handler token storage ctx]
+  (let [name (str "optional-label-child-" (subs (str (random-uuid)) 0 8))
+        created (extend-native origin token name optional/root)
         _ (is (<= 200 (:status created) 299) (pr-str created))
-        child (:id (first (sp/query-entities storage :fn {:name "optional-label-child"})))
+        child (:id (first (sp/query-entities storage :fn {:name name})))
         execute! (fn [args]
                    (let [response (request origin token :post "/api/execute"
                                            {:content-type "application/json"
@@ -678,6 +679,13 @@
       (is (= "explicit nil" (:result (execute! {:label nil}))))
       (is (= "text: wire" (:result (execute! {:label "wire"}))))
       (is (contains? #{"failed" "rejected"} (:status (execute! {:label 17}))))
+      (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
+        (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
+          (try
+            (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
+                                            child name "" "label" "")
+            (finally (ig/halt-key! :exec/api-routes-js-cache api-cache))))
+        (is (= "text: automatic" (:result (execute! {})))))
       (let [binding (apply! {:fn-id child :action "bind" :path ["label"] :value nil})
             _ (is (true? (:ok binding)) (pr-str binding))]
         (when-let [id (some-> (:binding-id binding) parse-uuid)]
@@ -691,7 +699,7 @@
 
 (deftest optional-field-remains-bindable-after-defaulted-run
   (let [storage (:storage golden/*bootstrap*)
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "optionalinput"]
+        packages (ig/init-key :app/packages {:package-names (conj app-packages "optionalinput")
                                              :primitive-input optional/admission})
         sync! #(ig/init-key :exec/base-fns {:storage storage :packages packages})
         {:keys [base-fns]} (sync!)
@@ -713,7 +721,7 @@
       (is (= #{member} (set (keys (:membership before)))))
       (is (= {:id slot :type-fn-id (ids/fn-id "core.refinements" :nullable-text) :required false} (:field before)))
       (is (= {:value "automatic"} (:input-default (sp/read-entity storage :fn-slot member))))
-      (exercise-optional! (str "http://127.0.0.1:" (:local-port (meta stop))) token storage)
+      (exercise-optional! (str "http://127.0.0.1:" (:local-port (meta stop))) handler token storage ctx)
       (sync!)
       (is (= before (snapshot)))
       (finally (stop)))))

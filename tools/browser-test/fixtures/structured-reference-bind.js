@@ -6,7 +6,8 @@ const {chromium} = require('playwright');
 const [origin, owner, ownerName, target, label, targetName] = process.argv.slice(2);
 const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
 assert.equal(new URL(origin).hostname, '127.0.0.1');
-assert.ok(owner && ownerName && target && token && targetName && ['profile', 'profile.name', 'payload.callback'].includes(label));
+assert.ok(owner && ownerName && token
+  && (label === 'label' || (target && targetName && ['profile', 'profile.name', 'payload.callback'].includes(label))));
 
 async function applyChange(page, dialog, label) {
   const applied = page.waitForResponse(response =>
@@ -18,6 +19,58 @@ async function applyChange(page, dialog, label) {
   assert.equal(result.committed, true);
   await dialog.waitFor({state: 'hidden'});
   return {body: response.request().postDataJSON(), result};
+}
+
+async function exerciseOptionalText(page) {
+  const run = async expected => {
+    const response = await page.request.post(origin + '/api/execute', {
+      headers: {authorization: 'Bearer ' + token},
+      data: {'fn-id': owner, args: {}, 'timeout-ms': 20000},
+    });
+    const result = await response.json();
+    assert.equal(response.status(), 200, JSON.stringify(result));
+    assert.equal(result.result, expected);
+  };
+  const bind = page.getByRole('button', {name: 'Bind label', exact: true});
+  await bind.press('Enter');
+  const bindDialog = page.getByRole('dialog', {name: 'Bind label', exact: true});
+  await bindDialog.getByRole('textbox').fill('false');
+  const text = await applyChange(page, bindDialog, 'Bind');
+  assert.equal(text.body.value, 'false');
+  await run('text: false');
+  const bindingId = text.result['binding-id'];
+  const waitForVersion = previous => page.waitForFunction(({owner, bindingId, previous}) =>
+    window.gdStructuredInputFor?.(owner)?.occupied?.some(field =>
+      field['binding-id'] === bindingId && field['version-id'] !== previous), {owner, bindingId, previous});
+
+  const edit = page.getByRole('button', {name: 'Edit label', exact: true});
+  await waitForVersion(null);
+  await edit.press('Enter');
+  const editDialog = page.getByRole('dialog', {name: 'Edit label', exact: true});
+  const nullOption = editDialog.getByRole('checkbox', {name: 'Use null'});
+  await nullOption.focus();
+  await nullOption.press('Space');
+  assert.equal(await nullOption.isChecked(), true);
+  assert.equal(await editDialog.getByRole('textbox').getAttribute('readonly'), '');
+  if (process.env.GD_STRUCTURED_REF_SCREENSHOT) {
+    await editDialog.screenshot({path: process.env.GD_STRUCTURED_REF_SCREENSHOT});
+  }
+  const nil = await applyChange(page, editDialog, 'Save');
+  assert.equal(nil.body.value, null);
+  assert.equal(nil.body['binding-id'], bindingId);
+  await run('explicit nil');
+
+  await waitForVersion(nil.body['expected-version']);
+  await edit.press('Enter');
+  await editDialog.getByRole('textbox').fill('');
+  const empty = await applyChange(page, editDialog, 'Save');
+  assert.equal(empty.body.value, '');
+  assert.equal(empty.body['binding-id'], bindingId);
+  await run('text: ');
+  await waitForVersion(empty.body['expected-version']);
+  await page.getByRole('button', {name: 'Remove label', exact: true}).press('Enter');
+  await applyChange(page, page.getByRole('dialog', {name: 'Remove label', exact: true}), 'Remove');
+  await bind.waitFor();
 }
 
 async function exerciseRunReference(page) {
@@ -87,6 +140,11 @@ async function exercise() {
       return;
     }
     await page.getByRole('button', {name: 'Remaining inputs', exact: true}).press('Enter');
+    if (label === 'label') {
+      await exerciseOptionalText(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (label === 'profile.name') await page.getByRole('button', {name: /^profile — Type:/}).press('Space');
     await page.getByRole('button', {name: 'Bind ' + label, exact: true}).press('Enter');
 

@@ -2,13 +2,16 @@
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
   const {path, type, bindingId, versionId} = field;
-  const {ref, text = ''} = draft;
+  const {ref, text = '', nullValue = false} = draft;
   const label = path.join('.');
   const rename = action === 'rename';
   const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove', rename: 'Rename'}[action];
   const expectedType = rename ? null : dereferenceType(type);
-  const valueKind = expectedType === 'text' ? 'text' : 'any';
+  const nullableText = Array.isArray(expectedType) && expectedType.length === 3 && expectedType[0] === 'union'
+    && expectedType.includes('text') && expectedType.includes('null');
+  const valueKind = expectedType === 'text' || nullableText ? 'text' : 'any';
   const modeButtons = [];
+  let nullOption;
   const reopen = (nextDraft) => {
     if (anchorEl.isConnected && isCurrent()) {
       openStructuredInputPopover(anchorEl, target, action, field, nextDraft);
@@ -50,8 +53,19 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       }
       control.setAttribute('aria-label', (ref ? 'Function for ' : action === 'edit' ? 'New value for ' : 'Value for ') + label);
       control.value = ref ? ref.name : text;
-      control.readOnly = !!ref;
+      control.readOnly = !!ref || (nullableText && nullValue);
       host.appendChild(control);
+      if (nullableText && !ref) {
+        const toggle = document.createElement('label');
+        toggle.className = 'execute-option-label';
+        nullOption = document.createElement('input');
+        nullOption.type = 'checkbox';
+        nullOption.checked = nullValue;
+        nullOption.addEventListener('change', () => { control.readOnly = nullOption.checked; });
+        toggle.append(nullOption, document.createTextNode('Use null'));
+        host.appendChild(toggle);
+        modeButtons.push(nullOption);
+      }
       if (typeof openFnPicker === 'function') {
         const addButton = (caption, select) => {
           const button = document.createElement('button');
@@ -65,6 +79,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         addButton(ref ? 'Change function' : 'Choose function', () => {
           if (!isCurrent()) return;
           const literal = ref ? text : control.value;
+          const previousNull = nullOption?.checked ?? nullValue;
           closeInlineEdit();
           // The general picker compares standalone signatures. Structured callbacks
           // are checked in their call-site scope, including saved arguments, by Preview.
@@ -75,12 +90,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             expectedType: pickerType,
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;
-              reopen({text: literal, ref: picked});
+              reopen({text: literal, ref: picked, nullValue: previousNull});
             },
-            onCancel() { reopen({text: literal, ref}); },
+            onCancel() { reopen({text: literal, ref, nullValue: previousNull}); },
           });
         });
-        if (ref) addButton('Use a value', () => reopen({text}));
+        if (ref) addButton('Use a value', () => reopen({text, nullValue}));
       }
       return control;
     },
@@ -100,6 +115,8 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         command['new-name'] = name;
       } else if (ref) {
         command['ref-fn-id'] = ref.id;
+      } else if (nullOption?.checked) {
+        command.value = null;
       } else if (control) {
         if (valueKind !== 'text' && !control.value.trim()) return {ok: false, error: 'Enter a value.'};
         const {value, error} = readFieldValue(control, valueKind);
@@ -120,7 +137,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         if (bindingId) proposal['expected-version'] = versionId;
         return await request(applyEndpoint, proposal);
       } finally {
-        if (control) control.readOnly = !!ref;
+        if (control) control.readOnly = !!ref || nullOption?.checked === true;
         for (const button of modeButtons) button.disabled = false;
       }
     },

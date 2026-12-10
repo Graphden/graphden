@@ -97,6 +97,78 @@
             (vals fields))))
 
 
+(defn- record-receipts
+  [{:keys [aliases fields fns members member-versions names birth]} definition original]
+  (let [owner (first original)
+        staged (precise/record-declaration definition original names)
+        row (first (:declaration-records staged))
+        slot-shape [:id :name :type-fn-id :required :source-slot-id :org-id]
+        member-shape [:fn-id :slot-id :position :input-default]
+        entries (second (:constraint row))]
+    (into []
+          (filter
+            (fn [[field-id _ member-id _ :as entry]]
+              (let [field (parse-uuid field-id)
+                    member (parse-uuid member-id)
+                    versions (member-versions member)
+                    {:keys [type original-row original-membership]} (get-in staged [:precise-fields field])]
+                (when (and (migration/same-edn? (mapv original-row slot-shape) (mapv (fields field) slot-shape))
+                           (some #(= birth (select-keys % [:branch-id :change-id :change-revision])) versions)
+                           (every? #(and (nil? (:deleted-at %))
+                                         (migration/same-edn? (mapv original-membership member-shape)
+                                                              (mapv % member-shape))) versions))
+                  (try
+                    (let [row (assoc owner :constraint [receipt/tag [entry]])
+                          references (receipt/references row)]
+                      (and (= references (attest-nominals aliases type))
+                           (every? fns references)
+                           (seq (receipt/checked row members fields #(record-types/resolve-type-ref % {})))))
+                    (catch clojure.lang.ExceptionInfo _ nil))))))
+          entries)))
+
+
+(defn canonical-record-domains
+  "Restore published structural field domains on unchanged record identities."
+  [{:keys [declarations names]} source]
+  (let [fns (into {} (map (juxt :id identity)) (:fn source))
+        fields (into {} (map (juxt :id identity)) (:slot source))
+        members (group-by :fn-id (:fn-slot source))
+        versions (group-by :fn-id (:fn-version source))
+        member-versions (group-by :fn-slot-id (:fn-slot-version source))
+        paths (ns-path/path-map (:ns source))
+        proof {:fields fields :fns fns :member-versions member-versions :names names
+               :aliases (nominal-names (:fn source) paths)}
+        shape [:name :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
+        member-shape [:id :fn-id :slot-id :position :input-default]
+        rewrites
+        (keep (fn [{:keys [fn-id namespace type] :as definition}]
+                (let [row (fns fn-id)
+                      lineage (versions fn-id)]
+                  (when (and (map? type) (seq type) (not-any? definition [:parent :parents :return-type])
+                             row (nil? (:constraint row)) (empty? (:parent-ids row))
+                             (= namespace (paths (:namespace-id row))) (seq lineage)
+                             (every? #(and (nil? (:deleted-at %))
+                                           (pos-int? (:change-revision %))
+                                           (migration/same-edn? (mapv row shape) (mapv % shape))) lineage))
+                    (try
+                      (let [original (parse/parse-fn-def definition names)
+                            own-members (filter #(and (= :fn-slot (:kind %)) (= fn-id (:fn-id %))) original)
+                            stored-members (members fn-id)
+                            birth (select-keys (apply min-key :change-revision lineage) [:branch-id :change-id :change-revision])]
+                        (when (and (migration/same-edn? (mapv row shape) (mapv (first original) shape))
+                                   (= (set (map #(mapv % member-shape) own-members))
+                                      (set (map #(mapv % member-shape) stored-members))))
+                          (when-let [entries (seq (record-receipts (assoc proof :members stored-members :birth birth)
+                                                                   definition original))]
+                            (let [constraint [receipt/tag (vec entries)]]
+                              [(assoc row :constraint constraint)
+                               (mapv #(assoc % :constraint constraint) lineage)]))))
+                      (catch clojure.lang.ExceptionInfo _ nil)))))
+              declarations)]
+    {:fn (mapv first rewrites)
+     :fn-version (into [] (mapcat second) rewrites)}))
+
+
 (defn canonical-nominals
   "Resolve published legacy structural types and native callable fields to
    exact stored type IDs. Every stored body must match its authored source."

@@ -70,7 +70,9 @@
         with-schema (scoped/original-schema packages)
         field-domains (when packages (types/package-fields packages source))
         structural-aliases (when field-domains (types/structural-aliases field-domains source))
-        nominals (when field-domains (types/canonical-nominals field-domains source))
+        nominals (when field-domains
+                   (merge-with into (types/canonical-nominals field-domains source)
+                               (types/canonical-record-domains field-domains source)))
         canonical (if nominals (migration/target-snapshot source {:changes nominals}) source)
         list-result (when field-domains (lists/plan source field-domains))
         forwards (forward/claims source with-schema {:lists list-result :domains field-domains})

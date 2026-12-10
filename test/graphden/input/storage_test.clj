@@ -891,14 +891,16 @@
     (let [storage (vs/wrap-with-versioning base)
           module "test.callable-nominal"
           label {:name :local-label :refine {:base :text :constraint [:matches "^named-"]}}
-          body-type [:fn {:item :local-label} :local-label]
+          record {:name :local-request :type {:label [:union :null :local-label]}}
+          body-type [:fn {:item :local-request} :local-label]
           native {:name :take-handler :namespace module :args {:handler body-type} :return-type :text}
-          _ (install-original! storage module [:text] [label native])
+          _ (install-original! storage module [:text :null :any] [label record native])
           owner (record-ids/fn-id module :take-handler)
           label-id (record-ids/fn-id module :local-label)
+          request-id (record-ids/fn-id module :local-request)
           type-id (record-types/resolve-type-ref body-type {})
           source (offline/snapshot base)
-          packages {:fn-defs [(assoc label :namespace module)]
+          packages {:fn-defs (mapv #(assoc % :namespace module) [label record])
                     :base-fn-defs {:take-handler (assoc native :impl (fn [_ _] "named-value"))}}
           encoded [:graphden.input/nominal (str label-id)]]
       (with-redefs [package-loader/load-packages (constantly packages)]
@@ -908,18 +910,27 @@
                                                (cond-> version
                                                  (= type-id (:fn-id version))
                                                  (assoc :constraint [:fn {:item :text} :text]))) %))
+              later-membership (update source :fn-slot-version
+                                       #(mapv (fn [version]
+                                                (cond-> version
+                                                  (= request-id (:fn-id version))
+                                                  (update :change-revision inc))) %))
               artifact (offline/artifact source options)]
           (is (empty? (get-in artifact [:plan :exceptions])))
           (is (not-any? #(= type-id (:id %))
                         (get-in (offline/artifact altered-history options) [:plan :changes :fn])))
+          (is (not-any? #(= request-id (:id %))
+                        (get-in (offline/artifact later-membership options) [:plan :changes :fn])))
           (is (= {:status :applied} (offline/apply! base artifact)))
-          (is (= [:fn {:item encoded} encoded] (:constraint (sp/read-entity storage :fn type-id))))
+          (is (= [:fn {:item [:graphden.input/nominal (str request-id)]} encoded]
+                 (:constraint (sp/read-entity storage :fn type-id))))
           (let [original (some #(when (= type-id (:fn-id %)) %) (:fn-version source))
                 migrated (sp/read-entity base :fn-version (:id original))
                 view (input-view/collect storage owner (tenancy/browser-source-policy storage))
                 rich [:refine :text [:matches "^named-"]]]
             (is (= (dissoc original :constraint) (dissoc migrated :constraint)))
-            (is (= [:fn {:item rich} rich :any :unknown] (:type (descriptor/resolve-descriptor view type-id)))))
+            (is (= [:fn {:item {:label [:union :null rich]}} rich :any :unknown]
+                   (:type (descriptor/resolve-descriptor view type-id)))))
           (is (= {:status :restored} (offline/restore! base artifact)))
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 

@@ -8,6 +8,7 @@
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.structured-input-bind :as bind-command]
     [graphden.crud.structured-run :as structured-run]
+    [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.bindings :as compile-bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
@@ -128,23 +129,26 @@
 
 
 (defn- install-original!
-  [storage module primitives declarations]
-  (let [legacy (->> declarations
-                    (mapv #(assoc % :namespace module))
-                    (#(parse/prepare-module % {} {}))
-                    parse/parse-prepared-module
-                    (group-by :kind))]
-    (tx/in-transaction storage
-                       (fn [st]
-                         (let [ns-id (:id (sp/create-entity st :ns {:name module}))]
-                           (doseq [type primitives]
-                             (sp/create-entity st :fn {:id (record-ids/primitive-fn-id type) :name (name type)}))
-                           (doseq [kind [:fn :slot :fn-slot :binding :binding-list-item]
-                                   row (get legacy kind)]
-                             (sp/create-entity st kind
-                                               (cond-> (dissoc row :kind)
-                                                 (and (= :fn kind) (:name row)) (assoc :namespace-id ns-id)))))))
-    legacy))
+  ([storage module primitives declarations]
+   (install-original! storage module primitives declarations identity))
+  ([storage module primitives declarations transform]
+   (let [legacy (->> declarations
+                     (mapv #(assoc % :namespace module))
+                     (#(parse/prepare-module % {} {}))
+                     parse/parse-prepared-module
+                     (group-by :kind)
+                     transform)]
+     (tx/in-transaction storage
+                        (fn [st]
+                          (let [ns-id (:id (sp/create-entity st :ns {:name module}))]
+                            (doseq [type primitives]
+                              (sp/create-entity st :fn {:id (record-ids/primitive-fn-id type) :name (name type)}))
+                            (doseq [kind [:fn :slot :fn-slot :binding :binding-list-item]
+                                    row (get legacy kind)]
+                              (sp/create-entity st kind
+                                                (cond-> (dissoc row :kind)
+                                                  (and (= :fn kind) (:name row)) (assoc :namespace-id ns-id)))))))
+     legacy)))
 
 
 (deftest viewer-graph-subtree-projects-only-remaining-inputs-test
@@ -406,24 +410,30 @@
       (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))
 
 
-(defn- resolved-literal-list
-  "Lower a resolved literal list without reconstructing the source EDN."
+(defn- resolved-list
+  "Lower a resolved list without reconstructing the source EDN."
   [legacy root field]
   (let [graph (lookups/build-lookups {:fns (:fn legacy) :slots (:slot legacy)
                                       :fn-slots (:fn-slot legacy) :bindings (:binding legacy)
                                       :list-items (:binding-list-item legacy)})
         bindings (into {} (map (juxt :id identity)) (:binding legacy))
-        [port] (compile-bindings/collect-bindings root graph)
-        fragments
-        (mapv (fn [items]
-                (let [{:keys [fn-id slot-id list-closed]} (bindings (:binding-id (first items)))]
-                  (assoc (list-builder/origin fn-id slot-id)
-                         :tail (if list-closed :closed :append-only)
-                         :items (mapv #(assoc (select-keys % [:id :position :value]) :kind :value) items))))
-              (partition-by :binding-id (:items port)))]
+        [port] (:bindings (eager/resolved-frame root graph))
+        fragments (mapv #(list-builder/resolved-fragment (bindings (:binding-id (first %))) %)
+                        (partition-by :binding-id (:items port)))]
     (assert (= :seq (:kind port)))
-    (assert (every? #(nil? (:ref-fn-id %)) (:items port)))
     (list-records/materialize-chain fragments field {})))
+
+
+(defn- with-variation-list-identities
+  [rows]
+  (let [owners (into {} (map (juxt :id :fn-id)) (:binding rows))
+        copied (fn [binding-id] (record-ids/uuid-v5 (owners binding-id) (str "binding/" binding-id)))]
+    (-> rows
+        (update :binding #(mapv (fn [row] (update row :id copied)) %))
+        (update :binding-list-item
+                #(mapv (fn [{:keys [binding-id id] :as item}]
+                         (assoc item :id (record-ids/uuid-v5 (owners binding-id) (str "item/" id))
+                                :binding-id (copied binding-id))) %)))))
 
 
 (deftest resolved-list-uses-the-same-stored-run-as-authored-input-test
@@ -439,12 +449,12 @@
                         {:name :prefix :parent :collect :args {:items {:append ["one" "two"]}}}
                         {:name :add-middle :parent :prefix :args {:items {:append ["three"]}}}
                         {:name :sealed :parent :add-middle :args {:items {:append ["four"] :closed true}}}]
-          legacy (install-original! storage module [:text :sequence] declarations)
+          legacy (install-original! storage module [:text :sequence] declarations with-variation-list-identities)
           natives (trusted-native native :collect {:items list-type} list-type
                                   (fn [args _] (vec (runtime/resolve-arg args :items))))]
       (let [old (exec-context/create-context {:storage storage :base-fns natives})
             field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
-            records (group-by :kind (resolved-literal-list legacy sealed field))
+            records (group-by :kind (resolved-list legacy sealed field))
             executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
             membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
             expected (mapv #(exec/execute-with-named-args old % {}) roots)
@@ -463,7 +473,9 @@
                              (doseq [kind [:fn :slot :fn-slot :input-binding]
                                      row (get records kind)]
                                (sp/create-entity st kind (dissoc row :kind)))))
-        (let [{:keys [builder-id tail-id]} (list-builder/origin (first roots) (:id field))]
+        (let [owner (first roots)
+              first-binding (some #(when (= owner (:fn-id %)) (:id %)) (:binding legacy))
+              {:keys [builder-id tail-id]} (list-builder/origin owner (:id field) first-binding)]
           (sp/create-entity storage :input-binding {:fn-id builder-id :scope-path [] :target-path [tail-id]
                                                     :description "Continued by descendants"}))
         (let [cold (exec-context/create-context {:storage storage :base-fns natives})]
@@ -473,7 +485,9 @@
                 (is (= result ((:invoke plan) args cold)))))
             (is (= :input/compile-rejected
                    (attempt #(structured-run/plan cold root {:items ["outside"]})))))
-          (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids))))))))))
+          (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
+          (let [binding-ids (into #{} (map :id) (:binding legacy))]
+            (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))))))))
 
 
 (deftest resolved-callback-capture-survives-stored-run-test

@@ -138,6 +138,30 @@
            (reason #(builder/compiler-items (assoc-in fragment [:items 1 :id] (:id ref-row))))))))
 
 
+(deftest resolved-list-operands-preserve-their-stored-identities
+  (let [[owner target binding-id ref-id null-id literal-id read-id] (repeatedly 7 random-uuid)
+        input (ids/slot-id owner :item)
+        append {:id binding-id :fn-id owner :slot-id target :list-append true}
+        items (mapv #(assoc %1 :binding-id binding-id :position %2)
+                    [{:id ref-id :ref-fn-id target}
+                     {:id null-id :value nil}
+                     {:id literal-id :value {:as :item} :literal true}
+                     {:id read-id :value {:as :item :description "Input item"} :read-key [input :item]}]
+                    (range))
+        fragment (builder/resolved-fragment append items)]
+    (is (= :append-only (:tail fragment)))
+    (is (= [ref-id null-id literal-id read-id] (mapv :id (:items fragment))))
+    (is (= [:ref :value :value :projection] (mapv :kind (:items fragment))))
+    (is (= {:id read-id :position 3 :kind :projection :source-id input :description "Input item"}
+           (peek (:items fragment))))
+    (is (= :positional-list-field-mismatch
+           (reason #(builder/resolved-fragment append (update items 3 dissoc :read-key)))))
+    (is (= :list-item-origin-mismatch
+           (reason #(builder/resolved-fragment append (assoc-in items [1 :id] ref-id)))))
+    (is (= :list-item-origin-mismatch
+           (reason #(builder/resolved-fragment append (assoc-in items [1 :binding-id] (random-uuid))))))))
+
+
 (deftest ambiguous-bare-refs-use-their-authoring-namespace
   (let [alpha {:namespace "alpha" :name :read :args {} :return-type :int}
         beta (assoc alpha :namespace "beta")

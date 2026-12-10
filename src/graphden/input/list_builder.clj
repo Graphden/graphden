@@ -22,12 +22,14 @@
 
 (defn origin
   "Derive a generated construction's identities from its old field binding."
-  [owner-id target-id]
-  (when-not (and (uuid? owner-id) (uuid? target-id)) (reject! :invalid-list-chain))
-  (let [binding-id (ids/binding-id owner-id target-id)
-        builder-id (fragment-id binding-id)]
-    {:owner-id owner-id :target-id target-id :binding-id binding-id
-     :builder-id builder-id :tail-id (ids/slot-id builder-id :tail)}))
+  ([owner-id target-id]
+   (when-not (and (uuid? owner-id) (uuid? target-id)) (reject! :invalid-list-chain))
+   (origin owner-id target-id (ids/binding-id owner-id target-id)))
+  ([owner-id target-id binding-id]
+   (when-not (every? uuid? [owner-id target-id binding-id]) (reject! :invalid-list-chain))
+   (let [builder-id (fragment-id binding-id)]
+     {:owner-id owner-id :target-id target-id :binding-id binding-id
+      :builder-id builder-id :tail-id (ids/slot-id builder-id :tail)})))
 
 
 (defn- parse-item
@@ -124,12 +126,15 @@
   "Build the ordered item descriptors accepted by the existing JVM sequence
    compiler. It owns demand, delay delivery, and the call cache for refs.
    An authored literal map containing :as stays data on that compiler path."
-  [{:keys [binding-id items owner-id]}]
+  [{:keys [binding-id items owner-id resolved-identity?]}]
   (when-not (and (uuid? binding-id) (vector? items)) (reject! :invalid-list-builder))
+  (when (and resolved-identity? (not= (count items) (count (into #{} (map :id) items))))
+    (reject! :list-item-origin-mismatch))
   (into []
         (map-indexed
           (fn [position {:keys [id kind value fn-id source-id] :as item}]
-            (when-not (and (= position (:position item)) (= id (ids/binding-list-item-id binding-id position))
+            (when-not (and (= position (:position item))
+                           (if resolved-identity? (uuid? id) (= id (ids/binding-list-item-id binding-id position)))
                            (or (not (contains? item :type)) (and (= :ref kind) (format/list-reference-types (:type item))))
                            (case kind
                              :projection (and (positions/valid-policy? (positions/occurrence-policy item)) (uuid? owner-id) (uuid? source-id) (nil? fn-id) (not (contains? item :value)))
@@ -188,6 +193,37 @@
       fragment)))
 
 
+(defn resolved-fragment
+  "Lower one ordered append from resolved legacy rows. Preserve physical
+   binding and item identities, including ones assigned by local variation."
+  [{:keys [id fn-id slot-id list-append list-closed value-present] :as binding} items]
+  (when-not (and (true? list-append) (not value-present)
+                 (not-any? some? (map binding [:value :ref-fn-id :resolver-fn-id :type-override-fn-id
+                                               :override-kind :required :terminal :description])))
+    (reject! :unsupported-list-binding))
+  (let [items (mapv (fn [{:keys [binding-id ref-fn-id value read-key projection-slot-id literal] :as item}]
+                      (when-not (= id binding-id) (reject! :list-item-origin-mismatch))
+                      (merge (select-keys item [:id :position])
+                             (cond
+                               (or read-key projection-slot-id
+                                   (and (map? value) (:as value) (not literal)))
+                               (let [[field field-name] read-key
+                                     policy (positions/occurrence-policy value)]
+                                 (when-not (and (simple-keyword? field-name)
+                                                (= field (ids/slot-id fn-id field-name))
+                                                (positions/valid-policy? policy))
+                                   (reject! :positional-list-field-mismatch))
+                                 (assoc policy :kind :projection :source-id field))
+
+                               (and (nil? value) ref-fn-id) {:kind :ref :fn-id ref-fn-id}
+                               (nil? ref-fn-id) {:kind :value :value value}
+                               :else (reject! :list-item-origin-mismatch)))) items)
+        fragment (assoc (origin fn-id slot-id id) :items items
+                         :resolved-identity? true :tail (if list-closed :closed :append-only))]
+    (compiler-items fragment)
+    fragment))
+
+
 (defn empty-tail-binding
   "The empty continuation row of a verified list fragment."
   [{:keys [builder-id tail-id]}]
@@ -238,7 +274,10 @@
   (loop [remaining (seq fragments) path [] prior nil bindings []]
     (if-let [{:keys [owner-id target-id binding-id builder-id tail] :as current} (first remaining)]
       (do
-        (when-not (and (= (origin owner-id target-id) (select-keys current [:owner-id :target-id :binding-id :builder-id :tail-id]))
+        (when-not (and (= (if (:resolved-identity? current)
+                            (origin owner-id target-id binding-id)
+                            (origin owner-id target-id))
+                          (select-keys current [:owner-id :target-id :binding-id :builder-id :tail-id]))
                        (contains? #{:open :append-only :closed} tail) (not-any? #{binding-id} path)
                        (or (nil? prior) (= target-id (:target-id prior))))
           (reject! :invalid-list-chain))

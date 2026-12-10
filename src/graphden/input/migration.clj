@@ -154,7 +154,7 @@
 
 
 (defn- exceptions
-  [snapshot fns executable-ids memberships renamed-memberships]
+  [snapshot fns executable-ids memberships renamed-memberships native-replacements]
   (let [bindings (concat (:binding snapshot) (:binding-version snapshot))
         items (set (map :binding-id (concat (:binding-list-item snapshot) (:binding-list-item-version snapshot))))
         fields (into {} (map (juxt :id identity)) (:slot snapshot))]
@@ -190,7 +190,8 @@
           (for [[owner ms] memberships
                 m ms
                 :when (and (:source-slot-id (get fields (:slot-id m)))
-                           (not (contains? renamed-memberships (:id m))))]
+                           (not (contains? renamed-memberships (:id m)))
+                           (not (contains? (native-replacements owner) (:id m))))]
             (issue :rename-projection-required :fn owner))
           (for [[owner ms] memberships
                 [_ same] (group-by :slot-id ms)
@@ -285,18 +286,26 @@
   "Prepare an additive artifact from RAW identity and version rows. Inherited
    memberships retain each original branch/revision; no latest-only rewrite.
    Unsupported cases block apply, while still producing an inventory report."
-  [snapshot & [erased-aliases forwards reference-aliases]]
+  [snapshot & [erased-aliases forwards reference-aliases native-replacements]]
   (let [snapshot (into {} (map (fn [[k records]] [k (vec (sort-by (comp str :id) records))])) snapshot)
         fns (into {} (map (juxt :id identity)) (:fn snapshot))
         executable-ids (into #{} (comp (filter executable?) (map :id)) (:fn snapshot))
         by-owner (group-by :fn-id (:fn-slot snapshot))
         memberships (into (sorted-map) (map (fn [id] [id (vec (mapcat by-owner (sort-by str (closure fns id))))])) executable-ids)
         dormant (into {} (map (juxt :membership-id identity)) reference-aliases)
-        copies (if (seq dormant) (update-vals memberships #(filterv (fn [m] (not (dormant (:id m)))) %)) memberships)
+        native-replacements (or native-replacements {})
+        copies (if (or (seq dormant) (seq native-replacements))
+                 (into (sorted-map)
+                       (map (fn [[owner members]]
+                              (let [hidden (set (vals (native-replacements owner)))]
+                                [owner (filterv #(not (or (dormant (:id %)) (hidden (:slot-id %)))) members)])))
+                       memberships)
+                 memberships)
         renamed (renames/evidence snapshot fns by-owner erased-aliases)
         problems (vec (sort-by stable-edn
                                (into (exceptions snapshot fns executable-ids memberships
-                                                 (into (into (set (keys dormant)) (map :membership) forwards) (keep :membership-id) (vals renamed)))
+                                                 (into (into (set (keys dormant)) (map :membership) forwards) (keep :membership-id) (vals renamed))
+                                                 native-replacements)
                                      (keep :exception) (vals renamed))))
         descriptors (mapv #(input-type-record (get fns %)) (sort-by str executable-ids))
         descriptor-versions (mapv descriptor-version (filter #(contains? executable-ids (:fn-id %)) (:fn-version snapshot)))

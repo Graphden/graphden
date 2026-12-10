@@ -10,6 +10,7 @@
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-lists :as lists]
+    [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as types]
@@ -77,13 +78,15 @@
         list-result (when field-domains (lists/plan source field-domains))
         forwards (forward/claims source with-schema {:lists list-result :domains field-domains})
         aliases (reference-alias/claims source (:prepared field-domains) with-schema)
-        plan (-> (migration/plan canonical (set (keys structural-aliases)) forwards aliases)
+        history (frames/original-history source forward/history)
+        replacements (when (and field-domains history)
+                       (native-links/claims source field-domains with-schema history))
+        plan (-> (migration/plan canonical (set (keys structural-aliases)) forwards aliases replacements)
                  (assoc :source-fingerprint (migration/fingerprint source))
                  (update :changes #(merge-with into % nominals))
                  (types/attach-aliases structural-aliases))
         plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        history (frames/original-history source forward/history)
         {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema history)]
     (forward/verify-addresses
       (if (seq addresses)

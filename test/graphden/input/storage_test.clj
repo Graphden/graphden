@@ -935,6 +935,39 @@
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
+(deftest offline-artifact-keeps-same-name-native-replacement-identity
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.native-replacement"
+          id (partial record-ids/fn-id module)
+          source-type {:name :optional-text :union [:null :text]}
+          native {:name :blank :args {:string {:type :optional-text :required false}} :return-type :bool}
+          replacement {:name :replace :parent :blank :args {:string {:type :text :required true}}}
+          _ (install-original! storage module [:text :null :bool] [source-type native replacement])
+          port (record-ids/slot-id (id :blank) :string)
+          field (record-ids/slot-id (id :replace) :string)
+          impl (fn [args _] (str/blank? (runtime/resolve-arg args :string)))
+          natives (trusted-native (id :blank) :blank {:string [:union :null :text]} :bool impl)
+          ctx #(exec-context/create-context {:storage storage :base-fns natives})
+          packages {:fn-defs (mapv #(assoc % :namespace module) [source-type replacement])
+                    :base-fn-defs {:blank (assoc native :namespace module :impl impl)}}
+          calls [{} {:string ""} {:string "filled"}]
+          expected (mapv #(exec/execute-with-named-args (ctx) (id :replace) %) calls)
+          source (offline/snapshot base)]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (offline/artifact source {:package-names ["test"]})]
+          (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (let [cold (ctx)
+                invoke (compile-from-storage storage (id :replace) natives)
+                input-id (:input-type-fn-id (sp/read-entity storage :fn (id :replace)))]
+            (is (= [field] (mapv :slot-id (sp/query-entities storage :fn-slot {:fn-id input-id}))))
+            (is (= port (:source-slot-id (sp/read-entity storage :slot field))))
+            (is (= [true true false] expected (mapv #(invoke % cold) calls))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
 (deftest offline-artifact-keeps-erased-alias-types-in-their-original-slot
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

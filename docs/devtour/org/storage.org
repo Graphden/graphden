@@ -7,7 +7,7 @@ Protocols, rows, traversal, and change notifications.
 
 after: executor
 
-[[file:index.org][index]] · ~78 min
+[[file:index.org][index]] · ~79 min
 
 * 1. extend-builder
 :PROPERTIES:
@@ -25,13 +25,13 @@ Adds the inactive structured-input storage: stable UUID field paths and a separa
 :PROPERTIES:
 :CUSTOM_ID: storage/apply!
 :FILE: src/graphden/input/offline.clj
-:LINE: 129
+:LINE: 155
 :MINS: 2.0
 :END:
 
 Rehearses an additive migration on a stopped database copy. The artifact preserves raw history, shared binding origins and exact timestamps. Apply verifies its plan and source fingerprint under the graph writer lock, checks every branch, and commits atomically. Unsupported semantic forms block the complete artifact; this does not enable a new production writer. Restore refuses to erase changes made after the rehearsal.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:129]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:155]]
 - see also :: [[file:storage.org::#storage/validate-view!][validate-view!]]
 - referenced from :: [[file:storage.org::#storage/evidence][evidence]]
 
@@ -39,13 +39,13 @@ Rehearses an additive migration on a stopped database copy. The artifact preserv
 :PROPERTIES:
 :CUSTOM_ID: storage/evidence
 :FILE: src/graphden/input/migration_renames.clj
-:LINE: 71
-:MINS: 3.5
+:LINE: 94
+:MINS: 3.6
 :END:
 
 Matches the scalar rename to its parent field, alias membership and original binding ID. With matching primitive types, the planner can preserve paired versions or a single root-transaction creation followed by position edits on the root or a direct fork. The membership keeps its position history and the projection keeps its binding history. Histories that need a merge cutoff or a second binding policy return a diagnostic.
 
-- source :: [[file:../../../src/graphden/input/migration_renames.clj::(defn evidence][src/graphden/input/migration_renames.clj:71]]
+- source :: [[file:../../../src/graphden/input/migration_renames.clj::(defn evidence][src/graphden/input/migration_renames.clj:94]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]]
 
 * 4. validate-view!

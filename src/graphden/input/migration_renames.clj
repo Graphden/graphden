@@ -2,7 +2,9 @@
   "Identify legacy scalar renames whose identity and history agree with the
    parser's original empty binding and immutable slot link."
   (:require
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as record-types]
+    [graphden.types.core :as types]))
 
 
 (def ^:private stamp-fields [:branch-id :change-id :change-revision :created-at :deleted-at])
@@ -68,12 +70,33 @@
       :else (position-history-issue topology memberships bindings))))
 
 
+(defn- nominal-data-types
+  [fns fields by-owner versions]
+  (let [type-versions (group-by :fn-id versions)
+        lookups {:fn-by-id fns :slot-by-id fields :slots-by-fn by-owner}
+        shape-fields [:constraint :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id]]
+    (memoize
+      (fn [id]
+        (let [row (fns id)]
+          (when (and row
+                     (#{:refinement :list :union :variant :record}
+                      (record-types/type-row-role row (seq (by-owner id))))
+                     (every? #(= (select-keys row shape-fields) (select-keys % shape-fields))
+                             (type-versions id)))
+            (try
+              (let [shape (record-types/stored-type-ref id lookups)]
+                (and (types/well-formed? shape)
+                     (not (types/type-any? #(or (#{:fn :fn-ref} %) (types/fn-type? %)
+                                                (types/marker-type? %)) shape))))
+              (catch clojure.lang.ExceptionInfo _ false))))))))
+
+
 (defn evidence
   "Certify single-parent scalar renames with no stored expression. A rename
-   of an erased generic field can carry its own explicit primitive type.
+   of an erased generic field can carry its own explicit value type.
    Return verified alias memberships or a history exception for an otherwise
    eligible binding. Alternate value bindings and scoped inputs stay blocked."
-  [{:keys [slot binding fn-slot binding-version fn-slot-version branch branch-merge]} fns by-owner]
+  [{:keys [slot binding fn-slot fn-version binding-version fn-slot-version branch branch-merge]} fns by-owner]
   (let [fields (into {} (map (juxt :id identity)) slot)
         bindings (group-by (juxt :fn-id :slot-id) binding)
         binding-versions (group-by :binding-id binding-version)
@@ -81,7 +104,8 @@
         topology {:branches (into {} (map (juxt :id :base-branch-id)) branch)
                   :merge-branches (into #{} (mapcat (juxt :source-branch-id :target-branch-id)) branch-merge)}
         any-id (ids/primitive-fn-id :any)
-        allowed-types (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null])]
+        primitives (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null :jsonb])
+        nominal-data? (nominal-data-types fns fields by-owner fn-version)]
     (into {}
           (keep (fn [{owner :fn-id alias-id :slot-id member-id :id :as membership}]
                   (let [{destination :source-slot-id type-id :type-fn-id name :name :as field} (get fields alias-id)
@@ -91,7 +115,7 @@
                         [origin & duplicate] (get bindings [owner destination])]
                     (when (and (uuid? destination) (string? name) (uuid? parent) (empty? others)
                                (not= (:name source) name) (nil? (:source-slot-id source))
-                               (allowed-types type-id)
+                               (or (primitives type-id) (nominal-data? type-id))
                                (or (= type-id (:type-fn-id source))
                                    (and (= any-id (:type-fn-id source))
                                         (= type-id (:type-override-fn-id origin))))
@@ -102,7 +126,7 @@
                                (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))
                                (= 1 (count (filter #(= destination (get-in fields [(:slot-id %) :source-slot-id]))
                                                    (get by-owner owner))))
-                               origin (empty? duplicate) (= (:id origin) (ids/binding-id owner destination))
+                               (uuid? (:id origin)) (empty? duplicate)
                                (rename-binding? type-id origin))
                       [(:id origin)
                        (if-let [code (history-issue type-id membership origin membership-versions binding-versions topology)]

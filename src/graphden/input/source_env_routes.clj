@@ -447,9 +447,12 @@
         (if (empty? remaining)
           (and (= fid fn-id) (true? (get known slot-id)))
           (let [id (first remaining)
-                [edge & more] (filter #(and (= :ref (:kind %)) (= id (:id (raw-entry-row graph %)))) native)]
+                [edge & more] (filter #(and (= :ref (:kind %)) (= id (:id (raw-entry-row graph %))))
+                                      (concat native writers))]
             (when (and edge (empty? more) (not (:is-fn edge)) (not (:produces-callable? edge)))
-              (let [writer (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers)
+              (let [writer (if (:env-name edge)
+                             edge
+                             (some #(when (= [(:ext-name edge) (:ref-id edge)] [(:env-name %) (:ref-id %)]) %) writers))
                     value-env (if writer
                                 (#'eager/binding-scope known incoming (:env-name writer) (writer-routes graph fid native writer))
                                 known)

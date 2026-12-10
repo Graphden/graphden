@@ -62,8 +62,9 @@
   [source package-names]
   (let [packages (when (seq package-names) (loader/load-packages package-names))
         plan (list-plan source packages)
-        cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
-    (if-let [addresses (not-empty (scoped/addresses source cross-references packages))]
+        cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        {:keys [addresses additions]} (scoped/replay source plan cross-references packages)]
+    (if (seq addresses)
       (let [locate (fn [id row]
                      (if-let [[scope path] (addresses id)]
                        (assoc row :scope-path scope :target-path path)
@@ -73,6 +74,7 @@
                                             (not (and (= :cross-reference-input code) (addresses id)))) %))
             (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
             (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
+            (update :additions #(merge-with into % additions))
             (update-in [:mapping :binding-origins]
                        #(into {} (map (fn [[[[owner _] _ :as address] id]]
                                         (if-let [[scope path] (addresses id)]

@@ -49,7 +49,8 @@
                                      (catch clojure.lang.ExceptionInfo _ nil))))))))
                    (:fn-slot source))
      :names name->id
-     :declarations fn-defs :prepared prepared}))
+     :declarations fn-defs :prepared prepared
+     :native-ids (into #{} (map (fn [[name definition]] (ids/fn-id (:namespace definition) name))) base-defs)}))
 
 
 (defn- nominal-names
@@ -80,39 +81,57 @@
     @origins))
 
 
+(defn- published-nominal-rows
+  [{:keys [declarations fields names native-ids]} paths fns]
+  (concat
+    (keep (fn [{:keys [fn-id namespace] :as declaration}]
+            (when (and (some declaration [:union :map :tuple :variant])
+                       (= namespace (paths (:namespace-id (fns fn-id)))))
+              [(first (parse/parse-fn-def declaration names)) namespace]))
+          declarations)
+    (mapcat (fn [{:keys [id type type-id canonical? module membership]}]
+              (when (and canonical? (native-ids (:fn-id membership)) (types/fn-type? type)
+                         (= (:id membership) (ids/fn-slot-id (:fn-id membership) id)))
+                (keep (fn [row] (when (= type-id (:id row)) [row module]))
+                      (record-types/inline-fn-type-rows-from-form type))))
+            (vals fields))))
+
+
 (defn canonical-nominals
-  "Resolve published legacy structural types to exact stored type IDs.
-   Rewrite a version lineage only when the original declaration and every
-   stored body agree."
-  [{:keys [declarations names]} source]
+  "Resolve published legacy structural types and native callable fields to
+   exact stored type IDs. Every stored body must match its authored source."
+  [{:keys [names] :as domains} source]
   (let [fns (into {} (map (juxt :id identity)) (:fn source))
         memberships (set (map :fn-id (:fn-slot source)))
         versions (group-by :fn-id (:fn-version source))
         paths (ns-path/path-map (:ns source))
         aliases (nominal-names (:fn source) paths)
-        shape [:name :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
-        rewrite (fn [{:keys [fn-id namespace] :as declaration}]
-                  (when (some declaration [:union :map :tuple :variant])
-                    (when-let [{:keys [parent-ids namespace-id] :as row} (fns fn-id)]
-                      (let [original (first (parse/parse-fn-def declaration names))
-                            history (versions fn-id)]
-                        (when (and (= namespace (paths namespace-id))
-                                   (empty? parent-ids) (not (memberships fn-id))
-                                   (seq history) (migration/same-edn? (mapv original shape) (mapv row shape))
-                                   (every? #(and (nil? (:deleted-at %))
-                                                 (migration/same-edn? (mapv row shape) (mapv % shape)))
-                                           history))
-                          (try
-                            (let [encoded (first (persisted/encode-rows [original] names namespace))
-                                  body (:constraint encoded)
-                                  references (persisted/references encoded)]
-                              (when (and (not (migration/same-edn? (:constraint original) body))
-                                         (= (attest-nominals aliases (:constraint original)) references)
-                                         (every? fns references))
-                                [(assoc row :constraint body)
-                                 (mapv #(assoc % :constraint body) history)]))
-                            (catch clojure.lang.ExceptionInfo _ nil)))))))
-        changed (keep rewrite declarations)]
+        shape [:name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id :constraint]
+        rewrite (fn [[original namespace]]
+                  (let [id (:id original)
+                        row (fns id)
+                        history (versions id)
+                        shape (cond-> shape (:anonymous-hash original) (into [:namespace-id :org-id]))]
+                    (when (and row (empty? (:parent-ids row)) (not (memberships id))
+                               (seq history) (migration/same-edn? (mapv original shape) (mapv row shape))
+                               (every? #(and (nil? (:deleted-at %))
+                                             (migration/same-edn? (mapv row shape) (mapv % shape)))
+                                       history))
+                      (try
+                        (let [encoded (first (persisted/encode-rows [original] names namespace))
+                              body (:constraint encoded)
+                              references (persisted/references encoded)]
+                          (when (and (not (migration/same-edn? (:constraint original) body))
+                                     (= (attest-nominals aliases (:constraint original)) references)
+                                     (every? fns references))
+                            [(assoc row :constraint body)
+                             (mapv #(assoc % :constraint body) history)]))
+                        (catch clojure.lang.ExceptionInfo _ nil)))))
+        changed (keep (fn [[_ candidates]]
+                        (let [results (mapv rewrite candidates)
+                              result (first results)]
+                          (when (and result (every? #(migration/same-edn? result %) (rest results))) result)))
+                      (group-by (comp :id first) (published-nominal-rows domains paths fns)))]
     {:fn (mapv first changed)
      :fn-version (into [] (mapcat second) changed)}))
 

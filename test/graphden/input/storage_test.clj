@@ -17,6 +17,7 @@
     [graphden.executor.runtime :as runtime]
     [graphden.input.access :as access]
     [graphden.input.compile :as input-compile]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.list-builder :as list-builder]
     [graphden.input.list-records :as list-records]
     [graphden.input.migration :as migration]
@@ -881,6 +882,44 @@
             (is (= :execution-error/type-mismatch
                    (attempt #(let [{:keys [invoke]} (structured-run/plan cold target {:entries {:hello 42}})]
                                (invoke {:entries {:hello 42}} cold))))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
+(deftest offline-artifact-canonicalizes-native-callable-nominals
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.callable-nominal"
+          label {:name :local-label :refine {:base :text :constraint [:matches "^named-"]}}
+          body-type [:fn {:item :local-label} :local-label]
+          native {:name :take-handler :namespace module :args {:handler body-type} :return-type :text}
+          _ (install-original! storage module [:text] [label native])
+          owner (record-ids/fn-id module :take-handler)
+          label-id (record-ids/fn-id module :local-label)
+          type-id (record-types/resolve-type-ref body-type {})
+          source (offline/snapshot base)
+          packages {:fn-defs [(assoc label :namespace module)]
+                    :base-fn-defs {:take-handler (assoc native :impl (fn [_ _] "named-value"))}}
+          encoded [:graphden.input/nominal (str label-id)]]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [options {:package-names ["test"]}
+              altered-history (update source :fn-version
+                                      #(mapv (fn [version]
+                                               (cond-> version
+                                                 (= type-id (:fn-id version))
+                                                 (assoc :constraint [:fn {:item :text} :text]))) %))
+              artifact (offline/artifact source options)]
+          (is (empty? (get-in artifact [:plan :exceptions])))
+          (is (not-any? #(= type-id (:id %))
+                        (get-in (offline/artifact altered-history options) [:plan :changes :fn])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (is (= [:fn {:item encoded} encoded] (:constraint (sp/read-entity storage :fn type-id))))
+          (let [original (some #(when (= type-id (:fn-id %)) %) (:fn-version source))
+                migrated (sp/read-entity base :fn-version (:id original))
+                view (input-view/collect storage owner (tenancy/browser-source-policy storage))
+                rich [:refine :text [:matches "^named-"]]]
+            (is (= (dissoc original :constraint) (dissoc migrated :constraint)))
+            (is (= [:fn {:item rich} rich :any :unknown] (:type (descriptor/resolve-descriptor view type-id)))))
           (is (= {:status :restored} (offline/restore! base artifact)))
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 

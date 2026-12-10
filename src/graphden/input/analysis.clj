@@ -139,11 +139,16 @@
                                                  :origin-fn-id (or (:origin-fn-id %) (:fn-id %))))
                          (concat (map #(assoc % :origin-use-path (second scope)) bindings) additional-rows
                                  (get-in ctx [::use-bindings fn-id])))
-             terminal (or (get legacy-list-ends scope)
-                          (lists/invocation-tail-default fn-id (get implementations fn-id))
-                          (lists/certified-terminal-row ctx fn-id scope contract (get implementations fn-id)))
+             implementation (get implementations fn-id)
+             append-only-tail (lists/invocation-tail-default fn-id implementation)
+             terminal (or append-only-tail
+                          (get legacy-list-ends scope)
+                          (lists/certified-terminal-row ctx fn-id scope contract implementation))
              local (filterv #(empty? (:scope-path %)) owned)
-             local (if (and (= fn-id (:fn-id terminal)) (not-any? #(= (:target-path terminal) (:target-path %)) local))
+             terminal-overridden? (when terminal
+                                    (some #(and (= (:target-path terminal) (:target-path %))
+                                                (or (nil? append-only-tail) (rows/occupied? %))) local))
+             local (if (and (= fn-id (:fn-id terminal)) (not terminal-overridden?))
                      (conj local terminal)
                      local)
              policy (metadata/apply-overlays ctx (variables/descriptor-in-scope scope declared) local

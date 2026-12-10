@@ -463,6 +463,9 @@
                              (doseq [kind [:fn :slot :fn-slot :input-binding]
                                      row (get records kind)]
                                (sp/create-entity st kind (dissoc row :kind)))))
+        (let [{:keys [builder-id tail-id]} (list-builder/origin (first roots) (:id field))]
+          (sp/create-entity storage :input-binding {:fn-id builder-id :scope-path [] :target-path [tail-id]
+                                                    :description "Continued by descendants"}))
         (let [cold (exec-context/create-context {:storage storage :base-fns natives})]
           (doseq [[root result] (map vector roots expected)]
             (doseq [args [nil {}]]

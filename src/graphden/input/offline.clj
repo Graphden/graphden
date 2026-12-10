@@ -87,7 +87,7 @@
                  (types/attach-aliases structural-aliases))
         plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema history)]
+        {:keys [addresses additions]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains))]
     (forward/verify-addresses
       (if (seq addresses)
         (let [locate (fn [id row]

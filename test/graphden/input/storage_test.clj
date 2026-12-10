@@ -785,6 +785,40 @@
         (is (= ["part!" ["part"]] expected (observe #(invoke {} cold))))))))
 
 
+(deftest offline-artifact-retains-an-implicit-public-input-of-a-value-writer
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.implicit-public"
+          id (partial record-ids/fn-id module)
+          roots [[:pass :body] [:consume :value] [:producer :data]]
+          native (fn [[f field]]
+                   {:name f :namespace module :args {field {:type :any :required false}}
+                    :return-type :any :impl (fn [args _] (runtime/resolve-arg args field))})
+          definitions (mapv native roots)
+          route {:name :route :namespace module :parent :pass :args {:body :consume :value :producer}}
+          _ (install-original! storage module [:any] (conj (mapv #(dissoc % :impl) definitions) route))
+          natives (apply native-registry
+                         (map (fn [{:keys [name args impl]}]
+                                (trusted-native (id name) name (update-vals args :type) :any impl)) definitions))
+          packages {:fn-defs [route] :base-fn-defs (into {} (map (juxt :name identity)) definitions)}
+          ctx #(exec-context/create-context {:storage storage :base-fns natives})
+          calls [{} {:data nil} {:data false} {:data ["one"]}]
+          expected (mapv #(exec/execute-with-named-args (ctx) (id :route) %) calls)
+          source (offline/snapshot base)
+          port (record-ids/slot-id (id :producer) :data)]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (offline/artifact source {:package-names ["test"]})]
+          (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (let [cold (ctx)
+                invoke (compile-from-storage storage (id :route) natives)
+                input-id (:input-type-fn-id (sp/read-entity storage :fn (id :route)))]
+            (is (some #(= port (:slot-id %)) (sp/query-entities storage :fn-slot {:fn-id input-id})))
+            (is (= [nil nil false ["one"]] expected (mapv #(invoke % cold) calls))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
 (deftest offline-artifact-replays-paired-scalar-rename-history
   (with-storage [base (base-storage)]
     (let [versioned (vs/wrap-with-versioning base)

@@ -7,6 +7,8 @@
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
     [graphden.input.offline-lists :as lists]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.packages.loader :as loader]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.config :as storage-config]
     [graphden.storage.protocol.core :as sp]
@@ -36,11 +38,10 @@
           migration/snapshot-entities)))
 
 
-(defn- source-plan
-  [source package-names]
+(defn- list-plan
+  [source packages]
   (let [plan (migration/plan source)]
-    (if-let [{:keys [issue bindings versions additions]} (when (seq package-names)
-                                                           (lists/plan source package-names))]
+    (if-let [{:keys [issue bindings versions additions]} (when packages (lists/plan source packages))]
       (if issue
         (update plan :exceptions conj issue)
         (let [origins (into {} (keep (fn [{:keys [id fn-id scope-path target-path]}]
@@ -54,6 +55,29 @@
               (update :additions #(merge-with into % additions))
               (update-in [:mapping :binding-origins]
                          #(into (into {} (remove (comp bindings val)) %) origins)))))
+      plan)))
+
+
+(defn- source-plan
+  [source package-names]
+  (let [packages (when (seq package-names) (loader/load-packages package-names))
+        plan (list-plan source packages)
+        cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (if-let [addresses (not-empty (scoped/addresses source cross-references packages))]
+      (let [locate (fn [id row]
+                     (if-let [[scope path] (addresses id)]
+                       (assoc row :scope-path scope :target-path path)
+                       row))]
+        (-> plan
+            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                            (not (and (= :cross-reference-input code) (addresses id)))) %))
+            (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
+            (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
+            (update-in [:mapping :binding-origins]
+                       #(into {} (map (fn [[[[owner _] _ :as address] id]]
+                                        (if-let [[scope path] (addresses id)]
+                                          [[[owner scope] path] id]
+                                          [address id]))) %))))
       plan)))
 
 

@@ -791,6 +791,42 @@
           (is (= :execution-error/type-mismatch (attempt #(invoke {:label 42} cold)))))))))
 
 
+(deftest offline-artifact-finds-a-nested-literal-at-its-cloned-reference-address
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.scoped-literal"
+          fn-id (partial record-ids/fn-id module)
+          owner (fn-id :outer)
+          target (record-ids/slot-id (fn-id :receive) :payload)
+          declarations [{:name :pass :args {:value {:type :text}} :return-type :text}
+                        {:name :receive :args {:payload {:type :text}} :return-type :text}
+                        {:name :outer :parent :pass :args {:value :receive :payload "before"}}]
+          legacy (install-original! storage module [:text] declarations with-variation-list-identities)
+          writer (some #(when (= target (:slot-id %)) %) (:binding legacy))
+          edge (some #(when (= (fn-id :receive) (:ref-fn-id %)) %) (:binding legacy))
+          branch (vs/switch-branch storage (:id (vs/create-branch! storage "scoped-value")))
+          _ (sp/update-entity branch :binding (:id writer) {:value "after"})
+          natives (native-registry
+                    (trusted-native (fn-id :pass) :pass {:value :text} :text
+                                    (fn [args _] (runtime/resolve-arg args :value)))
+                    (trusted-native (fn-id :receive) :receive {:payload :text} :text
+                                    (fn [args _] (runtime/resolve-arg args :payload))))
+          context (fn [st] (exec-context/create-context {:storage st :base-fns natives}))
+          original (mapv #(exec/execute-with-named-args (context %) owner {}) [storage branch])
+          artifact (-> base offline/snapshot offline/artifact offline/encode offline/decode)]
+      (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
+      (is (= (:id writer) (migration/binding-origin (:plan artifact) [owner [(:id edge)]] [target])))
+      (is (= {:status :applied} (offline/apply! base artifact)))
+      (let [actual (mapv (fn [st]
+                          (let [cold (context st)
+                                {:keys [invoke]} (structured-run/plan cold owner {})]
+                            (is (= [(:id edge)]
+                                   (:scope-path (rows/normalize (sp/read-entity st :input-binding (:id writer))))))
+                            (invoke {} cold)))
+                        [storage branch])]
+        (is (= ["before" "after"] original actual))))))
+
+
 (defn- install-retry-pause!
   [storage]
   (let [module (edn/read-string (slurp (io/resource "packages/core/concurrency/fns.edn")))

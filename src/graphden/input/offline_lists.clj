@@ -7,7 +7,6 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
-    [graphden.packages.loader :as loader]
     [graphden.packages.records.field-history :as field-history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -117,7 +116,7 @@
 
 
 (defn- replay
-  [source package-names appends]
+  [source packages appends]
   (let [branches (into #{} (map :id) (:branch source))
         [root & other-roots] (filter #(nil? (:base-branch-id %)) (:branch source))
         root-branch (:id root)
@@ -132,8 +131,7 @@
                    (every? #(or (not (:list-append %)) (contains? bindings (:binding-id %)))
                            (:binding-version source)))
       (reject! :list-constructor-history-required nil))
-    (let [packages (loader/load-packages package-names)
-          _ (sync/register-type-aliases! (:fn-defs packages))
+    (let [_ (sync/register-type-aliases! (:fn-defs packages))
           contracts (package-contracts packages source)
           graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                         :bindings (:binding source) :list-items (:binding-list-item source)})
@@ -152,12 +150,12 @@
 (defn plan
   "Prove immutable list layout against shipped declarations and raw history.
    Layout edits and branch merge histories still require revision-specific replay."
-  [source package-names]
+  [source packages]
   (when-let [appends (seq (filter :list-append (:binding source)))]
     (binding [types/*type-aliases-override* (atom {})
               registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               registry/*per-org-rich-override* (atom {})]
-      (try (replay source package-names appends)
+      (try (replay source packages appends)
            (catch clojure.lang.ExceptionInfo error
              (let [{:keys [type code id]} (ex-data error)]
                (if (= :input/list-builder type)

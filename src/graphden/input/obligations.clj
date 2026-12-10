@@ -102,10 +102,22 @@
           list-arm)))))
 
 
+(defn- jsonb-collection-check
+  "Combine checks that inspect the shape of the same JSON collection without
+   forcing sequence items. Keep the JSON check for each execution target."
+  [left right]
+  (when-let [domain (cond (= :jsonb left) right (= :jsonb right) left)]
+    (let [arms (or (seq (types/union-members domain)) [domain])]
+      (when (every? #{:null [:list :any] [:map :any :any]} arms)
+        domain))))
+
+
 (defn- retain-obligation
   [graph by-id {:keys [id expected-type] :as incoming}]
   (if-let [{prior :expected-type :as existing} (get by-id id)]
-    (let [intersection (when (= :field-read (:trigger incoming)) (required-list-intersection prior expected-type))]
+    (let [field-read? (= :field-read (:trigger incoming))
+          intersection (when field-read? (required-list-intersection prior expected-type))
+          jsonb-collection (when field-read? (jsonb-collection-check prior expected-type))]
       (cond
         (or (some #(check-subsumes? graph incoming % expected-type) (cons prior (:additional-types existing)))
             (and (= :field-read (:trigger incoming))
@@ -117,11 +129,9 @@
         (and (= :field-read (:trigger incoming)) (empty? (:additional-types existing))
              (hof/specialization graph (:address incoming) prior expected-type))
         (assoc by-id id (assoc existing :additional-types [expected-type]))
-        ;; The JVM accepts sequential lists, while its jsonb predicate accepts
-        ;; vectors. Check both on the original occurrence, without realizing it.
-        (and (= :field-read (:trigger incoming))
-             (= #{[:list :any] :jsonb} (set [expected-type prior])))
-        (assoc by-id id (assoc incoming :expected-type [:list :any] :additional-types [:jsonb]))
+        jsonb-collection
+        (assoc by-id id (assoc incoming :expected-type jsonb-collection
+                                       :additional-types (vec (distinct (conj (:additional-types existing []) :jsonb)))))
         (and (= :container-materialization (:trigger incoming))
              (or (materialized-dictionary? expected-type prior)
                  (materialized-dictionary? prior expected-type)))

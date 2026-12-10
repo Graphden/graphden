@@ -94,6 +94,23 @@
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
 
 
+(deftest a-json-collection-reader-retains-both-checks
+  (let [field (random-uuid)
+        address [[(random-uuid) []] [field]]
+        collection [:union :null [:list :any] [:map :any :any]]
+        separate (fn [checks]
+                   (obligations/separate
+                     {:scopes {[] {:configured-contract {:fields [{:id field :type :any}]}}}
+                      :diagnostics (mapv #(hash-map :code :runtime-type-obligation
+                                                   :address address :expected-type %) checks)}))]
+    (doseq [checks [[collection :jsonb] [:jsonb collection] [:jsonb collection :jsonb]]]
+      (is (= [[collection [:jsonb]]]
+             (mapv (juxt :expected-type :additional-types) (:obligations (separate checks))))))
+    (is (= :conflicting-runtime-obligations
+           (try (separate [:jsonb [:union :null :keyword [:list :any]]]) nil
+                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))
+
+
 (deftest a-concrete-arm-covers-the-read-independently-of-other-union-arms
   (let [owner (random-uuid)
         field (random-uuid)

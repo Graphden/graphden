@@ -6,7 +6,7 @@ const {chromium} = require('playwright');
 const [origin, owner, ownerName, target, label, targetName] = process.argv.slice(2);
 const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
 assert.equal(new URL(origin).hostname, '127.0.0.1');
-assert.ok(owner && ownerName && target && token && targetName && ['profile', 'profile.name'].includes(label));
+assert.ok(owner && ownerName && target && token && targetName && ['profile', 'profile.name', 'payload.callback'].includes(label));
 
 async function applyChange(page, dialog, label) {
   const applied = page.waitForResponse(response =>
@@ -18,6 +18,37 @@ async function applyChange(page, dialog, label) {
   assert.equal(result.committed, true);
   await dialog.waitFor({state: 'hidden'});
   return {body: response.request().postDataJSON(), result};
+}
+
+async function exerciseRunReference(page) {
+  const card = page.locator(`.node-overlay[data-fn-name="${ownerName}"]`);
+  await card.locator('.ancestor-line[data-level="0"] .fn-run-trigger').click();
+  const form = page.getByRole('form', {name: 'Run function'});
+  const choose = form.getByRole('button', {name: 'Choose function for payload.callback', exact: true});
+  await form.getByRole('textbox', {name: 'item', exact: true}).fill('Ada');
+  await form.getByRole('button', {name: 'Run', exact: true}).press('Enter');
+  await form.getByRole('status').getByText('payload.callback: Choose a function.', {exact: true}).waitFor();
+  assert.equal(await choose.getAttribute('aria-invalid'), 'true');
+  await choose.press('Enter');
+  await page.getByPlaceholder('Filter fns…').fill(targetName);
+  await page.locator('.fn-picker-row', {hasText: targetName}).click();
+  await form.getByRole('button', {name: 'Change function for payload.callback', exact: true}).waitFor();
+  if (process.env.GD_STRUCTURED_RUN_REF_SCREENSHOT) {
+    await page.screenshot({path: process.env.GD_STRUCTURED_RUN_REF_SCREENSHOT, animations: 'disabled'});
+  }
+  const [response] = await Promise.all([
+    page.waitForResponse(result => new URL(result.url()).pathname === '/api/execute'
+      && result.request().method() === 'POST'),
+    form.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
+  ]);
+  const result = await response.json();
+  assert.equal(response.status(), 200, JSON.stringify(result));
+  assert.deepEqual(response.request().postDataJSON().args, {payload: {item: 'Ada', callback: {ref: target}}});
+  assert.equal(result.result, 'ADA');
+  await form.getByText('ADA', {exact: true}).waitFor();
+  await form.getByRole('button', {name: 'Clear function for payload.callback', exact: true}).press('Enter');
+  await choose.waitFor();
+  console.log('Run passed with a temporary reference selected in Chromium');
 }
 
 async function exercise() {
@@ -50,6 +81,11 @@ async function exercise() {
 
     await page.getByPlaceholder('Filter...', {exact: true}).fill(ownerName);
     await page.locator(`#entity-list .entity-item[data-fn-id="${owner}"]:visible`).first().click();
+    if (label === 'payload.callback') {
+      await exerciseRunReference(page);
+      assert.deepEqual(errors, []);
+      return;
+    }
     await page.getByRole('button', {name: 'Remaining inputs', exact: true}).press('Enter');
     if (label === 'profile.name') await page.getByRole('button', {name: /^profile — Type:/}).press('Space');
     await page.getByRole('button', {name: 'Bind ' + label, exact: true}).press('Enter');

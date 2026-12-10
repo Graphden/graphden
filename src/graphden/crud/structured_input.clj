@@ -235,7 +235,10 @@
                            (fn [snapshot authorize!]
                              (let [ctx (read-view/collect snapshot root authorize!)
                                    runnable (when exec-ctx (run/runnable-input exec-ctx ctx root))
-                                   graph (or (:analysis runnable) (analyze ctx root))
+                                   declared (or (:analysis runnable) (analyze ctx root))
+                                   reference-offer (when (and exec-ctx editor? (not runnable))
+                                                     (run/reference-input-offer exec-ctx ctx root declared))
+                                   graph (or (:analysis reference-offer) declared)
                                    editable? (and editor? (editing-authorized? snapshot ctx root))]
                                (context/call-with-types
                                  ctx
@@ -245,6 +248,8 @@
                                          basis (when runnable? (repeat-basis snapshot runnable (:fields view)))]
                                      (cond-> view
                                        runnable? (assoc :run-available true)
+                                       (and reference-offer (= :available (:status view)))
+                                       (assoc :run-reference-paths (:paths reference-offer))
                                        (and exec-ctx editor? (= :available (:status view)))
                                        (merge (authoring/root-extend-offer exec-ctx snapshot ctx root runnable?))
                                        basis (assoc :run-repeat basis)

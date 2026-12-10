@@ -457,17 +457,35 @@
 
 
 (defn- exercise-callable-field!
-  [origin token storage]
+  [origin handler token storage ctx]
   (let [template (subtree origin token closed/root)
         name "callable-input-authoring"
         created (extend-native origin token name closed/root)
         owner (:id (first (sp/query-entities storage :fn {:name name})))
         action {:fn-id owner :action "bind" :path ["payload" "callback"] :ref-fn-id uppercase}
+        before (subtree origin token owner)
         preview (command origin token "preview" action)]
     (is (true? (:extend-available template)) (pr-str template))
     (is (nil? (:run-available template)))
+    (is (= [["payload" "callback"]] (:run-reference-paths template)))
     (is (<= 200 (:status created) 299))
     (is (true? (:ok preview)) (pr-str preview))
+    (is (= [["payload" "callback"]] (:run-reference-paths before)))
+    (is (= "ADA" (run-profile origin token owner {:payload {:item "Ada" :callback {:ref (str uppercase)}}})))
+    (is (= before (subtree origin token owner)))
+    (is (empty? (sp/query-entities storage :input-binding {:fn-id owner})))
+    (when (= "1" (System/getenv "GD_STRUCTURED_RUN_REFERENCE_PLAYWRIGHT"))
+      (let [api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx})]
+        (try
+          (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
+                                          owner name uppercase "payload.callback" "reference-uppercase")
+          (finally (ig/halt-key! :exec/api-routes-js-cache api-cache))))
+      (is (= before (subtree origin token owner))))
+    (let [response (request origin token :post "/api/execute"
+                            {:content-type "application/json"
+                             :body (json/generate-string {:fn-id owner :args {:payload {:item "Ada" :callback {:ref "invalid"}}}})})]
+      (is (= 400 (:status response)))
+      (is (= "invalid-reference-argument" (get-in (json/parse-string (:body response) true) [:error-data :code]))))
     (when (:ok preview)
       (let [bound (command origin token "apply" (assoc action :expected-state (:expected-state preview)))
             view (subtree origin token owner)
@@ -625,7 +643,7 @@
       (let [origin (str "http://127.0.0.1:" (:local-port (meta stop)))]
         (exercise-commands! origin token storage seams)
         (exercise-reference! origin token storage seams denied)
-        (exercise-callable-field! origin token storage)
+        (exercise-callable-field! origin handler token storage ctx)
         (exercise-mcp-input! origin token storage)
         (exercise-whole-record! origin token storage)
         (exercise-whole-reference! origin token storage)

@@ -489,7 +489,7 @@
      :say "Matches an expression-free rename to its native field, alias membership and original
            binding ID. The planner also checks composed parents that reach one unshadowed native
            field, including an inherited callable type pin. The membership keeps its position
-           history and the projection keeps its binding history."
+           history and the projection keeps its binding history, including its description."
      :see [[:storage "apply!"]]}
     {:ns graphden.versioning.storage.input :defn validate-view!
      :say "Checks scoped field paths, occupied prefixes and public name collisions, including
@@ -1839,7 +1839,9 @@
 
     {:file "resources/packages/app/editor/editor-execute-inputs.js" :defn mountStructuredRunInputs
      :say "The Run pane builds named record inputs from the authorized residual descriptor for the
-           selected root when its Run capability is true. Required fields surface a focused error
+           selected root. An open callable field can offer a function picker that submits a
+           reference for this invocation. The worker reauthorizes its target with the frozen source.
+           Required fields surface a focused error
            before submission. Optional fields preserve the distinction between omission and explicit
            values such as false, null and empty text. A bound callback can expose remaining named
            fields while its caller supplies the invocation value. The computed greeting lesson uses

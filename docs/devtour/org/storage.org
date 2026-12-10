@@ -43,7 +43,7 @@ Rehearses an additive migration on a stopped database copy. The artifact preserv
 :MINS: 4.4
 :END:
 
-Matches an expression-free rename to its native field, alias membership and original binding ID. The planner also checks composed parents that reach one unshadowed native field, including an inherited callable type pin. The membership keeps its position history and the projection keeps its binding history.
+Matches an expression-free rename to its native field, alias membership and original binding ID. The planner also checks composed parents that reach one unshadowed native field, including an inherited callable type pin. The membership keeps its position history and the projection keeps its binding history, including its description.
 
 - source :: [[file:../../../src/graphden/input/migration_renames.clj::(defn evidence][src/graphden/input/migration_renames.clj:172]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]]

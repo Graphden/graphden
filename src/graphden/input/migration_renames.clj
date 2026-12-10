@@ -14,7 +14,7 @@
 (defn- rename-binding?
   [type-id row]
   (and (not (:value-present row)) (contains? #{nil type-id} (:type-override-fn-id row))
-       (not-any? #(some? (get row %)) [:value :ref-fn-id :description
+       (not-any? #(some? (get row %)) [:value :ref-fn-id
                                        :list-append :list-closed :terminal :required :resolver-fn-id
                                        :override-kind])))
 

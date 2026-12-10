@@ -111,7 +111,61 @@ function structuredRunLeaf(field, host, path) {
   };
 }
 
-function structuredRunGroup(fields, host, path = [], allowEmpty = false) {
+function structuredRunReference(field, host, path, fnId) {
+  const row = document.createElement('div');
+  row.className = 'value-form-field';
+  const name = document.createElement('span');
+  name.className = 'value-form-label';
+  name.textContent = field.name + (field.required === false ? ' (optional)' : '');
+  const picker = document.createElement('button');
+  const clear = document.createElement('button');
+  for (const button of [picker, clear]) {
+    button.type = 'button';
+    button.className = 'arg-value-edit-btn arg-value-edit-btn-secondary';
+  }
+  const caption = path.join('.');
+  clear.textContent = 'Clear';
+  clear.setAttribute('aria-label', 'Clear function for ' + caption);
+  let selected = null;
+  const update = (id, label) => {
+    selected = id;
+    picker.textContent = id ? label : 'Choose function';
+    picker.setAttribute('aria-label', (id ? 'Change function for ' : 'Choose function for ') + caption);
+    picker.removeAttribute('aria-invalid');
+    clear.hidden = !id;
+  };
+  picker.addEventListener('click', () => openFnPicker({
+    anchorEl: picker,
+    excludeIds: [fnId],
+    onPick(fn, candidate) {
+      if (!picker.isConnected || !fn?.id) return;
+      update(fn.id, candidate?.qualified || fn.name || fn.id);
+      picker.dispatchEvent(new Event('input', {bubbles: true}));
+    },
+  }));
+  clear.addEventListener('click', () => {
+    update(null);
+    picker.dispatchEvent(new Event('input', {bubbles: true}));
+    picker.focus();
+  });
+  update(null);
+  row.append(name, picker, clear);
+  host.appendChild(row);
+  return {
+    supplied: () => selected !== null,
+    fill(present, value) {
+      if (present && (!value || Object.keys(value).length !== 1 || typeof value.ref !== 'string')) return null;
+      const id = present ? value.ref : null;
+      return () => update(id, lookups?.fnMap?.get(id)?.name || id);
+    },
+    read(required) {
+      if (selected) return {value: {ref: selected}};
+      return required ? {error: caption + ': Choose a function.', control: picker} : {};
+    },
+  };
+}
+
+function structuredRunGroup(fields, host, {path = [], allowEmpty = false, referencePaths, fnId} = {}) {
   if (!Array.isArray(fields) || path.length > 64) return null;
   const names = new Set();
   const entries = [];
@@ -128,10 +182,16 @@ function structuredRunGroup(fields, host, path = [], allowEmpty = false) {
       legend.textContent = field.name + (field.required === false ? ' (optional)' : '');
       group.appendChild(legend);
       host.appendChild(group);
-      entry = structuredRunGroup(field.fields, group, fieldPath,
-        field.kind === 'input-field' && field.required === false && !field['required-now?']);
+      entry = structuredRunGroup(field.fields, group, {
+        path: fieldPath,
+        allowEmpty: field.kind === 'input-field' && field.required === false && !field['required-now?'],
+        referencePaths,
+        fnId,
+      });
     } else if (field.kind === 'input-field' && field.type != null) {
-      entry = structuredRunLeaf(field, host, fieldPath);
+      entry = referencePaths?.has(JSON.stringify(fieldPath))
+        ? structuredRunReference(field, host, fieldPath, fnId)
+        : structuredRunLeaf(field, host, fieldPath);
     }
     if (!entry) return null;
     entries.push({field, entry});
@@ -181,12 +241,16 @@ function structuredRunGroup(fields, host, path = [], allowEmpty = false) {
   };
 }
 
-function mountStructuredRunInputs(body, descriptor) {
+function mountStructuredRunInputs(body, descriptor, fnId) {
   if (!body) return null;
   body.replaceChildren();
-  if (descriptor?.status === 'available' && descriptor['run-available'] === true
+  const paths = descriptor?.['run-reference-paths'] ?? [];
+  if (descriptor?.status === 'available' && (descriptor['run-available'] === true || paths.length > 0)
       && descriptor.kind === 'input-record') {
-    const root = structuredRunGroup(descriptor.fields, body);
+    const root = structuredRunGroup(descriptor.fields, body, {
+      referencePaths: new Set(paths.map(path => JSON.stringify(path))),
+      fnId,
+    });
     if (root) {
       const status = document.createElement('div');
       status.className = 'execute-arg-form-error';

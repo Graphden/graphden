@@ -543,7 +543,7 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   const descriptor = window.gdStructuredInputFor?.(fnId);
   const structured = descriptor != null || lookups?.fnMap?.get(fnId)?.['input-type-fn-id'] != null;
   const structuredForm = structured
-    ? mountStructuredRunInputs(el.querySelector('.execute-popover-body'), descriptor) : null;
+    ? mountStructuredRunInputs(el.querySelector('.execute-popover-body'), descriptor, fnId) : null;
   // Mount every v1 free-arg's value-form in parallel — sequential await
   // would serialise the N HTTP roundtrips.
   const hosts = structured ? [] : Array.from(el.querySelectorAll('.execute-arg-form[data-slot-id]'));

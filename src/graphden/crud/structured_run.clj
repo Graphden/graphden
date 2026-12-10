@@ -9,6 +9,8 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.compile :as compile]
     [graphden.input.context :as input]
+    [graphden.input.ir :as ir]
+    [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.packages.owned :as owned]
     [graphden.types.check.provenance :as provenance]
@@ -59,14 +61,15 @@
 
 
 (defn- internal-callable-fields
-  [{:keys [closures projections]}]
-  (let [source-of (into {} (map (juxt :from :source)) projections)]
-    (fn [scope path]
-      (loop [address [scope path] seen #{}]
-        (or (contains? closures address)
-            (when-not (seen address)
-              (when-let [source (source-of address)]
-                (recur source (conj seen address)))))))))
+  ([analysis] (internal-callable-fields analysis #{}))
+  ([{:keys [closures projections]} pending]
+   (let [source-of (into {} (map (juxt :from :source)) projections)]
+     (fn [scope path]
+       (loop [address [scope path] seen #{}]
+         (or (contains? closures address) (contains? pending address)
+             (when-not (seen address)
+               (when-let [source (source-of address)]
+                 (recur source (conj seen address))))))))))
 
 
 (defn- project-result
@@ -80,6 +83,22 @@
                (contains? #{:numeric :float} base))))
     (validator/validate! t value)
     (values/project t value)))
+
+
+(defn- free-slots
+  [surface]
+  (into {} (map (fn [{:keys [name origin-field-id result-address]}]
+                  [name (or origin-field-id (peek (second result-address)))]))
+        (get-in surface [:root :fields])))
+
+
+(defn- check-scopes!
+  [analysis callable-allowed? comparison?]
+  (doseq [[use-path {:keys [signature configured-contract]}] (:scopes analysis)]
+    (check-jvm-signature! signature)
+    (when-not comparison?
+      (check-configured-fields! callable-allowed? [(:fn-id analysis) use-path] [] configured-contract))
+    (values/contract (:return signature))))
 
 
 (defn- prepare
@@ -97,11 +116,7 @@
                       frozen
                       (fn []
                         (when-not comparison? (values/contract (get-in surface [:root :type])))
-                        (doseq [[use-path {:keys [signature configured-contract]}] (:scopes analysis)]
-                          (check-jvm-signature! signature)
-                          (when-not comparison?
-                            (check-configured-fields! callable-allowed? [root use-path] [] configured-contract))
-                          (values/contract (:return signature)))
+                        (check-scopes! analysis callable-allowed? comparison?)
                         (values/contract (get-in analysis [:scopes [] :signature :return]))))]
     {:analysis (assoc analysis :compiled-input? true) :targets targets
      :validate-args! (when comparison? comparison/check-args!)
@@ -110,9 +125,7 @@
                  (when comparison? (comparison/check-args! args))
                  (project-result result-type (invoke args context))))
      :surface surface
-     :free-slots (into {} (map (fn [{:keys [name origin-field-id result-address]}]
-                                 [name (or origin-field-id (peek (second result-address)))]))
-                       (get-in surface [:root :fields]))}))
+     :free-slots (free-slots surface)}))
 
 
 (defn rejection
@@ -121,7 +134,8 @@
     (cond
       (= :authz/forbidden type)
       {:ok false :status :rejected :http-status 403 :error "Forbidden" :error-data {:reason :forbidden}}
-      (and (= :input/compile-rejected type) (#{:unknown-input-field :record-input-required :invalid-comparison-values} code))
+      (and (= :input/compile-rejected type)
+           (#{:unknown-input-field :record-input-required :invalid-comparison-values :invalid-reference-argument} code))
       {:ok false :status :rejected :http-status 400 :error "Invalid structured arguments"
        :error-data {:reason :invalid-structured-arguments :code code}}
       (contains? #{:input/unresolved-contract :input/compile-rejected :input/invalid-binding :input/invalid-row
@@ -174,6 +188,100 @@
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 
+(defn- public-leaves
+  [analysis]
+  (remove :fields (tree-seq :fields :fields (get-in analysis [:public-input :root]))))
+
+
+(defn- reference-leaf?
+  [{:keys [kind type address]}]
+  (and (= :input-field kind) address (types/fn-type? type) (= #{} (types/fn-effects type))))
+
+
+(defn reference-input-offer
+  "Offer function selection where a pure checked graph has open callable inputs."
+  [ctx frozen root preliminary]
+  (when (some reference-leaf? (public-leaves preliminary))
+    (try
+      (when-let [guard (:execute-guard ctx)] (guard ctx root))
+      (let [{:keys [analysis]} (compile/analyze-stored frozen root (trusted-roots ctx frozen))
+            leaves (public-leaves analysis)
+            addresses (into #{} (comp (filter reference-leaf?) (map :address)) leaves)]
+        (when (and (= :checked (:status analysis)) (seq addresses))
+          (input/call-with-types
+            frozen
+            (fn []
+              (check-scopes! analysis (internal-callable-fields analysis addresses) false)
+              (doseq [{:keys [address type]} leaves :when (not (addresses address))]
+                (values/contract type))))
+          {:analysis analysis
+           :paths (into [] (keep (fn [[path node]] (when (addresses (:address node)) path)))
+                        (get-in analysis [:public-input :routes]))}))
+      (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
+
+
+(defn- reference-argument?
+  [value]
+  (and (map? value) (= #{:ref} (set (keys value)))))
+
+
+(defn- reference-inputs
+  [surface args]
+  (letfn [(visit
+            [node sent path]
+            (cond
+              (and (map? sent) (seq (:fields node)))
+              (mapcat (fn [{:keys [name] :as field}]
+                        (when (contains? sent name) (visit field (get sent name) (conj path name))))
+                      (:fields node))
+
+              (and (= :input-field (:kind node)) (types/fn-type? (:type node)) (reference-argument? sent))
+              (let [raw (:ref sent)
+                    id (if (string? raw) (parse-uuid raw) raw)]
+                (when-not (uuid? id) (ir/reject! :invalid-reference-argument {:path path}))
+                [{:path path :address (:address node) :target id :argument sent}])))]
+    (vec (visit (:root surface) args []))))
+
+
+(defn- consume-reference
+  [args [name & names]]
+  (if (seq names)
+    (let [fields (consume-reference (get args name) names)]
+      (if (seq fields) (assoc args name fields) (dissoc args name)))
+    (dissoc args name)))
+
+
+(defn- reference-value
+  [{[[root scope] path] :address :keys [target]}]
+  {:id (migration/derived-id :run-reference root scope path target)
+   :fn-id root :scope-path scope :target-path path :expression-kind "ref" :ref-fn-id target :value-present false})
+
+
+(defn- invocation-input
+  [ctx storage authorize! root args]
+  (let [base (view/collect storage root authorize!)
+        public (when (some reference-argument? (tree-seq map? vals args))
+                 (get-in (compile/analyze-stored base root (trusted-roots ctx base)) [:analysis :public-input]))
+        refs (when public (reference-inputs public args))
+        _ (when-not (= (count refs) (count (set (map :address refs))))
+            (ir/reject! :invalid-reference-argument {}))
+        roots (into [root] (distinct (map :target refs)))
+        frozen (if (seq refs) (view/collect-roots storage roots authorize!) base)
+        bindings (into {} (map (juxt :id identity)) (map reference-value refs))]
+    (when (some (:bindings frozen) (keys bindings))
+      (ir/reject! :invalid-reference-argument {}))
+    {:frozen frozen :invocation (if (seq bindings) (update frozen :bindings merge bindings) frozen)
+     :roots roots :refs refs :public public}))
+
+
+(defn- remaining-args
+  [args refs]
+  (reduce (fn [value {:keys [path argument]}]
+            (when-not (= argument (get-in value path)) (ir/reject! :invalid-reference-argument {:path path}))
+            (consume-reference value path))
+          args refs))
+
+
 (defn plan
   "Reauthorize the frozen source when a queued run reaches its worker.
    A changed branch closure must be submitted again under its new contract."
@@ -181,19 +289,23 @@
   (source/with-snapshot
     (:storage ctx)
     (fn [storage authorize!]
-      (let [frozen (view/collect storage root authorize!)
-            {:keys [invoke surface targets] :as prepared} (prepare (assoc ctx :storage storage) frozen root)
+      (let [ctx (assoc ctx :storage storage)
+            {:keys [frozen invocation roots refs public]} (invocation-input ctx storage authorize! root args)
+            {:keys [invoke surface targets] :as prepared} (prepare ctx invocation root)
+            clean-args (remaining-args (if (nil? args) {} args) refs)
             graph-hash (source-hash frozen)]
-        (arguments/route-values surface (if (nil? args) {} args))
-        (when-let [check! (:validate-args! prepared)] (check! args))
-        (assoc (dissoc prepared :analysis :surface :targets :validate-args!) :fn-version-id (lookup/resolve-fn-version-id (assoc ctx :storage storage) root)
+        (arguments/route-values surface clean-args)
+        (when-let [check! (:validate-args! prepared)] (check! clean-args))
+        (assoc (dissoc prepared :analysis :surface :targets :validate-args!)
+               :fn-version-id (lookup/resolve-fn-version-id ctx root)
                :graph-hash graph-hash
+               :free-slots (if (seq refs) (free-slots public) (:free-slots prepared))
                :invoke (executor/named-input-closure
                          (fn [args run-ctx]
                            (source/with-snapshot
                              (:storage run-ctx)
                              (fn [current policy]
-                               (when-not (= graph-hash (source-hash (view/collect current root policy)))
+                               (when-not (= graph-hash (source-hash (view/collect-roots current roots policy)))
                                  (input/reject! :stored-input-changed {}))
                                (authorize-dependencies! (assoc run-ctx :storage current) targets)))
-                           (executor/with-fresh-call-cache #(invoke args run-ctx)))))))))
+                           (executor/with-fresh-call-cache #(invoke (remaining-args (if (nil? args) {} args) refs) run-ctx)))))))))

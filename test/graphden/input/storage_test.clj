@@ -759,7 +759,7 @@
           alias-id (record-ids/slot-id owner :body)
           membership {:id (record-ids/fn-slot-id owner alias-id) :fn-id owner :slot-id alias-id :position 0}
           binding {:id (record-ids/binding-id owner field) :fn-id owner :slot-id field :value-present false
-                   :type-override-fn-id type-id}
+                   :type-override-fn-id type-id :description "Text body to encode"}
           _ (sp/create-entity versioned :fn-slot {:fn-id root :slot-id field :position 0})
           _ (sp/create-entity versioned :slot {:id alias-id :name "body" :type-fn-id type-id :required false
                                                :source-slot-id field})
@@ -776,10 +776,13 @@
         (is (empty? (get-in artifact [:plan :exceptions])))
         (is (= {:status :applied} (offline/apply! base artifact)))
         (is (= {:status :already-applied} (offline/apply! base artifact)))
-        (is (= {:expression-kind "projection" :projection-path [alias-id] :target-path [field]}
+        (is (= {:expression-kind "projection" :projection-path [alias-id] :target-path [field]
+                :description "Text body to encode"}
                (select-keys (rows/normalize (sp/read-entity versioned :input-binding (:id binding)))
-                            [:expression-kind :projection-path :target-path])))
-        (is (= (:id binding) (:input-binding-id (sp/read-entity base :input-binding-version (:id binding-version)))))
+                            [:expression-kind :projection-path :target-path :description])))
+        (is (= [(:id binding) (:description binding)]
+               ((juxt :input-binding-id :description)
+                (sp/read-entity base :input-binding-version (:id binding-version)))))
         (is (= {:status :restored} (offline/restore! base artifact)))
         (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base))))))))
 

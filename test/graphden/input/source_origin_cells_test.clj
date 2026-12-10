@@ -84,6 +84,34 @@
     (is (= #{[writer-id]} (set (map #(get-in % [:frame :uses]) (get-in index [:invocations cell])))))))
 
 
+(deftest environment-list-references-use-the-original-caller-scope
+  (let [module "origin-environment-list"
+        fid (partial ids/fn-id module)
+        root (fid :root)
+        forms [{:name :pass :args {:value :any} :return-type :any}
+               {:name :bag :args {:items {:type [:list :text]}} :return-type [:list :text]}
+               {:name :read :args {:payload :text} :return-type :text}
+               {:name :root :parent :pass
+                :args {:value :bag :items {:append [:read :read]} :payload {:value "fixed"}}}]
+        prepared (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})
+        rows (group-by :kind (parse/parse-prepared-module prepared))
+        graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                      :bindings (:binding rows) :list-items (:binding-list-item rows)})
+        writers (bindings/collect-env-bindings root graph)
+        list-writer (some #(when (= :items (:env-name %)) %) writers)
+        value-writer (some #(when (= :payload (:env-name %)) %) writers)
+        value-id (:id (::bindings/origin (meta value-writer)))
+        index (routes/origin-cell-index graph root)
+        reads (into #{} (mapcat (fn [[origin readers]]
+                                  (when (= value-id (:binding-id origin)) readers)))
+                    (:readers-by-origin index))]
+    (is (:complete? index))
+    (is (= :seq (:kind list-writer)))
+    (is (= 2 (count reads)))
+    (is (= (set (map (comp vector :id) (:items list-writer))) (set (map :uses reads))))
+    (is (every? #(= (fid :read) (:fn-id %)) reads))))
+
+
 (deftest one-index-serves-every-root-writer-without-another-resolver-walk
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             registry/*per-org-rich-override* (atom {})]

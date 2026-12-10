@@ -203,13 +203,16 @@
   "Keep the physical source row selected by the original classifier. A native
    slot can resolve through an inherited rename onto a different binding FK.
    Environment entries use the closest value-bearing row on their selected slot."
-  [graph {:keys [kind ref-id value] :as entry}]
-  (let [row (::bindings/origin (meta entry))]
+  [graph {:keys [kind ref-id value binder-fn-id slot-id list-binding-ids] :as entry}]
+  (let [row (if (= :seq kind)
+              (get-in graph [:binding-by-fn-slot [binder-fn-id slot-id]])
+              (::bindings/origin (meta entry)))]
     (when-not (and (uuid? (:id row)) (uuid? (:fn-id row)) (uuid? (:slot-id row))
                    (= row (get-in graph [:binding-by-fn-slot [(:fn-id row) (:slot-id row)]]))
                    (case kind
                      :ref (and (uuid? ref-id) (= ref-id (:ref-fn-id row)))
                      :value (and (bindings/value-binding? row) (= value (:value row)))
+                     :seq (and (bindings/list-binding? row) (= (:id row) (peek list-binding-ids)))
                      false))
       (reject! :effective-entry-origin))
     row))
@@ -325,6 +328,20 @@
              (walk
                [fid caller callbacks uses requested]
                (when (visit-path? uses) (vswap! pending conj [fid caller callbacks uses requested])))
+             (visit-items!
+               [active fid env callbacks uses {:keys [slot-id binder-fn-id items]}]
+               (let [binder (or binder-fn-id fid)]
+                 (doseq [[position item] (map-indexed vector items)]
+                   (let [operand {:item-id (:id item) :item-position position :list-slot-id slot-id :item-owner binder}]
+                     (cond
+                       (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)) active)
+                       (:projection-slot-id item)
+                       (read! active fid env callbacks uses (:projection-slot-id item)
+                              (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])) operand)
+                       (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
+                       (let [name (keyword (get-in item [:value :as]))
+                             id (get-in graph [:slot-by-fn-name [binder name] :id])]
+                         (read! active fid env callbacks uses id name operand)))))))
              (visit!
                [fid caller callbacks uses requested]
                (let [active (enter! requested fid caller callbacks uses)]
@@ -336,7 +353,7 @@
                            writers (bindings/collect-env-bindings fid graph)
                            routes (mapv (partial writer-routes graph fid native) writers)
                            active (reduce (fn [active writer]
-                                            (if (#{:value :ref} (:kind writer))
+                                            (if (#{:value :ref :seq} (:kind writer))
                                               active
                                               (let [supported (set/intersection active #{[fid (:slot-id writer)]})]
                                                 (fail! (set/difference active supported)
@@ -356,6 +373,10 @@
                        (doseq [[writer route-ids] (map vector writers routes)]
                          (writer-context! fid caller env callbacks uses writer route-ids))
                        (doseq [[writer route-ids] (map vector writers routes)
+                               :when (= :seq (:kind writer))]
+                         (visit-items! active fid (#'eager/binding-scope env caller (:env-name writer) route-ids)
+                                       callbacks uses writer))
+                       (doseq [[writer route-ids] (map vector writers routes)
                                :let [needed (disj active [fid (:slot-id writer)])]
                                :when (and (seq needed) (= :ref (:kind writer))
                                           (or (nil? requested-path)
@@ -374,7 +395,7 @@
                                                :frame {:fn-id (:ref-id writer) :uses child-uses :callbacks child-callbacks}
                                                :evaluation (if (and (:is-fn writer) (not (:produces-callable? writer))) :callback-invocation :captured-value)})
                                       (walk (:ref-id writer) arguments child-callbacks child-uses needed)))))
-                       (doseq [{:keys [kind slot-id ext-name ref-id binder-fn-id items] :as binding} native]
+                       (doseq [{:keys [kind slot-id ext-name ref-id] :as binding} native]
                          (case kind
                            :free (read! active fid env callbacks uses (lookups/effective-reader-slot-id fid slot-id graph) ext-name)
                            :ref (let [row (raw-entry-row graph binding)
@@ -386,17 +407,7 @@
                                     (walk ref-id (reference fid local binding edge callbacks uses)
                                           (cond-> callbacks edge (conj edge))
                                           (conj uses (:id row)) active)))
-                           :seq (doseq [[position item] (map-indexed vector items)
-                                        :let [operand {:item-id (:id item) :item-position position :list-slot-id slot-id
-                                                       :item-owner (or binder-fn-id fid)}]]
-                                  (cond
-                                    (:ref-fn-id item) (walk (:ref-fn-id item) env callbacks (conj uses (:id item)) active)
-                                    (:projection-slot-id item) (read! active fid env callbacks uses (:projection-slot-id item)
-                                                                      (keyword (get-in graph [:slot-map (:projection-slot-id item) :name])) operand)
-                                    (and (map? (:value item)) (:as (:value item)) (not (:literal item)))
-                                    (let [name (keyword (get-in item [:value :as]))
-                                          id (get-in graph [:slot-by-fn-name [(or binder-fn-id fid) name] :id])]
-                                      (read! active fid env callbacks uses id name operand))))
+                           :seq (visit-items! active fid env callbacks uses binding)
                            (:value :fn-ref) nil
                            (reject! kind))))
                      (catch clojure.lang.ExceptionInfo error (fail! active error))))))]

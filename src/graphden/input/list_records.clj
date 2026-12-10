@@ -130,6 +130,32 @@
           (mapcat #(materialize %1 field name->id %2) fragments paths))))
 
 
+(defn replay-item-versions
+  "Translate content revisions at unchanged list positions. Preserve the
+   old version UUID and branch stamp. A structural edit needs a matching
+   constructor revision and is refused here."
+  [fragments records versions]
+  (let [origins (into {} (mapcat (fn [{:keys [binding-id items]}]
+                                   (map (fn [{:keys [id position kind]}]
+                                          [id [binding-id position kind]]) items))) fragments)
+        bindings (into {} (comp (filter #(= :input-binding (:kind %))) (map (juxt :id identity))) records)]
+    (mapv (fn [{:keys [item-id binding-id position deleted-at value ref-fn-id literal] :as version}]
+            (let [[parent ordinal kind] (origins item-id)
+                  operand (bindings item-id)
+                  ref? (and (nil? value) (uuid? ref-fn-id))]
+              (when-not (and operand (#{:value :ref} kind) (= [parent ordinal] [binding-id position])
+                             (nil? deleted-at)
+                             (or ref? (nil? ref-fn-id))
+                             (not (and (map? value) (:as value) (not literal))))
+                (reject! :list-item-structure-history-required))
+              (merge (select-keys version [:id :branch-id :created-at :deleted-at :change-revision :change-id
+                                           :author-id :author-label])
+                     (select-keys operand [:fn-id :scope-path :target-path :type-override-fn-id])
+                     {:input-binding-id item-id :expression-kind (if ref? "ref" "value")
+                      :value-present (not ref?) :ref-fn-id ref-fn-id :value value})))
+          versions)))
+
+
 (defn- read-contribution
   [rows-by-kind owner-id target-id field name->id use-path]
   (let [{:keys [builder-id tail-id] :as origin} (builder/origin owner-id target-id)

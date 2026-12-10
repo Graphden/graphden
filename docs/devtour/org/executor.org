@@ -139,13 +139,13 @@ Follows ~parent-ids~ to find the root [[file:glossary.org::#term/base-function][
 :PROPERTIES:
 :CUSTOM_ID: executor/collect-bindings
 :FILE: src/graphden/executor/compile/bindings.clj
-:LINE: 350
+:LINE: 343
 :MINS: 1.5
 :END:
 
 Classifies the root [[file:glossary.org::#term/slot][slots]] through ~classify-slot~: ~:value~, ~:free~, ~:ref~, ~:seq~, ~:resolved-value~, or ~:fn-ref~. These describe how to obtain each argument: read a value, receive caller input, evaluate a reference, assemble a sequence, use a resolved value, or pass function identity. Results are [[file:glossary.org::#term/memoization][memoized]] in the lookup data for compilation.
 
-- source :: [[file:../../../src/graphden/executor/compile/bindings.clj::(defn collect-bindings][src/graphden/executor/compile/bindings.clj:350]]
+- source :: [[file:../../../src/graphden/executor/compile/bindings.clj::(defn collect-bindings][src/graphden/executor/compile/bindings.clj:343]]
 - see also :: [[file:executor.org::#executor/arg-builder][arg-builder]]
 - same file :: [[file:executor.org::#executor/ref-produces-callable?][ref-produces-callable?]]
 - referenced from :: [[file:executor.org::#executor/resolved-frame][resolved-frame]]

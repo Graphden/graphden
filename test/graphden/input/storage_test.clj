@@ -418,10 +418,11 @@
                                       :list-items (:binding-list-item legacy)})
         bindings (into {} (map (juxt :id identity)) (:binding legacy))
         [port] (:bindings (eager/resolved-frame root graph))
-        fragments (mapv #(list-builder/resolved-fragment (bindings (:binding-id (first %))) %)
-                        (partition-by :binding-id (:items port)))]
+        items (group-by :binding-id (:items port))
+        fragments (mapv #(list-builder/resolved-fragment (bindings %) (get items % []))
+                        (:list-binding-ids port))]
     (assert (= :seq (:kind port)))
-    (list-records/materialize-chain fragments field {})))
+    {:fragments fragments :records (list-records/materialize-chain fragments field {})}))
 
 
 (defn- with-variation-list-identities
@@ -444,22 +445,24 @@
           list-id (record-types/resolve-type-ref list-type {})
           native (record-ids/fn-id module :collect)
           sealed (record-ids/fn-id module :sealed)
-          roots (mapv (partial record-ids/fn-id module) [:prefix :add-middle :sealed])
+          roots (mapv (partial record-ids/fn-id module) [:prefix :empty-middle :add-middle :sealed])
           declarations [{:name :collect :args {:items list-type} :return-type list-type}
                         {:name :prefix :parent :collect :args {:items {:append ["one" "two"]}}}
-                        {:name :add-middle :parent :prefix :args {:items {:append ["three"]}}}
+                        {:name :empty-middle :parent :prefix :args {:items {:append []}}}
+                        {:name :add-middle :parent :empty-middle :args {:items {:append ["three"]}}}
                         {:name :sealed :parent :add-middle :args {:items {:append ["four"] :closed true}}}]
           legacy (install-original! storage module [:text :sequence] declarations with-variation-list-identities)
           natives (trusted-native native :collect {:items list-type} list-type
                                   (fn [args _] (vec (runtime/resolve-arg args :items))))]
       (let [old (exec-context/create-context {:storage storage :base-fns natives})
             field {:id (record-ids/slot-id native :items) :type list-type :type-id list-id}
-            records (group-by :kind (resolved-list legacy sealed field))
+            {:keys [fragments records]} (resolved-list legacy sealed field)
+            by-kind (group-by :kind records)
             executable (filter #(or (seq (:parent-ids %)) (:return-type-fn-id %)) (:fn legacy))
             membership (dissoc (first (filter #(= native (:fn-id %)) (:fn-slot legacy))) :kind)
             expected (mapv #(exec/execute-with-named-args old % {}) roots)
             item-ids (into #{} (map :id) (:binding-list-item legacy))]
-        (is (= [["one" "two"] ["one" "two" "three"] ["one" "two" "three" "four"]] expected))
+        (is (= [["one" "two"] ["one" "two"] ["one" "two" "three"] ["one" "two" "three" "four"]] expected))
         (doseq [root roots]
           (is (= :execution-error/unknown-arg-name
                  (attempt #(exec/execute-with-named-args old root {:items ["outside"]})))))
@@ -471,7 +474,7 @@
                                (sp/update-entity st :fn (:id owner) {:input-type-fn-id (:id input)})
                                (sp/create-entity st :fn-slot (migration/input-membership-record owner membership)))
                              (doseq [kind [:fn :slot :fn-slot :input-binding]
-                                     row (get records kind)]
+                                     row (get by-kind kind)]
                                (sp/create-entity st kind (dissoc row :kind)))))
         (let [owner (first roots)
               first-binding (some #(when (= owner (:fn-id %)) (:id %)) (:binding legacy))
@@ -487,7 +490,28 @@
                    (attempt #(structured-run/plan cold root {:items ["outside"]})))))
           (is (= item-ids (set (keys (sp/read-entities storage :input-binding item-ids)))))
           (let [binding-ids (into #{} (map :id) (:binding legacy))]
-            (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))))))))
+            (is (= binding-ids (set (keys (sp/read-entities storage :input-binding binding-ids)))))))
+        (let [item-id (some #(when (= "one" (:value %)) (:id %)) (:binding-list-item legacy))
+              branch-id (:id (vs/create-branch! storage "change-list-item"))
+              branch (vs/switch-branch storage branch-id)
+              _ (sp/update-entity branch :binding-list-item item-id {:value "edited"})
+              [original] (sp/query-entities base :binding-list-item-version {:item-id item-id :branch-id branch-id})
+              [converted] (list-records/replay-item-versions fragments records [original])
+              run (fn [storage]
+                    (let [ctx (exec-context/create-context {:storage storage :base-fns natives})
+                          {:keys [invoke]} (structured-run/plan ctx sealed {})]
+                      (invoke {} ctx)))
+              historical (exec-context/create-context {:storage branch :base-fns natives})]
+          (is (= ["edited" "two" "three" "four"] (exec/execute-with-named-args historical sealed {})))
+          (is (= :list-item-structure-history-required
+                 (try (list-records/replay-item-versions fragments records [(update original :position inc)]) nil
+                      (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+          (sp/create-entity base :input-binding-version converted)
+          (let [stamp [:id :branch-id :created-at :change-id :change-revision :author-id :author-label]
+                persisted (sp/read-entity base :input-binding-version (:id original))]
+            (is (= (select-keys original stamp) (select-keys persisted stamp))))
+          (is (= ["one" "two" "three" "four"] (run storage)))
+          (is (= ["edited" "two" "three" "four"] (run branch))))))))
 
 
 (deftest resolved-callback-capture-survives-stored-run-test

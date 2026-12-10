@@ -60,8 +60,9 @@
   (and b (true? (:list-append b))))
 
 
-(defn- list-items-for
-  "Walk parent chain to collect effective list items for `slot-id`. With
+(defn- list-contents
+  "Walk the parent chain to collect effective list items and contribution IDs
+   for `slot-id`, including contributions that contain no items. With
    `:list-append true` on a binding, items come AFTER the parent's
    effective items. Without append, the binding REPLACES (no parent
    items inherited). Stops at the first non-append binding (the parent
@@ -82,19 +83,18 @@
         ;; Walk from root (farthest) to F (closest), accumulating
         ;; items. Reverse the chain so root is first.
         farthest-first (reverse chain)
-        result (reduce (fn [acc fid]
-                         (if-let [b (or (get binding-by-fn-slot [fid slot-id])
-                                        (when rename-slot-id
-                                          (get binding-by-fn-slot [fid rename-slot-id])))]
-                           (let [own (vec (get items-by-binding (:id b) []))]
-                             (cond
-                               (true? (:list-append b)) (into acc own)
-                               (seq own) own            ; replace
-                               :else acc))              ; pure rename row
-                           acc))
-                       []
-                       farthest-first)]
-    result))
+        initial {:items [] :list-binding-ids []}]
+    (reduce (fn [acc fid]
+              (if-let [{:keys [id list-append]} (or (get binding-by-fn-slot [fid slot-id])
+                                                   (when rename-slot-id
+                                                     (get binding-by-fn-slot [fid rename-slot-id])))]
+                (let [own (get items-by-binding id)]
+                  (cond
+                    (true? list-append) (-> acc (update :items into own) (update :list-binding-ids conj id))
+                    (seq own) {:items (vec own) :list-binding-ids [id]}
+                    :else acc))
+                acc))
+            initial farthest-first)))
 
 
 (defn- effective-slot-type-id
@@ -301,18 +301,11 @@
        :produces-callable? (ref-produces-callable? (:ref-fn-id b) lookups)}
 
       (list-binding? b)
-      {:kind :seq :base-name base-name :ext-name ext-name :slot-id slot-id
-       ;; `:binder-fn-id` — the fn that OWNS this seq binding row
-       ;; (the closest ancestor that wrote `:items [...]`). seq-item
-       ;; positional `{:as :name}` renames create slots on THAT fn
-       ;; via the parser, so resolving the `:as`-name's slot-id at
-       ;; runtime needs this fn-id (not the iterating fn-id, which
-       ;; may be a descendant that just inherits the binding).
-       :binder-fn-id (:fn-id b)
-       :items (list-items-for fn-id slot-id
-                              (when (not= (:slot-id b) slot-id) (:slot-id b))
-                              lookups)
-       :lazy-seq? (contains? (or lazy-seq-args #{}) base-name)}
+      (assoc (list-contents fn-id slot-id (when (not= (:slot-id b) slot-id) (:slot-id b)) lookups)
+             :kind :seq :base-name base-name :ext-name ext-name :slot-id slot-id
+             ;; Positional items resolve against the closest binding owner.
+             :binder-fn-id (:fn-id b)
+             :lazy-seq? (contains? (or lazy-seq-args #{}) base-name))
 
       :else
       {:kind :free :base-name base-name :ext-name ext-name :slot-id slot-id
@@ -426,11 +419,11 @@
                               (and owner
                                    (contains? (or (lazy-seq-arg-names owner lookups) #{})
                                               (keyword (:name src-slot)))))]
-                  [env-name {:kind :seq :env-name env-name
-                             :slot-id slot-id
-                             :binder-fn-id (:fn-id b)
-                             :items (list-items-for fn-id slot-id nil lookups)
-                             :lazy-seq? lazy?}])
+                  [env-name (assoc (list-contents fn-id slot-id nil lookups)
+                                   :kind :seq :env-name env-name
+                                   :slot-id slot-id
+                                   :binder-fn-id (:fn-id b)
+                                   :lazy-seq? lazy?)])
                 ;; Identity edge (`:fn-ref` slot) — the env value IS the
                 ;; target's id. Resolved on the slot's OWN type (or the
                 ;; binding's override): an identity slot is declared

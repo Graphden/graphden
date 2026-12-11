@@ -67,6 +67,22 @@
           (check/infer-input-signature (assoc-in facts [:declaration :return-type] :int))))))
 
 
+(deftest native-equality-shares-the-nullable-operand-domain-in-either-order
+  (let [root (ids/fn-id "core.logic" :equal?)
+        nullable [:union :null :text]
+        infer (fn [a b]
+                (check/infer-input-signature
+                  {:fn-id root
+                   :root-entry {:fn-id root :args '{:a scoped-a :b scoped-a} :return :bool :effects #{}}
+                   :bindings-info (array-map :a {:type a} :b {:type b})
+                   :argument-effects {} :free-arguments []
+                   :signature-view {:by-id {} :by-name {}}}))]
+    (doseq [[a b] [[:text nullable] [nullable :text]]]
+      (is (= {:return :bool :substitution {'scoped-a nullable}}
+             (select-keys (infer a b) [:return :substitution]))))
+    (is (thrown? clojure.lang.ExceptionInfo (infer :keyword nullable)))))
+
+
 (deftest typed-dictionary-infers-the-key-of-the-only-dictionary-arm
   (let [result (check/check-input-binding
                  {:expected '[:union :null [:map k :any] [:list :any]]

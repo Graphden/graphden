@@ -83,6 +83,7 @@
     [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.executor.registry.core :as registry]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as record-types]
     [graphden.types.check.execution :as execution]
     [graphden.types.check.gradual :as gradual]
@@ -2556,6 +2557,26 @@
     recorded))
 
 
+(defn- equality-argument-order
+  [{:keys [fn-id args return effects]} bindings]
+  (let [a (:a bindings)
+        b (:b bindings)
+        nullable-peer? (fn [wider narrower]
+                         (let [primitive (:type narrower)]
+                           (and (types/primitive? primitive) (not= :null primitive)
+                                (= #{:null primitive} (set (types/union-members (:type wider)))))))]
+    ;; Bind the shared equality variable from the nullable operand before
+    ;; checking its narrower peer. Different primitive domains still fail.
+    (if (and (= fn-id (ids/fn-id "core.logic" :equal?))
+             (= :bool return) (= #{} effects)
+             (types/type-var? (:a args)) (= (:a args) (:b args)))
+      (cond
+        (nullable-peer? a b) (array-map :a a :b b)
+        (nullable-peer? b a) (array-map :b b :a a)
+        :else bindings)
+      bindings)))
+
+
 (defn- check-signature-arguments
   [root-entry bindings-info]
   (when-not (= (set (keys (:args root-entry))) (set (keys bindings-info)))
@@ -2574,7 +2595,7 @@
             (assoc-in [:proofs argument]
                       (assoc proof :address (:address info)
                              :expected-type (types/resolve (:substitution proof) (get-in root-entry [:args argument])))))))
-    {:substitution {} :proofs {}} bindings-info))
+    {:substitution {} :proofs {}} (equality-argument-order root-entry bindings-info)))
 
 
 (defn infer-input-signature

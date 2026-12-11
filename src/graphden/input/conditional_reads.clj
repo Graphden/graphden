@@ -215,6 +215,28 @@
               (when (= :literal (:op value)) value))))))))
 
 
+(defn- traverses-collection?
+  [type]
+  (types/type-any? #(or (types/element-collection? %) (types/map-type? %)) type))
+
+
+(defn- materialized-record?
+  [analysis expressions scopes producer record]
+  (when-let [operands (zipmap/closed-record-operands analysis expressions scopes producer record)]
+    (every? (fn [[key type]]
+              (if (traverses-collection? type)
+                (let [address (operands key)]
+                  (when-let [child (list-domain/value-scope analysis expressions address)]
+                    (cond
+                      (types/record-type? type)
+                      (materialized-record? analysis expressions scopes child type)
+
+                      (and (types/list-type? type) (not (traverses-collection? (types/list-elem type))))
+                      (list-domain/vector-result-type analysis expressions scopes address type))))
+                true))
+            record)))
+
+
 (defn invoked-record-result-type
   "Validate a lazy conditional's nullable record when both results are materialized."
   [analysis expressions scopes [scope :as address] expected]
@@ -222,7 +244,6 @@
         binding (get-in analysis [:scopes (second scope) :bindings address])]
     (when (and (types/record-type? record)
                (= #{:null record} (set (types/union-members expected)))
-               (not (types/type-any? #(or (types/element-collection? %) (types/map-type? %)) record))
                (= expected (:type (get expressions address)) (:expected-type binding)
                   (get-in binding [:reference :actual-type])))
       (when-let [producer (list-domain/value-scope analysis expressions address)]
@@ -233,7 +254,7 @@
                                (if-let [literal (constant-branch analysis expressions scopes branch-address)]
                                  (nil? (:value literal))
                                  (when-let [result (list-domain/value-scope analysis expressions branch-address)]
-                                   (zipmap/closed-record-result? analysis expressions scopes result record)))))
+                                   (materialized-record? analysis expressions scopes result record)))))
                            [:then :else]))
           expected)))))
 

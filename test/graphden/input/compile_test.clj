@@ -12,7 +12,9 @@
     [graphden.input.compile :as compile]
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.ir :as ir]
+    [graphden.input.memo :as memo]
     [graphden.input.obligations :as obligations]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -710,6 +712,55 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (absent {})))
     (is (= :conflicting-runtime-obligations
            (rejection-code #(obligations/separate (assoc-in graph [:scopes source-scope :bindings source :host-selector?] false)))))))
+
+
+(deftest an-authenticated-dictionary-with-a-host-function-uses-its-call-cell
+  (let [[root use field] (repeatedly 3 random-uuid)
+        scope [root [use]]
+        address [scope [field]]
+        type [:map :any :any]
+        frame {:ir {:expressions {address {:op :supplied :type type}}
+                    :scopes {scope {:argument-paths {:arg [field]}}}
+                    :closures {[[root []] [field]] {:raw-envelope-parameters [:storage-query]
+                                                    :call-sites [{:address address :name :arg}]}}}
+               :supplied {address {:storage-query identity}}
+               :present {address true}
+               :cells {address (Object.)}}
+        key (memo/scope-keys frame)]
+    (is (= {:arg [:cell type (get-in frame [:cells address])]} (get key scope)))
+    (is (not= key (memo/scope-keys (assoc-in frame [:cells address] (Object.)))))
+    (is (= :opaque-input-key-required
+           (rejection-code #(memo/scope-keys (assoc-in frame [:ir :closures] {})))))))
+
+
+(deftest dictionary-selector-memo-preserves-fallbacks-and-guards
+  (let [[root left-id right-id left-field right-field fallback-field] (repeatedly 6 random-uuid)
+        scope [root []]
+        left [scope [left-field]]
+        right [scope [right-field]]
+        left-child [root [left-id]]
+        right-child [root [right-id]]
+        left-fallback [left-child [fallback-field]]
+        right-fallback [right-child [fallback-field]]
+        selector (ids/fn-id "core.collections" :_callback-envelope-value)
+        operation (fn [id child] {:op :invoke :binding-id id :scope child :target-id selector :type :text})
+        frame {:ir {:expressions {left (operation left-id left-child)
+                                  right (operation right-id right-child)
+                                  left-fallback {:op :supplied :type :text}
+                                  right-fallback {:op :supplied :type :text}}
+                    :scopes {scope {:argument-paths {:left [left-field] :right [right-field]}}
+                             left-child {:argument-paths {:fallback [fallback-field]}}
+                             right-child {:argument-paths {:fallback [fallback-field]}}}
+                    ::raw-ring/dictionary-selections #{left right}}
+               :present (zipmap [left right left-fallback right-fallback] (repeat true))
+               :supplied {left-fallback "same" right-fallback "same"}}
+        keys-equal? (fn [frame]
+                      (let [{:keys [left right]} (get (memo/scope-keys frame) scope)]
+                        (= left right)))]
+    (is (keys-equal? frame))
+    (is (not (keys-equal? (assoc-in frame [:supplied right-fallback] "different"))))
+    (is (not (keys-equal? (assoc-in frame [:ir :value-obligations right] [:text]))))
+    (is (not (keys-equal? (update-in frame [:ir ::raw-ring/dictionary-selections] disj right))))))
 
 
 (deftest wider-implementation-obligation-keeps-the-narrow-field-read-validator

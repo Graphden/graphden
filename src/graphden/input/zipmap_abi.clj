@@ -55,17 +55,23 @@
     (domain/generated-argument-list analysis expressions scopes address binder expected)))
 
 
-(defn closed-values-read-type
-  "Validate every value in a complete generated list paired with fixed native zipmap keys."
+(defn- closed-values
   [analysis expressions scopes address expected]
   (when (and (types/list-type? expected) (not (types/type-any? types/type-var? expected)))
-    (when-let [{:keys [operands tail-address consumer-node]}
+    (when-let [{:keys [operands tail-address consumer-node] :as builder}
                (generated-argument-list analysis expressions scopes address :vals 'v expected)]
       (let [key-facts (get-in consumer-node [:signature :resolved-bindings :keys :list-elements])]
         (when (and (= {:op :literal :value [] :type [:list :never]} (get expressions tail-address))
                    (vector? key-facts) (= (count operands) (count key-facts))
                    (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) key-facts))
-          expected)))))
+          (assoc builder :keys (mapv :value key-facts)))))))
+
+
+(defn closed-values-read-type
+  "Validate every value in a complete generated list paired with fixed native zipmap keys."
+  [analysis expressions scopes address expected]
+  (when (closed-values analysis expressions scopes address expected)
+    expected))
 
 
 (def ^:private prefixed-key-type [:list [:union :keyword :text]])
@@ -85,18 +91,23 @@
         [:list :any]))))
 
 
+(defn closed-record-operands
+  "Return the exact value address for each key of a native zipmap record."
+  [analysis expressions scopes scope type]
+  (let [node (get-in analysis [:scopes (second scope)])
+        values [scope [(ids/slot-id zipper :vals)]]]
+    (when (and (types/record-type? type) (not (types/type-any? types/type-var? type))
+               (= type (get-in node [:signature :return])))
+      (when-let [{fields :keys :keys [child operands item-paths]}
+                 (closed-values analysis expressions scopes values (get-in expressions [values :type]))]
+        (when (= (set (keys type)) (set fields))
+          (zipmap fields (map #(vector child (item-paths %)) operands)))))))
+
+
 (defn closed-record-result?
   "The native zipmap has fixed keyword keys and a complete values list."
   [analysis expressions scopes scope type]
-  (let [node (get-in analysis [:scopes (second scope)])
-        fixed-keys (get-in node [:signature :resolved-bindings :keys :list-elements])
-        values [scope [(ids/slot-id zipper :vals)]]]
-    (and (types/record-type? type) (not (types/type-any? types/type-var? type))
-         (= type (get-in node [:signature :return]))
-         (native-zipmap? analysis scopes scope)
-         (vector? fixed-keys) (= (set (keys type)) (set (map :value fixed-keys)))
-         (every? #(and (true? (:value-present %)) (= :keyword (:type %))) fixed-keys)
-         (closed-values-read-type analysis expressions scopes values (get-in expressions [values :type])))))
+  (boolean (closed-record-operands analysis expressions scopes scope type)))
 
 
 (defn- projected-operand-result

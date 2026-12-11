@@ -8,6 +8,7 @@
     [graphden.input.conditional-reads :as conditional-reads]
     [graphden.input.context :as context]
     [graphden.input.list-signature :as list-signature]
+    [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.projections :as projections]
     [graphden.input.resolvers :as resolvers]
@@ -82,7 +83,8 @@
           graph (-> graph (assoc-in (conj entry-path :reference) dispatch)
                     (assoc-in [:dependencies edge-index :mode] mode))
           asserted (metadata/asserted-read-type (get-in graph [:scopes (second (first from))]) entry (:actual-type dispatch))
-          literal-choice (conditional-reads/literal-result-type graph from entry (:expected-type entry))
+          literal-choice (or (conditional-reads/literal-result-type graph from entry (:expected-type entry))
+                             (lookup-abi/literal-result-type graph from entry (:expected-type entry)))
           graph (cond-> graph
                   literal-choice (assoc-in (conj entry-path :literal-result-type) literal-choice)
                   asserted (assoc-in (conj entry-path :asserted-read-type) asserted))]

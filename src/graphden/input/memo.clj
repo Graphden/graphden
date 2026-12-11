@@ -6,6 +6,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.types.core.shapes :as shapes])
@@ -58,7 +59,8 @@
    Known eager literals/parameters retain value equality through projections."
   [{:keys [ir supplied input-sources present cells scopes invocation-key]}]
   (let [result (volatile! {})
-        hosts (IdentityHashMap.)]
+        hosts (IdentityHashMap.)
+        dictionaries (raw-ring/dictionary-carriers (:expressions ir) (:closures ir))]
     (letfn [(arguments
               [anchor scope]
               (into {} (map (fn [[name path]] [name (token anchor [scope path])]))
@@ -98,8 +100,12 @@
                                 (and (= :invoke op) projected-root-writer? (nil? invocation-key)) [::writer-cell type (get cells address)]
                                 (= :invoke op)
                                 (if (inside? anchor (first address))
-                                  (cond-> [:computation binding-id target-id type (arguments anchor scope)]
-                                    (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))
+                                  (let [operands (arguments anchor scope)]
+                                    (if (contains? (::raw-ring/dictionary-selections ir) address)
+                                      [::dictionary-selection target-id type operands
+                                       (get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])]
+                                      (cond-> [:computation binding-id target-id type operands]
+                                        (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))))
                                   [:cell type (get cells address)])
                                 (contains? input-sources address) [:cell type (get input-sources address)]
                                 (and default-source (not (contains? supplied address))) [:cell type (get cells default-source)]
@@ -136,6 +142,11 @@
                                           (variables/canonical-value-binders type)
                                           type)
                                  known]
+                                ;; An authenticated dictionary can carry a host service
+                                ;; function. Share its identity only within the call frame.
+                                (and (= :supplied op) (contains? dictionaries address)
+                                     (map? known) (get cells address))
+                                [:cell type (get cells address)]
                                 :else (ir/reject! :opaque-input-key-required {:address address}))]
                     (vswap! result assoc memo-address value)
                     value))))]

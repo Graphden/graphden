@@ -2,7 +2,8 @@
   "Check native signature authority and retain the original type of a list read."
   (:require
     [graphden.input.list-builder :as lists]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (defn native-source?
@@ -32,6 +33,36 @@
                (= target-id (get-in analysis [:scopes (second child) :fn-id]))
                (= {:kind :ref :fn-id target-id} (:expression bound)))
       child)))
+
+
+(defn shallow-element-type?
+  "Recognize element checks that leave nested sequences unrealized."
+  [element]
+  (every? #{:null :bool :text :int :keyword :uuid :numeric [:list :any]}
+          (or (types/union-members element) [element])))
+
+
+(def ^:private vec-id (ids/fn-id "core.collections" :vec))
+
+
+(defn- native-vec?
+  [analysis scopes scope]
+  (native? analysis scopes scope vec-id '{:coll [:list a]} '[:list a] #{}))
+
+
+(defn vector-result-type
+  "Match an exact List result already realized by the native vec operation."
+  ([analysis expressions scopes address expected]
+   (vector-result-type analysis expressions scopes address expected expected))
+  ([analysis expressions scopes [scope :as address] expected carrier]
+   (when (types/list-type? expected)
+     (when-let [child (value-scope analysis expressions address)]
+       (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
+         (when (and (= carrier (:type (get expressions address)) (:expected-type binding))
+                    (= expected (get-in binding [:reference :actual-type])
+                       (get-in analysis [:scopes (second child) :signature :return]))
+                    (native-vec? analysis scopes child))
+           expected))))))
 
 
 (defn retain-sequence-check
@@ -112,3 +143,13 @@
           {:operands operands :child child :item-paths item-paths
            :tail-address [child [tail-id]]
            :consumer-node consumer-node})))))
+
+
+(defn realized-vector-input-type
+  "Check a generated list at a native vec read that already realizes its elements."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (= path [(ids/slot-id vec-id :coll)])
+             (types/list-type? expected) (shallow-element-type? (types/list-elem expected))
+             (native-vec? analysis scopes scope)
+             (generated-argument-list analysis expressions scopes address 'a expected))
+    expected))

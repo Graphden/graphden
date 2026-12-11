@@ -369,21 +369,14 @@
     (and (contains? arms :jsonb) (< 1 (count arms)) (every? #{:jsonb :keyword :uuid} arms))))
 
 
-(defn- produced-jsonb-scalar-list
-  [analysis expressions scopes [[owner use-path] :as address] expected]
-  (when (and (types/list-type? expected) (jsonb-scalar-union? (types/list-elem expected)))
-    (let [{:keys [op binding-id target-id type] child :scope} (get expressions address)
-          binding (get-in analysis [:scopes use-path :bindings address])
-          node (get-in analysis [:scopes (second child)])
-          native (ids/fn-id "core.collections" :vec)]
-      (when (and (= :invoke op) (uuid? binding-id) (= binding-id (:binding-id binding))
-                 (= child [owner (conj use-path binding-id)])
-                 (= {:kind :ref :fn-id target-id} (:expression binding)) (= target-id (:fn-id node))
-                 (= :value (get-in binding [:reference :mode]))
-                 (= expected type (:expected-type binding) (get-in binding [:reference :actual-type])
-                    (get-in node [:signature :return]))
-                 (list-domain/native? analysis scopes child native '{:coll [:list a]} '[:list a] #{}))
-        expected))))
+(defn- produced-vector-read-type
+  [analysis expressions scopes address expected]
+  (when (types/list-type? expected)
+    (let [element (types/list-elem expected)]
+      (when (or (jsonb-scalar-union? element)
+                (and (obligations/materializable-record? element)
+                     (not (types/type-any? #(or (types/element-collection? %) (types/map-type? %)) element))))
+        (list-domain/vector-result-type analysis expressions scopes address expected)))))
 
 
 (defn- serialized-map-list-type
@@ -708,7 +701,8 @@
                       (when (and (= :invoke op) (empty? additional-types) (validatable-type? expected-type))
                         (let [scope (second (first address)) bound (get-in analysis [:scopes scope :bindings address])]
                           (or (when (= expected-type (:selected-read-type bound) (conditional/selected-read-type analysis nil scope bound)) expected-type)
-                              (conditional/literal-result-type analysis address bound expected-type))))
+                              (conditional/literal-result-type analysis address bound expected-type)
+                              (lookup-abi/literal-result-type analysis address bound expected-type))))
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
@@ -719,7 +713,9 @@
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
                             (when (empty? additional-types)
-                              (lookup-abi/assoc-dictionary-read-type analysis expressions scopes address expected-type))
+                              (or (lookup-abi/assoc-dictionary-read-type analysis expressions scopes address expected-type)
+                                  (when-let [type (lookup-abi/materialized-assoc-read-type analysis expressions scopes address expected-type)]
+                                    (when (validatable-record? type) type))))
                             (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)))
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
@@ -727,7 +723,7 @@
                       (when (and (empty? additional-types) (types/union-type? expected-type))
                         (or (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type)
                             (zipmap/direct-lookup-read-type analysis expressions scopes address expected-type)))
-                      (produced-jsonb-scalar-list analysis expressions scopes address expected-type)
+                      (produced-vector-read-type analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
                       (field-read-type analysis address expected-type op)
@@ -739,6 +735,7 @@
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
+                            (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
                             (when-let [type (conditional/invoked-record-result-type analysis expressions scopes address expected-type)]
                               (when (validatable-type? type) type))
                             (let [checked (collection-results/bounded-read-type analysis expressions scopes address expected-type)]
@@ -1127,6 +1124,8 @@
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
         dictionary-carriers (raw-ring/dictionary-carriers expressions closures)
+        dictionary-selections (into #{} (filter #(raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers %))
+                                    (keys expressions))
         raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes dictionary-carriers)
         unconsumed (unconsumed-record-members analysis expressions scopes closures)
         inherited (inherited-value-checks analysis expressions scopes closures obligations)
@@ -1164,7 +1163,7 @@
                          (lookup-native-record? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
-                              (raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers address))
+                              (dictionary-selections address))
                          (and (validatable-record? expected-type)
                               (parsed-record/lookup-result? analysis expressions scopes entry
                                                             #(record-projection analysis expressions % expected-type)))))
@@ -1187,6 +1186,7 @@
             ;; Native callbacks supply computed record values. Preserve additional keys
             ;; under width subtyping while the declared leaves keep their own checks.
             {:value-obligations {} :container-obligations {} :whole-record-inputs (zipmap callback-records (repeat :any))
+             ::raw-ring/dictionary-selections dictionary-selections
              :host-input-domains (update-vals host-inputs :domain)}
             obligations)))
 

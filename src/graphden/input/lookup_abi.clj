@@ -8,6 +8,7 @@
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]))
 
 
@@ -31,6 +32,30 @@
                            (set (types/union-members (get args argument))))
                        collection-arms))
         (select-keys lookup [:argument :path])))))
+
+
+(defn literal-result-type
+  "Check a concrete scalar refinement from a native lookup of a literal map."
+  [analysis [[root path] :as address] binding expected]
+  (when (and (types/refine-type? expected) (types/primitive? (types/refine-base expected))
+             (= :value (get-in binding [:reference :mode])) (uuid? (:binding-id binding)))
+    (let [child (conj path (:binding-id binding))
+          node (get-in analysis [:scopes child])
+          source (:signature-source node)
+          entry (:root-entry source)
+          {:keys [coll key default]} (get-in node [:signature :resolved-bindings])
+          id (ids/fn-id "core.collections" :get)]
+      (when (and (= {:kind :ref :fn-id (:fn-id node)} (:expression binding))
+                 (some #(= [address [root child] :value (:fn-id node)]
+                           (mapv % [:from :to :mode :target-fn-id])) (:dependencies analysis))
+                 (collection-argument entry 'a)
+                 (domain/native-source? source id (:args entry) :any #{})
+                 (every? :value-present [coll key default])
+                 (map? (:value coll)) (keyword? (:value key)))
+        (let [value (get (:value coll) (:value key) (:value default))]
+          (when (and (types/subtype? (literals/classify-literal value) (types/refine-base expected))
+                     (true? (literals/literal-satisfies-refinement? value (types/refine-constraint expected))))
+            expected))))))
 
 
 (defn dictionary-reader-argument
@@ -558,6 +583,27 @@
             value (get-in base [:expression :value])]
         (when (and (map? value) added)
           {:base base :added added :keys (conj (set (keys value)) (get-in added [:expression :value]))})))))
+
+
+(defn materialized-assoc-read-type
+  "Retain the complete check on a literal record with one realized vector added."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (types/record-type? expected)
+    (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
+      (when (and (= :jsonb (:type (get expressions address)) (:expected-type binding))
+                 (= expected (get-in binding [:reference :actual-type])))
+        (when-let [child (domain/value-scope analysis expressions address)]
+          (when-let [{:keys [argument-paths]} (verified-assoc analysis scopes child)]
+            (let [{:keys [added keys]} (literal-assoc-keys analysis child)
+                  field (get-in added [:expression :value])
+                  value-type (get expected field)
+                  element (when (types/list-type? value-type) (types/list-elem value-type))
+                  value [child (:value argument-paths)]]
+              (when (and (= expected (get-in analysis [:scopes (second child) :signature :return]))
+                         (= keys (set (clojure.core/keys expected)))
+                         (domain/shallow-element-type? element)
+                         (domain/vector-result-type analysis expressions scopes value value-type :any))
+                expected))))))))
 
 
 (defn assoc-record-value

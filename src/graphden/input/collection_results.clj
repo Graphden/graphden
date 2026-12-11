@@ -4,6 +4,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.field-default :as defaults]
     [graphden.input.list-read-domain :as domain]
+    [graphden.input.lookup-abi :as lookup-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -54,6 +55,26 @@
                      (= [:list :any] (get-in bound [:reference :actual-type])
                         (get-in analysis [:scopes (second producer) :signature :return])))
             list-type))))))
+
+
+(defn lookup-map-result
+  "Check a native update-vals result at the lookup that consumes its map."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [lookup (ids/fn-id "core.collections" :get)
+        update-vals (ids/fn-id "core.collections" :update-vals)
+        entry (get-in scopes [scope :root-entry])
+        dictionary [:map :any :any]
+        arms #{:null [:list :any] dictionary}
+        bound (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (contains? #{arms (conj arms [:set :any])} (set (types/union-members expected)))
+               (= expected (:expected-type bound) (get-in expressions [address :type]))
+               (= {:argument :coll :path path} (lookup-abi/collection-argument entry 'a))
+               (domain/native? analysis scopes scope lookup (:args entry) :any #{}))
+      (when-let [producer (domain/value-scope analysis expressions address)]
+        (when (domain/native? analysis scopes producer update-vals
+                              '{:m [:union :null [:map a :any]]
+                                :f [:fn {:value v} w :any :unknown]} :any #{})
+          dictionary)))))
 
 
 (defn- typed-default?

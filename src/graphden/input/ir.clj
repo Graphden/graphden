@@ -757,6 +757,8 @@
                         (collection-results/read-type analysis expressions scopes closures address expected-type
                                                       #(when-let [source (generated-list-source analysis address :operand)]
                                                          (native-argument? analysis source "core.collections" :zipmap :vals))))
+                      (when (empty? additional-types)
+                        (collection-results/lookup-map-result analysis expressions scopes address expected-type))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
                       (when (empty? additional-types)

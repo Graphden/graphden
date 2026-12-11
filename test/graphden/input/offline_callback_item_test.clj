@@ -18,6 +18,7 @@
                 :expression-kind "ref" :ref-fn-id referent}
         snapshot {:graph {:fn-map {owner {:parent-ids []}}}
                   :functions {owner {:input-type-fn-id input} input {:id input}}
+                  :fields {}
                   :source-rows {writer original} :stored-fields {slot {:name "value"}}
                   :branch branch :versions {writer [version]} :members {input [{:position 4}]}
                   :rows {writer stored}}

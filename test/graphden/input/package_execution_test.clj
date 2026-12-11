@@ -1470,6 +1470,26 @@
         (is (nil? (prove plan expressions scopes consumer (conj reads [consumer []]))))))))
 
 
+(deftest cond-delays-unselected-results-across-inherited-appends
+  (let [base (declarations "packages/core/logic/fns.edn" #{:cond :const})
+        source (into base [{:namespace "append-cond" :name :unselected :parent :const
+                            :args {:value {:value "unselected"}}}
+                           {:namespace "append-cond" :name :choose :parent :cond
+                            :args {:clauses [{:value false} :unselected]}}
+                           {:namespace "append-cond" :name :extended :parent :choose
+                            :args {:clauses {:append [{:value true} {:value "selected"}]}}}])
+        natives (update-in @loaded [:const :impl]
+                           (fn [invoke]
+                             (fn [args ctx]
+                               (let [value (invoke args ctx)]
+                                 (when (= "unselected" value)
+                                   (throw (ex-info "Forced an unselected clause" {})))
+                                 value))))
+        {:keys [legacy canonical]} (runtimes source (ids/fn-id "append-cond" :extended)
+                                             execution/compile-package natives)]
+    (is (= "selected" (legacy {}) (canonical {})))))
+
+
 (deftest do-forces-steps-in-order-and-stops-at-the-first-error
   (let [wait (fn [name ms] {:namespace "ordered" :name name :parent :sleep :args {:ms {:value ms}}})
         root (ids/fn-id "ordered" :three-steps)

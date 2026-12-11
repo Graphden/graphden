@@ -42,11 +42,13 @@
 (defn compile-delayed-arguments
   "Advancing past an unselected operand only constructs its delay. The native
    consumer forces the checked operand cell on selection, including its validator."
-  [operands]
-  (let [ordered (apply list operands)]
-    (fn [args _ctx]
-      (concat (map (fn [operand] (delay (runtime/resolve-arg args operand))) ordered)
-              (lazy-seq (map delayed-literal (runtime/resolve-arg args :tail)))))))
+  ([operands] (compile-delayed-arguments operands false))
+  ([operands delayed-tail?]
+   (let [ordered (apply list operands)
+         tail-values (if delayed-tail? seq (partial map delayed-literal))]
+     (fn [args _ctx]
+       (concat (map (fn [operand] (delay (runtime/resolve-arg args operand))) ordered)
+               (lazy-seq (tail-values (runtime/resolve-arg args :tail))))))))
 
 
 (defn compile-construction

@@ -1289,10 +1289,17 @@
     (if (seq consumers)
       (let [reads (into #{} (keep :source) (vals expressions))]
         (reduce (fn [selected scope]
-                  (if-let [child (lazy-list/delayed-producer analysis expressions scopes scope reads)]
-                    (let [{:keys [compile-delayed-list generated-list]} (get scopes child)]
-                      (update selected child assoc :impl (compile-delayed-list (:operands generated-list)) :delayed-list? true))
-                    (reject! :lazy-sequence-abi-required {:scope scope})))
+                  (let [chain (or (when-let [child (lazy-list/delayed-producer analysis expressions scopes scope reads)]
+                                    [[child false]])
+                                  (lazy-list/delayed-cond-continuations analysis expressions scopes scope reads)
+                                  (reject! :lazy-sequence-abi-required {:scope scope}))]
+                    (reduce (fn [current [child delayed-tail?]]
+                              (let [{:keys [compile-delayed-list generated-list]} (get scopes child)
+                                    operands (:operands generated-list)
+                                    impl (if delayed-tail? (compile-delayed-list operands true)
+                                             (compile-delayed-list operands))]
+                                (update current child assoc :impl impl :delayed-list? true)))
+                            selected chain)))
                 scopes consumers))
       scopes)))
 

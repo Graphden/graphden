@@ -96,3 +96,30 @@
                  (steps-covered? analysis child (:argument-paths producer) tail return-type)
                  (results-covered? expressions edge producer tail return-type)))
       child)))
+
+
+(defn delayed-cond-continuations
+  "Prove the full inherited cond append chain. Every fragment stays private
+   to this consumer, and each continuation already returns delayed elements."
+  [analysis expressions scopes consumer reads]
+  (let [native (get scopes consumer)
+        {:keys [field name]} (list-consumer native)
+        return-type (get-in analysis [:scopes (second consumer) :signature :return])]
+    (when (and (= :cond name) (checked-scope? analysis consumer native)
+               (not (contains? reads [consumer []])))
+      (loop [[scope :as address] [consumer [field]] delayed []]
+        (let [{child :scope :as edge} (get expressions address)
+              producer (get scopes child)
+              operands (get-in producer [:generated-list :operands])
+              tail-address [child (get-in producer [:argument-paths :tail])]
+              tail (get expressions tail-address)]
+          (when (and (= :invoke (:op edge)) (= [:list :any] (:type edge))
+                     (not (contains? reads address)) (not (contains? reads [child []]))
+                     (= child [(first scope) (conj (second scope) (:binding-id edge))])
+                     (fn? (:compile-delayed-list producer)) (checked-scope? analysis child producer)
+                     (generated-operands? field producer edge tail)
+                     (seq operands) (even? (count operands)))
+            (if (= :invoke (:op tail))
+              (recur tail-address (conj delayed [child true]))
+              (when (and (seq delayed) (results-covered? expressions edge producer tail return-type))
+                (conj delayed [child false])))))))))

@@ -9,9 +9,11 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.types.core :as types]
+    [graphden.types.field-receipt :as receipt]
     [graphden.types.nominal :as nominal]
     [graphden.util.ns-path :as ns-path]))
 
@@ -185,6 +187,9 @@
 
 
 (def ^:private configuration-result (ids/fn-id "app.ui-components" :configuration-result))
+
+
+(def ^:private html-error-response (ids/fn-id "web.crud" :html-error-response))
 
 
 (def ^:private request-body-field (ids/slot-id (ids/fn-id "web.crud" :_request-body) :request))
@@ -364,6 +369,25 @@
       plan)))
 
 
+(defn- install-template-projections
+  [plan owners stamps projections renamed]
+  (let [rows (mapv :row projections)
+        at-path (group-by (juxt :scope-path :target-path) (into (get-in plan [:additions :input-binding]) rows))]
+    (if (and (seq projections) (every? some? projections)
+             (every? #(paths/visible-trail? at-path %) projections)
+             (every? (fn [{:keys [scope-path target-path id]}]
+                       (= [id] (mapv :id (filter #(owners (:fn-id %)) (at-path [scope-path target-path]))))) rows))
+      (-> plan
+          (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                          (not (and (= :rename-projection-required code) (renamed id)))) %))
+          (update-in [:additions :input-binding] into rows)
+          (update-in [:additions :input-binding-version] into
+                     (for [row rows stamp stamps] (projection-version row :input-binding-id stamp)))
+          (update-in [:mapping :binding-origins] into
+                     (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) rows))
+      plan)))
+
+
 (defn- install-template-input
   [{:keys [graph descendants declarations paths] :as ctx} plan
    {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind]}]
@@ -405,21 +429,8 @@
                                                :expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
                                       {:row row :steps steps
                                        :lineages (into [lineages] (map #(set (lineage (:ref-fn-id %)))) steps)}))
-                                  (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))
-                rows (mapv :row projections)
-                at-path (group-by (juxt :scope-path :target-path) (into (get-in plan [:additions :input-binding]) rows))]
-            (if (and (every? #(paths/visible-trail? at-path %) projections)
-                     (every? (fn [{:keys [scope-path target-path id]}]
-                               (= [id] (mapv :id (filter #(lineages (:fn-id %)) (at-path [scope-path target-path]))))) rows))
-              (-> plan
-                  (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                  (not (and (= :rename-projection-required code) (renamed id)))) %))
-                  (update-in [:additions :input-binding] into rows)
-                  (update-in [:additions :input-binding-version] into
-                             (for [row rows stamp stamps] (projection-version row :input-binding-id stamp)))
-                  (update-in [:mapping :binding-origins] into
-                             (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) rows))
-              plan))
+                                  (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))]
+            (install-template-projections plan lineages stamps projections renamed))
           plan))
       plan)))
 
@@ -521,6 +532,150 @@
       plan)))
 
 
+(defn- list-input-reads
+  [graph owner arguments fields]
+  (let [entries (surface/surface-entries owner graph)
+        trace (routes/forwarding-origin-index graph owner (surface/translate-arguments entries arguments))]
+    (when (:complete? trace)
+      (let [reads (filter #(fields (get-in % [:reader :slot-id])) (:reads trace))]
+        (when (and (= fields (set (map (comp :slot-id :reader) reads)))
+                   (= (count fields) (count reads)))
+          (into {} (map (juxt (comp :slot-id :reader) identity)) reads))))))
+
+
+(defn- html-response-reader
+  [{:keys [graph list-rows bindings-by-id last-birth] :as ctx} owners cutoff source-field reader]
+  (let [{:keys [fn-id slot-id item-id item-owner callbacks]} reader
+        item (list-rows item-id)
+        [list-edge & more] (:scope-path item)
+        binding (bindings-by-id list-edge)]
+    (when (and (= fn-id item-owner (:fn-id item))
+               (= "projection" (:expression-kind item)) (= [slot-id] (:projection-path item))
+               (empty? (:projection-scope-path item)) (empty? callbacks)
+               (uuid? list-edge) (empty? more) (:list-append binding)
+               (<= (last-birth fn-id Long/MAX_VALUE) cutoff))
+      (when-let [steps (not-empty (paths/trail ctx html-error-response reader cutoff))]
+        (let [scope (mapv :id steps)
+              row {:id (migration/derived-id :html-error-input html-error-response scope slot-id)
+                   :fn-id html-error-response :scope-path scope :target-path [slot-id] :value-present false
+                   :expression-kind "projection" :projection-scope-path [] :projection-path [source-field]}]
+          {:row row :steps steps
+           :lineages (into [owners] (map #(set (lookups/inheritance-chain* (:ref-fn-id %) graph))) steps)})))))
+
+
+(defn- domain-entry
+  [graph {:keys [slot-id id position]}]
+  (let [field (get-in graph [:slot-map slot-id])
+        {:keys [before-id after before-required]} (history/revision field)
+        token (when after (history/token (with-meta field {::history/logical-type after})))]
+    (when (and token (= before-id (:type-fn-id field))
+               (or (nil? before-required) (= before-required (:required field))))
+      [(str slot-id) (str before-id) (str id) position token])))
+
+
+(defn- append-domains
+  [row domains]
+  (if (seq domains)
+    (update row :constraint
+            (fn [constraint]
+              (let [entries (into (vec (get constraint 1)) domains)]
+                (assoc (or constraint [receipt/tag []]) 1 (vec (sort-by #(nth % 3) (distinct entries)))))))
+    row))
+
+
+(defn- install-html-error-domains
+  [{:keys [graph fn-versions declarations last-birth birth root]} plan original fields readers]
+  (let [id html-error-response
+        output (get-in graph [:fn-map id :return-type-fn-id])
+        output-row (get-in graph [:fn-map output])
+        output-history (fn-versions output)
+        output-members (get-in graph [:fn-slots-by-fn output])
+        output-fields (into #{} (map #(ids/slot-id output %)) [:status :headers])
+        output-domains (mapv (partial domain-entry graph) (filter (comp output-fields :slot-id) output-members))
+        input-fields (into (set (keys fields)) readers)
+        input-members (filterv (comp input-fields :slot-id) (get-in plan [:additions :fn-slot]))
+        input-domains (group-by :fn-id input-members)
+        input-types (into {} (map (juxt :id identity)) (get-in plan [:additions :fn]))
+        root-members (into #{} (keep (fn [{:keys [id slot-id]}] (when (fields slot-id) id))) input-members)
+        rewrite-members (fn [key rows]
+                          (mapv #(cond-> % (root-members (key %)) (assoc :input-default {:value nil})) rows))
+        append-inputs (fn [key row] (append-domains row (map (partial domain-entry graph) (input-domains (key row)))))]
+    (if (and (not= plan original) (= #uuid "c26b7aaf-8e65-55ed-878f-fb15864d1415" output)
+             (= {:status :int :headers :text-map :body :text} (:return-type (declarations id)))
+             (= 3 (count output-members)) (= 2 (count output-domains)) (every? some? output-domains)
+             (= input-fields (set (map :slot-id input-members)))
+             (every? some? (map (partial domain-entry graph) input-members))
+             (every? (fn [type-id]
+                       (let [row (input-types type-id)]
+                         (and row (or (nil? (:constraint row)) (receipt/receipt? (:constraint row))))))
+                     (keys input-domains))
+             (not-any? #(and (= output (:return-type-fn-id %)) (not= id (:id %))) (vals (:fn-map graph)))
+             (not-any? #(= output (:type-fn-id %)) (vals (:slot-map graph)))
+             (not-any? #(= output (:id %)) (get-in plan [:changes :fn]))
+             (nil? (:constraint output-row)) (seq output-history)
+             (every? #(= root (:branch-id %)) output-history)
+             (<= (last-birth output Long/MAX_VALUE) (birth id)))
+      (-> plan
+          (update-in [:additions :fn] #(mapv (partial append-inputs :id) %))
+          (update-in [:additions :fn-version] #(mapv (partial append-inputs :fn-id) %))
+          (update-in [:additions :fn-slot] (partial rewrite-members :id))
+          (update-in [:additions :fn-slot-version] (partial rewrite-members :fn-slot-id))
+          (update-in [:changes :fn] conj (append-domains output-row output-domains))
+          (update-in [:changes :fn-version] into (map #(append-domains % output-domains) output-history)))
+      original)))
+
+
+(defn- install-html-error-inputs
+  [{:keys [graph declarations paths descendants birth last-birth] :as ctx} plan]
+  (let [owner html-error-response
+        declaration (declarations owner)
+        roots (descendants owner)
+        stamps (published-owner-stamps ctx owner)
+        arguments {:status :int :reason :text}
+        fields (into {} (map (fn [name] [(ids/slot-id owner name) name])) (keys arguments))
+        source-fields (into {} (map (fn [field] [(get-in graph [:slot-map field :source-slot-id]) field])) (keys fields))
+        readers (set (keys source-fields))
+        markers (into {} (map (fn [name] [name (Object.)])) (keys arguments))
+        lineage #(lookups/inheritance-chain* % graph)
+        owners (into #{} (mapcat lineage) roots)]
+    (if (and (seq stamps) (some #{owner} roots) (= 2 (count readers)) (every? uuid? readers)
+             (= "web.crud" (:namespace declaration) (paths (get-in graph [:fn-map owner :namespace-id])))
+             (nil? (get-in graph [:fn-map owner :org-id]))
+             (every? (fn [[field name]]
+                       (and (= (arguments name) (get-in declaration [:args name :type]))
+                            (= (ids/primitive-fn-id (arguments name)) (get-in graph [:slot-map field :type-fn-id]))))
+                     fields))
+      (let [supplied (list-input-reads graph owner markers readers)
+            omitted (list-input-reads graph owner {} readers)
+            nil-input (list-input-reads graph owner (zipmap (keys arguments) (repeat nil)) readers)
+            originals (update-vals supplied :reader)]
+        (if (and supplied omitted nil-input
+                 (= originals (update-vals omitted :reader) (update-vals nil-input :reader))
+                 (every? (fn [[slot {:keys [reader origin]}]]
+                           (and (= :supplied (:kind origin)) (= slot (:input-key origin))
+                                (identical? (markers (:name reader)) (:value origin))
+                                (= :absent (get-in omitted [slot :origin :kind]))
+                                (= :supplied (get-in nil-input [slot :origin :kind]))
+                                (= slot (get-in nil-input [slot :origin :input-key]))
+                                (nil? (get-in nil-input [slot :origin :value]))))
+                         supplied)
+                 (every? (fn [inheritor]
+                           (and (birth inheritor)
+                                (every? #(<= (last-birth % Long/MAX_VALUE) (birth inheritor)) (lineage inheritor))
+                                (= originals (some-> (list-input-reads graph inheritor {} readers) (update-vals :reader)))))
+                         roots))
+          (let [projections (mapv (fn [[slot reader]] (html-response-reader ctx owners (birth owner) (source-fields slot) reader))
+                                  (sort-by key originals))
+                resolved (into #{} (filter (fn [fn-id]
+                                             (every? (fn [{:keys [slot-id]}]
+                                                       (or (fields slot-id) (nil? (get-in graph [:slot-map slot-id :source-slot-id]))))
+                                                     (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage fn-id))))) roots)]
+            (install-html-error-domains ctx (install-template-projections plan owners stamps projections resolved)
+                                        plan fields readers))
+          plan))
+      plan)))
+
+
 (defn- json-text-pin
   [{:keys [graph versions reference-users list-targets] :as ctx} owner projections]
   (let [parse-body (ids/fn-id "web.crud" :parse-json-body)
@@ -593,7 +748,7 @@
         cross (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         candidates (filter #(and (cross (:id %)) (:type-override-fn-id %) (false? (:value-present %))
                                  (nil? (:ref-fn-id %))) (:binding source))]
-    (if (and prepared history (or (seq candidates) (some (comp #{json-parser configuration-result legacy-lookups/response-signature} :id) (:fn source)))
+    (if (and prepared history (or (seq candidates) (some (comp #{json-parser configuration-result legacy-lookups/response-signature html-error-response} :id) (:fn source)))
              root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
       (let [rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) rows)
@@ -601,7 +756,7 @@
             graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
-            owners (into #{json-parser configuration-result legacy-lookups/response-signature} (map :fn-id) candidates)
+            owners (into #{json-parser configuration-result legacy-lookups/response-signature html-error-response} (map :fn-id) candidates)
             descendants (reduce (fn [found {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           found (filter owners (lookups/inheritance-chain* id graph))))
@@ -658,5 +813,6 @@
               (->> json-plan
                    (install-configuration-outcome ctx)
                    (install-response-signature ctx)
-                   (response-defaults ctx))))))
+                   (response-defaults ctx)
+                   (install-html-error-inputs ctx))))))
       plan)))

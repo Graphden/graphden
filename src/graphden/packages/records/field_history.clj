@@ -91,6 +91,20 @@
     :after [:union :null [:list :any]] :before-required true :after-required false
     :source (field "app.common" :_method-map-with-middleware :middleware) :default-nil? true
     :restore-from-original? true}
+   (field "web.crud" :html-error-response :status)
+   {:before :int :before-id (ids/primitive-fn-id :int) :after :any
+    :before-required true :after-required false :source #uuid "b417d9a1-10f9-5f16-a72a-e5205d639b64"}
+   (field "web.crud" :html-error-response :reason)
+   {:before :text :before-id (ids/primitive-fn-id :text) :after :any
+    :before-required true :after-required false :source #uuid "c8f0439c-21ef-535c-b834-f022fb2f79c7"}
+   #uuid "b417d9a1-10f9-5f16-a72a-e5205d639b64"
+   {:before :int :before-id (ids/primitive-fn-id :int) :after :any :before-required false}
+   #uuid "c8f0439c-21ef-535c-b834-f022fb2f79c7"
+   {:before :text :before-id (ids/primitive-fn-id :text) :after :any :before-required false}
+   (ids/slot-id #uuid "c26b7aaf-8e65-55ed-878f-fb15864d1415" :status)
+   {:before :int :before-id (ids/primitive-fn-id :int) :after :any}
+   (ids/slot-id #uuid "c26b7aaf-8e65-55ed-878f-fb15864d1415" :headers)
+   {:before :text-map :before-id text-map :after [:map [:union :text :keyword] :text]}
    (field "web.tests" :_wt-resp-sig :resp)
    {:before [:map :any :any] :before-id (ids/primitive-fn-id :jsonb)
     :after :any :before-required true :after-required false

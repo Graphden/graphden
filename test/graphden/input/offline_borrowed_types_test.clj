@@ -1,6 +1,7 @@
 (ns graphden.input.offline-borrowed-types-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.input.migration :as migration]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-public-bindings :as public]
@@ -106,3 +107,25 @@
              [(update-in context [:versions second-writer 0 :change-revision] inc) [] candidates]
              [context [] (assoc-in candidates [second-writer :shared-public] #{(assoc original :source (random-uuid))})]]]
       (is (= {first-writer first-claim} (prove context occupied candidates))))))
+
+
+(deftest query-request-stops-at-the-proved-wrapper-input
+  (let [wrapper (random-uuid) wrapper-edge (random-uuid) query-edge (random-uuid)
+        source (migration/derived-id :query-request-field wrapper)
+        input (:id (migration/input-type-record {:id wrapper}))
+        query-field (ids/slot-id (ids/fn-id "web.crud" :query-param) :request)
+        member {:id (migration/derived-id :query-request-membership input source) :fn-id input
+                :slot-id source :input-default {:value nil}}
+        row {:id (migration/derived-id :query-projection wrapper [query-edge] [query-field])
+             :fn-id wrapper :scope-path [query-edge] :target-path [query-field]
+             :expression-kind "projection" :projection-scope-path [] :projection-path [source]}
+        version (assoc row :id (random-uuid) :input-binding-id (:id row) :change-revision 7)
+        plan {:additions {:fn-slot [member] :input-binding [row] :input-binding-version [version]}}
+        graph (lookups/build-lookups {:fns [{:id wrapper}]})
+        resolve-wrapper (fn [plan]
+                          (#'scoped/query-wrapper-address graph (#'scoped/query-wrapper-projections plan query-field)
+                                                          {wrapper-edge wrapper} {} [wrapper-edge query-edge] 2))]
+    (is (= {:address [[wrapper-edge] [source] wrapper #{source}] :revision 7}
+           (resolve-wrapper plan)))
+    (is (nil? (resolve-wrapper (update-in plan [:additions :fn-slot 0] dissoc :input-default))))
+    (is (nil? (resolve-wrapper (assoc-in plan [:additions :input-binding-version 0 :scope-path] [(random-uuid)]))))))

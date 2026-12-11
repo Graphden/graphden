@@ -28,7 +28,8 @@
         revised? (and revision (:restore-from-original? revision)
                       (= field-id (:id revision) (history/revision-id row))
                       (= (:before revision) (:type domain)) (= (:before-id revision) type-id)
-                      (false? (:required row))
+                      (= (:before-required revision) (:required row))
+                      (false? (get revision :after-required (:required row)))
                       (= {:value nil} default) (:default-nil? revision)
                       (nil? (:input-default membership)))
         erased? (and (= type (:type domain)) (= (ids/primitive-fn-id :any) type-id) (nil? default))]

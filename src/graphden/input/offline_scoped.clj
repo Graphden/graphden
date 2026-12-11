@@ -237,6 +237,96 @@
                        [(subvec uses 0 offset) [field] parser #{field}]))))})))
 
 
+(defn- query-wrapper-projections
+  [plan query-field]
+  (let [members (into {} (map (juxt (juxt :fn-id :slot-id) identity)) (get-in plan [:additions :fn-slot]))
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        shape [:fn-id :scope-path :target-path :expression-kind :projection-path :projection-scope-path]]
+    (group-by :scope-path
+              (keep (fn [{:keys [id fn-id scope-path target-path expression-kind projection-path projection-scope-path] :as row}]
+                      (when (and (= [query-field] target-path) (= "projection" expression-kind)
+                                 (= [] projection-scope-path) (seq scope-path))
+                        (let [input-id (:id (migration/input-type-record {:id fn-id}))
+                              source (migration/derived-id :query-request-field fn-id)
+                              member (members [input-id source])
+                              [version & later] (versions id)]
+                          (when (and (= [source] projection-path)
+                                     (= id (migration/derived-id :query-projection fn-id scope-path target-path))
+                                     (= (:id member) (migration/derived-id :query-request-membership input-id source))
+                                     (= {:value nil} (:input-default member))
+                                     version (empty? later) (pos-int? (:change-revision version))
+                                     (= (mapv row shape) (mapv version shape)))
+                            {:owner fn-id :scope-path scope-path :field source :revision (:change-revision version)}))))
+                    (get-in plan [:additions :input-binding])))))
+
+
+(defn- query-wrapper-address
+  [graph projections references list-uses uses offset]
+  (some (fn [position]
+          (when-let [callee (references (uses (dec position)))]
+            (let [[scope] (replay-address list-uses [(subvec uses position offset) []])
+                  lineage (set (lookups/inheritance-chain* callee graph))
+                  [{:keys [field revision]} & more] (filter #(lineage (:owner %)) (projections scope))]
+              (when (and field (empty? more))
+                {:address [(subvec uses 0 position) [field] callee #{field}] :revision revision}))))
+        (range 1 offset)))
+
+
+(defn- query-transport
+  "Connect a complete set of V1 request readers to the proved query input."
+  [source graph emitted list-uses domains plan]
+  (let [query (ids/fn-id "web.crud" :query-param)
+        field (ids/slot-id query :request)
+        references (into {} (keep (fn [{:keys [id ref-fn-id]}]
+                                    (let [row (emitted id)]
+                                      (when (and ref-fn-id (= ["ref" ref-fn-id] (mapv #(get row %) [:expression-kind :ref-fn-id])))
+                                        [id ref-fn-id]))))
+                         (concat (:binding source) (:binding-list-item source)))
+        query-refs (into {} (filter (fn [[_ callee]] (some #{query} (lookups/inheritance-chain* callee graph)))) references)
+        reads (into #{} (keep (fn [{:keys [fn-id expression-kind projection-path scope-path target-path]}]
+                                (when (and (= query fn-id) (= "projection" expression-kind) (= [field] projection-path))
+                                  [scope-path target-path]))) (vals emitted))]
+    (when (and (= 3 (count reads)) (get-in domains [field ::public-bindings/receipt :input-default]))
+      (let [projections (query-wrapper-projections plan field)]
+        {:field field :readers reads :original-fields (into #{} (map (comp first second)) reads)
+         :reader (fn [{:keys [uses slot-id callbacks item-id]}]
+                   (when (and (empty? callbacks) (nil? item-id))
+                     (let [[offset & extra] (keep-indexed (fn [i id] (when (query-refs id) (inc i))) uses)]
+                       (when (and offset (empty? extra))
+                         (let [suffix (replay-address list-uses [(subvec uses offset) [slot-id]])]
+                           (when (reads suffix)
+                             (let [original [(subvec uses 0 offset) [field] (references (uses (dec offset))) #{field}]
+                                   wrapper (query-wrapper-address graph projections references list-uses uses offset)]
+                               [(or (:address wrapper) original) suffix
+                                (when wrapper {:original-address original :revision (:revision wrapper)})])))))))}))))
+
+
+(defn- complete-query-request?
+  [graph owner {:keys [reader readers original-fields]}]
+  (let [entries (surface/surface-entries owner graph)
+        physical (into #{} (keep #(when (= :request (:ext-name %)) (:slot-id %))) entries)]
+    (when (= original-fields physical)
+      (let [marker (Object.)
+            other-args (zipmap (disj (:accepted (surface/surface-names owner graph)) :request) (repeat (Object.)))
+            trace #(routes/origin-cell-index graph owner (surface/translate-arguments entries (merge other-args %)))
+            supplied (trace {:request marker})
+            missing (trace {})
+            nils (trace {:request nil})
+            selected (fn [trace kind value]
+                       (into #{} (keep (fn [{:keys [origin reader]}]
+                                         (when (and (= kind (:kind origin)) (physical (:slot-id reader))
+                                                    (identical? value (:value origin))
+                                                    (or (= kind :absent) (= (:input-key origin) (:slot-id reader))))
+                                           reader)))
+                             (:reads trace)))
+            reads (selected supplied :supplied marker)
+            paths (mapv reader reads)]
+        (and (every? :complete? [supplied missing nils]) (seq paths)
+             (every? (selected missing :absent nil) reads) (= reads (selected nils :supplied nil))
+             (every? some? paths)
+             (every? #(= readers (into #{} (map second) %)) (vals (group-by first paths))))))))
+
+
 (defn- public-arguments
   [{:keys [graph members fields implicit]} owner]
   (let [routes (surface/surface-entries owner graph)
@@ -256,14 +346,15 @@
 
 
 (defn- supplied-capture
-  [{:keys [parser-transport] :as layout} {:keys [origin reader]}]
+  [{:keys [parser-transport query-transport] :as layout} {:keys [origin reader]}]
   (when (and (uuid? (:value origin)) (empty? (:callbacks reader)))
     (let [source (:value origin)
-          address (if (= (:field parser-transport) source)
-                    ((:reader parser-transport) reader)
-                    (when-let [fields (reader-field layout reader)]
-                      [(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]))]
-      (when address {:source source :address address}))))
+          [address _ wrapper] (cond
+                                (= (:field parser-transport) source) [((:reader parser-transport) reader)]
+                                (= (:field query-transport) source) ((:reader query-transport) reader)
+                                :else (when-let [fields (reader-field layout reader)]
+                                        [[(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]]))]
+      (when address (cond-> {:source source :address address} wrapper (assoc :wrapper wrapper))))))
 
 
 (defn- public-captures
@@ -507,6 +598,7 @@
             graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
+            query-transport (query-transport source graph emitted list-uses domains plan)
             candidates (set (map :fn-id writers))
             descendants (reduce (fn [owners {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
@@ -545,15 +637,20 @@
                                                    {:graph graph :fields fields :domains domains}
                                                    owned id entries)
                                         request (some #(when (= :request (:ext-name %)) %) entries)]
-                                    (cond-> implicit
-                                      (and parser-transport request (not (contains? implicit :request))
-                                           (not (owned (:field parser-transport)))
-                                           (not-any? #(= "request" (:name (fields %))) owned))
-                                      (assoc :request (:field parser-transport)))))))
+                                    (if (and request (not (contains? implicit :request))
+                                             (not-any? #(= "request" (:name (fields %))) owned))
+                                      (cond
+                                        (and query-transport (not (owned (:field query-transport)))
+                                             (complete-query-request? graph id query-transport))
+                                        (assoc implicit :request (:field query-transport))
+                                        (and parser-transport (not (owned (:field parser-transport))))
+                                        (assoc implicit :request (:field parser-transport))
+                                        :else implicit)
+                                      implicit)))))
             function-birth (update-vals (group-by :fn-id (:fn-version source))
                                         #(when (every? (comp pos-int? :change-revision) %)
                                            (reduce min (map :change-revision %))))
-            layout {:graph graph :parser-transport parser-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
+            layout {:graph graph :parser-transport parser-transport :query-transport query-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
                     :forwarded-writers forwarded-writers
                     :occupied (into #{} (keep #(when (and (empty? (:scope-path %)) (= 1 (count (:target-path %))))
                                                  [(:fn-id %) (first (:target-path %))])) scoped-rows)
@@ -594,7 +691,12 @@
                                                                   true)) implicit)
                                                       (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames))))
                                            (every? #(stable-path? context binding % dependencies) addresses)
-                                           (every? #(stable-path? context binding (:address %) #{}) (into public shared-public))
+                                           (every? (fn [{:keys [address wrapper]}]
+                                                     (and (stable-path? context binding address #{})
+                                                          (or (nil? wrapper)
+                                                              (and (<= (:revision wrapper) (births id))
+                                                                   (stable-path? context binding (:original-address wrapper) #{})))))
+                                                   (into public shared-public))
                                            (every? (fn [child]
                                                      (let [child-index (descendant-index child binding)
                                                            needed (bindings-needed layout producer child-index supplied-index child binding)]

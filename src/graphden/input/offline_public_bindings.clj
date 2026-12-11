@@ -2,6 +2,7 @@
   "Recover implicit public inputs from the original named reader routes."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -17,7 +18,10 @@
                         field (first (sort slots))
                         signatures (into #{} (map #(select-keys (get domains %) [:type :type-id :canonical?])) slots)
                         [{:keys [type type-id canonical?]} & others] signatures
-                        rich (when canonical? (types/resolve-alias type))]
+                        proof (get-in domains [field ::receipt])
+                        revised-type (when (= (ids/primitive-fn-id :sequence) (:physical proof))
+                                       (some-> (:type proof) history/resolve-token history/logical-body))
+                        rich (when canonical? (types/resolve-alias (or revised-type type)))]
                     (when (and (accepted name) (seq slots) (not-any? declared slots)
                                (every? uuid? slots) canonical? (empty? others) (uuid? type-id)
                                (or (not= erased-any type-id) (= :any type)

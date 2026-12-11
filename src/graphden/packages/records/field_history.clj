@@ -15,6 +15,7 @@
 
 (def ^:private subtype-candidate (field "web.crud" :subtype? :candidate))
 (def ^:private first-collection (field "core.collections" :first :coll))
+(def ^:private rest-collection (field "core.collections" :rest :coll))
 (def ^:private contains-collection (field "core.collections" :contains? :coll))
 (def ^:private every-predicate (field "core.hof" :every? :pred))
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
@@ -49,6 +50,10 @@
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
    first-collection {:before '[:list a] :after '[:union :null [:list a]]}
+   (field "app.common.tests" :_anon-a2bb56dac96e0ebf :route)
+   {:before '[:list a] :before-id (ids/primitive-fn-id :sequence)
+    :after [:union :null [:list :any]] :before-required false
+    :source rest-collection :default-nil? true :restore-from-original? true}
    contains-collection
    {:before '[:union :null [:map a :any] [:list :any]]
     :after '[:union :null [:map a :any] [:list :any] [:set :any]]
@@ -114,11 +119,12 @@
 
 
 (def ^:private nullable-collections
-  (into {} (map (fn [port]
-                  [(field "core.hof" port :coll)
-                   {:before '[:list a] :after (if (= :every? port)
-                                                '[:union :null [:list a] [:set a]]
-                                                '[:union :null [:list a]])}]))
+  (into {rest-collection {:before '[:list a] :after '[:union :null [:list a]]}}
+        (map (fn [port]
+               [(field "core.hof" port :coll)
+                {:before '[:list a] :after (if (= :every? port)
+                                             '[:union :null [:list a] [:set a]]
+                                             '[:union :null [:list a]])}]))
         [:map :filter :sort-by :group-by :every?]))
 
 

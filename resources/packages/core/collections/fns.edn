@@ -14,7 +14,7 @@
 
   {:name :rest
    :description "Everything after the first item (Clojure's `rest`). Empty for nil/empty input."
-   :args {:coll {:type [:list a] :description "List to take the rest of."}}
+   :args {:coll {:type [:union :null [:list a]] :description "List to take the rest of."}}
    :return-type [:list a]}
 
   {:name :cons

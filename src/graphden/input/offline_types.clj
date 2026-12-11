@@ -38,8 +38,11 @@
                                      spec (get-in definition [:args field])
                                      type (or (when (some? spec) (if (vector? spec) spec (slots/arg-spec-type spec)))
                                               (slots/slot-type-of owner field defs-by-name)
-                                              (when (:source-slot-id row)
-                                                (slots/rename-source-type owner field defs-by-name)))
+                                              (when-let [source-slot (:source-slot-id row)]
+                                                (let [inherited (slots/rename-source-type owner field defs-by-name)]
+                                                  (if (:restore-from-original? (history/revision row))
+                                                    (history/alias-declaration-type source-slot inherited)
+                                                    inherited))))
                                      prior (history/prior-declaration-type slot-id type)]
                                  (when (and (= slot-id (ids/slot-id fn-id name)) type)
                                    (try

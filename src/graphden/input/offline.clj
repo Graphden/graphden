@@ -71,6 +71,32 @@
     plan))
 
 
+(defn- install-scoped-writers
+  [source plan packages with-schema history field-domains forwards]
+  (let [cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        {:keys [addresses additions borrowed-types implicit-members]}
+        (scoped/replay source plan cross-references packages with-schema history
+                       (:fields field-domains) forwards (:prepared field-domains))]
+    (if (seq addresses)
+      (let [locate (fn [id row]
+                     (if-let [[scope path] (addresses id)]
+                       (assoc row :scope-path scope :target-path path)
+                       row))]
+        (-> plan
+            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                            (not (and (= :cross-reference-input code) (addresses id)))) %))
+            (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
+            (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
+            (update :additions #(merge-with into % additions))
+            (borrowed/attach implicit-members borrowed-types)
+            (update-in [:mapping :binding-origins]
+                       #(into {} (map (fn [[[[owner _] _ :as address] id]]
+                                        (if-let [[scope path] (addresses id)]
+                                          [[[owner scope] path] id]
+                                          [address id]))) %))))
+      plan)))
+
+
 (defn- package-plan
   [source package-names]
   (let [packages (when (seq package-names) (loader/load-packages package-names))
@@ -100,36 +126,21 @@
         ;; Query bindings can be dependencies of the scoped callback writers.
         plan (query/replay source plan with-schema history)
         plan (annotations/replay source plan field-domains with-schema history)
-        cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        {:keys [addresses additions borrowed-types implicit-members]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains) forwards (:prepared field-domains))]
-    (let [verified (forward/verify-addresses
-                     (if (seq addresses)
-                       (let [locate (fn [id row]
-                                      (if-let [[scope path] (addresses id)]
-                                        (assoc row :scope-path scope :target-path path)
-                                        row))]
-                         (-> plan
-                             (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                             (not (and (= :cross-reference-input code) (addresses id)))) %))
-                             (update-in [:additions :input-binding] #(mapv (fn [row] (locate (:id row) row)) %))
-                             (update-in [:additions :input-binding-version] #(mapv (fn [row] (locate (:input-binding-id row) row)) %))
-                             (update :additions #(merge-with into % additions))
-                             (borrowed/attach implicit-members borrowed-types)
-                             (update-in [:mapping :binding-origins]
-                                        #(into {} (map (fn [[[[owner _] _ :as address] id]]
-                                                         (if-let [[scope path] (addresses id)]
-                                                           [[[owner scope] path] id]
-                                                           [address id]))) %))))
-                       plan) forwards)
-          annotated (annotations/replay source verified field-domains with-schema history)
-          request-wrappers (parser-wrappers/replay source annotated with-schema history)
-          branch-inputs (annotations/replay-branch-reference
-                          source (positional/replay source request-wrappers field-domains with-schema history)
-                          field-domains with-schema history)
-          route-inputs (callback-maps/replay source branch-inputs with-schema
-                                             (get-in packages [:base-fn-defs :_callback-envelope-value]))
-          route-inputs (callback-maps/replay-positional source route-inputs with-schema)]
-      (native-links/replay-direct-writers source route-inputs field-domains with-schema))))
+        scoped-writers #(install-scoped-writers source % packages with-schema history field-domains forwards)
+        verified (forward/verify-addresses (scoped-writers plan) forwards)
+        annotated (annotations/replay source verified field-domains with-schema history)
+        request-wrappers (parser-wrappers/replay source annotated with-schema history)
+        branch-inputs (annotations/replay-branch-reference
+                        source (positional/replay source request-wrappers field-domains with-schema history)
+                        field-domains with-schema history)
+        route-inputs (callback-maps/replay source branch-inputs with-schema
+                                           (get-in packages [:base-fn-defs :_callback-envelope-value]))
+        route-inputs (callback-maps/replay-positional source route-inputs with-schema)
+        physical (native-links/replay-direct-writers source route-inputs field-domains with-schema)]
+    ;; Later passes can make an original nested reader available to its writer.
+    (if (= (count (:exceptions verified)) (count (:exceptions physical)))
+      physical
+      (scoped-writers physical))))
 
 
 (defn- source-plan

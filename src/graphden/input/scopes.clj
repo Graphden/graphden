@@ -12,12 +12,12 @@
        (sort-by (comp str :binding-id))))
 
 
-(defn- overlays-for
-  [rows binding-id]
-  (into []
-        (comp (filter #(= binding-id (first (:scope-path %))))
-              (map #(update % :scope-path (fn [path] (subvec path 1)))))
-        rows))
+(defn- overlays-by-use
+  [rows]
+  (reduce (fn [grouped row]
+            (let [path (:scope-path row)]
+              (update grouped (first path) (fnil conj []) (assoc row :scope-path (subvec path 1)))))
+          {} rows))
 
 
 (defn- validate-use-paths!
@@ -51,22 +51,23 @@
                     entries (reference-entries node)]
                 (validate-use-paths! node entries)
                 (vswap! nodes assoc path (dissoc node :scoped-rows))
-                (doseq [{:keys [address binding-id expression reference] :as entry} entries]
-                  (let [mode (:mode reference)
-                        ref-id (or (:resolver-fn-id expression) (:fn-id expression))
-                        child-path (conj path binding-id)
-                        edge {:from address :to [root-fn-id child-path]
-                              :binding-id binding-id :target-fn-id ref-id :mode mode}]
-                    (when-not (= :identity mode)
-                      (vswap! edges conj edge))
-                    (cond
-                      (contains? #{:value :callable-producer :graph-callable :resolved-value} mode)
-                      (if (contains? (conj lineage target) ref-id)
-                        (context/reject! :reference-cycle {:address address :target-fn-id ref-id})
-                        (visit ref-id child-path (overlays-for (:scoped-rows node) binding-id)
-                               (conj lineage target) entry))
-                      (= :unresolved mode)
-                      (vswap! gaps conj {:code :reference-mode-required :address address}))))))]
+                (let [overlays (overlays-by-use (:scoped-rows node))]
+                  (doseq [{:keys [address binding-id expression reference] :as entry} entries]
+                    (let [mode (:mode reference)
+                          ref-id (or (:resolver-fn-id expression) (:fn-id expression))
+                          child-path (conj path binding-id)
+                          edge {:from address :to [root-fn-id child-path]
+                                :binding-id binding-id :target-fn-id ref-id :mode mode}]
+                      (when-not (= :identity mode)
+                        (vswap! edges conj edge))
+                      (cond
+                        (contains? #{:value :callable-producer :graph-callable :resolved-value} mode)
+                        (if (contains? (conj lineage target) ref-id)
+                          (context/reject! :reference-cycle {:address address :target-fn-id ref-id})
+                          (visit ref-id child-path (get overlays binding-id [])
+                                 (conj lineage target) entry))
+                        (= :unresolved mode)
+                        (vswap! gaps conj {:code :reference-mode-required :address address})))))))]
       (visit root-fn-id [] [] #{} nil)
       (let [ordered (sort-by (comp (partial mapv str) key) @nodes)
             local-diagnostics (into []

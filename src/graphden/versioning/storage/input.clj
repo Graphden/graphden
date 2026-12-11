@@ -62,6 +62,33 @@
   (and target (or (tenancy/platform-tier? (:org-id target)) (= (:org-id owner) (:org-id target)))))
 
 
+(defn- field-member
+  [members record field]
+  (some #(when (= field (:slot-id %)) %) (get members record)))
+
+
+(defn- inherited-field?
+  [{:keys [fns members] :as view} row owner field]
+  (let [order (inheritance/declaration-order view owner)
+        contributors (for [id (butlast order)
+                           :let [origin (get fns id)
+                                 container (or (:input-type-fn-id origin) id)
+                                 member (field-member members container field)]
+                           :when member]
+                       [origin (get fns container) member])]
+    (when (seq contributors)
+      (doseq [entities contributors entity entities]
+        (when-not (valid-reference? row entity)
+          (reject! :invalid-reference)))
+      ;; Only declarations contribute fields. The compiler also checks name
+      ;; collisions, hidden native fields and incompatible inherited types.
+      (let [types (keep (comp :input-type-fn-id fns) order)
+            members (reduce #(if (contains? %1 %2) %1 (assoc %1 %2 [])) members types)
+            ctx (assoc view :members members :bindings {} :field-default-required? false)
+            contract (:contract (inheritance/declared-view ctx owner))]
+        (some #(= field (:id %)) (:fields contract))))))
+
+
 (defn- resolve-path!
   [{:keys [fns fields members] :as view} row scope path & [record-id]]
   (let [owner (get fns (scoped-owner view row scope))
@@ -71,14 +98,16 @@
     (doseq [entity [owner (get fns input-id)]]
       (when-not (valid-reference? row entity)
         (reject! :invalid-reference)))
-    (reduce (fn [type-id field-id]
-              (doseq [entity [(get fns type-id) (get fields field-id)]]
-                (when-not (valid-reference? row entity)
-                  (reject! :invalid-reference)))
-              (when-not (some #(= field-id (:slot-id %)) (get members type-id))
-                (reject! :unknown-field))
-              (or (:type-fn-id (get fields field-id)) (reject! :unknown-field)))
-            input-id path)))
+    (reduce-kv (fn [type-id depth field-id]
+                 (doseq [entity [(get fns type-id) (get fields field-id)]]
+                   (when-not (valid-reference? row entity)
+                     (reject! :invalid-reference)))
+                 (when-not (or (field-member members type-id field-id)
+                               (and (zero? depth) (nil? record-id) (seq (:parent-ids owner))
+                                    (inherited-field? view row (:id owner) field-id)))
+                   (reject! :unknown-field))
+                 (or (:type-fn-id (get fields field-id)) (reject! :unknown-field)))
+               input-id path)))
 
 
 (defn validate-row!

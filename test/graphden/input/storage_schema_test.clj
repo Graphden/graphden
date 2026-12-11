@@ -4,6 +4,7 @@
     [graphden.crud.request :as request]
     [graphden.input.access :as access]
     [graphden.input.rows :as rows]
+    [graphden.packages.records.ids :as ids]
     [graphden.schema.graph.schema :as graph]
     [graphden.schema.malli.core :as malli]
     [graphden.schema.protocol.protocol :as schema]
@@ -143,3 +144,30 @@
       (is (= :invalid-scope (validate (assoc-in view [:bindings overlay :scope-path] [alternate])))))
     (testing "An owner deeper in the path cannot introduce an overlay at the earlier frame"
       (is (= :invalid-scope (validate (assoc-in view [:bindings overlay :fn-id] shared)))))))
+
+
+(deftest inherited-membership-only-opens-the-top-level-input-field
+  (let [[parent child sibling parent-input child-input sibling-input nested outer inner other]
+        (repeatedly 10 random-uuid)
+        text (ids/primitive-fn-id :text)
+        view {:fns {parent {:id parent :input-type-fn-id parent-input}
+                    child {:id child :input-type-fn-id child-input :parent-ids [parent]}
+                    sibling {:id sibling :input-type-fn-id sibling-input}
+                    parent-input {:id parent-input} child-input {:id child-input}
+                    sibling-input {:id sibling-input} nested {:id nested} text {:id text}}
+              :members {parent-input [{:slot-id outer}] sibling-input [{:slot-id other}] nested [{:slot-id inner}]}
+              :fields {outer {:id outer :name "outer" :type-fn-id nested}
+                       inner {:id inner :name "inner" :type-fn-id text}
+                       other {:id other :name "outer" :type-fn-id nested}}
+              :bindings {}}
+        row {:id (random-uuid) :fn-id child :scope-path [] :target-path [outer inner]
+             :expression-kind "value" :value-present true :value "ok"}
+        check (fn [g r]
+                (try (input-storage/validate-row! g r)
+                     (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
+    (is (= row (check view row)))
+    (is (= :unknown-field (check view (assoc row :target-path [other]))))
+    (is (= :unknown-field (check view (assoc row :target-path [outer outer]))))
+    (is (= :invalid-reference (check (assoc-in view [:members parent-input 0 :org-id] "foreign") row)))
+    (doseq [id [parent parent-input nested]]
+      (is (= :invalid-reference (check (assoc-in view [:fns id :org-id] "foreign") row))))))

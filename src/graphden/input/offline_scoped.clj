@@ -824,7 +824,7 @@
 
 (defn- stamped-row
   [row identity-key version]
-  (assoc (merge row (select-keys version version-stamp-keys))
+  (assoc (merge (dissoc row :org-id) (select-keys version version-stamp-keys))
          identity-key (:id row) :id (migration/derived-id :lexical-version (:id row) (:id version))))
 
 

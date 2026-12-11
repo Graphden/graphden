@@ -181,7 +181,8 @@
 
 (defn- projection-version
   [row identity version]
-  (assoc (merge row (select-keys version [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
+  (assoc (merge (dissoc row :org-id)
+                (select-keys version [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
          identity (:id row) :id (migration/derived-id :annotated-input-version (:id row) (:id version))))
 
 
@@ -363,7 +364,7 @@
                       member {:id (migration/derived-id :json-request-member owner)
                               :fn-id input-id :slot-id field :position position
                               :org-id (get-in graph [:fn-map owner :org-id])}]
-                  {:member member :versions (mapv #(projection-version (dissoc member :org-id) :fn-slot-id %) versions)}))))
+                  {:member member :versions (mapv #(projection-version member :fn-slot-id %) versions)}))))
           (sort owners))))
 
 

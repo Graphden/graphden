@@ -1049,30 +1049,37 @@
              (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure))))))))
 
 
-(deftest a-nested-projection-can-read-a-root-frame-cell-through-an-active-callback
+(deftest a-nested-projection-can-read-an-ancestor-frame-cell-through-an-active-callback
   (let [[id outer edge key target] (repeatedly 5 random-uuid)
         root [id []]
         owner [id [outer]]
         callback [id [outer edge]]
         source [owner [key]]
         address [callback [target]]
+        outer-creator [root [(random-uuid)]]
         creator [owner [(random-uuid)]]
         binding {:expression {:kind :projection :scope owner :path [key]} :reference {:mode :projection :source source}}
         enclosing (#'ir/enclosing-projection-scope #{callback} address binding)
         scopes {root {} owner {} callback {}}
         expressions {source {:op :supplied} address {:op :read :source source :enclosing-projection enclosing}}
-        layouts (fn [expressions detachable?]
-                  (try (set (keys (#'ir/frame-layouts root scopes expressions
-                                                      {creator {:scope callback :record-addresses #{} :detachable? detachable?}} [] #{} nil)))
+        layouts (fn [expressions closures]
+                  (try (set (keys (#'ir/frame-layouts root scopes expressions closures [] #{} nil)))
                        (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
     (is (= owner enclosing))
     (is (nil? (#'ir/enclosing-projection-scope #{} address binding)))
-    (is (nil? (#'ir/enclosing-projection-scope #{owner callback} address binding)))
+    (is (nil? (#'ir/enclosing-projection-scope #{owner} address binding)))
+    (is (= owner (#'ir/enclosing-projection-scope #{owner callback} address binding)))
     (is (nil? (#'ir/enclosing-projection-scope #{callback} address (assoc-in binding [:expression :path] [(random-uuid)]))))
     (is (nil? (#'ir/enclosing-projection-scope #{callback} [[id [(random-uuid)]] [target]] binding)))
-    (is (= #{root callback} (layouts expressions false)))
-    (is (= :cross-frame-expression (layouts expressions true)))
-    (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) false)))))
+    (let [inner {creator {:scope callback :record-addresses #{}}}
+          nested (assoc inner outer-creator {:scope owner :record-addresses #{} :detachable? true})
+          detached (assoc-in nested [creator :detachable?] true)
+          lifetime-input {:root-scope root :scopes {(second callback) {:bindings {address binding}}}}]
+      (is (= #{root callback} (layouts expressions inner)))
+      (is (= #{root owner callback} (layouts expressions nested)))
+      (is (= #{callback} (:dependent (#'ir/projection-lifetimes lifetime-input expressions))))
+      (is (= :cross-frame-expression (layouts expressions detached)))
+      (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) inner))))))
 
 
 (deftest route-handler-keeps-only-verified-supplied-cells-after-return

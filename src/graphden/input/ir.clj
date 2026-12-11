@@ -1161,16 +1161,21 @@
         lexical-value-owner))))
 
 
+(defn- enclosing-callback
+  [callbacks [root path]]
+  (some (fn [depth]
+          (let [scope [root (subvec path 0 depth)]]
+            (when (contains? callbacks scope) scope)))
+        (range (count path) 0 -1)))
+
+
 (defn- enclosing-projection-scope
-  "The read crosses an active callback, while its exact source lives in an
-   ordinary invocation of this root frame."
-  [callbacks [[root use-path]] {:keys [expression reference]}]
-  (let [[[owner path :as scope] field] (:source reference)]
-    (when (and (seq callbacks) (= root owner) (vector? path) (seq path) (< (count path) (count use-path))
-               (= path (subvec use-path 0 (count path)))
+  "The stored projection reads from an ancestor invocation across a callback boundary."
+  [callbacks [reader] {:keys [expression reference]}]
+  (let [[[_ path :as scope] field] (:source reference)]
+    (when (and (seq callbacks) (vector? path) (seq path) (ancestor-scope? scope reader)
                (= {:kind :projection :scope scope :path field} expression)
-               (not-any? #(contains? callbacks [root (subvec path 0 %)]) (range 1 (inc (count path))))
-               (some #(contains? callbacks [root (subvec use-path 0 %)]) (range (inc (count path)) (inc (count use-path)))))
+               (not= (enclosing-callback callbacks scope) (enclosing-callback callbacks reader)))
       scope)))
 
 
@@ -1698,7 +1703,7 @@
     (supplied-record-containers! by-address expressions targets)))
 
 
-(defn- root-projection-lifetimes
+(defn- projection-lifetimes
   [analysis expressions]
   (let [root (:root-scope analysis)
         parameters (into #{} (mapcat #(map :target (:call-sites %))) (vals (:closures analysis)))]
@@ -1714,7 +1719,8 @@
           (cond
             (and projection? (= root (first source)) (= :literal (get-in expressions [source :op])))
             (reduce #(update-in %1 [:literal-addresses %2] (fnil conj #{}) source) lifetimes parents)
-            (or projection? enclosing-default?) (update lifetimes :dependent into parents)
+            projection? (update lifetimes :dependent into (drop (count (second (first source))) parents))
+            enclosing-default? (update lifetimes :dependent into parents)
             :else lifetimes)))
       {:dependent #{} :literal-addresses {}} expressions)))
 
@@ -1727,14 +1733,6 @@
                     (for [depth (range (inc (count (second lexical-value-owner))) (inc (count path)))]
                       [root (subvec path 0 depth)]))))
         expressions))
-
-
-(defn- enclosing-callback
-  [callbacks [root path]]
-  (some (fn [depth]
-          (let [scope [root (subvec path 0 depth)]]
-            (when (contains? callbacks scope) scope)))
-        (range (count path) 0 -1)))
 
 
 (defn- enclosing-parameter?
@@ -1779,7 +1777,7 @@
   (let [plans (:closures analysis)
         addresses (into #{} (keep (fn [[address expr]] (when (= :closure (:op expr)) address))) expressions)
         lifetimes (when (and detached-closures? (seq plans))
-                    (root-projection-lifetimes analysis expressions))
+                    (projection-lifetimes analysis expressions))
         root-dependent (when lifetimes (into (:dependent lifetimes) (enclosing-value-callbacks expressions)))
         parameter-owners (reduce-kv (fn [owners address {:keys [call-sites]}]
                                       (reduce (fn [owners {:keys [target]}]
@@ -1926,7 +1924,8 @@
                         (and (not= local (if (external source) (owner (first source)) (address-owner source)))
                              (or (and (:detachable? callback) (not detached-literal?))
                                  (and (not= root (first source))
-                                      (not (and (= enclosing-projection (first source)) (= root (address-owner source))))
+                                      (not (and (= enclosing-projection (first source))
+                                                (ancestor-scope? (address-owner source) local)))
                                       (not (and (contains? lexical-addresses source)
                                                 (or (= (first address) (first source))
                                                     (direct-list-operand? scopes address source))))

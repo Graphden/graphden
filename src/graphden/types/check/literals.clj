@@ -84,11 +84,16 @@
 
 
 (defn classify-input-literal
-  "Infer a V2 input literal, where the empty vector has type List<Never>."
+  "Infer the shape of a V2 input literal, including tagged sets and map keys."
   [value]
-  (if (and (vector? value) (empty? value))
-    [:list :never]
-    (classify-literal value)))
+  (let [domain (fn [items]
+                 (types/make-union (mapv #(or (classify-input-literal %) :any) items)))]
+    (cond
+      (and (vector? value) (empty? value)) [:list :never]
+      (set? value) [:set (if (seq value) (domain value) :never)]
+      (and (map? value) (some #(not (or (keyword? %) (string? %))) (keys value)))
+      [:map (domain (keys value)) (domain (vals value))]
+      :else (classify-literal value))))
 
 
 (defn fn-type-bound-effects

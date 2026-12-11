@@ -9,13 +9,17 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const expectedType = rename ? null : dereferenceType(type);
   const nullableText = Array.isArray(expectedType) && expectedType.length === 3 && expectedType[0] === 'union'
     && expectedType.includes('text') && expectedType.includes('null');
+  const nonNullTypes = (Array.isArray(expectedType) && expectedType[0] === 'union'
+    ? expectedType.slice(1) : [expectedType]).filter(member => member !== 'null');
+  const taggedOnly = nonNullTypes.length > 0 && nonNullTypes.every(member =>
+    member === 'uuid' || (Array.isArray(member) && member[0] === 'set'));
   const tagged = field.editValueFormat === 'tagged';
   const valueKind = !rename && (structuredRunValueKind(type) === 'text' || nullableText) ? 'text' : 'any';
   const compound = !rename && !scalarModes?.length && !nullableText
-    && (tagged || expectedType === 'any' || (valueKind !== 'text' && expectedType && typeof expectedType === 'object'));
+    && (tagged || taggedOnly || expectedType === 'any' || (valueKind !== 'text' && expectedType && typeof expectedType === 'object'));
   const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
   const {text = valueKind === 'text' ? field.editValue ?? '' : JSON.stringify(field.editValue, null, compound ? 2 : 0) ?? '',
-    nullValue = storedNull, format = tagged ? 'tagged' : ''} = draft;
+    nullValue = storedNull, format = tagged || (taggedOnly && !storedNull) ? 'tagged' : ''} = draft;
   const modeButtons = [];
   let formatControl;
   let nullOption;
@@ -99,6 +103,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         formatControl.value = format;
         host.insertBefore(formatControl, control);
         modeButtons.push(formatControl);
+        if (taggedOnly) {
+          const sample = nonNullTypes[0] === 'uuid' ? '["uuid", "00000000-0000-0000-0000-000000000001"]' : '["set", []]';
+          const updatePlaceholder = () => { control.placeholder = formatControl.value === 'tagged' ? sample : ''; };
+          formatControl.addEventListener('change', updatePlaceholder);
+          updatePlaceholder();
+        }
       }
       if (typeof openFnPicker === 'function') {
         const addButton = (caption, select) => {

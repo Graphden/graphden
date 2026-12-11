@@ -17,7 +17,7 @@
 (defn decode-typed-literal
   [value]
   (try
-    (wire/decode-value value)
+    (wire/decode-input-value value)
     (catch clojure.lang.ExceptionInfo error
       (if (= :browser-plan/unsupported (:type (ex-data error)))
         (throw (ex-info "Invalid structured literal" {:type :input/invalid-wire-value}))
@@ -45,10 +45,10 @@
   "Return an exact, bounded editor representation of a stored literal."
   [modes value]
   (try
-    (let [encoded (wire/encode-value value)]
+    (let [encoded (wire/encode-input-value value)]
       (cond
         modes {:edit-value (encode-literal value)}
-        (or (map? value) (vector? value) (keyword? value))
+        (or (map? value) (vector? value) (keyword? value) (set? value) (uuid? value))
         {:edit-value encoded :edit-value-format "tagged"}
         :else {:edit-value value}))
     (catch clojure.lang.ExceptionInfo error

@@ -5,8 +5,10 @@
     [graphden.crud.request :as request]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
+    [graphden.executor.browser-plan :as browser-wire]
     [graphden.input.context :as context]
-    [graphden.input.wire-values :as wire]))
+    [graphden.input.wire-values :as wire]
+    [graphden.types.check.literals :as literals]))
 
 
 (defn- keyword-field
@@ -84,3 +86,20 @@
     (is (= {} (wire/decode-arguments formats {})))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
           (wire/decode-arguments formats {:options {:record ["map" "not-entries"]}})))))
+
+
+(deftest tagged-edits-preserve-sets-uuids-and-non-string-map-keys
+  (let [id (random-uuid)
+        input {17 #{nil false id :name (float 0.3)} id ["set" [1.25]]}
+        encoded (:edit-value (wire/edit-literal nil input))
+        json-body (request/read-json-body {:body (json/generate-string {:value encoded})})]
+    (is (= input (wire/decode-typed-literal (:value json-body))))
+    (is (= :map (first (literals/classify-input-literal input))))
+    (is (= [:set :keyword] (literals/classify-input-literal #{:name})))
+    (is (= #{:name} (wire/decode-typed-literal (:edit-value (wire/edit-literal nil #{:name})))))
+    (is (= id (wire/decode-typed-literal (:edit-value (wire/edit-literal nil id)))))
+    (is (= {:edit-value 1.25} (wire/edit-literal nil 1.25)))
+    (is (thrown? clojure.lang.ExceptionInfo (browser-wire/decode-value encoded)))
+    (is (thrown? clojure.lang.ExceptionInfo (browser-wire/encode-value input)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
+          (wire/decode-typed-literal ["set" [["nil"] ["nil"]]])))))

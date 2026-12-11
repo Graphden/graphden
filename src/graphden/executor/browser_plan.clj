@@ -69,16 +69,16 @@
 
 
 (defn- encode-map
-  [v depth remaining sequences?]
+  [v depth remaining {:keys [authoring?] :as options}]
   ["map" (mapv (fn [[k value]]
-                 (when-not (or (keyword? k) (string? k))
+                 (when-not (or authoring? (keyword? k) (string? k))
                    (reject! :unsupported-map-key {}))
-                 [(encode* k depth remaining sequences?) (encode* value depth remaining sequences?)])
+                 [(encode* k depth remaining options) (encode* value depth remaining options)])
                v)])
 
 
 (defn- encode*
-  [v depth remaining sequences?]
+  [v depth remaining {:keys [authoring? sequences?] :as options}]
   (value-budget! depth remaining)
   (cond
     (nil? v) ["nil"]
@@ -91,8 +91,12 @@
                    ["keyword" (some-> (namespace v) checked-string)
                     (checked-string (name v))])
     (or (vector? v) (and sequences? (sequential? v)))
-    ["vector" (mapv #(encode* % (inc depth) remaining sequences?) v)]
-    (map? v) (encode-map v (inc depth) remaining sequences?)
+    ["vector" (mapv #(encode* % (inc depth) remaining options) v)]
+    (map? v) (encode-map v (inc depth) remaining options)
+    (and authoring? (set? v)) ["set" (mapv #(encode* % (inc depth) remaining options) v)]
+    (and authoring? (uuid? v)) ["uuid" (str v)]
+    (and authoring? (float? v) (Double/isFinite (double v)))
+    [(if (instance? Float v) "float32" "float") (str v)]
     :else (reject! :unsupported-value {})))
 
 
@@ -100,31 +104,37 @@
   "Encode bounded data without conflating keywords, strings or carrier-shaped
    user vectors/maps. Only string/keyword map keys and safe integers are allowed."
   [v]
-  (encode* v 0 (volatile! max-value-nodes) false))
+  (encode* v 0 (volatile! max-value-nodes) nil))
+
+
+(defn encode-input-value
+  "Encode a structured binding value with its collection and key types."
+  [value]
+  (encode* value 0 (volatile! max-value-nodes) {:authoring? true}))
 
 
 (defn literal-encoder
   "Create a tagged encoder with one shared value-node budget for a whole plan."
   []
   (let [remaining (volatile! max-value-nodes)]
-    (fn [value] (encode* value 0 remaining false))))
+    (fn [value] (encode* value 0 remaining nil))))
 
 
 (defn encode-result
   "Encode an evaluated result, materializing finite sequences under the same
    node/depth limits. Unlike literal export, this accepts a lazy :list result."
   [v]
-  (encode* v 0 (volatile! max-value-nodes) true))
+  (encode* v 0 (volatile! max-value-nodes) {:sequences? true}))
 
 
 (defn- decode-map
-  [pairs depth remaining]
+  [pairs depth remaining authoring?]
   (when-not (vector? pairs) (reject! :invalid-map {}))
   (reduce (fn [acc pair]
             (when-not (and (vector? pair) (= 2 (count pair)))
               (reject! :invalid-map-entry {}))
-            (let [[k v] (mapv #(decode* % depth remaining) pair)]
-              (when-not (or (keyword? k) (string? k))
+            (let [[k v] (mapv #(decode* % depth remaining authoring?) pair)]
+              (when-not (or authoring? (keyword? k) (string? k))
                 (reject! :unsupported-map-key {}))
               (when (contains? acc k) (reject! :duplicate-map-key {}))
               (assoc acc k v)))
@@ -132,8 +142,19 @@
           pairs))
 
 
+(defn- decode-authoring-float
+  [tag payload authoring?]
+  (when-not authoring? (reject! :unknown-value-tag {}))
+  (let [parsed (when (and (string? payload) (<= 1 (count payload) 32)) (parse-double payload))
+        value (when (and (some? parsed) (Double/isFinite (double parsed)))
+                (if (= "float32" tag) (float parsed) parsed))]
+    (if (and (some? value) (Double/isFinite (double value)))
+      value
+      (reject! :invalid-float {}))))
+
+
 (defn- decode*
-  [wire depth remaining]
+  [wire depth remaining authoring?]
   (value-budget! depth remaining)
   (when-not (and (vector? wire) (string? (first wire)))
     (reject! :invalid-wire-value {}))
@@ -152,16 +173,33 @@
                   (when v (checked-string v))
                   (keyword v (checked-string n)))
       "vector" (if (vector? v)
-                 (mapv #(decode* % (inc depth) remaining) v)
+                 (mapv #(decode* % (inc depth) remaining authoring?) v)
                  (reject! :invalid-vector {}))
-      "map" (decode-map v (inc depth) remaining)
+      "map" (decode-map v (inc depth) remaining authoring?)
+      "set" (if authoring?
+              (let [_ (when-not (vector? v) (reject! :invalid-set {}))
+                    members (into #{} (map #(decode* % (inc depth) remaining authoring?)) v)]
+                (when-not (= (count members) (count v)) (reject! :duplicate-set-member {}))
+                members)
+              (reject! :unknown-value-tag {}))
+      "uuid" (if authoring?
+               (or (when (and (string? v) (= 36 (count v))) (parse-uuid v))
+                   (reject! :invalid-uuid {}))
+               (reject! :unknown-value-tag {}))
+      ("float" "float32") (decode-authoring-float tag v authoring?)
       (reject! :unknown-value-tag {}))))
 
 
 (defn decode-value
   "Decode the tagged browser wire value, rejecting ambiguous or unbounded data."
   [wire]
-  (decode* wire 0 (volatile! max-value-nodes)))
+  (decode* wire 0 (volatile! max-value-nodes) false))
+
+
+(defn decode-input-value
+  "Decode a bounded structured binding literal."
+  [wire]
+  (decode* wire 0 (volatile! max-value-nodes) true))
 
 
 (defn supported-primitive-ids
@@ -178,7 +216,7 @@
 (defn- literal-expr
   [v context]
   (try
-    {:kind "literal" :value (encode* v 0 (:value-budget context) false)}
+    {:kind "literal" :value (encode* v 0 (:value-budget context) nil)}
     (catch clojure.lang.ExceptionInfo e
       (reject! (:reason (ex-data e)) context))))
 

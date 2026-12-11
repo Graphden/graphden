@@ -91,6 +91,11 @@
     :after [:union :null [:list :any]] :before-required true :after-required false
     :source (field "app.common" :_method-map-with-middleware :middleware) :default-nil? true
     :restore-from-original? true}
+   (field "web.tests" :_wt-resp-sig :resp)
+   {:before [:map :any :any] :before-id (ids/primitive-fn-id :jsonb)
+    :after :any :before-required true :after-required false
+    :source #uuid "6b18030a-3772-579c-bdf0-33e42e3fcaa6" :default-nil? true
+    :restore-from-original? true :declared-input? true}
    (field "web.crud" :json-handler :data)
    {:before :jsonb :before-id (ids/primitive-fn-id :jsonb)
     :after :jsonb :before-required true :after-required false

@@ -44,7 +44,8 @@
                   :args {:value {:parent :get-in :args {:map {:as :resp} :path [{:value :headers} {:value :Cache-Control}] :default nil}}
                          :default {:parent :get-in :args {:map {:as :resp} :path [{:value :headers} {:value "Cache-Control"}] :default nil}}}}
                  {:parent :get :args {:coll {:as :resp} :key {:value :body} :default nil}}]
-          :resp {:type [:map :any :any] :description "The Ring response under test. Typed as a plain map, not `:ring-response-shape`: a response built inline computes `:status :int`, which cannot be proved to satisfy the shape's `[:refine :int [:and [:>= 100] [:<= 599]]]`, and this helper only reads three keys."}}}
+          :resp {:type :any :required false
+                 :description "The Ring response under test. The lookups return nil for absent response keys."}}}
 
   ;; Ring handlers for the wrap tests. A handler that ignores the request
   ;; declares `:lambda-params []`; one that reads it declares `[:request]`.

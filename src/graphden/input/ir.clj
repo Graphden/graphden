@@ -12,8 +12,8 @@
     [graphden.input.generic-runtime :as generic]
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
-    [graphden.input.json-request-reads :as json-request]
     [graphden.input.lazy-list-abi :as lazy-list]
+    [graphden.input.legacy-lookup-reads :as legacy-lookups]
     [graphden.input.list-builder :as lists]
     [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.list-read-domain :as list-domain]
@@ -700,7 +700,7 @@
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (json-request/read-type analysis expressions scopes (::input-bindings analysis) address))
+                        (legacy-lookups/read-type analysis expressions scopes (::input-bindings analysis) address))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)

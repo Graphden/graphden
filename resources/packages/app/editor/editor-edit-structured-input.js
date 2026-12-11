@@ -50,9 +50,16 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         host.appendChild(prompt);
         return null;
       }
-      const control = document.createElement(compound && !ref ? 'textarea' : 'input');
-      if (control.tagName === 'INPUT') control.type = 'text';
-      else control.rows = 6;
+      const multiline = !ref && (compound || valueKind === 'text');
+      const control = document.createElement(multiline ? 'textarea' : 'input');
+      if (multiline) {
+        control.rows = compound ? 6 : 2;
+        control.addEventListener('keydown', event => {
+          if (event.key === 'Enter' && event.shiftKey) event.stopImmediatePropagation();
+        });
+      } else {
+        control.type = 'text';
+      }
       control.className = 'arg-value-edit-input';
       if (rename) {
         control.setAttribute('aria-label', 'New name for ' + label);

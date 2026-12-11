@@ -50,3 +50,17 @@
     (is (nil? (wire/scalar-modes type)))
     (is (= ["keyword" nil "delete"] (wire/decode-literal (wire/scalar-modes type) (:argument body))))
     (is (= body (wire/decode-arguments (wire/keyword-routes surface) body)))))
+
+
+(deftest editable-compound-literals-preserve-key-kinds-and-tag-shaped-vectors
+  (let [value {:status :delete
+               :headers {"Content-Type" "application/json"}
+               :items [["keyword" nil "ordinary"] nil ":delete"]}
+        {:keys [edit-value edit-value-format]} (wire/edit-literal nil value)
+        received (request/read-json-body {:body (json/generate-string {:value edit-value})})]
+    (is (= "tagged" edit-value-format))
+    (is (= value (wire/decode-typed-literal (:value received))))
+    (is (= {:edit-value "false"} (wire/edit-literal nil "false")))
+    (is (= {:edit-value nil} (wire/edit-literal nil nil)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
+          (wire/decode-typed-literal ["map" [["status" ["keyword" nil ""]]]])))))

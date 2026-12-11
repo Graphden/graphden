@@ -1,5 +1,5 @@
 (ns graphden.input.wire-values
-  "Tagged keywords on closed scalar input fields of HTTP Run and authoring."
+  "Exact literal transport for structured input authoring and closed Run scalars."
   (:require
     [graphden.executor.browser-plan :as wire]
     [graphden.types.core :as types]))
@@ -14,13 +14,23 @@
       (filterv members [:text :keyword :null]))))
 
 
+(defn decode-typed-literal
+  [value]
+  (try
+    (wire/decode-value value)
+    (catch clojure.lang.ExceptionInfo error
+      (if (= :browser-plan/unsupported (:type (ex-data error)))
+        (throw (ex-info "Invalid structured literal" {:type :input/invalid-wire-value}))
+        (throw error)))))
+
+
 (defn decode-literal
   [modes value]
   (if (and (seq modes) (vector? value) (= "keyword" (first value)))
     (try
-      (wire/decode-value value)
+      (decode-typed-literal value)
       (catch clojure.lang.ExceptionInfo error
-        (if (= :browser-plan/unsupported (:type (ex-data error)))
+        (if (= :input/invalid-wire-value (:type (ex-data error)))
           (throw (ex-info "Invalid structured keyword" {:type :input/invalid-wire-value}))
           (throw error))))
     value))
@@ -29,6 +39,21 @@
 (defn encode-literal
   [value]
   (if (keyword? value) (wire/encode-value value) value))
+
+
+(defn edit-literal
+  "Return an exact, bounded editor representation of a stored literal."
+  [modes value]
+  (try
+    (let [encoded (wire/encode-value value)]
+      (cond
+        modes {:edit-value (encode-literal value)}
+        (or (map? value) (vector? value) (keyword? value))
+        {:edit-value encoded :edit-value-format "tagged"}
+        :else {:edit-value value}))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (= :browser-plan/unsupported (:type (ex-data error)))
+        (throw error)))))
 
 
 (defn keyword-routes

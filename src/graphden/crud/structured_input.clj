@@ -189,13 +189,16 @@
     (into [] (keep (fn [field]
                      (let [id (:binding-id field)
                            row (get-in ctx [:bindings id])
-                           modes (wire-values/scalar-modes (:type field))]
+                           modes (wire-values/scalar-modes (:type field))
+                           target (get-in ctx [:fns (:ref-fn-id row)])]
                        (when-let [version (get versions id)]
                          (cond-> (assoc field :version-id version)
                            modes (assoc :scalar-input-modes modes)
-                           (and modes (= "value" (:expression-kind row)))
-                           (assoc :edit-value (wire-values/encode-literal (:value row)))
-                           (used id) (assoc :has-scoped-bindings true)))))) fields)))
+                           (used id) (assoc :has-scoped-bindings true)
+                           (and (not (used id)) (= "value" (:expression-kind row)))
+                           (merge (wire-values/edit-literal modes (:value row)))
+                           (and (not (used id)) target)
+                           (assoc :edit-ref (select-keys target [:id :name]))))))) fields)))
 
 
 (defn editable-binding?

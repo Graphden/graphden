@@ -2,15 +2,22 @@
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
   const {path, type, bindingId, versionId, scalarModes} = field;
-  const {ref, text = '', nullValue = false, scalarDraft} = draft;
+  const {ref = field.editRef, scalarDraft} = draft;
   const label = path.join('.');
   const rename = action === 'rename';
   const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove', rename: 'Rename'}[action];
   const expectedType = rename ? null : dereferenceType(type);
   const nullableText = Array.isArray(expectedType) && expectedType.length === 3 && expectedType[0] === 'union'
     && expectedType.includes('text') && expectedType.includes('null');
-  const valueKind = expectedType === 'text' || nullableText ? 'text' : 'any';
+  const tagged = field.editValueFormat === 'tagged';
+  const valueKind = !rename && (structuredRunValueKind(type) === 'text' || nullableText) ? 'text' : 'any';
+  const compound = !rename && !scalarModes?.length && !nullableText
+    && (tagged || (valueKind !== 'text' && expectedType && typeof expectedType === 'object'));
+  const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
+  const {text = valueKind === 'text' ? field.editValue ?? '' : JSON.stringify(field.editValue, null, compound ? 2 : 0) ?? '',
+    nullValue = storedNull, format = tagged ? 'tagged' : ''} = draft;
   const modeButtons = [];
+  let formatControl;
   let nullOption;
   let scalar;
   const reopen = (nextDraft) => {
@@ -43,8 +50,9 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         host.appendChild(prompt);
         return null;
       }
-      const control = document.createElement('input');
-      control.type = 'text';
+      const control = document.createElement(compound && !ref ? 'textarea' : 'input');
+      if (control.tagName === 'INPUT') control.type = 'text';
+      else control.rows = 6;
       control.className = 'arg-value-edit-input';
       if (rename) {
         control.setAttribute('aria-label', 'New name for ' + label);
@@ -53,7 +61,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         return control;
       }
       control.setAttribute('aria-label', (ref ? 'Function for ' : action === 'edit' ? 'New value for ' : 'Value for ') + label);
-      control.value = ref ? ref.name : text;
+      control.value = ref ? ref.name || ref.id : text;
       control.readOnly = !!ref || (nullableText && nullValue);
       host.appendChild(control);
       if (scalarModes?.length && !ref) {
@@ -71,6 +79,19 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         toggle.append(nullOption, document.createTextNode('Use null'));
         host.appendChild(toggle);
         modeButtons.push(nullOption);
+      } else if (compound && !ref) {
+        formatControl = document.createElement('select');
+        formatControl.className = 'arg-value-edit-input';
+        formatControl.setAttribute('aria-label', 'Value format for ' + label);
+        for (const [value, caption] of [['', 'JSON'], ['tagged', 'Tagged JSON']]) {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = caption;
+          formatControl.appendChild(option);
+        }
+        formatControl.value = format;
+        host.insertBefore(formatControl, control);
+        modeButtons.push(formatControl);
       }
       if (typeof openFnPicker === 'function') {
         const addButton = (caption, select) => {
@@ -87,6 +108,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           const literal = ref ? text : control.value;
           const previousNull = nullOption?.checked ?? nullValue;
           const previousScalar = scalar?.draft() ?? scalarDraft;
+          const previousFormat = formatControl?.value ?? format;
           closeInlineEdit();
           // The general picker compares standalone signatures. Structured callbacks
           // are checked in their call-site scope, including saved arguments, by Preview.
@@ -97,12 +119,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             expectedType: pickerType,
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;
-              reopen({text: literal, ref: picked, nullValue: previousNull, scalarDraft: previousScalar});
+              reopen({text: literal, ref: picked, nullValue: previousNull, scalarDraft: previousScalar, format: previousFormat});
             },
-            onCancel() { reopen({text: literal, ref, nullValue: previousNull, scalarDraft: previousScalar}); },
+            onCancel() { reopen({text: literal, ref, nullValue: previousNull, scalarDraft: previousScalar, format: previousFormat}); },
           });
         });
-        if (ref) addButton('Use a value', () => reopen({text, nullValue, scalarDraft}));
+        if (ref) addButton('Use a value', () => reopen({text, ref: null, nullValue, scalarDraft, format}));
       }
       return control;
     },
@@ -130,9 +152,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         command.value = null;
       } else if (control) {
         if (valueKind !== 'text' && !control.value.trim()) return {ok: false, error: 'Enter a value.'};
-        const {value, error} = readFieldValue(control, valueKind);
+        const {value, error} = readFieldValue(control, compound ? 'json' : valueKind);
         if (error) return {ok: false, error};
         command.value = value;
+        if (formatControl?.value === 'tagged') command['value-format'] = 'tagged';
       }
       if (control) control.readOnly = true;
       for (const button of modeButtons) button.disabled = true;

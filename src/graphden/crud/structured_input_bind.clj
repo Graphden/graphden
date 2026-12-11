@@ -60,7 +60,9 @@
     (when-not (and (uuid? owner)
                    (not= reference? (contains? command :value))
                    (or (not reference?) (uuid? target))
-                   (every? #{:fn-id :path :value :ref-fn-id :expected-state} (keys command)))
+                   (or (not (contains? command :value-format))
+                       (and (not reference?) (= "tagged" (:value-format command))))
+                   (every? #{:fn-id :path :value :ref-fn-id :value-format :expected-state} (keys command)))
       (reject! :input/invalid-command "Supply a function, path and one literal or function reference"))
     (cond-> (assoc command :fn-id owner :path (named-path path))
       reference? (assoc :ref-fn-id target))))
@@ -109,9 +111,12 @@
 
 
 (defn- proposed-row
-  [ctx graph {:keys [fn-id path ref-fn-id value]} id]
+  [ctx graph {:keys [fn-id path ref-fn-id value value-format]} id]
   (let [{[scope field-path :as address] :address :keys [type]} (visible-field graph path)
-        value (when-not ref-fn-id (wire-values/decode-literal (wire-values/scalar-modes type) value))
+        value (when-not ref-fn-id
+                (if (= "tagged" value-format)
+                  (wire-values/decode-typed-literal value)
+                  (wire-values/decode-literal (wire-values/scalar-modes type) value)))
         form (reduce (fn [form key] {key form}) (if ref-fn-id [:ref ::target] [:value value]) (rseq path))
         bound (surface/bind-input ctx (:public-input graph) form {:name->id {::target ref-fn-id} :binding-id (constantly id)})
         {:keys [binding-id expression]} (get bound address)]

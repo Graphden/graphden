@@ -90,7 +90,7 @@
               [occupied :as occupied-fields] (:occupied view)]
           (is (= [] (:fields view)))
           (is (= 1 (count occupied-fields)))
-          (is (= {:path (:path create) :type "text" :binding-id id}
+          (is (= {:path (:path create) :type "text" :binding-id id :edit-value "original"}
                  (dissoc occupied :version-id)))
           (is (parse-uuid (:version-id occupied)))
           (binding [access/*offline?* false]
@@ -110,4 +110,19 @@
           (let [view (input-view app token owner)]
             (is (= "name" (get-in view [:fields 0 :fields 0 :name])))
             (is (= [] (:occupied view))))
-          (is (= 409 (:status (send-command app token "apply" prepared)))))))))
+          (is (= 409 (:status (send-command app token "apply" prepared)))))
+        (let [literal ["map" [[["keyword" nil "name"] ["string" "false"]]]]
+              bind-profile (assoc create :path ["profile"] :value-format "tagged" :value literal)
+              bound (send-command app token "apply" (prepare! app token bind-profile))
+              profile-id (:binding-id (decode bound))
+              occupied (first (:occupied (input-view app token owner)))
+              edit-profile {:action "edit" :fn-id (str owner) :binding-id profile-id
+                            :value-format "tagged" :value ["map" [[["keyword" nil "name"] ["string" "null"]]]]}]
+          (is (= 200 (:status bound)))
+          (is (= ["profile"] (:path occupied)))
+          (is (= "tagged" (:edit-value-format occupied)))
+          (is (= literal (:edit-value occupied)))
+          (is (= {:name "false"} (:value (sp/read-entity storage :input-binding (parse-uuid profile-id)))))
+          (is (= 400 (:status (send-command app token "preview" (assoc edit-profile :value ["map" [] []])))))
+          (is (= 200 (:status (send-command app token "apply" (prepare! app token edit-profile)))))
+          (is (= {:name "null"} (:value (sp/read-entity storage :input-binding (parse-uuid profile-id))))))))))

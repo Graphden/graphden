@@ -31,6 +31,7 @@
   (let [reference? (and (map? body) (contains? body :ref-fn-id))
         fields (cond-> #{:fn-id :binding-id}
                  (= action :edit) (conj (if reference? :ref-fn-id :value))
+                 (and (= action :edit) (not reference?) (= "tagged" (:value-format body))) (conj :value-format)
                  (= phase :apply) (conj :expected-version :expected-state))]
     (when-not (and (#{:edit :remove} action) (map? body) (= fields (set (keys body))))
       (reject! :input/invalid-command "Supply exactly the fields for this input change"))

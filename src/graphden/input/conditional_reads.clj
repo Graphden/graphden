@@ -5,6 +5,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.surface :as surface]
+    [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]))
@@ -212,6 +213,29 @@
           (when (list-domain/native? analysis scopes scope id {:value 'a} 'a #{})
             (let [value (get expressions [scope [(ids/slot-id id :value)]])]
               (when (= :literal (:op value)) value))))))))
+
+
+(defn invoked-record-result-type
+  "Validate a lazy conditional's nullable record when both results are materialized."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [record (types/strip-null expected)
+        binding (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (types/record-type? record)
+               (= #{:null record} (set (types/union-members expected)))
+               (not (types/type-any? #(or (types/element-collection? %) (types/map-type? %)) record))
+               (= expected (:type (get expressions address)) (:expected-type binding)
+                  (get-in binding [:reference :actual-type])))
+      (when-let [producer (list-domain/value-scope analysis expressions address)]
+        (when (and (native-conditional? analysis scopes producer)
+                   (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+                   (every? (fn [branch]
+                             (let [branch-address [producer [(ids/slot-id (:if native-ids) branch)]]]
+                               (if-let [literal (constant-branch analysis expressions scopes branch-address)]
+                                 (nil? (:value literal))
+                                 (when-let [result (list-domain/value-scope analysis expressions branch-address)]
+                                   (zipmap/closed-record-result? analysis expressions scopes result record)))))
+                           [:then :else]))
+          expected)))))
 
 
 (defn projected-literal-result-type

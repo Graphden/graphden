@@ -4,7 +4,9 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.hof-contracts :as hof]
+    [graphden.input.host-callable :as host]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]))
 
@@ -112,6 +114,27 @@
         domain))))
 
 
+(defn- projected-host-call-checks?
+  "Keep both return checks on one unary invocation of a selected host fn."
+  [graph [scope path :as address] left right]
+  (when (and (host/host-contract? left) (host/host-contract? right)
+             (= 1 (count (types/fn-args left)) (count (types/fn-args right)))
+             (= (vals (types/fn-args left)) (vals (types/fn-args right))))
+    (let [node (get-in graph [:scopes (second scope)])
+          signature (:signature-source node)
+          reference (get-in node [:bindings address :reference])
+          [[_ source-path] :as source] (:source reference)
+          selected (get-in graph [:scopes source-path :bindings source])
+          call-id (ids/fn-id "core.system" :call)]
+      (and (= call-id (:base-fn-id signature) (get-in signature [:root-entry :fn-id]))
+           (= path [(ids/slot-id call-id :func)] (get-in signature [:argument-paths :func]))
+           (= :projection (:mode reference))
+           (contains? #{left right} (:actual-type reference))
+           (true? (:host-selector? selected))
+           (= :callable-producer (get-in selected [:reference :mode]))
+           (every? host/read-type [left right])))))
+
+
 (defn- retain-obligation
   [graph by-id {:keys [id expected-type] :as incoming}]
   (if-let [{prior :expected-type :as existing} (get by-id id)]
@@ -126,12 +149,13 @@
         (assoc by-id id (cond-> incoming
                           (:additional-types existing) (assoc :additional-types (:additional-types existing))))
         intersection (assoc by-id id (assoc existing :expected-type intersection))
-        (and (= :field-read (:trigger incoming)) (empty? (:additional-types existing))
-             (hof/specialization graph (:address incoming) prior expected-type))
+        (and field-read? (empty? (:additional-types existing))
+             (or (hof/specialization graph (:address incoming) prior expected-type)
+                 (projected-host-call-checks? graph (:address incoming) prior expected-type)))
         (assoc by-id id (assoc existing :additional-types [expected-type]))
         jsonb-collection
         (assoc by-id id (assoc incoming :expected-type jsonb-collection
-                                       :additional-types (vec (distinct (conj (:additional-types existing []) :jsonb)))))
+                               :additional-types (vec (distinct (conj (:additional-types existing []) :jsonb)))))
         (and (= :container-materialization (:trigger incoming))
              (or (materialized-dictionary? expected-type prior)
                  (materialized-dictionary? prior expected-type)))

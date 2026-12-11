@@ -682,6 +682,36 @@
       (is (= :conflicting-runtime-obligations (rejection-code #(checks incompatible)))))))
 
 
+(deftest a-selected-host-call-validates-both-return-contracts-on-one-invocation
+  (let [native (ids/fn-id "core.system" :call)
+        field (ids/slot-id native :func)
+        root (random-uuid)
+        source-scope [(random-uuid)]
+        at [[root []] [field]]
+        source [[root source-scope] [(random-uuid)]]
+        declared [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
+        inferred [:fn {:arg :jsonb} [:union :null [:list [:map :keyword :any]]] :any :unknown]
+        diagnostic {:address at :code :runtime-type-obligation}
+        graph {:diagnostics [(assoc diagnostic :expected-type declared) (assoc diagnostic :expected-type inferred)]
+               :scopes {[] {:signature-source {:base-fn-id native :root-entry {:fn-id native} :argument-paths {:func [field]}}
+                            :configured-contract {:fields [{:id field :name :func :type declared}]}
+                            :bindings {at {:reference {:mode :projection :source source :actual-type declared}}}}
+                        source-scope {:bindings {source {:host-selector? true :reference {:mode :callable-producer}}}}}}
+        {:keys [expected-type additional-types]} (first (:obligations (obligations/separate graph)))
+        check (#'compile/field-validator graph {} at (cons expected-type additional-types))
+        calls (atom [])
+        good (check (fn [query] (swap! calls conj query) [{:id 1}]))
+        scalar (check (constantly [42]))
+        absent (check (constantly nil))]
+    (is (= [declared inferred] (into [expected-type] additional-types)))
+    (is (= [{:id 1}] (good {:select [:id]})))
+    (is (= [{:select [:id]}] @calls))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (scalar {})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (absent {})))
+    (is (= :conflicting-runtime-obligations
+           (rejection-code #(obligations/separate (assoc-in graph [:scopes source-scope :bindings source :host-selector?] false)))))))
+
+
 (deftest wider-implementation-obligation-keeps-the-narrow-field-read-validator
   (let [definitions {:root {:input {:x :text} :return :text}}
         {:keys [context analysis]} (fixture/model definitions :root)

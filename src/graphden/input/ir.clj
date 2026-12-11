@@ -209,22 +209,31 @@
   (and (types/record-type? type) (validatable-type? type)))
 
 
-(defn- invoked-null-test-type
-  "A native nil predicate can validate an exact, materialized nullable record."
-  [analysis expressions scopes [scope path :as address] expected]
+(defn- materialized-record-consumer?
+  [analysis scopes [scope path] expected]
+  (let [{:keys [fn-id name args return effects]} (get-in scopes [scope :root-entry])]
+    (and (list-domain/native? analysis scopes scope fn-id args return effects)
+         (or (and (#{:nil? :some?} name)
+                  (= fn-id (ids/fn-id "core.logic" name))
+                  (= [{:value 'a} :bool #{} [(ids/slot-id fn-id :value)]] [args return effects path]))
+             (some (fn [[argument type]]
+                     (and (= path [(ids/slot-id fn-id argument)])
+                          (= expected (types/resolve-alias type))))
+                   args)))))
+
+
+(defn- invoked-materialized-record-type
+  "Validate a native materialized nullable record at a checked native read."
+  [analysis expressions scopes [scope :as address] expected]
   (when (types/union-type? expected)
     (let [arms (set (types/union-members expected))
-          record (first (disj arms :null))
-          name (get-in scopes [scope :root-entry :name])]
+          record (first (disj arms :null))]
       (when (and (= #{:null record} arms) (types/record-type? record)
-                 (#{:nil? :some?} name))
-        (let [id (ids/fn-id "core.logic" name)
-              producer (list-domain/value-scope analysis expressions address)
+                 (materialized-record-consumer? analysis scopes address expected))
+        (let [producer (list-domain/value-scope analysis expressions address)
               entry (get-in scopes [producer :root-entry])
               bound (get-in analysis [:scopes (second scope) :bindings address])]
-          (when (and (= path [(ids/slot-id id :value)])
-                     (list-domain/native? analysis scopes scope id '{:value a} :bool #{})
-                     producer (true? (:materialized-result? entry))
+          (when (and producer (true? (:materialized-result? entry))
                      (list-domain/native? analysis scopes producer (:fn-id entry) (:args entry) (:return entry) (:effects entry))
                      (= expected (:type (get expressions address)) (:expected-type bound)
                         (get-in bound [:reference :actual-type])
@@ -729,7 +738,9 @@
                       (when (empty? additional-types)
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (or (invoked-null-test-type analysis expressions scopes address expected-type)
+                        (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
+                            (when-let [type (conditional/invoked-record-result-type analysis expressions scopes address expected-type)]
+                              (when (validatable-type? type) type))
                             (let [checked (collection-results/bounded-read-type analysis expressions scopes address expected-type)]
                               (when (and checked (validatable-type? checked)) checked))))
                       (projected-null-test-type analysis expressions address expected-type)

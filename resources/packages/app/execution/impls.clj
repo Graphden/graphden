@@ -319,7 +319,7 @@
 
 (def impls
   {:_unresolved-failure-rows _unresolved-failure-rows
-   :resolve-fn                 {:impl resolve-fn :taint-propagate? true}
+   :resolve-fn                 {:impl resolve-fn :taint-propagate? true :materialized-result? true}
    :_execute-trace-facts _execute-trace-facts
    :viewer-path-trace          {:impl viewer-path-trace :taint-propagate? true}
    :debug-catch-arm!           debug-catch-arm!

@@ -181,7 +181,8 @@
                annotated (list-returns/replay source decoded field-domains)
                positioned (route-assembly/replay source annotated original trusted)
                defaults (route-assembly/replay-default-responses source positioned original trusted)
-               ordinary (ordinary-captures/replay source defaults original trusted)
+               mounted (route-assembly/replay-route-mount source defaults original trusted)
+               ordinary (ordinary-captures/replay source mounted original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)]
            (lexical-callbacks/replay source sidebar original trusted [(ids/fn-id "app.routes" :api-entities)])))
       inherited)))

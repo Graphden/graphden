@@ -5,6 +5,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as positional]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -19,6 +20,8 @@
 (def ^:private router (ids/fn-id "web.reitit" :router))
 (def ^:private default-handler (ids/fn-id "web.reitit" :_router-default-handler))
 (def ^:private error-router (ids/fn-id "web.reitit" :text-error-router))
+(def ^:private app-router (ids/fn-id "app.server" :_router))
+(def ^:private app-mounts (ids/fn-id "app.routes.groups" :all))
 
 
 (def ^:private default-responses
@@ -106,7 +109,7 @@
     plan))
 
 
-(defn- default-readers
+(defn- reference-readers
   [graph owner writer]
   (let [trace (routes/reference-reader-index graph owner writer {})
         used? #(= (:id writer) (:binding-id (key %)))]
@@ -126,7 +129,7 @@
         reader (if (= :error-response field) (ids/slot-id default-handler field) slot)
         writer (get-in graph [:binding-by-fn-slot [owner slot]])
         [stamp & other] (filter #(= (:id writer) (:binding-id %)) (:binding-version source))
-        cohort (default-readers graph error-router writer)
+        cohort (reference-readers graph error-router writer)
         member-type (get-in indexed [:fns owner :input-type-fn-id])
         members (get-in indexed [:members member-type])
         columns [:fn-id :slot-id :value-present :value :ref-fn-id :type-override-fn-id :resolver-fn-id
@@ -143,8 +146,9 @@
                (uuid? member-type)
                (= #{[default-handler [default-binding] reader [] nil]}
                   (into #{} (map (juxt :fn-id :uses :slot-id :callbacks :item-id)) cohort))
-               (revisions/same-readers? history error-router writer cohort default-readers))
+               (revisions/same-readers? history error-router writer cohort reference-readers))
       {:stamp stamp
+       :writer-id (:id writer)
        :member (when-not (some #(= slot (:slot-id %)) members)
                  {:id (ids/fn-slot-id member-type slot) :fn-id member-type :slot-id slot
                   :position (inc (reduce max -1 (map :position members)))})
@@ -178,11 +182,88 @@
               checked (context-index (migration/target-snapshot source candidate))]
           (try
             (let [compiled (compile/compile-stored (view/collect-frozen error-router checked) error-router trusted)
+                  writers (into #{} (map :writer-id) claims)
                   fields (filter #(= :input-field (:kind %)) (vals (get-in compiled [:analysis :public-input :routes])))]
-              (if (= [:routes] (mapv :name fields)) candidate plan))
+              (if (= [:routes] (mapv :name fields))
+                (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
+                                                          (not (and (= :cross-reference-input code) (writers id)))) %))
+                plan))
             (catch clojure.lang.ExceptionInfo error
               (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                 plan
                 (throw error)))))
+        plan))
+    plan))
+
+
+(defn- mount-writer
+  [source history]
+  (when-let [graph (when (:graph history) ((:graph history) (:latest history)))]
+    (let [field (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes)
+          writer (get-in graph [:binding-by-fn-slot [app-router field]])
+          members (reference-readers graph app-router writer)
+          [reader & others] members
+          scope (:uses reader)
+          leaf (:slot-id reader)
+          stamp (ordinary/archived-writer-stamp
+                  {:branch (get-in source [:branch 0 :id])
+                   :writers (group-by :binding-id (:binding-version source))
+                   :functions (group-by :fn-id (:fn-version source))} writer)]
+      (when (and stamp (= app-mounts (:ref-fn-id writer))
+                 (= [error-router] (get-in graph [:fn-map app-router :parent-ids]))
+                 (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
+                 reader (empty? others) (empty? (:callbacks reader)) (nil? (:item-id reader))
+                 (seq scope) (= (ids/fn-id "web.reitit" :_router-non-nil-routes) (:fn-id reader))
+                 (= (ids/slot-id (:fn-id reader) :routes) leaf)
+                 (revisions/same-readers? history app-router writer members reference-readers))
+        {:writer writer :stamp stamp :scope scope :leaf leaf}))))
+
+
+(defn replay-route-mount
+  "Keep the authored mount value at the app router's input address. The
+   bounded route compiler can prepare the assembly without the mount graph."
+  [source plan history trusted]
+  (if-let [{:keys [writer stamp scope leaf]} (mount-writer source history)]
+    (let [{writer-id :id field :slot-id} writer
+          target (migration/target-snapshot source plan)
+          indexed (context-index target)
+          rows (get-in indexed [:bindings app-router])
+          existing (some #(when (= writer-id (:id %)) %) rows)
+          input (get-in indexed [:fns app-router :input-type-fn-id])
+          members (get-in indexed [:members input])]
+      (if (and (uuid? input) (contains? (:fns indexed) input)
+               (= [app-router [] [field] "ref" app-mounts]
+                  (mapv existing [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (not-any? #(= field (:slot-id %)) members))
+        (let [member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field
+                      :position (inc (reduce max -1 (map :position members)))}
+              version (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]) member)
+                             :fn-slot-id (:id member)
+                             :id (migration/derived-id :archived-route-mount-member-version (:id member) (:id stamp)))
+              projection {:id (migration/derived-id :archived-route-mount-reader writer-id)
+                          :fn-id app-router :scope-path scope :target-path [leaf] :expression-kind "projection"
+                          :value-present false :projection-scope-path [] :projection-path [field]}
+              candidate (positional/install-projections plan target [projection] [stamp])]
+          (if (or (= plan candidate) (some #(= (:id member) (:id %)) (:fn-slot target))
+                  (some #(= (:id version) (:id %)) (:fn-slot-version target)))
+            plan
+            (try
+              (let [region (-> indexed
+                               (update-in [:members input] (fnil conj []) member)
+                               (assoc-in [:bindings app-router] (conj (filterv #(not= writer-id (:id %)) rows) projection)))
+                    result (compile/compile-stored (view/collect-frozen app-router region) app-router trusted)
+                    public (get-in result [:analysis :public-input :routes [:routes]])]
+                (if (= [:input-field true [[app-router []] [field]]]
+                       ((juxt :kind :whole-bindable? :address) public))
+                  (-> candidate
+                      (update-in [:additions :fn-slot] conj member)
+                      (update-in [:additions :fn-slot-version] conj version)
+                      (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                      (not (and (= :cross-reference-input code) (= writer-id id)))) %)))
+                  plan))
+              (catch clojure.lang.ExceptionInfo error
+                (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                  plan
+                  (throw error))))))
         plan))
     plan))

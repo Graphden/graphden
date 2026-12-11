@@ -906,13 +906,15 @@
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
-        supplied-boundary? (and (= source address) (empty? additional-types)
-                                (supplied-record? expressions address expected-type)
+        supplied-boundary? (and (or (= source address)
+                                    (= source (record-projection analysis expressions address expected-type)))
+                                (empty? additional-types)
+                                (supplied-record? expressions source expected-type)
                                 (validatable-record? expected-type)
-                                (or (contains? callback-records address)
-                                    (and (empty? (second scope))
+                                (or (contains? callback-records source)
+                                    (and (empty? (second (first source)))
                                          (some (fn [node]
-                                                 (= [address :input-field true]
+                                                 (= [source :input-field true]
                                                     ((juxt :address :kind :whole-bindable?) node)))
                                                (vals (get-in analysis [:public-input :routes]))))))
         supplied-native? (and native-input? (not flat-record?) (empty? additional-types)

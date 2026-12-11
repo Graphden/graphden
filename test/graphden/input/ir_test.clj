@@ -283,7 +283,20 @@
             (check (assoc-in analysis [:public-input :routes [:request] :whole-bindable?] false)
                    expressions #{})))
       (is (thrown? clojure.lang.ExceptionInfo
-            (check analysis (assoc-in expressions [body :op] :invoke) callbacks))))))
+            (check analysis (assoc-in expressions [body :op] :invoke) callbacks)))
+      (let [reader-scope [(first scope) (conj (second scope) (random-uuid))]
+            reader [reader-scope [(random-uuid)]]
+            row {:expected-type type :expression {:kind :projection :scope scope :path path}
+                 :reference {:mode :projection :source address :actual-type type}}
+            binding-path [:scopes (second reader-scope) :bindings reader]
+            graph (assoc-in analysis binding-path row)
+            cells (assoc expressions reader {:op :read :source address :type type})
+            obligation (assoc obligation :address reader)]
+        (is (= {:source address :required [:body] :key-type :any}
+               (#'ir/container-validator graph cells {} callbacks obligation)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (#'ir/container-validator (assoc-in graph (conj binding-path :reference :source) reader)
+                                        cells {} callbacks obligation)))))))
 
 
 (deftest projected-lookup-records-keep-nested-supplied-validators

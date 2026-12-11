@@ -69,10 +69,16 @@
 
 
 (defn- compatible-abi-node?
-  [ctx authenticated-physical? node rich]
+  [ctx physical node rich]
   (or (native/compatible? ctx node rich)
-      (and authenticated-physical?
+      (and physical
            (or (matching-record-storage? node rich)
+               (when-let [receipt (get-in physical [:nested-fields (:type-id node)])]
+                 (let [fields (:fields node)]
+                   (and (types/record-type? rich)
+                        (= (set (keys rich)) (set (keys receipt)))
+                        (native-abi/matches-fields? receipt fields)
+                        (every? (fn [field] (compatible-abi-node? ctx physical field (get rich (:name field)))) fields))))
                ;; Boot can retain the original physical FK of a union member,
                ;; for example :sequence for a nullable list. The receipt pins
                ;; that FK and the member still proves the stored body. Use the
@@ -102,7 +108,7 @@
           expected-return (types/resolve-alias (:return signature))
           physical (:physical-abi signature)
           physical? (and physical (native-abi/matches? physical fields return-type-fn-id))
-          compatible? (partial compatible-abi-node? ctx physical?)
+          compatible? (partial compatible-abi-node? ctx (when physical? physical))
           exact? (and (= args expected) (= (:type return-node) expected-return))
           reconstruct? (and (not exact?)
                             (or ordered-fields physical?

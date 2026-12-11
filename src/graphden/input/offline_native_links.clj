@@ -105,7 +105,7 @@
 
 
 (defn- stale-port
-  [{:keys [graph native-ids children occupied]} {:keys [fn-id slot-id] :as binding}]
+  [{:keys [graph native-ids native-fields children occupied]} {:keys [fn-id slot-id] :as binding}]
   (let [{:keys [fn-map slot-map fn-slots-by-fn]} graph
         [native & other-parents] (:parent-ids (fn-map fn-id))
         old (slot-map slot-id)
@@ -114,7 +114,11 @@
         physical (slot-map field)]
     (when (and physical (empty? other-parents) (not (children fn-id)) (not= field slot-id)
                (nil? (:org-id binding)) (nil? (:org-id (fn-map fn-id)))
-               (= (select-keys old [:name :type-fn-id]) (select-keys physical [:name :type-fn-id]))
+               (= (:name old) (:name physical))
+               (or (= (:type-fn-id old) (:type-fn-id physical))
+                   (and (= (:type-fn-id physical) (ids/primitive-fn-id :any))
+                        (= (:type-fn-id old) (ids/primitive-fn-id :sequence))
+                        (native-fields slot-id)))
                (nil? (:source-slot-id old)) (nil? (:source-slot-id physical))
                (some #(= field (:slot-id %)) (fn-slots-by-fn native))
                (not-any? (fn [id] (occupied [id [] [field]])) [fn-id native]))
@@ -145,7 +149,13 @@
             emitted (into {} (map (juxt :id identity)) current)
             children (into #{} (mapcat :parent-ids) (:fn source))
             occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (concat current versions))
-            context {:graph graph :native-ids native-ids :children children :occupied occupied}
+            native-fields (into #{} (mapcat (fn [native]
+                                              (keep (fn [{:keys [slot-id]}]
+                                                      (when-let [name (get-in graph [:slot-map slot-id :name])]
+                                                        (when (= slot-id (ids/slot-id native (keyword name))) slot-id)))
+                                                    (get-in graph [:fn-slots-by-fn native])))) native-ids)
+            context {:graph graph :native-ids native-ids :native-fields native-fields
+                     :children children :occupied occupied}
             history (delay (revisions/reader-history source (into #{} (map :namespace) declarations)))
             claims (with-schema #(into {} (keep (partial direct-writer-target context emitted history)) writers))
             groups (group-by (fn [[id path]] [(:fn-id (emitted id)) path]) claims)

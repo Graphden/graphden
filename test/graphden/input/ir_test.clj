@@ -54,7 +54,7 @@
                  :reference {:mode :projection :source source :actual-type domain}}
         analysis {:scopes {[] {:declared-contract {:fields [{:id field :type domain}]}
                                :bindings {target binding}}}}
-        read-type #(apply #'ir/projected-supplied-read-type %)
+        read-type (fn [[graph cells at expected]] (#'ir/projected-checked-read-type graph cells {} at expected))
         check (read-type [analysis expressions target domain])]
     (is (= domain check))
     (doseq [value [nil {} {"X-Header" "value"}]]
@@ -81,6 +81,45 @@
       (is (= domain (read-type [graph cells reader domain])))
       (is (nil? (read-type [(assoc-in graph (conj path :expected-type) :any) cells reader domain])))
       (is (nil? (read-type [graph (assoc-in cells [target :op] :record) reader domain]))))))
+
+
+(deftest a-projected-stored-constant-retains-the-nullable-record-check
+  (let [[owner target writer literal-writer field port] (repeatedly 6 random-uuid)
+        root [owner []]
+        producer [owner [writer]]
+        source [root [field]]
+        reader [root [port]]
+        native (ids/fn-id "core.logic" :const)
+        operand [producer [(ids/slot-id native :value)]]
+        value {:status 200}
+        actual {:status :int}
+        expected [:union :null {:status :int}]
+        abi {:base-fn-id native
+             :root-entry {:fn-id native :namespace "core.logic" :name :const
+                          :args '{:value a} :return 'a :effects #{}}
+             :argument-paths {:value (second operand)}}
+        source-binding {:binding-id writer :expected-type expected
+                        :expression {:kind :ref :fn-id target}
+                        :reference {:mode :value :actual-type actual}}
+        reader-binding {:expected-type expected
+                        :expression {:kind :projection :scope root :path [field]}
+                        :reference {:mode :projection :source source :actual-type expected}}
+        value-binding {:binding-id literal-writer :expression {:kind :value :value value}
+                       :reference {:mode :literal :actual-type actual}}
+        analysis {:scopes {[] {:bindings {source source-binding reader reader-binding}}
+                           [writer] {:fn-id target :signature-source abi :signature {:return actual}
+                                     :bindings {operand value-binding}}}}
+        expressions {source {:op :invoke :type expected :scope producer :binding-id writer :target-id target}
+                     reader {:op :read :type expected :source source}
+                     operand {:op :literal :type actual :value value}}
+        check #'ir/projected-checked-read-type]
+    (is (= expected (check analysis expressions {producer abi} reader expected)))
+    (is (= value (validator/validate! expected value)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected {:status "200"})))
+    (is (nil? (check analysis (assoc-in expressions [operand :op] :supplied) {producer abi} reader expected)))
+    (is (nil? (check analysis expressions {producer (assoc-in abi [:root-entry :effects] #{:rd})} reader expected)))
+    (is (nil? (check (assoc-in analysis [:scopes [writer] :bindings operand :expression :value] {:status "200"})
+                     expressions {producer abi} reader expected)))))
 
 
 (deftest a-literal-empty-map-can-inhabit-an-open-map-arm-without-binding-its-key-type

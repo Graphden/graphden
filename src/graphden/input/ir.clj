@@ -297,9 +297,32 @@
        (= source (subvec path 0 (count source)))))
 
 
-(defn- projected-supplied-read-type
-  [analysis expressions address expected]
-  ;; Follow exact projections to a supplied cell with the same checked type.
+(defn- stored-record-literal-read-type
+  [analysis expressions scopes [scope :as address] expected]
+  (when (and (some types/record-type? (types/union-members expected))
+             (validatable-type? expected))
+    (when-let [producer (list-domain/value-scope analysis expressions address)]
+      (let [constant (ids/fn-id "core.logic" :const)
+            operand [producer [(ids/slot-id constant :value)]]
+            {:keys [op value type]} (get expressions operand)
+            node (get-in analysis [:scopes (second producer)])
+            binding (get-in node [:bindings operand])
+            consumer (get-in analysis [:scopes (second scope) :bindings address])]
+        (when (and (list-domain/native? analysis scopes producer constant '{:value a} 'a #{})
+                   (= :literal op) (map? value) (uuid? (:binding-id binding))
+                   (= {:kind :value :value value} (:expression binding))
+                   (= :literal (get-in binding [:reference :mode]))
+                   (= expected (:expected-type consumer) (get-in expressions [address :type]))
+                   (= type (literals/classify-literal value)
+                      (get-in binding [:reference :actual-type]) (get-in consumer [:reference :actual-type])
+                      (get-in node [:signature :return]))
+                   (types/subtype? type expected))
+          expected)))))
+
+
+(defn- projected-checked-read-type
+  [analysis expressions scopes address expected]
+  ;; Follow exact projections to an input or a proven literal producer.
   ;; The consuming port retains a read validator at the end of the chain.
   (loop [[scope field :as at] address seen #{}]
     (when-not (seen at)
@@ -318,6 +341,10 @@
           :supplied
           (when (and (seq seen) (= expected (:type (descriptor/find-node (:declared-contract node) field))))
             (supplied-read-type cell expected))
+
+          :invoke
+          (when (seq seen)
+            (stored-record-literal-read-type analysis expressions scopes at expected))
 
           nil)))))
 
@@ -711,7 +738,7 @@
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
                       (when (empty? additional-types)
-                        (projected-supplied-read-type analysis expressions address expected-type))
+                        (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions address expected-type))
                       (generic/read-type analysis scopes address expected-type)

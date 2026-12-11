@@ -818,6 +818,16 @@
         fallback))))
 
 
+(defn- open-form-origin?
+  [context owner [scope :as source] projected]
+  (or (= {:address source} projected)
+      (when (and projected (nil? (:writer projected)))
+        (let [[[prefix relay] & extra] (local-writers context owner source)]
+          (and (empty? extra) (callback-map/form-data-reader? relay)
+               (< (count prefix) (count scope))
+               (= {:address [prefix (callback-map/forwarding-source relay)]} projected))))))
+
+
 (defn- late-form-selection
   [{:keys [rows source-rows] :as context} form-ids {:keys [fn-id id scope-path target-path] :as row}]
   (let [address [scope-path target-path]
@@ -830,7 +840,7 @@
             source [prefix (:projection-path projection)]
             projected (existing-origin context fn-id source)]
         (when (and (contains? source-rows (:writer original))
-                   (or (= original projected) (= {:address source} projected)))
+                   (or (= original projected) (open-form-origin? context fn-id source projected)))
           [id (:id projection)])))))
 
 

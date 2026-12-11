@@ -170,3 +170,22 @@
           (is (= expected (get-in result [:changes :fn 0 :constraint])))
           (is (= expected (get-in result [:changes :fn-version 0 :constraint]))))
         (is (= plan (maps/replay-form-forwarding {} plan plan)))))))
+
+
+(deftest a-late-form-reader-can-follow-one-proven-relay-to-an-open-port
+  (let [[owner outer inner field writer] (repeatedly 5 random-uuid)
+        parser (ids/fn-id "web.crud" :parse-service-create-from-form)
+        output [(ids/slot-id parser :form-data)]
+        source [[outer inner] [field]]
+        open {:address [[outer] output]}
+        relay {:id (migration/derived-id :form-data-reader parser [inner] field)
+               :fn-id parser :scope-path [inner] :target-path [field] :value-present false
+               :expression-kind "projection" :projection-scope-path [] :projection-path output}
+        check (fn [rows origin]
+                (with-redefs-fn {#'maps/local-writers (fn [_ _ _] rows)}
+                  #(#'maps/open-form-origin? {} owner source origin)))
+        claim [[outer] relay]]
+    (is (check [claim] open))
+    (is (not (check [claim] (assoc open :writer writer))))
+    (is (not (check [[[outer] (assoc relay :id writer)]] open)))
+    (is (not (check [claim claim] open)))))

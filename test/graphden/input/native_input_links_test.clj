@@ -119,6 +119,18 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (invoke {:paths ["ok" false]} {}))))))
 
 
+(deftest erased-optional-alias-retains-the-native-sequence-domain
+  (let [type-id (ids/primitive-fn-id :sequence)
+        rich '[:union :null [:list a]]
+        port {:type-id type-id :type rich}
+        alias {:type-id type-id :type :sequence :required false}
+        compatible? #'native-inputs/same-physical-domain?]
+    (is (compatible? port alias rich))
+    (is (not (compatible? port (assoc alias :required true) rich)))
+    (is (not (compatible? port (assoc alias :type-id (random-uuid)) rich)))
+    (is (not (compatible? port alias '[:list a])))))
+
+
 (deftest generic-native-alias-keeps-the-checked-projection-and-binder
   (let [{:keys [owner context trusted normal cold]}
         (program [{:name :base :args {:coll {:type '[:list a]}} :return-type '[:list a]}

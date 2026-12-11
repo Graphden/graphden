@@ -20,6 +20,7 @@
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
 (def ^:private response-envelope (field "web.errors" :json-envelope-response :envelope))
 (def ^:private form-body (field "web.crud" :form-decode :string))
+(def ^:private resource-paths (field "core.system" :concat-resources :paths))
 (def ^:private response-headers [:union :null [:map [:union :keyword :text] :text]])
 (def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
@@ -59,6 +60,10 @@
    {:before :nullable-text :before-id (ids/fn-id "core.refinements" :nullable-text)
     :after :nullable-text :before-required true :after-required false
     :source (field "web.crud" :_form-decode-raw :string) :default-nil? true}
+   resource-paths
+   {:before [:list :text] :before-id (ids/primitive-fn-id :sequence)
+    :after [:list :text] :before-required true :after-required false
+    :source (field "core.system" :_concat-resources-list :paths) :default-nil? true}
    response-envelope
    {:before :nullable-keyword-map :before-id (ids/fn-id "core.refinements" :nullable-keyword-map)
     :after [:union :null :keyword-map] :before-required true :after-required false
@@ -140,6 +145,7 @@
     present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
     response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
     form-body [:union :null :text]
+    resource-paths [:union :null [:list :text]]
     (:after revision)))
 
 

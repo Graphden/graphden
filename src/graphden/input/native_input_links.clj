@@ -90,6 +90,16 @@
                            [id source]))))) fields)))
 
 
+(defn- same-physical-domain?
+  [native field rich]
+  (and (= (:type-id native) (:type-id field))
+       (or (= (:type native) (:type field))
+           (and (= :sequence (:type field))
+                (false? (:required field))
+                (= (ids/primitive-fn-id :sequence) (:type-id field))
+                (= (:type native) rich)))))
+
+
 (defn- projected-generic-alias?
   "The same use-scope binds the native parameter to its local alias.
    This V2 row ties their binders, including binder occurrences in the return."
@@ -104,8 +114,9 @@
          (= base-fn-id (:fn-id root-entry)) (= slot (ids/slot-id base-fn-id argument))
          (= [slot] (argument-paths argument)) (not= local slot)
          (= slot (get-in ctx [:fields local :source-slot-id]))
-         (= (:type-id schema) (:type-id native) (:type-id field))
-         (= (:physical schema) (:type native) (:type field))
+         (= (:type-id schema) (:type-id native))
+         (= (:physical schema) (:type native))
+         (same-physical-domain? native field (:rich schema))
          (= (:rich schema) (types/resolve-alias (get-in root-entry [:args argument])))
          (= [id owner "projection" [] [slot] [] [local]]
             ((juxt :id :fn-id :expression-kind :scope-path :target-path :projection-scope-path :projection-path) row))
@@ -124,8 +135,8 @@
                                     rich (when native (types/resolve-alias (get-in signature [:args (:name native)])))]
                                 (when (and native rich (owned-field? ctx base native) (owned-field? ctx owner field))
                                   {:owner owner :field field :native native :rich rich
-                                   :restore? (and (= (:type-id native) (:type-id field))
-                                                  (= (:type native) (:type field)) (not= rich (:type field)))})))
+                                   :restore? (and (same-physical-domain? native field rich)
+                                                  (not= rich (:type field)))})))
                             (:fields (descriptor/resolve-contract ctx owner)))))) order)))
 
 

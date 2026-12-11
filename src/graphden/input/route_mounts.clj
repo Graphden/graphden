@@ -1,15 +1,21 @@
 (ns graphden.input.route-mounts
   "Ordered route mount occurrences from the branch's stored V2 constructors."
   (:require
+    [graphden.editor.root-binding :as editor]
+    [graphden.executor.browser-source :as source]
+    [graphden.executor.compile-runtime :as runtime]
+    [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.input.runtime :as input]
     [graphden.packages.records.ids :as ids]))
 
 
 (def ^:private list-id (ids/fn-id "core.collections" :list))
+(def ^:private editor-route (ids/fn-id "app.routes" :editor))
 
 
 (defn- reject!
@@ -107,3 +113,51 @@
                                     (when-not (fn? factory) (reject! owner))
                                     [path factory]))) leaves)]
     (fn [] (route-values tree (fn [{:keys [path]}] ((factories path)))))))
+
+
+(defn prepare-stored-factory
+  "Check one mounted factory in its authorized branch snapshot. The binding
+   function supplies the named inputs captured at this exact occurrence."
+  [ctx storage authorize! {:keys [target] :as occurrence} bind-inputs]
+  (let [frozen (if (= editor-route target)
+                 (:execution (editor/http-execution-view storage authorize!))
+                 (view/collect storage target authorize!))
+        {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
+        inputs (bind-inputs occurrence (:public-input analysis))
+        context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])]
+    #(runtime/execute context target inputs)))
+
+
+(defn- route-inputs
+  [path values]
+  (reduce (fn [value key] {key value})
+          (input/record-view {(peek path) (input/field-cell values)})
+          (rseq (pop path))))
+
+
+(defn prepare-router
+  "Compile the stored Reitit assembly with its ordered mounts as one typed
+   input. Preserve the binding's original address when separating it from
+   the assembly. The caller owns branch cache registration and invalidation."
+  [ctx {:keys [router mount-binding mount-root groups bind-inputs]}]
+  (source/with-snapshot
+    (:storage ctx)
+    (fn [storage authorize!]
+      (let [{:keys [detached-binding] :as frozen} (view/collect-for-removal storage router mount-binding authorize!)
+            binding (some-> detached-binding rows/normalize)]
+        (when-not (and binding (plain-row? binding) (= "ref" (:expression-kind binding))
+                       (= mount-root (:ref-fn-id binding)))
+          (reject! router))
+        (let [execution (context/build-context (dissoc frozen :snapshot-id :detached-binding))
+              {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
+              address [[router []] (:target-path binding)]
+              [route & extra] (keep (fn [[path entry]]
+                                      (when (and (= address (:address entry)) (= :input-field (:kind entry))
+                                                 (:whole-bindable? entry)) path))
+                                    (get-in analysis [:public-input :routes]))]
+          (when-not (and (seq route) (empty? extra)) (reject! router))
+          (let [values (prepare storage mount-root groups authorize!
+                                #(prepare-stored-factory ctx storage authorize! % bind-inputs))
+                context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
+            #(runtime/with-fresh-call-cache
+               (fn [] (runtime/execute context router (route-inputs route values))))))))))

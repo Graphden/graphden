@@ -4,10 +4,14 @@
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.format :as format]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as records]
     [graphden.input.migration :as migration]
-    [graphden.types.core :as types]))
+    [graphden.input.source-list :as source-list]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]
+    [graphden.util.ns-path :as ns-path]))
 
 
 (defn- reject!
@@ -36,6 +40,49 @@
 (defn- earliest
   [versions]
   (first (sort-by (juxt :change-revision :created-at :id) versions)))
+
+
+(def ^:private item-shape [:binding-id :position :value :ref-fn-id :literal])
+
+
+(defn- immutable-reference-types
+  [{:keys [definitions prepared graph namespaces item-versions binding-versions owner-versions root-branch]}
+   {:keys [id fn-id slot-id] :as binding} items]
+  (let [definition (definitions fn-id)
+        module (:namespace definition)
+        field (some-> (get-in graph [:slot-map slot-id :name]) keyword)
+        form (get-in definition [:args field])
+        expected (source-list/items form)
+        stamp (juxt :branch-id :change-id :change-revision)
+        authored (earliest (owner-versions fn-id))]
+    (when (and module (= module (namespaces (get-in graph [:fn-map fn-id :namespace-id])))
+               (nil? (:org-id binding))
+               (some #(and (map? %) (keyword? (:ref %)) (format/list-reference-types (:type %))) expected)
+               (= root-branch (:branch-id authored))
+               (= (stamp authored) (stamp (earliest (binding-versions id))))
+               (every? (fn [item]
+                         (let [history (item-versions (:id item))]
+                           (and (seq history)
+                                (every? #(and (= root-branch (:branch-id %)) (nil? (:deleted-at %))
+                                              (= (mapv item item-shape) (mapv % item-shape))) history))))
+                       items))
+      (try
+        (source-list/check-reference-types! prepared module slot-id form)
+        (let [raw (mapv #(assoc (select-keys % (conj item-shape :id)) :kind :binding-list-item) items)
+              original (builder/source-fragment (assoc (dissoc binding :org-id) :kind :binding) raw form
+                                                (source-list/field-names (:name->id prepared) module form))]
+          (into {} (keep (fn [{:keys [id type]}] (when type [id type]))) (:items original)))
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (= :input/list-builder (:type (ex-data error)))
+            (throw error)))))))
+
+
+(defn- retain-reference-types
+  [context fragment binding items]
+  (if-let [types (not-empty (immutable-reference-types context binding items))]
+    (update fragment :items #(mapv (fn [item]
+                                     (if-let [type (types (:id item))] (assoc item :type type) item)) %))
+    fragment))
 
 
 (defn- chain-history
@@ -100,8 +147,19 @@
     (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                         :bindings (:binding source) :list-items (:binding-list-item source)})
           ports (memoize (partial resolved-ports graph))
+          prepared (some-> (:prepared contracts)
+                           (update :defs-by-name update-vals
+                                   (fn [{:keys [fn-id namespace name] :as definition}]
+                                     (cond-> definition
+                                       (and (nil? fn-id) (string? namespace) (simple-keyword? name))
+                                       (assoc :fn-id (ids/fn-id namespace name))))))
+          authored-context {:definitions (into {} (map (juxt :fn-id identity)) (:declarations contracts))
+                            :prepared prepared :graph graph :namespaces (ns-path/path-map (:ns source))
+                            :item-versions item-versions :binding-versions binding-versions
+                            :owner-versions (group-by :fn-id (:fn-version source)) :root-branch root-branch}
           fragments (into {} (map (fn [{:keys [id fn-id] :as binding}]
-                                    [id (fragment (ports fn-id) (items id) binding)])) appends)
+                                    (let [raw (items id)]
+                                      [id (retain-reference-types authored-context (fragment (ports fn-id) raw binding) binding raw)]))) appends)
           chains (into #{} (comp (map (comp ports :fn-id)) cat (keep #(not-empty (:list-binding-ids %)))) appends)
           context (assoc contracts :fragments fragments :binding-versions binding-versions
                          :item-versions item-versions :root-branch root-branch)

@@ -100,6 +100,19 @@
        (some #(integer? (if (map? %) (:value %) %)) (items form))))
 
 
+(defn check-reference-types!
+  "Authenticate the typed references in one published list contribution."
+  [{:keys [name->id defs-by-name] :as context} module target form]
+  (doseq [{:keys [ref type] :as item} (filter map? (items form))
+          :when (and (= #{:ref :type} (set (keys item))) (keyword? ref))]
+    (let [name (parse/normalize-ref ref name->id module)
+          producer (get defs-by-name name)
+          declared (when producer (some :return-type (reverse (ordered-ancestry producer defs-by-name))))]
+      (when-not (and producer (or (= :any declared) (= type declared)
+                                  (checked-position-operand? context producer declared target type form)))
+        (reject! :list-reference-type-evidence-required)))))
+
+
 (defn- contribution
   [{:keys [name->id] :as context} definition records original-for target field]
   (let [rows (group-by :kind records)
@@ -123,15 +136,7 @@
                        (= (:id binding) (get-in annotation [:row :id]))
                        (nil? (:generic-parent-alias annotation)))
           (let [form (get-in original [:args field])
-                _ (doseq [{:keys [ref type] :as item} (filter map? (items form))
-                          :when (and (= #{:ref :type} (set (keys item))) (keyword? ref))]
-                    (let [name (parse/normalize-ref ref name->id (:namespace original))
-                          producer (get (:defs-by-name context) name)
-                          declared (when producer
-                                     (some :return-type (reverse (ordered-ancestry producer (:defs-by-name context)))))]
-                      (when-not (and producer (or (= :any declared) (= type declared)
-                                                  (checked-position-operand? context producer declared target type form)))
-                        (reject! :list-reference-type-evidence-required))))
+                _ (check-reference-types! context (:namespace original) target form)
                 inlines (inline-items context original definition field form)
                 form (replace-inline-items form inlines)
                 typed? #(and (positions/marker? %) (contains? % :type))

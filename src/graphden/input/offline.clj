@@ -18,6 +18,7 @@
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-json-readers :as json-readers]
+    [graphden.input.offline-list-returns :as list-returns]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
@@ -25,6 +26,7 @@
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
+    [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
@@ -173,8 +175,10 @@
       (with-schema
         #(let [trusted (native-links/stored-native-roots packages)
                compared (branch-rows/replay source inherited original trusted)
-               decoded (json-readers/replay source compared original trusted)]
-           (ordinary-captures/replay source decoded original trusted)))
+               decoded (json-readers/replay source compared original trusted)
+               annotated (list-returns/replay source decoded field-domains)
+               positioned (route-assembly/replay source annotated original trusted)]
+           (ordinary-captures/replay source positioned original trusted)))
       inherited)))
 
 
@@ -240,14 +244,25 @@
   [:fn :fn-version :slot :fn-slot :fn-slot-version :input-binding :input-binding-version])
 
 
+(defn- editable-function-fields
+  [plan entity rows]
+  (let [origins (get-in plan [:mapping :return-type-origins])
+        return-ids (case entity
+                     :fn (set (keys origins))
+                     :fn-version (into #{} (mapcat (comp keys :source-versions)) (vals origins)))]
+    (mapv (fn [row]
+            (cond-> (select-keys row [:id :input-type-fn-id :constraint])
+              (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row)))) rows)))
+
+
 (defn- write-plan!
-  [storage {:keys [changes additions]}]
+  [storage {:keys [changes additions] :as plan}]
   (doseq [entity addition-order
           rows (partition-all storage-config/*max-batch-size* (get additions entity))]
     (sp/create-entities storage entity (vec rows)))
   (doseq [entity [:fn :fn-version]
           rows (partition-all storage-config/*max-batch-size* (get changes entity))]
-    (sp/update-entities storage entity (mapv #(select-keys % [:id :input-type-fn-id :constraint]) rows))))
+    (sp/update-entities storage entity (editable-function-fields plan entity rows))))
 
 
 (defn- assert-fingerprint!
@@ -289,8 +304,8 @@
                                :let [changed-ids (set (map :id (get-in plan [:changes entity])))
                                      originals (filterv #(contains? changed-ids (:id %)) (get source entity))]
                                rows (partition-all storage-config/*max-batch-size* originals)]
-                         (sp/update-entities storage entity (mapv #(merge {:input-type-fn-id nil}
-                                                                          (select-keys % [:id :input-type-fn-id :constraint])) rows)))
+                         (sp/update-entities storage entity (mapv #(merge {:input-type-fn-id nil} %)
+                                                                  (editable-function-fields plan entity rows))))
                        (doseq [entity (reverse addition-order)
                                ids (partition-all storage-config/*max-batch-size* (map :id (get-in plan [:additions entity])))]
                          (sp/delete-entities storage entity (vec ids)))

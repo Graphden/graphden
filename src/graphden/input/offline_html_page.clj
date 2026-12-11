@@ -62,7 +62,8 @@
   [[fn-id scope-path] target-path])
 
 
-(defn- evidence
+(defn positional-receipt
+  "Keep one original unary parameter and its unchanged physical readers."
   [source history original root list-uses spec]
   (let [{:keys [fn-id id slot-id ref-fn-id]} spec
         writer (get-in original [:binding-by-fn-slot [fn-id slot-id]])]
@@ -134,7 +135,8 @@
               {:rows rows :instance evidence})))))))
 
 
-(defn- add-rows
+(defn install-projections
+  "Append checked projection rows with the original writer's version stamps."
   [plan target rows stamps]
   (let [versions (for [row rows stamp stamps]
                    (assoc (merge (dissoc row :kind :org-id)
@@ -278,7 +280,7 @@
                                                       (= "ref" (:expression-kind edge)) (= (:builder-id origin) (:ref-fn-id edge)))
                                              [(:builder-id origin) origin]))))) (:binding source))]
         (into [] (keep #(try-proof (fn []
-                                     (when-let [proof (evidence source history original (:id root) list-uses %)]
+                                     (when-let [proof (positional-receipt source history original (:id root) list-uses %)]
                                        (assoc proof :fragments fragments))))) allocations)))))
 
 
@@ -385,7 +387,7 @@
                                             [name {:id (migration/derived-id :html-closed-reader owner scope path)
                                                    :fn-id owner :scope-path scope :target-path path :value-present false
                                                    :expression-kind "projection" :projection-scope-path [] :projection-path [field]}]))) options)
-              proposed (reduce-kv (fn [p k row] (add-rows p target [row] (stamps k))) plan projections)
+              proposed (reduce-kv (fn [p k row] (install-projections p target [row] (stamps k))) plan projections)
               context (view/collect-frozen owner (snapshot-with-bindings base (vals projections)))
               {:keys [analysis]} (compile/compile-stored context owner trusted)]
           (when (and (= :checked (:status analysis))
@@ -436,7 +438,7 @@
                     :members (group-by :fn-id (:fn-slot target)) :bindings (group-by :fn-id (:input-binding target))}
           installed (reduce (fn [p {:keys [writer stamp] :as proof}]
                               (or (try-proof #(when-let [rows (checked-rows (view/collect-frozen (:fn-id writer) snapshot) prepared trusted proof)]
-                                                (add-rows p target rows [stamp])))
+                                                (install-projections p target rows [stamp])))
                                   p))
                             plan (remove #(= normalize-owner (get-in % [:writer :fn-id])) claims))
           added (drop (count (get-in plan [:additions :input-binding])) (get-in installed [:additions :input-binding]))]
@@ -449,7 +451,7 @@
                         context (view/collect-frozen normalize-owner nested)]
                     (when-let [{:keys [rows instance]} (postwalk-rows context prepared trusted outer)]
                       (when (enclosing-checks? nested rows trusted instance)
-                        (add-rows installed target rows [(:stamp outer)])))))))
+                        (install-projections installed target rows [(:stamp outer)])))))))
             installed)))
     plan))
 

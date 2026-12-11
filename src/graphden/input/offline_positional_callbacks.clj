@@ -1,0 +1,165 @@
+(ns graphden.input.offline-positional-callbacks
+  "Replay all residual ports of a proved archived unary callback argument."
+  (:require
+    [clojure.set :as set]
+    [graphden.executor.compile.bindings :as bindings]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as projections]
+    [graphden.input.offline-lexical-callbacks :as lexical]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]))
+
+
+(defn- index-rows [rows]
+  (into {} (map (juxt :id identity)) rows))
+
+
+(defn- frozen-index [snapshot]
+  {:fns (index-rows (:fn snapshot)) :fields (index-rows (:slot snapshot))
+   :members (group-by :fn-id (:fn-slot snapshot))
+   :bindings (group-by :fn-id (:input-binding snapshot))})
+
+
+(defn- original-ports
+  [graph owner writer]
+  (let [[edge & others] (filter #(= writer (::bindings/origin (meta %))) (bindings/collect-bindings owner graph))]
+    (when (and edge (empty? others) (= :ref (:kind edge)) (:is-fn edge) (not (:produces-callable? edge)))
+      (when-let [{:keys [parameter readers positional]} (routes/callback-parameter-readers graph owner edge)]
+        (when (and (every? #(= parameter (:name %)) readers)
+                   (every? #(and (nil? (:item-id %)) (vector? (:uses %)) (vector? (:callbacks %))) readers))
+          {:parameter parameter
+           :readers (into #{} (map (fn [{:keys [slot-id] :as reader}]
+                                    (let [source (get-in graph [:slot-map slot-id :source-slot-id])
+                                          native (routes/native-reader-slots graph reader)]
+                                      {:reader reader :primary? (= parameter (positional slot-id))
+                                       :ports (cond-> #{slot-id} (native source) (conj source))})))
+                          readers)})))))
+
+
+(defn- scoped-reader
+  [analysis edges list-uses [root prefix] {:keys [reader ports]}]
+  (let [{:keys [fn-id uses callbacks]} reader
+        [relative] (scoped/replay-address list-uses [uses []])
+        path (into prefix relative)]
+    (when (and (= fn-id (get-in analysis [:scopes path :fn-id]))
+               (every? (fn [[_ _ target bid]]
+                         (some #(edges [bid target [root (subvec path 0 %)]])
+                               (range (inc (count prefix)) (inc (count path)))))
+                       callbacks))
+      (into #{} (map #(vector [root path] [%])) ports))))
+
+
+(defn- projection
+  [{:keys [id fn-id]} [_ prefix] [scope fields] [[_ path] target]]
+  (let [local-path (subvec path (count prefix))]
+    {:id (migration/derived-id :archived-unary-parameter id local-path target)
+     :fn-id fn-id :scope-path local-path :target-path target :expression-kind "projection"
+     :projection-scope-path (subvec (second scope) (count prefix)) :projection-path fields
+     :value-present false}))
+
+
+(defn- proved-projections
+  [{:keys [raw rows history original stamps list-uses occupied]} analysis edges
+   {:keys [from to mode binding-id target-fn-id]}]
+  (let [{:keys [fn-id slot-id] :as writer} (raw binding-id)
+        stored (rows binding-id)
+        {:keys [parameters call-sites external-captures]} (get-in analysis [:closures from])
+        [site & sites] call-sites
+        primary (:target site)
+        ports (set (map :target external-captures))]
+    (when (and writer (= :graph-callable mode) (= 1 (count parameters)) site (empty? sites)
+               (= [] (:value-path site)) (= parameters [(:parameter site)]) (seq ports)
+               (nil? (:org-id writer)) (= target-fn-id (:ref-fn-id writer))
+               (= [binding-id fn-id [] [slot-id] target-fn-id "ref"]
+                  (mapv stored [:id :fn-id :scope-path :target-path :ref-fn-id :expression-kind])))
+      (let [effective (get-in original [:binding-by-fn-slot [fn-id slot-id]])
+            {:keys [parameter readers] :as evidence} (original-ports original fn-id effective)
+            transport (partial scoped-reader analysis edges list-uses to)
+            witnessed (mapv transport readers)
+            [canonical & others] (filter #(and (:primary? %) (empty? (get-in % [:reader :uses]))) readers)
+            target (conj ports primary)
+            stamp (ordinary/archived-writer-stamp stamps writer)]
+        (when (and stamp (= parameters [parameter]) (seq readers) (every? seq witnessed)
+                   canonical (empty? others) ((transport canonical) primary)
+                   (= target (set/intersection target (into #{} cat witnessed)))
+                   (every? #(some target %) witnessed)
+                   (revisions/same-readers? history fn-id writer evidence original-ports))
+          (let [rows (mapv (partial projection writer (first from) primary) (sort ports))]
+            (when (not-any? (comp occupied (juxt :fn-id :scope-path :target-path)) rows)
+              {:rows rows :from from :stamp stamp :primary primary :targets ports})))))))
+
+
+(defn- callback-abis [analysis]
+  (update-vals (:closures analysis) #(select-keys % [:parameters :call-sites :callable-type])))
+
+
+(defn- no-captured-reader-left?
+  [analysis addresses]
+  (not-any? addresses (mapcat (comp (partial map :target) :external-captures) (vals (:closures analysis)))))
+
+
+(defn- verify
+  [graph root before after claims]
+  (let [targets (into #{} (mapcat :targets) claims)
+        names (into #{} (map :name) (get-in after [:public-input :root :fields]))]
+    (and (= :checked (:status before) (:status after))
+         (= (:dependencies before) (:dependencies after))
+         (= (callback-abis before) (callback-abis after))
+         (lexical/surviving-leaves-match? before after targets)
+         (= names (:accepted (surface/surface-names root graph)))
+         (no-captured-reader-left? after targets)
+         (every? (fn [{:keys [from primary targets]}]
+                   (and (= [] (get-in after [:closures from :external-captures]))
+                        (every? (fn [[[_ path] :as address]]
+                                  (= {:kind :projection :scope (first primary) :path (second primary)}
+                                     (get-in after [:scopes path :bindings address :expression])))
+                                targets)))
+                 claims))))
+
+
+(defn- replay-root [source plan history trusted root]
+  (let [original ((:graph history) (:latest history))
+        target (migration/target-snapshot source plan)
+        rows (index-rows (:input-binding target))
+        branch (get-in source [:branch 0 :id])
+        lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+        environment {:raw (index-rows (:binding source)) :rows rows :history history :original original
+                     :stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                              :functions (group-by :fn-id (:fn-version source))}
+                     :occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals rows))
+                     :list-uses (scoped/list-uses source rows lists branch)}
+        analyze #(:analysis (compile/analyze-stored (view/collect-frozen root (frozen-index %)) root trusted))
+        before (analyze target)
+        edges (set (map (juxt :binding-id :target-fn-id :to) (:dependencies before)))
+        claims (keep (partial proved-projections environment before edges) (:dependencies before))
+        writes (mapcat :rows claims)
+        live (set (map :id writes))]
+    (if (and (seq claims) (= (count live) (count writes))
+             (= (count writes) (count (set (map (juxt :fn-id :scope-path :target-path) writes)))))
+      (let [candidate (reduce (fn [p {:keys [rows stamp]}]
+                                (projections/install-projections p target rows [stamp]))
+                              plan claims)
+            after (analyze (migration/target-snapshot source candidate))]
+        (if (verify original root before after claims)
+          (assoc-in candidate [:mapping :positional-callback-captures root] (set (map :from claims)))
+          plan))
+      plan)))
+
+
+(defn replay
+  "Replay only complete physical reader cohorts of mounted positional callbacks."
+  [source plan history trusted roots]
+  (if (and (:graph history) (seq roots))
+    (reduce (fn [current root]
+              (try (replay-root source current history trusted root)
+                   (catch clojure.lang.ExceptionInfo error
+                     (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                       current
+                       (throw error)))))
+            plan (sort roots))
+    plan))

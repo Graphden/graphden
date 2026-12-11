@@ -819,18 +819,26 @@
                 (:readers (reader-ownership* graph (:ref-id binding) nil (val (first values)) env)))}))
 
 
+(defn callback-parameter-readers
+  "Trace an opaque unary argument through the original callback. The
+   returned slots distinguish directly supplied ports from nested readers."
+  [graph owner binding]
+  (let [marker (Object.)
+        {:keys [parameters positional arguments]} (callback-invocation graph owner {} binding marker)]
+    (when (= 1 (count parameters))
+      (let [observed (:readers (reader-ownership* graph (:ref-id binding) nil marker arguments))]
+        (when (seq observed)
+          {:parameter (first parameters) :readers observed :positional positional})))))
+
+
 (defn unary-positional-readers
   "Follow one invocation marker through the original unary callback. Nested
    invocations install their own marker. Each retained read has an explicit
    overwritten positional UUID, so an ambient name alone cannot authorize it."
   [graph owner binding]
-  (let [marker (Object.)
-        {:keys [parameters positional arguments]} (callback-invocation graph owner {} binding marker)]
-    (when (= 1 (count parameters))
-      (let [parameter (first parameters)
-            observed (:readers (reader-ownership* graph (:ref-id binding) nil marker arguments))]
-        (when (and (seq observed) (every? #(= parameter (:name %) (get positional (:slot-id %))) observed))
-          {:parameter parameter :readers observed})))))
+  (when-let [{:keys [parameter readers positional]} (callback-parameter-readers graph owner binding)]
+    (when (every? #(= parameter (:name %) (get positional (:slot-id %))) readers)
+      {:parameter parameter :readers readers})))
 
 
 (defn absent-reader-ownership

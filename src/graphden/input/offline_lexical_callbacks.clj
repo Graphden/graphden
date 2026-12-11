@@ -211,12 +211,18 @@
                        (and (= :input-field (:kind route)) (not (containers path))))) routes)))
 
 
+(defn surviving-leaves-match?
+  "Compare all public leaf routes outside the proved internal addresses."
+  [before after removed]
+  (= (into {} (remove (fn [[_ {:keys [address]}]] (removed address))) (leaf-routes before))
+     (leaf-routes after)))
+
+
 (defn- same-public-surface?
   [before after removed]
-  (let [root-fields (fn [analysis] (mapv #(dissoc % :fields :type) (get-in analysis [:public-input :root :fields])))
-        leaves (into {} (remove (fn [[_ {:keys [address]}]] (removed address))) (leaf-routes before))]
+  (let [root-fields (fn [analysis] (mapv #(dissoc % :fields :type) (get-in analysis [:public-input :root :fields])))]
     (and (= (root-fields before) (root-fields after))
-         (= leaves (leaf-routes after)))))
+         (surviving-leaves-match? before after removed))))
 
 
 (defn- writer-expression [analysis address]

@@ -69,6 +69,14 @@
           :default {:type :any :required false :description "Returned when the key is absent."}}
    :return-type :any}
 
+  {:name :_callback-envelope-value
+   :description "Return the first present callback key. Only read the fallback when neither key is present."
+   :args {:envelope {:type :any}
+          :preferred {:type :any}
+          :secondary {:type :any}
+          :fallback {:type :any}}
+   :return-type :any}
+
   {:name :get-in
    :description "Look up a value at a nested path (Clojure's `get-in`). Falls back to `:default` if any segment is missing."
    :args {:map {:type [:union :null [:map a :any]] :description "Map to read from. Nil treated as empty."}

@@ -2,6 +2,7 @@
   "Offline v2 resolved-view invariants. The live v1 writer remains unchanged."
   (:require
     [graphden.input.authority :as authority]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
@@ -60,9 +61,9 @@
 
 
 (defn- resolve-path!
-  [{:keys [fns fields members] :as view} row scope path]
+  [{:keys [fns fields members] :as view} row scope path & [record-id]]
   (let [owner (get fns (scoped-owner view row scope))
-        input-id (:input-type-fn-id owner)]
+        input-id (or record-id (:input-type-fn-id owner))]
     (when-not (and input-id (contains? fns input-id))
       (reject! :missing-input-contract))
     (doseq [entity [owner (get fns input-id)]]
@@ -90,7 +91,9 @@
           (reject! :invalid-reference))))
     (resolve-path! view row (:scope-path row) (:target-path row))
     (when (or (rows/default-source? row) (= "projection" (:expression-kind row)))
-      (resolve-path! view row (:projection-scope-path row) (:projection-path row)))
+      (resolve-path! view row (:projection-scope-path row) (:projection-path row)
+                     (when (= "projection" (:expression-kind row))
+                       (callback-map/private-source-record view row))))
     row))
 
 

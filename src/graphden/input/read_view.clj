@@ -4,6 +4,7 @@
     [clojure.set :as set]
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.authority :as authority]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.type-values :as type-values]
@@ -61,6 +62,7 @@
   (into #{}
         (remove nil?)
         (concat (mapcat #(receipt/dependency-ids (:constraint %)) fns)
+                (mapcat callback-map/references fns)
                 (mapcat nominal/references fns)
                 (mapcat field-receipt/references fns)
                 (mapcat :parent-ids fns)

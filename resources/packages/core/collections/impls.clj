@@ -74,6 +74,16 @@
   (get coll key default))
 
 
+(defbase callback-envelope-value
+  "Read the first present key without forcing the fallback when the map contains nil or false."
+  [envelope preferred secondary fallback]
+  (let [dictionary envelope]
+    (if-let [entry (or (find dictionary preferred)
+                       (when-some [key secondary] (find dictionary key)))]
+      (val entry)
+      fallback)))
+
+
 (defbase get-in-fn [map path default]
   (get-in map path default))
 
@@ -1013,6 +1023,7 @@
           :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :get {:impl get-fn :return-type-rule get-return-rule
          :local-type-rules #{:return-type-rule} :taint-propagate? true}
+   :_callback-envelope-value {:impl callback-envelope-value :taint-propagate? true}
    :get-in {:impl get-in-fn :return-type-rule get-in-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :assoc {:impl assoc-any-fn :return-type-rule assoc-return-rule

@@ -18,6 +18,7 @@
    `:dissoc` / `:merge` and `:into`'s `:empty-map` arm."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.executor.runtime :as runtime]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.impls :as impls]))
 
@@ -98,6 +99,22 @@
   (testing "vectors index by position"
     (is (= :b (call :get {:coll [:a :b] :key 1 :default :oob})))
     (is (= :oob (call :get {:coll [:a :b] :key 9 :default :oob})))))
+
+
+(deftest callback-envelope-uses-first-present-key-before-forcing-fallback
+  (let [forced (atom 0)
+        fallback (runtime/thunk #(do (swap! forced inc) :fallback))
+        lookup (impls/impl-of :_callback-envelope-value)
+        read (fn [envelope]
+               (lookup (assoc (args* {:envelope envelope :preferred :name :secondary :physical})
+                              :fallback fallback)
+                       nil))]
+    (is (nil? (read {:name nil :physical :second})))
+    (is (false? (read {:name false :physical :second})))
+    (is (= :second (read {:physical :second})))
+    (is (zero? @forced))
+    (is (= :fallback (read {})))
+    (is (= 1 @forced))))
 
 
 (deftest get-in-walks-a-path-and-falls-back-whole

@@ -1,6 +1,7 @@
 (ns graphden.input.captures
   "Resolve callable parameters and lexical inputs by stable field identity."
   (:require
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.recursion-abi :as recursion]
@@ -218,8 +219,10 @@
   (let [entry (get-in graph [:scopes (second (first from)) :bindings from])
         expected (reference/expected-callable (:expected-type entry))
         lexical (into [] (mapcat #(lexical-routes graph % :capture binding-id)) fields)
-        declared (declared-params ctx target-fn-id)
+        original-params (declared-params ctx target-fn-id)
         direct (into {} (map (juxt :name identity)) fields)
+        raw-parameters (callback-map/parameters ctx edge original-params direct expected)
+        declared (if raw-parameters [:arg] original-params)
         nested (delay (nested-parameter-fields fields))
         lookup-type (when (and (= 1 (count declared)) (not (contains? direct (first declared))))
                       (lookup-domain ctx edge declared (get @nested (first declared))))
@@ -267,6 +270,7 @@
                                                (remove #(or (parameter-addresses (:target %))
                                                             (supplied-by? (:target %) captures)))) captured-fields)
              :hidden (into parameter-addresses (keep :address) parameter-fields)}
+      raw-parameters (assoc :raw-envelope-parameters raw-parameters)
       lookup-type (assoc :original-parameters (get-in ctx [:source-scoped-references binding-id :original-parameters]))
       recursive (assoc :recursive-parameters? true))))
 

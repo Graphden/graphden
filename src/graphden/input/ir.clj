@@ -23,6 +23,7 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
@@ -1082,6 +1083,7 @@
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
+        raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes closures)
         inherited (inherited-value-checks analysis expressions scopes closures obligations)
         sources (into {} (vals inherited))
         host-reads (projected-host-inputs analysis expressions closures obligations)
@@ -1095,6 +1097,9 @@
                         (contains? (:container-obligations plan) address))
                 (reject! :conflicting-runtime-obligations {:address address}))
               (cond
+                (raw-ring/opaque-obligation? raw-ring-reads entry)
+                plan
+
                 (when-let [host (or (host-reads address) (host-inputs address))]
                   (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
                        (= expected-type (:declared host))))
@@ -1755,7 +1760,7 @@
     (when-not (= addresses (set (keys plans)))
       (reject! :closure-plan-mismatch {}))
     (into {}
-          (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type original-parameters
+          (map (fn [[address {:keys [parameters call-sites captures external-captures callable-type original-parameters raw-envelope-parameters
                                      recursive-parameters?]}]]
                  (let [{:keys [scope binding-id type]} (get expressions address)
                        owner (first address)
@@ -1809,6 +1814,7 @@
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
+                                (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)

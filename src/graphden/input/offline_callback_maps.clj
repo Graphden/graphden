@@ -1,0 +1,594 @@
+(ns graphden.input.offline-callback-maps
+  "Recover the ordered dictionary reads in original multi-argument route callbacks."
+  (:require
+    [clojure.set :as set]
+    [graphden.executor.compile.bindings :as bindings]
+    [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.renames :as renames]
+    [graphden.input.callback-map :as callback-map]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]
+    [graphden.util.ns-path :as ns-path]))
+
+
+(def ^:private handler (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+(def ^:private selector (ids/fn-id "core.collections" :_callback-envelope-value))
+(def ^:private selector-ports [:envelope :preferred :secondary :fallback])
+
+
+(defn- observed
+  [graph owner writer abi keys]
+  (let [{:keys [id slot-id ref-fn-id]} (:row abi)
+        edge [owner slot-id ref-fn-id id]
+        values (into {} (map #(vector % {:kind :supplied :envelope-key %})) keys)
+        {:keys [complete? callback-map-probes reads]} (routes/callback-map-origin-index graph owner writer abi values)]
+    (when (and complete? (= 1 callback-map-probes))
+      (into {} (map (fn [[reader events]] [reader (into #{} (map :origin) events)]))
+            (group-by :reader (filter (fn [{:keys [reader]}] (some #{edge} (:callbacks reader))) reads))))))
+
+
+(defn- key-domains
+  [readers samples]
+  (reduce-kv
+    (fn [by-reader key events]
+      (reduce-kv (fn [out reader origins]
+                   (if (some #(= key (:envelope-key %)) origins)
+                     (update out reader (fnil conj #{}) key)
+                     out))
+                 by-reader events))
+    (zipmap (keys readers) (repeat #{})) samples))
+
+
+(defn- map-reads
+  [graph owner writer abi absent]
+  (let [sample #(observed graph owner writer abi %)
+        readers (keys absent)
+        named (into (set (:parameters abi)) (keep :name) readers)
+        physical (into (set (keys (:positional abi))) (map :slot-id) readers)
+        keys (into named physical)
+        samples (into {} (map #(vector % (sample #{%}))) keys)
+        all (sample keys)
+        same-readers? #(and (map? %) (= (set readers) (set (clojure.core/keys %))))]
+    (when (and (seq absent) (every? same-readers? (into [all (sample named) (sample physical)] (vals samples))))
+      (let [domains (key-domains absent samples)
+            reads (into []
+                        (map (fn [[reader origins]]
+                               (let [candidates (domains reader)
+                                     selected (into #{} (keep :envelope-key) (get all reader))]
+                                 (when (and (= 1 (count origins)) (<= (count candidates) 2)
+                                            (set/subset? selected candidates)
+                                            (= (if (seq candidates) 1 0) (count selected)))
+                                   {:reader reader :fallback (first origins)
+                                    :keys (when (seq selected)
+                                            (into [(first selected)] (sort-by str (set/difference candidates selected))))}))))
+                        (sort-by (comp (juxt :uses :slot-id :fn-id) key) absent))]
+        (when (every? some? reads) reads)))))
+
+
+(defn- ordered-lookup
+  [owner envelope [scope path] [preferred secondary] fallback]
+  (let [id (migration/derived-id :callback-envelope-lookup owner scope path)
+        row {:id id :fn-id owner :scope-path scope :target-path path
+             :expression-kind "ref" :ref-fn-id selector :value-present false}
+        literal (fn [value] {:expression-kind "value" :value-present true :value value})
+        values [{:expression-kind "projection" :value-present false :projection-scope-path [] :projection-path [envelope]}
+                (literal preferred) (literal secondary) fallback]]
+    (into [row]
+          (map (fn [port value]
+                 (merge {:id (migration/derived-id :callback-envelope-operand id port)
+                         :fn-id owner :scope-path (conj scope id)
+                         :target-path [(ids/slot-id selector port)]}
+                        value))
+               selector-ports values))))
+
+
+(defn- slots-at
+  [{:keys [graph functions fields]} scope-owner]
+  (into #{} (mapcat #(fields (:input-type-fn-id (functions %))))
+        (lookups/inheritance-chain* scope-owner graph)))
+
+
+(defn- frame-at
+  [{:keys [rows]} owner path]
+  (if-let [edge (peek path)] (:ref-fn-id (rows edge)) owner))
+
+
+(defn- plain-projection?
+  [{:keys [expression-kind target-path projection-path projection-scope-path] :as row}]
+  (and (= "projection" expression-kind) (= [] projection-scope-path)
+       (= target-path projection-path) (false? (:value-present row))
+       (not-any? some? (map row [:type-override-fn-id :required :description :terminal :public-name]))))
+
+
+(defn- local-writers
+  [{:keys [graph by-port] :as context} owner [scope field]]
+  (into []
+        (mapcat (fn [length]
+                  (let [prefix (subvec scope 0 length)
+                        relative (subvec scope length)
+                        frame (frame-at context owner prefix)
+                        ancestors (lookups/inheritance-chain* frame graph)]
+                    (for [ancestor ancestors
+                          binding (by-port [ancestor relative field])
+                          :when (some? (:expression-kind binding))]
+                      [prefix binding]))))
+        (range (inc (count scope)))))
+
+
+(defn- open-address
+  [context owner [_ field :as address]]
+  (loop [[current _ :as address] address]
+    (let [[[prefix row] & extra] (local-writers context owner address)]
+      (cond
+        (nil? row) address
+        (and (empty? extra) (< (count prefix) (count current)) (plain-projection? row))
+        (recur [prefix field])
+        :else nil))))
+
+
+(defn- reader-address
+  [{:keys [graph list-uses] :as context} writer owner {:keys [fn-id uses slot-id item-id] :as reader}]
+  (when (and (= writer (first uses)) (nil? item-id))
+    (let [[scope] (scoped/replay-address list-uses [(subvec uses 1) []])
+          visible (slots-at context fn-id)
+          field (if (visible slot-id)
+                  slot-id
+                  (let [[one & more] (seq (routes/native-reader-slots graph reader))]
+                    (when (empty? more) one)))]
+      (when (and (= fn-id (frame-at context owner scope)) (visible field))
+        [scope [field]]))))
+
+
+(defn- original-writer-address
+  [{:keys [list-uses rows relocated] :as context} writer owner {:keys [binding-id uses slot-id fn-id kind]}]
+  (when (and (= :writer kind) (= writer (first uses)))
+    (let [[scope] (scoped/replay-address list-uses [(subvec uses 1) []])
+          row (rows binding-id)
+          field (:target-path row)]
+      (when (and row (= fn-id (frame-at context owner scope))
+                 (= [] (:scope-path row)) (some? (:expression-kind row))
+                 (or (= [slot-id] field) (= field (relocated binding-id))))
+        [scope field]))))
+
+
+(defn- read-fallback
+  [context writer owner original]
+  (if (= :absent (:kind original))
+    {:expression-kind "value" :value-present true :value nil}
+    (when-let [[scope path] (original-writer-address context writer owner original)]
+      {:expression-kind "projection" :value-present false
+       :projection-scope-path scope :projection-path path})))
+
+
+(defn- dictionary-projections
+  [context writer owner envelope reads]
+  (let [raw (filter :keys reads)
+        rows (mapv (fn [{:keys [reader keys fallback]}]
+                     (when-let [address (some->> (reader-address context writer owner reader) (open-address context owner))]
+                       (when-let [default (read-fallback context writer owner fallback)]
+                         (ordered-lookup owner envelope address keys default))))
+                   raw)]
+    (when (and (seq rows) (every? seq rows))
+      (let [combined (into [] cat rows)]
+        (when (= (count combined) (count (set (map (juxt :scope-path :target-path) combined))))
+          combined)))))
+
+
+(defn- index-rows
+  [context rows]
+  (assoc context
+         :rows rows
+         :by-port (group-by (juxt :fn-id :scope-path :target-path) (vals rows))
+         :ref-scopes (group-by (juxt :fn-id :scope-path)
+                               (filter #(= "ref" (:expression-kind %)) (vals rows)))))
+
+
+(defn- source-context
+  [source target]
+  (let [rows (into {} (map (juxt :id identity)) (:input-binding target))
+        list-ids (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
+    (index-rows
+      {:graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                             :bindings (:binding source) :list-items (:binding-list-item source)})
+                     :namespace-paths (ns-path/path-map (:ns source)))
+       :fields (into {} (map (fn [[owner members]] [owner (set (map :slot-id members))]))
+                     (group-by :fn-id (:fn-slot target)))
+       :functions (into {} (map (juxt :id identity)) (:fn target))
+       :stored-fields (into {} (map (juxt :id identity)) (:slot target))
+       :members (group-by :fn-id (:fn-slot target))
+       :source-rows (into {} (map (juxt :id identity)) (:binding source))
+       :list-uses (scoped/list-uses source rows list-ids (:id (first (:branch source))))
+       :relocated (constantly nil)}
+      rows)))
+
+
+(defn- existing-origin
+  [context owner address]
+  (loop [address address
+         visited #{}]
+    (when-not (visited address)
+      (let [[[prefix row] & extra] (local-writers context owner address)]
+        (when (empty? extra)
+          (if (= "projection" (:expression-kind row))
+            (recur [(into prefix (:projection-scope-path row)) (:projection-path row)] (conj visited address))
+            (cond-> {:address address} row (assoc :writer (:id row)))))))))
+
+
+(defn- copy-capture
+  [owner [scope field] [source path]]
+  {:id (migration/derived-id :callback-envelope-original-read owner scope field)
+   :fn-id owner :scope-path scope :target-path field :value-present false
+   :expression-kind "projection" :projection-scope-path source :projection-path path})
+
+
+(defn- writer-capture
+  [context writer owner [scope path :as address] {:keys [binding-id] :as fallback}]
+  (let [current (existing-origin context owner address)
+        original (original-writer-address context writer owner fallback)]
+    (cond
+      (= binding-id (:writer current)) []
+      (and original (= original (:address current))) []
+      :else
+      (when-let [target (and original (open-address context owner [scope path]))]
+        (when-not (= original target)
+          [(copy-capture owner target original)])))))
+
+
+(defn- positional-capture
+  [{:keys [graph list-uses] :as context} writer owner [scope [field] :as address] reader
+   {:keys [edge uses parameter]}]
+  (when (and (= writer (first uses)) (= 4 (count edge)))
+    (let [[_ _ target original-edge] edge
+          [prefix] (scoped/replay-address list-uses [(conj (subvec uses 1) original-edge) []])
+          ports (filter #(= (name parameter) (get-in graph [:slot-map % :name])) (slots-at context target))
+          [port & several] ports]
+      (when (and (empty? several) (= original-edge (peek prefix))
+                 (= target (frame-at context owner prefix))
+                 (<= (count prefix) (count scope)) (= prefix (subvec scope 0 (count prefix))))
+        (let [current (existing-origin context owner address)]
+          (if port
+            (if (= [prefix [port]] (:address current))
+              []
+              (when (= address (open-address context owner address))
+                [(copy-capture target [(subvec scope (count prefix)) [field]] [[] [port]])]))
+            (when (and (nil? (get-in graph [:fn-map target :lambda-params]))
+                       (nil? (:writer current))
+                       (= parameter ((renames/hof-lambda-slot-routes target [parameter] graph) (:slot-id reader))))
+              [])))))))
+
+
+(defn- fixed-projections
+  [context writer owner reads]
+  (let [rows (mapv (fn [{:keys [reader fallback]}]
+                     (when-let [address (reader-address context writer owner reader)]
+                       (case (:kind fallback)
+                         :writer (writer-capture context writer owner address fallback)
+                         :positional (positional-capture context writer owner address reader fallback)
+                         nil)))
+                   (remove :keys reads))]
+    (when (every? some? rows)
+      (into [] (comp cat (distinct)) rows))))
+
+
+(def ^:private handler-owner (ids/fn-id "app.common" :assoc-handler))
+
+
+(def ^:private route-parts
+  #{handler-owner
+    (ids/fn-id "app.common" :method-map)
+    (ids/fn-id "app.common" :_method-map-with-middleware)})
+
+
+(defn- route-part?
+  [functions target]
+  (or (route-parts target)
+      (let [description (:constraint (functions target))]
+        (and (vector? description)
+             (contains? #{"graphden.input/list-constructor/1" "graphden.input/list-constructor/2"}
+                        (first description))))))
+
+
+(defn- route-reference-scopes
+  [{:keys [graph functions ref-scopes] :as context} root]
+  (letfn [(visit
+            [scope seen]
+            (let [node (frame-at context root scope)]
+              (cond
+                (= handler-owner node) []
+                (or (seen node) (>= (count scope) 8)) []
+                :else
+                (into []
+                      (mapcat (fn [from]
+                                (let [prefix (subvec scope 0 from)
+                                      relative (subvec scope from)
+                                      owner (frame-at context root prefix)
+                                      lineage (lookups/inheritance-chain* owner graph)]
+                                  (for [base lineage
+                                        edge (ref-scopes [base relative])
+                                        :when (route-part? functions (:ref-fn-id edge))]
+                                    (conj scope (:id edge))))))
+                      (range (inc (count scope)))))))]
+    ;; Stop traversal at the actual handler slot; the callback's own
+    ;; references do not participate in the route location.
+    (loop [pending [[]] found #{} seen #{}]
+      (if-let [scope (peek pending)]
+        (if (seen scope)
+          (recur (pop pending) found seen)
+          (let [expanded (visit scope (into #{} (map #(frame-at context root (subvec scope 0 %))) (range (count scope))))]
+            (if (= handler-owner (frame-at context root scope))
+              (recur (pop pending) (conj found scope) (conj seen scope))
+              (recur (into (pop pending) expanded) found (conj seen scope)))))
+        found))))
+
+
+(defn- compare-row
+  [row]
+  (select-keys row [:fn-id :slot-id :ref-fn-id :value :value-present :type-override-fn-id
+                    :resolver-fn-id :required :description :terminal :list-append :list-closed]))
+
+
+(defn- stable-binding
+  [{:keys [branch versions]} {:keys [id org-id] :as row}]
+  (let [[version & later] (versions id)]
+    (when (and version (empty? later) (nil? org-id) (nil? (:deleted-at version))
+               (= branch (:branch-id version)) (pos-int? (:change-revision version))
+               (uuid? (:change-id version)) (:created-at version)
+               (migration/same-edn? (compare-row row) (compare-row version)))
+      version)))
+
+
+(def ^:private stamp-keys [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+
+
+(defn- copy-version
+  [entity foreign row stamp]
+  (assoc (merge row (select-keys stamp stamp-keys))
+         foreign (:id row) :id (migration/derived-id :callback-envelope-version entity (:id row) (:id stamp))))
+
+
+(defn- add-rows
+  [plan additions stamp]
+  (let [versions (fn [entity foreign rows]
+                   (map (fn [row]
+                          (copy-version entity foreign
+                                        (if (= entity :fn) (dissoc row :parent-ids :org-id :namespace-id)
+                                            (dissoc row :org-id))
+                                        stamp)) rows))]
+    (-> plan
+        (update :additions #(merge-with into % additions))
+        (update-in [:additions :fn-version] into (versions :fn :fn-id (:fn additions)))
+        (update-in [:additions :fn-slot-version] into (versions :fn-slot :fn-slot-id (:fn-slot additions)))
+        (update-in [:additions :input-binding-version] into
+                   (map #(copy-version :input-binding :input-binding-id % stamp) (:input-binding additions))))))
+
+
+(defn- member
+  [record field position]
+  {:id (ids/fn-slot-id record field) :fn-id record :slot-id field :position position})
+
+
+(defn- selector-additions
+  [{:keys [functions selector-declaration]}]
+  (when-not (functions selector)
+    (let [namespace (:namespace selector-declaration)
+          definition (assoc selector-declaration :name :_callback-envelope-value)
+          records (group-by :kind (parse/base-declaration-records definition (:args definition) {}))
+          ns-id (:namespace-id (functions (ids/fn-id namespace :get)))
+          descriptor (migration/input-type-record {:id selector})
+          callable (-> (:fn records) first (dissoc :kind)
+                       (assoc :namespace-id ns-id :input-type-fn-id (:id descriptor)))]
+      {:fn [descriptor callable]
+       :slot (mapv #(dissoc % :kind) (:slot records))
+       :fn-slot (mapv #(migration/input-membership-record callable (dissoc % :kind)) (:fn-slot records))})))
+
+
+(defn- private-input
+  [target writer]
+  (let [record (migration/derived-id :callback-envelope-input target writer)
+        dictionary (migration/derived-id :callback-envelope-domain target writer)
+        field (migration/derived-id :callback-envelope-field target writer)]
+    {:field field :record record
+     :additions {:fn [{:id record :parent-ids []}
+                      {:id dictionary :parent-ids [] :constraint [:map :any :any]}]
+                 :slot [{:id field :name "arg" :type-fn-id dictionary :required true}]
+                 :fn-slot [(member record field 0)]}}))
+
+
+(defn- displaced-writer
+  [{:keys [rows source-rows] :as context} writer target
+   {:keys [reader fallback]}]
+  (let [{binding :binding-id raw-slot :slot-id actual :fn-id origin-uses :uses} fallback
+        row (rows binding)]
+    (when (and (= :writer (:kind fallback)) (= actual (:fn-id reader) (:fn-id row))
+               (= origin-uses (:uses reader))
+               (= [] (:scope-path row)) (= [raw-slot] (:target-path row))
+               (some? (:expression-kind row)) (stable-binding context (source-rows binding)))
+      (when-let [[_ path] (reader-address context writer target reader)]
+        (when (not= [raw-slot] path)
+          [binding path])))))
+
+
+(defn- rewrite-paths
+  [paths id-key row]
+  (if-let [path (paths (id-key row))] (assoc row :target-path path) row))
+
+
+(defn- bind-lexical-field
+  [{:keys [functions fields members rows stored-fields source-rows] :as context} original]
+  (let [{:keys [binding-id slot-id fn-id]} original
+        row (rows binding-id)
+        input (:input-type-fn-id (functions fn-id))
+        definition (stored-fields slot-id)
+        declared (members input)]
+    (when (and (uuid? input) (contains? functions input) (= fn-id (:fn-id row))
+               (= "ref" (:expression-kind row)) (= [] (:scope-path row)) (= [slot-id] (:target-path row))
+               (stable-binding context (source-rows binding-id))
+               (not ((get fields input #{}) slot-id))
+               (some? (:name definition))
+               (not-any? #(= (:name definition) (:name (stored-fields %))) (slots-at context fn-id)))
+      {:origin binding-id
+       :member (member input slot-id (inc (reduce max -1 (map :position declared))))})))
+
+
+(defn- restore-writer-slots
+  [{:keys [rows] :as context} writer target reads]
+  (let [relocated (into {} (keep (partial displaced-writer context writer target)) reads)
+        context (-> context
+                    (assoc :relocated relocated)
+                    (index-rows (update-vals rows (partial rewrite-paths relocated :id))))
+        borrowed (into [] (comp (map :fallback) (filter #(= :writer (:kind %)))
+                                (distinct) (keep (partial bind-lexical-field context))) reads)
+        borrowed (into []
+                       (mapcat (fn [[_ claims]]
+                                 (let [ordered (sort-by (comp :slot-id :member) claims)
+                                       position (get-in (first ordered) [:member :position])]
+                                   (map-indexed #(assoc-in %2 [:member :position] (+ position %1)) ordered))))
+                       (sort-by key (group-by (comp :fn-id :member) borrowed)))
+        context (reduce (fn [current {:keys [fn-id slot-id]}]
+                          (update-in current [:fields fn-id] (fnil conj #{}) slot-id))
+                        context (map :member borrowed))]
+    {:context context :relocated relocated :borrowed borrowed}))
+
+
+(defn- installed-route
+  [context source-row scope record generated fixed]
+  (let [{writer :id caller :fn-id target :ref-fn-id} source-row
+        rows (into (vec generated) fixed)
+        claims (into #{} (keep (fn [{:keys [fn-id id]}] (when (= target fn-id) id))) rows)
+        addresses (map (juxt :fn-id :scope-path :target-path) rows)
+        occupied? (fn [address]
+                    (some :expression-kind ((:by-port context) address)))]
+    (when (and (seq claims)
+               (= (count rows) (count (set addresses)))
+               (not-any? occupied? addresses)
+               (not (occupied? [caller scope [handler]])))
+      {:rows rows :scope scope
+       :constraint (callback-map/declaration writer caller record claims)})))
+
+
+(defn- install
+  [plan context {:keys [source scope rows constraint stamp additions relocated borrowed]}]
+  (let [{writer :id caller :fn-id target :ref-fn-id} source
+        retarget (fn [id-key record]
+                   (cond-> (rewrite-paths relocated id-key record)
+                     (= writer (id-key record)) (assoc :scope-path scope)))
+        attach (fn [id-key record]
+                 (cond-> record (= target (id-key record)) (assoc :constraint constraint)))
+        additions (merge-with into (selector-additions context) additions {:input-binding rows :fn-slot (mapv :member borrowed)})
+        shifted (into (conj (set (keys relocated)) writer) (map :origin) borrowed)]
+    (-> plan
+        (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                        (not (and (= :cross-reference-input code) (shifted id)))) %))
+        (update-in [:additions :input-binding] #(mapv (partial retarget :id) %))
+        (update-in [:additions :input-binding-version] #(mapv (partial retarget :input-binding-id) %))
+        (update-in [:changes :fn] #(mapv (partial attach :id) %))
+        (update-in [:changes :fn-version] #(mapv (partial attach :fn-id) %))
+        (update-in [:mapping :binding-origins]
+                   #(into {} (map (fn [[[[owner scope] path] id]]
+                                    [[[owner scope] (get relocated id path)] id]))
+                          (dissoc % [[caller []] [handler]])))
+        (update-in [:mapping :binding-origins] into
+                   (cons [[[caller scope] [handler]] writer]
+                         (map (fn [{:keys [fn-id scope-path target-path id]}]
+                                [[[fn-id scope-path] target-path] id]) rows)))
+        (add-rows additions stamp))))
+
+
+(defn- read-existed?
+  [{:keys [branch function-versions list-uses source-rows] :as context}
+   cutoff {:keys [reader fallback]}]
+  (let [paths (into (set (:uses reader)) (:uses fallback))
+        frames (into (set (keep identity [(:fn-id reader) (:fn-id fallback)]))
+                     (mapcat (fn [[owner _ target]] [owner target])) (:callbacks reader))]
+    (and (every? (fn [id]
+                   (let [[version & later] (function-versions id)]
+                     (and version (empty? later) (= branch (:branch-id version))
+                          (nil? (:deleted-at version)) (pos-int? (:change-revision version))
+                          (<= (:change-revision version) cutoff))))
+                 frames)
+         (every? (fn [id]
+                   (let [revision (or (get-in list-uses [id :revision])
+                                      (some-> (stable-binding context (source-rows id)) :change-revision))]
+                     (and revision (<= revision cutoff))))
+                 paths))))
+
+
+(defn- published-parameters
+  [{:keys [lambda-params]}]
+  (when (and (vector? lambda-params) (< 1 (count lambda-params))
+             (every? #(or (string? %) (simple-keyword? %)) lambda-params))
+    (let [names (mapv keyword lambda-params)]
+      (when (and (= (count names) (count (set names))) (every? simple-keyword? names))
+        names))))
+
+
+(defn- available-readers
+  [context writer target version absent]
+  (when (and (seq absent) (every? #(= 1 (count %)) (vals absent)))
+    (let [reads (mapv (fn [[reader origins]] {:reader reader :fallback (first origins)}) absent)
+          restored (restore-writer-slots context writer target reads)
+          view (:context restored)]
+      (when (and (every? #(contains? #{:writer :positional :absent} (get-in % [:fallback :kind])) reads)
+                 (every? #(reader-address view writer target (:reader %)) reads)
+                 (every? (partial read-existed? view (:change-revision version)) reads))
+        restored))))
+
+
+(defn- candidate
+  [{:keys [graph functions rows function-versions branch stable-targets] :as context}
+   {writer :id caller :fn-id target :ref-fn-id :as source}]
+  (let [raw (rows writer)
+        version (stable-binding context source)
+        [target-version & newer] (function-versions target)
+        target-row (functions target)]
+    (when (and (stable-targets target) version target-version (empty? newer)
+               (= branch (:branch-id target-version)) (nil? (:deleted-at target-version))
+               (nil? (:constraint target-row)) (nil? (:constraint target-version)) (nil? (:org-id target-row))
+               (published-parameters target-row)
+               (= [writer caller [] [handler] "ref" target]
+                  (mapv raw [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+      (let [entry (some #(when (= source (::bindings/origin (meta %))) %)
+                        (bindings/collect-env-bindings caller graph))
+            abi (when entry (routes/callable-writer graph caller entry))]
+        (when (and (= source (:row abi)) (= (published-parameters target-row) (:parameters abi)))
+          (let [scope-support (route-reference-scopes context caller)]
+            (when (= 1 (count scope-support))
+              (let [absent (observed graph caller entry abi #{})]
+                (when-let [{:keys [context relocated borrowed]} (available-readers context writer target version absent)]
+                  (let [observed (map-reads graph caller entry abi absent)
+                        {:keys [field record additions]} (private-input target writer)
+                        generated (when (seq observed) (dictionary-projections context writer target field observed))
+                        fixed (when generated (fixed-projections context writer target observed))]
+                    (when (some? fixed)
+                      (when-let [claimed (installed-route context source (first scope-support) record generated fixed)]
+                        (assoc claimed :source source :stamp version :additions additions
+                               :relocated relocated :borrowed borrowed)))))))))))))
+
+
+(defn replay
+  "Install complete, original dictionary callback routes after physical input migration."
+  [source plan with-schema selector-declaration]
+  (let [[branch & other] (:branch source)
+        unresolved (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        possible (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (unresolved (:id %))) (:binding source))]
+    (if (and selector-declaration (seq possible) branch (empty? other) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+      (let [by-target (group-by :ref-fn-id (:binding source))
+            single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target))) by-target)
+            base (assoc (source-context source (migration/target-snapshot source plan))
+                        :branch (:id branch)
+                        :versions (group-by :binding-id (:binding-version source))
+                        :function-versions (group-by :fn-id (:fn-version source))
+                        :selector-declaration selector-declaration
+                        :stable-targets single)]
+        (with-schema
+          #(reduce (fn [current row]
+                     (let [context (if (identical? current plan) base
+                                       (merge base (source-context source (migration/target-snapshot source current))))]
+                       (if-let [accepted (candidate context row)]
+                         (install current context accepted)
+                         current)))
+                   plan (sort-by :id (filter (comp single :ref-fn-id) possible)))))
+      plan)))

@@ -10,6 +10,7 @@
     [graphden.input.offline-annotations :as annotations]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-callback-frames :as frames]
+    [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
@@ -121,10 +122,12 @@
                                                            [address id]))) %))))
                        plan) forwards)
           annotated (annotations/replay source verified field-domains with-schema history)
-          request-wrappers (parser-wrappers/replay source annotated with-schema history)]
-      (annotations/replay-branch-reference
-        source (positional/replay source request-wrappers field-domains with-schema history)
-        field-domains with-schema history))))
+          request-wrappers (parser-wrappers/replay source annotated with-schema history)
+          branch-inputs (annotations/replay-branch-reference
+                          source (positional/replay source request-wrappers field-domains with-schema history)
+                          field-domains with-schema history)]
+      (callback-maps/replay source branch-inputs with-schema
+                            (get-in packages [:base-fn-defs :_callback-envelope-value])))))
 
 
 (defn- source-plan

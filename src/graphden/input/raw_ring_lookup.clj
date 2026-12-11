@@ -1,0 +1,104 @@
+(ns graphden.input.raw-ring-lookup
+  "Recognize the raw map argument of a checked callback feeding a native Ring URI read."
+  (:require
+    [graphden.input.descriptor :as descriptor]
+    [graphden.packages.records.ids :as ids]))
+
+
+(def ^:private get-id (ids/fn-id "core.collections" :get))
+(def ^:private compact-selector (ids/fn-id "core.collections" :_callback-envelope-value))
+(def ^:private const-id (ids/fn-id "core.logic" :const))
+(def ^:private uri-id (ids/fn-id "web.ring-adapter" :ring-uri))
+(def ^:private request-id (ids/fn-id "web.ring-adapter" :ring-request))
+(def ^:private request-field [(ids/slot-id request-id :request)])
+(def ^:private request-shape (ids/fn-id "web.ring-adapter" :ring-request-shape))
+(def ^:private request-keys #{:request-method :uri :query-string :headers :body :async-channel})
+
+
+(defn opaque-obligation?
+  [proved {:keys [address kind trigger additional-types expected-type]}]
+  (and (contains? proved address)
+       (= [:container-type :container-materialization] [kind trigger])
+       (empty? additional-types)
+       (map? expected-type) (= request-keys (set (keys expected-type)))))
+
+
+(defn- native?
+  [analysis scopes scope id]
+  (let [implementation (get scopes scope)
+        signature (get-in analysis [:scopes (second scope) :signature-source])
+        abi (juxt :root-entry :base-fn-id :argument-paths)]
+    (and (= id (:base-fn-id implementation) (get-in implementation [:root-entry :fn-id]))
+         (= #{} (get-in implementation [:root-entry :effects]))
+         (= (abi implementation) (abi signature)))))
+
+
+(defn- argument
+  [scopes scope name]
+  [scope (get-in scopes [scope :argument-paths name])])
+
+
+(defn- literal?
+  [expression value]
+  (= {:op :literal :value value} (select-keys expression [:op :value])))
+
+
+(defn- call
+  [analysis scopes expression target native]
+  (let [{:keys [op scope target-id]} expression]
+    (when (and (= :invoke op) (= target target-id)
+               (native? analysis scopes scope native))
+      scope)))
+
+
+(defn- selector?
+  [analysis expressions scopes carrier expression]
+  (when-let [scope (call analysis scopes expression compact-selector compact-selector)]
+    (let [arg #(get expressions (argument scopes scope %))]
+      (and (= {:op :read :source carrier} (select-keys (arg :envelope) [:op :source]))
+           (literal? (arg :preferred) :request)
+           (literal? (arg :secondary) (first request-field))
+           (literal? (arg :fallback) nil)))))
+
+
+(defn- ring-reader-chain
+  [analysis expressions scopes read-sites carriers uri-scope]
+  (let [uri-coll (argument scopes uri-scope :coll)
+        request (call analysis scopes (expressions uri-coll) request-id const-id)
+        value (argument scopes request :value)]
+    (when (and request (native? analysis scopes uri-scope get-id)
+               (literal? (expressions (argument scopes uri-scope :key)) :uri)
+               (empty? (read-sites uri-coll)) (empty? (read-sites value)))
+      (loop [current value trail #{uri-coll} remaining 65]
+        (when (and (pos? remaining) (not (trail current)))
+          (let [{:keys [op source] :as expression} (expressions current)
+                trail (conj trail current)]
+            (if (= :read op)
+              (when (= [current] (read-sites source))
+                (recur source trail (dec remaining)))
+              (let [node (get-in analysis [:scopes (second (first current))])
+                    field (descriptor/find-node (:configured-contract node) (second current))]
+                (when (and (= request-field (second current)) (= request-shape (:type-id field))
+                           (some #(selector? analysis expressions scopes % expression) carriers))
+                  trail)))))))))
+
+
+(defn opaque-container-reads
+  "Preserve the original value at sole consumers from a verified request
+   selector through the Ring request holder and into the native URI lookup."
+  [analysis expressions scopes closures]
+  (when-let [carriers (seq (for [closure (vals closures)
+                                 :when (seq (:raw-envelope-parameters closure))
+                                 call-site (:call-sites closure)
+                                 :let [address (:address call-site)]
+                                 :when (and (= :arg (:name call-site))
+                                            (= :supplied (get-in expressions [address :op])))]
+                             address))]
+    (let [reads (reduce-kv (fn [out at {:keys [op source]}]
+                             (if (= :read op) (update out source (fnil conj []) at) out))
+                           {} expressions)]
+      (into #{}
+            (comp (keep (fn [[scope node]]
+                          (when (= uri-id (:fn-id node)) [(:fn-id analysis) scope])))
+                  (mapcat (partial ring-reader-chain analysis expressions scopes reads carriers)))
+            (:scopes analysis)))))

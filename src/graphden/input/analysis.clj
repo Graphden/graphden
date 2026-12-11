@@ -2,6 +2,7 @@
   "Offline structural analysis with explicit checker and closure coverage.
    Never evaluates references, reconstructs flat :args, or mutates registries."
   (:require
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.captures :as captures]
     [graphden.input.checking :as checking]
     [graphden.input.context :as context]
@@ -123,12 +124,13 @@
    recursive availability. Missing required fields and incomplete checking
    are separate outputs. All effective/residual values remain recomputable."
   ([ctx fn-id] (analyze-input ctx fn-id {}))
-  ([ctx fn-id {:keys [check-expression scope additional-rows defer-reference-checks? legacy-list-ends implementations]}]
+  ([ctx fn-id {:keys [check-expression scope additional-rows defer-reference-checks? legacy-list-ends implementations incoming]}]
    (context/call-with-types
      ctx
      (fn []
        (let [{:keys [contract bindings declaration-order]} (inheritance/declared-view ctx fn-id)
              scope (or scope [fn-id []])
+             {:keys [contract excluded]} (callback-map/occurrence ctx fn-id scope incoming contract)
              ;; Constructor parameters are optional at invocation, while the schema
              ;; keeps its original required fields and UUIDs. Missing keys retain
              ;; the constructor ABI's nil value; supplied values are checked normally.
@@ -138,7 +140,7 @@
              declared contract
              owned (mapv #(rows/normalize (assoc % :fn-id fn-id
                                                  :origin-fn-id (or (:origin-fn-id %) (:fn-id %))))
-                         (concat (map #(assoc % :origin-use-path (second scope)) bindings) additional-rows
+                         (concat (map #(assoc % :origin-use-path (second scope)) (remove (comp excluded :id) bindings)) additional-rows
                                  (get-in ctx [::use-bindings fn-id])))
              implementation (get implementations fn-id)
              append-only-tail (lists/invocation-tail-default fn-id implementation)
@@ -264,8 +266,8 @@
        (fn []
          (-> (scopes/analyze
                fn-id
-               (fn [target scope overlays]
-                 (analyze-input ctx target (assoc options :scope scope :additional-rows overlays
+               (fn [target scope overlays incoming]
+                 (analyze-input ctx target (assoc options :scope scope :additional-rows overlays :incoming incoming
                                                   :defer-reference-checks? infer?))))
              (projections/prepare (:source-optional-renames ctx) ctx (:implementations options))
              (projections/apply-demands)

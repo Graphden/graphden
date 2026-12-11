@@ -257,7 +257,9 @@
   ([graph owner supplied entry requested-path subtree? focus]
    (origin-index* graph owner supplied entry requested-path subtree? focus false))
   ([graph owner supplied entry requested-path subtree? focus forwarding?]
-   (let [{entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied entry)
+   (let [{:keys [callback-map-sample]} entry
+         callback-probes (when callback-map-sample (volatile! 0))
+         {entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied (dissoc entry :callback-map-sample))
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
                                  (delay (try
@@ -334,7 +336,17 @@
                (when (or (not focus) (carries-writer? env))
                  (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
                    (if (and (:is-fn binding) (not (:produces-callable? binding)))
-                     (let [{:keys [arguments base-arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
+                     (let [{:keys [arguments base-arguments sparse? parameters positional]}
+                           (invoke-callback graph fid env binding binding parameter)
+                           [sample-edge sample-parameters sample-positional sample-arguments] callback-map-sample
+                           sampled? (and callback-probes (= sample-edge edge)
+                                         (= sample-parameters parameters)
+                                         (= sample-positional positional))
+                           arguments (if sampled?
+                                       (do (vswap! callback-probes inc)
+                                           (#'eager/with-hof-lambda-args base-arguments sample-arguments positional))
+                                       arguments)
+                           sparse? (and (not sampled?) sparse?)]
                        (if (and sparse? (not (native-complete-map? graph fid binding parameters)))
                          (cond
                            (and (:env-name binding)
@@ -475,14 +487,15 @@
                                         :sparse-callback-presence))]
              (vswap! answers assoc-in [::origins :error] (ex-info "Unproved original reader routing" {:type ::unsupported :reason reason}))
              (vreset! reads replayed))))
-       {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
-        :frame-fn-ids (when transfers (into #{} (map first) (get-in @answers [::origins :seen])))
-        :original-frames (when-not transfers (into #{} (map (fn [[id _ callbacks uses]] [id uses callbacks])) (get-in @answers [::origins :seen])))
-        :legacy-query legacy-query
-        :legacy-answers (into {} (map #(vector % (legacy-query %))) legacy-queries)
-        :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))
-        :readers-by-origin (reduce (fn [result {:keys [origin reader]}]
-                                     (update result origin (fnil conj #{}) reader)) {} @reads)}))))
+       (cond-> {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
+                :frame-fn-ids (when transfers (into #{} (map first) (get-in @answers [::origins :seen])))
+                :original-frames (when-not transfers (into #{} (map (fn [[id _ callbacks uses]] [id uses callbacks])) (get-in @answers [::origins :seen])))
+                :legacy-query legacy-query
+                :legacy-answers (into {} (map #(vector % (legacy-query %))) legacy-queries)
+                :answers (update-vals @answers #(-> % (assoc :states (count (:seen %))) (dissoc :seen)))
+                :readers-by-origin (reduce (fn [result {:keys [origin reader]}]
+                                             (update result origin (fnil conj #{}) reader)) {} @reads)}
+         callback-probes (assoc :callback-map-probes @callback-probes))))))
 
 
 (defn origin-cell-index
@@ -492,6 +505,17 @@
   ([graph owner] (origin-cell-index graph owner {}))
   ([graph owner supplied] (origin-cell-index graph owner supplied {:mode :named}))
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
+
+
+(defn callback-map-origin-index
+  "Trace one exact map-style callback under a particular envelope sample."
+  [graph owner writer abi sample]
+  (let [row (:row abi)
+        edge [owner (:slot-id row) (:ref-fn-id row) (:id row)]]
+    (when (and (= row (::bindings/origin (meta writer)))
+               (< 1 (count (:parameters abi))))
+      (origin-index* graph owner {} {:mode :named
+                                     :callback-map-sample [edge (:parameters abi) (:positional abi) sample]}))))
 
 
 (defn- unused-root-reference?

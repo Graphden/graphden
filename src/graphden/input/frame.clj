@@ -94,7 +94,7 @@
 
 (defn- lexical-callable
   [frame address target-id ctx]
-  (let [{:keys [scope parameters detachable? external-addresses literal-addresses original-mapped-callback?] :as plan}
+  (let [{:keys [scope parameters raw-envelope-parameters detachable? external-addresses literal-addresses original-mapped-callback?] :as plan}
         (get-in frame [:ir :closures address])
         ;; Keep only the cells and presence of checked supplied leaves and
         ;; root literals. A detached invocation owns its lifetime and memo.
@@ -104,12 +104,12 @@
                                 #(select-keys % retained)))
         group (when original-mapped-callback? (Object.))]
     (eager/tagged-callable
-      target-id parameters
+      target-id (or raw-envelope-parameters parameters)
       (fn [args]
         (let [active? (active-callback? (:lifetime frame))
               _ (when-not (or active? detachable?) (check-callback-lifetime! (:lifetime frame) scope))
               _ (executor/check-cancel!)
-              [supplied input-sources] (callback-supplies plan args)
+              [supplied input-sources] (callback-supplies plan (if raw-envelope-parameters {:arg (or args {})} args))
               ;; The native fix state can contain deferred values. Capture its
               ;; identity for this callback without inspecting its fields.
               input-sources (merge (opaque-callback-cells plan supplied) input-sources)

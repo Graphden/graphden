@@ -32,7 +32,7 @@
 
 
 (defn analyze
-  "analyze-node receives [target-fn-id [root-fn-id use-path] overlay-rows].
+  "analyze-node receives [target-fn-id [root-fn-id use-path] overlay-rows incoming-reference].
    The returned declared/remaining contracts remain per scope. Required
    addresses initially aggregate evaluated and callable uses. The capture pass
    partitions callable inputs next. Cycles reject under the graph DAG invariant;
@@ -43,15 +43,15 @@
         gaps (volatile! [])
         budget (volatile! 4096)]
     (letfn [(visit
-              [target path overlays lineage]
+              [target path overlays lineage incoming]
               (when (or (neg? (vswap! budget dec)) (> (count path) 64))
                 (context/reject! :reference-analysis-budget {}))
               (let [scope [root-fn-id path]
-                    node (analyze-node target scope overlays)
+                    node (analyze-node target scope overlays incoming)
                     entries (reference-entries node)]
                 (validate-use-paths! node entries)
                 (vswap! nodes assoc path (dissoc node :scoped-rows))
-                (doseq [{:keys [address binding-id expression reference]} entries]
+                (doseq [{:keys [address binding-id expression reference] :as entry} entries]
                   (let [mode (:mode reference)
                         ref-id (or (:resolver-fn-id expression) (:fn-id expression))
                         child-path (conj path binding-id)
@@ -64,10 +64,10 @@
                       (if (contains? (conj lineage target) ref-id)
                         (context/reject! :reference-cycle {:address address :target-fn-id ref-id})
                         (visit ref-id child-path (overlays-for (:scoped-rows node) binding-id)
-                               (conj lineage target)))
+                               (conj lineage target) entry))
                       (= :unresolved mode)
                       (vswap! gaps conj {:code :reference-mode-required :address address}))))))]
-      (visit root-fn-id [] [] #{})
+      (visit root-fn-id [] [] #{} nil)
       (let [ordered (sort-by (comp (partial mapv str) key) @nodes)
             local-diagnostics (into []
                                     (comp (mapcat (comp :diagnostics val))

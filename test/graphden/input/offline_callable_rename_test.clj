@@ -4,7 +4,8 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-types :as offline-types]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]))
+    [graphden.packages.records.parse :as parse]
+    [graphden.types.nominal :as nominal]))
 
 
 (defn- original
@@ -48,3 +49,39 @@
            (select-keys stamped [:change-revision :change-id :branch-id :id])))
     (is (blocked? (plan (update source :fn-version conj change) packages)))
     (is (blocked? (plan source (assoc-in packages [:fn-defs 0 :args :func :type] contract))))))
+
+
+(deftest authored-callable-fields-resolve-to-their-stored-nominal-types
+  (let [module "offline-callable"
+        namespace-id (random-uuid)
+        contract [:fn {} :nullable-sentence]
+        native {:namespace module :name :call :args {:func {:type '[:fn {} a]}} :return-type 'a}
+        nominal {:namespace module :name :nullable-sentence :union [:null :text]}
+        child {:namespace module :name :aliased :parent :call :args {:func {:as :fragment :type contract}}}
+        owner (ids/fn-id module :aliased)
+        nominal-id (ids/fn-id module :nullable-sentence)
+        packages {:base-fn-defs {:call native} :fn-defs [nominal child]}
+        add-namespace (fn [row]
+                        (if (#{owner nominal-id} (:id row))
+                          (assoc row :namespace-id namespace-id)
+                          row))
+        source (-> (original [native nominal child])
+                   (update :fn #(mapv add-namespace %))
+                   (assoc :ns [{:id namespace-id :name module}]))
+        changes (fn [snapshot pkgs]
+                  (offline-types/canonical-nominals (offline-types/package-fields pkgs snapshot) snapshot))
+        result (changes source packages)
+        stored-type (some #(when (= contract (:constraint %)) %) (:fn source))
+        [current] (:fn result)
+        [version] (:fn-version result)
+        expected [:fn {} [nominal/tag (str nominal-id)]]
+        changed-history (update source :fn-version
+                                (fn [rows]
+                                  (mapv #(if (= (:id stored-type) (:fn-id %))
+                                           (assoc % :constraint [:fn {} :any])
+                                           %) rows)))]
+    (is (uuid? (:id stored-type)))
+    (is (= (:id stored-type) (:id current) (:fn-id version)))
+    (is (= expected (:constraint current) (:constraint version)))
+    (is (empty? (:fn (changes changed-history packages))))
+    (is (empty? (:fn (changes source (update packages :fn-defs pop)))))))

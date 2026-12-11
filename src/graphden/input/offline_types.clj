@@ -86,18 +86,27 @@
 
 (defn- published-nominal-rows
   [{:keys [declarations fields names native-ids]} paths fns]
-  (concat
-    (keep (fn [{:keys [fn-id namespace] :as declaration}]
-            (when (and (some declaration [:union :map :tuple :variant])
-                       (= namespace (paths (:namespace-id (fns fn-id)))))
-              [(first (parse/parse-fn-def declaration names)) namespace]))
-          declarations)
-    (mapcat (fn [{:keys [id type type-id canonical? module membership]}]
-              (when (and canonical? (native-ids (:fn-id membership)) (types/fn-type? type)
-                         (= (:id membership) (ids/fn-slot-id (:fn-id membership) id)))
-                (keep (fn [row] (when (= type-id (:id row)) [row module]))
-                      (record-types/inline-fn-type-rows-from-form type))))
-            (vals fields))))
+  (let [published (into {} (map (juxt :fn-id identity))
+                        (filter #(= (:namespace %) (paths (:namespace-id (fns (:fn-id %))))) declarations))]
+    (concat
+      (keep (fn [{:keys [namespace] :as declaration}]
+              (when (some declaration [:union :map :tuple :variant])
+                [(first (parse/parse-fn-def declaration names)) namespace]))
+            (vals published))
+      (mapcat (fn [{:keys [id type type-id canonical? module row membership]}]
+                (let [owner (:fn-id membership)
+                      field (keyword (:name row))
+                      declaration (published owner)]
+                  (when (and canonical? (types/fn-type? type)
+                             (= (:id membership) (ids/fn-slot-id owner id))
+                             (or (native-ids owner)
+                                 (some (fn [[arg spec]]
+                                         (and (map? spec) (= field (get spec :as arg))
+                                              (migration/same-edn? type (:type spec))))
+                                       (:args declaration))))
+                    (keep (fn [inline] (when (= type-id (:id inline)) [inline module]))
+                          (record-types/inline-fn-type-rows-from-form type)))))
+              (vals fields)))))
 
 
 (defn- record-receipts
@@ -197,7 +206,7 @@
 
 
 (defn canonical-nominals
-  "Resolve published legacy structural types and native callable fields to
+  "Resolve published legacy structural types and callable fields to
    exact stored type IDs. Every stored body must match its authored source."
   [{:keys [names] :as domains} source]
   (let [fns (into {} (map (juxt :id identity)) (:fn source))

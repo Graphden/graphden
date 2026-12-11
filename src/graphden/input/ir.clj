@@ -2075,7 +2075,8 @@
    closures and obligations fail closed."
   [analysis {:keys [snapshot-id implementations target-names declarations detached-closures? original-projections scoped-references input-bindings]}]
   (checked-plan! analysis snapshot-id)
-  (let [analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
+  (let [input-bindings (update-vals input-bindings rows/normalize)
+        analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
         analysis (assoc analysis ::declarations declarations ::scoped-references scoped-references
                         ::recursion/state-constructors (recursion/state-constructors analysis)
                         ::input-bindings input-bindings

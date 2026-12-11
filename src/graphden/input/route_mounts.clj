@@ -216,7 +216,9 @@
         _ (when-not (and (map? request-type) (= request-keys (set (keys request-type)))) (reject! handler))
         ring (build-router)
         compiled (assoc ctx ::runtime/named-root [handler invoke])]
-    (fn [request]
-      (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
-            inputs (-> {} (assoc-in router-path ring) (assoc-in request-path envelope))]
-        (runtime/execute compiled handler inputs)))))
+    (with-meta
+      (fn [request]
+        (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
+              inputs (-> {} (assoc-in router-path ring) (assoc-in request-path envelope))]
+          (runtime/execute compiled handler inputs)))
+      (meta ring))))

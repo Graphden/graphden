@@ -119,6 +119,35 @@
       expected)))
 
 
+(defn- merge-in-map-read-type
+  [analysis expressions scopes closures address expected]
+  (when (= [:union :null [:map :keyword :any]] expected)
+    (let [[merger field] (generated-list-source analysis address :operand)
+          source (case (get-in expressions [address :op])
+                   :read (get-in expressions [address :source])
+                   :supplied address
+                   nil)
+          merge-id (ids/fn-id "core.collections" :merge)
+          update-id (ids/fn-id "core.collections" :update-in)
+          wrapper (ids/fn-id "core.collections" :_merge-in-fn)]
+      (when (and (= :supplied (get-in expressions [source :op]))
+                 (= field [(ids/slot-id merge-id :maps)])
+                 (= wrapper (get-in analysis [:scopes (second merger) :fn-id]))
+                 (list-domain/native? analysis scopes merger merge-id
+                                      '{:maps [:list [:union :null [:map a :any]]]} [:map :any :any] #{}))
+        (when (some (fn [[[caller path] {:keys [scope parameters call-sites]}]]
+                      (and (= merger scope) (= [:existing] parameters)
+                           (= path [(ids/slot-id update-id :f)])
+                           (some #(= source (:address %)) call-sites)
+                           (list-domain/native? analysis scopes caller update-id
+                                                '{:m [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]]
+                                                  :f [:fn {:existing a} b :any :unknown]} :any #{})))
+                    closures)
+          ;; The archived update callback accepts the existing dictionary.
+          ;; A sibling defaults map cannot fix the existing map's key domain.
+          [:union :null [:map :any :any]])))))
+
+
 (defn- hiccup-tail-type
   [analysis address expected op]
   (when (and (= :supplied op) (= [:list :hiccup-node] expected))
@@ -727,6 +756,8 @@
                       (produced-vector-read-type analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
                       (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
+                      (when (empty? additional-types)
+                        (merge-in-map-read-type analysis expressions scopes closures address expected-type))
                       (field-read-type analysis address expected-type op)
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)

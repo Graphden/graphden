@@ -325,8 +325,8 @@
        (predicate (:value row))))
 
 
-(defn host-selector?
-  "Recognize a callback's exact stored read of a supplied JVM callable."
+(defn selector-lookup
+  "Recognize the native lookup emitted at one authenticated callback read."
   [ctx [_ path] row]
   (when (selector? row)
     (when-let [{:keys [id fn-id scope-path target-path] :as selector} (covered-row ctx path row)]
@@ -342,11 +342,21 @@
                         (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
             (let [[envelope preferred secondary fallback]
                   (map #(selector-operand ctx locals selector %) [:envelope :preferred :secondary :fallback])]
-              (and (forwarding-source envelope)
-                   (= carrier (private-source-record ctx envelope))
-                   (selector-literal? preferred #(or (simple-keyword? %) (uuid? %)))
-                   (selector-literal? secondary #(or (nil? %) (uuid? %)))
-                   (selector-literal? fallback nil?)))))))))
+              (when (and (forwarding-source envelope)
+                         (= carrier (private-source-record ctx envelope))
+                         (selector-literal? preferred #(or (simple-keyword? %) (uuid? %)))
+                         (selector-literal? secondary #(or (nil? %) (simple-keyword? %) (uuid? %)))
+                         (or (= "projection" (:expression-kind fallback))
+                             (selector-literal? fallback nil?)))
+                {:host? (and (selector-literal? secondary #(or (nil? %) (uuid? %)))
+                             (selector-literal? fallback nil?))
+                 :scoped-fallback? (= "projection" (:expression-kind fallback))}))))))))
+
+
+(defn host-selector?
+  "Recognize a callback's exact stored read of a supplied JVM callable."
+  [ctx scope row]
+  (:host? (selector-lookup ctx scope row)))
 
 
 (defn classify-reference

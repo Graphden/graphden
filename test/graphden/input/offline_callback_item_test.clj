@@ -116,6 +116,13 @@
            (:mode (callback-map/classify-reference selected [:fn {:hsql :jsonb} :any #{} :unknown] native))))
     (is (not (callback-map/host-selector? ctx [parent [use]] reader)))
     (is (not (callback-map/host-selector? (assoc-in ctx [:bindings fallback :value] false) scope reader)))
+    (let [projected (update-in ctx [:bindings fallback] assoc :expression-kind "projection" :value-present false
+                               :projection-scope-path [] :projection-path [field])
+          secondary (migration/derived-id :callback-envelope-operand id :secondary)]
+      (is (= {:host? false :scoped-fallback? true} (callback-map/selector-lookup projected scope reader)))
+      (is (= {:host? false :scoped-fallback? true}
+             (callback-map/selector-lookup (assoc-in projected [:bindings secondary :value] :m) scope reader)))
+      (is (nil? (callback-map/selector-lookup (assoc-in projected [:bindings fallback :scope-path] [use]) scope reader))))
     (is (not (callback-map/host-selector? (update-in ctx [:bindings] dissoc id) scope reader)))))
 
 

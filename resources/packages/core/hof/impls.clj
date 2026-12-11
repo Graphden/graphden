@@ -5,7 +5,20 @@
    compile.clj/hof-wrap, normalised by the loader)."
   (:refer-clojure :exclude [some-fn])
   (:require
-    [graphden.executor.defbase :refer [defbase]]))
+    [graphden.executor.defbase :refer [defbase]]
+    [graphden.types.core :as types]))
+
+
+(defn list-retaining-return-rule
+  "Filter and sort may keep only elements from the supplied collection."
+  [bindings-info default-return]
+  (let [collection (get-in bindings-info [:coll :type])
+        lists (if (types/union-type? collection)
+                (remove #{:null} (types/union-members collection))
+                [collection])]
+    (if (and (seq lists) (every? types/list-type? lists))
+      (types/make-union lists)
+      default-return)))
 
 
 (defbase map-fn [func coll]
@@ -101,7 +114,8 @@
   ;; (`:filter`) and the fn-only forms (`:map-xf`, `:comp`) are
   ;; annotated too, matching the strings-package convention.
   {:map        {:impl map-fn        :taint-propagate? true}
-   :filter     {:impl filter-fn     :taint-propagate? true}
+   :filter     {:impl filter-fn     :return-type-rule list-retaining-return-rule
+                :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :map-xf     {:impl map-xf-fn     :taint-propagate? true}
    :filter-xf  {:impl filter-xf-fn  :taint-propagate? true}
    :reduce     {:impl reduce-fn     :taint-propagate? true}
@@ -110,7 +124,8 @@
    :find-first {:impl find-first    :taint-propagate? true}
    :group-by   {:impl group-by-fn   :taint-propagate? true}
    :partition-by {:impl partition-by-fn :taint-propagate? true}
-   :sort-by    {:impl sort-by-fn    :taint-propagate? true}
+   :sort-by    {:impl sort-by-fn    :return-type-rule list-retaining-return-rule
+                :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :constantly {:impl constantly-fn :taint-propagate? true}
    :comp       {:impl comp-fn       :taint-propagate? true}
    :transduce  {:impl transduce-fn  :taint-propagate? true}})

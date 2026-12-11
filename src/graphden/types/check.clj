@@ -497,6 +497,31 @@
     subst))
 
 
+(defn- without-set-alternatives
+  [type]
+  (cond
+    (types/union-type? type)
+    (types/make-union (mapv without-set-alternatives (types/union-members type)))
+
+    (types/list-type? type)
+    (let [element (without-set-alternatives (types/list-elem type))]
+      (if (= :never element) :never [:list element]))
+
+    (types/set-type? type) :never
+    :else type))
+
+
+(defn- jsonb-binding-target
+  "Set values cannot be produced by a JSONB input. Check the remaining JSON
+   alternatives using the usual gradual rules. The reader retains its full type."
+  [expected actual]
+  (when (and (= :jsonb actual) (types/type-any? types/set-type? expected)
+             (not (types/contains-marker? expected)))
+    (let [residual (without-set-alternatives expected)]
+      (when (and (not= :never residual) (not= expected residual) (types/subtype? residual :jsonb))
+        residual))))
+
+
 (defn- check-binding!
   "For a single binding, verify `actual ⊆ expected`. When `expected`
    carries type variables, bind them with unify, then check direction.
@@ -507,7 +532,9 @@
    `:actual`) so callers can format their own diagnostics if
    needed."
   [parent-name arg-name expected actual subst fn-name b-form]
-  (let [ctx (mismatch-context parent-name fn-name arg-name b-form expected actual)]
+  (let [expected (or (when (= :jsonb actual) (jsonb-binding-target (types/resolve subst expected) actual))
+                     expected)
+        ctx (mismatch-context parent-name fn-name arg-name b-form expected actual)]
     (cond
       ;; Type-var on EITHER side + `:any`-shaped actual — bind the var
       ;; via unify FIRST. Without this, `:if`'s `:then a` slot bound to
@@ -615,19 +642,6 @@
           :else map-type))
 
       :else expected)))
-
-
-(defn- jsonb-binding-target
-  "Set values cannot be produced by a JSONB input. Check the remaining JSON
-   alternatives using the usual gradual rules. The reader retains its full type."
-  [expected actual]
-  (when (and (= :jsonb actual) (types/union-type? expected)
-             (not (types/contains-marker? expected)))
-    (let [members (types/union-members expected)
-          residual (remove types/set-type? members)]
-      (when (and (some types/set-type? members) (seq residual)
-                 (every? #(types/subtype? % :jsonb) residual))
-        (types/make-union residual)))))
 
 
 (defn- checked-refinement?

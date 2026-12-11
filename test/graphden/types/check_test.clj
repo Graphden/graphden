@@ -2491,6 +2491,15 @@
                   (check/check-fn-def! definition)))))))))
 
 
+(deftest jsonb-collection-check-uses-the-representable-alternatives
+  (let [source #'check/jsonb-binding-target]
+    (is (= [:union :null [:list :text]]
+           (source [:union :null [:list [:union :text [:set :text]]]] :jsonb)))
+    (is (nil? (source [:set :text] :jsonb)))
+    (is (nil? (source [:list [:set :text]] :jsonb)))
+    (is (nil? (source [:list [:union :text [:set :text]]] [:list :any])))))
+
+
 (deftest zipmap-string-keys-keep-their-type-through-literal-wrapping
   (doseq [[keys-form vals-form]
           [[["up" "down"] ["before" "after"]]

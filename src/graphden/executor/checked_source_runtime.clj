@@ -19,6 +19,7 @@
      pairs->map-return-rule select-keys-return-rule update-in-nav-rule
      update-in-return-rule update-in-slot-rule update-keys-return-rule
      update-vals-return-rule vals-return-rule zipmap-return-rule]
+   'graphden.packages.core.hof.impls '[list-retaining-return-rule]
    'graphden.packages.core.strings.impls '[name-return-rule str-to-keyword-return-rule]
    'graphden.packages.core.arithmetic.impls
    '[abs-return-rule add-return-rule mod-return-rule mul-return-rule neg-return-rule round-return-rule sub-return-rule]

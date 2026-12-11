@@ -135,7 +135,8 @@
      :invoke (executor/named-input-closure
                (fn [args context]
                  (when comparison? (comparison/check-args! args))
-                 (project-result result-type (invoke args context))))
+                 (project-result result-type (invoke args context)))
+               (mapv :name (get-in surface [:root :fields])))
      :surface surface
      :free-slots (free-slots surface)}))
 
@@ -342,4 +343,5 @@
                                (when-not (= graph-hash (source-hash (view/collect-roots current roots policy)))
                                  (input/reject! :stored-input-changed {}))
                                (authorize-dependencies! (assoc run-ctx :storage current) targets)))
-                           (executor/with-fresh-call-cache #(invoke (clean-args args) run-ctx)))))))))
+                           (executor/with-fresh-call-cache #(invoke (clean-args args) run-ctx)))
+                         (mapv :name (get-in surface [:root :fields]))))))))

@@ -850,7 +850,8 @@
          (sort-by :id))))
 
 
-(defn- shared-writer
+(defn shared-writer
+  "Emit one lexical field and its verified scoped readers, keeping the writer identity."
   [found captures-at-reference {:keys [id fn-id org-id type-override-fn-id]} {:keys [paths public]} type-id position versions]
   (let [field-id (migration/derived-id :lexical-field id)
         input-id (:id (migration/input-type-record {:id fn-id}))

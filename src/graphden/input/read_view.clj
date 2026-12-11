@@ -78,6 +78,32 @@
     (context/build-context (assoc view :members (merge empty-members members)))))
 
 
+(defn collect-frozen
+  "Project a reachable input context from already authorized, indexed rows."
+  [root {:keys [fns fields members bindings]}]
+  (loop [pending #{root} context {:fns {} :fields {} :members {} :bindings {}} remaining max-relations]
+    (if (empty? pending)
+      (freeze context)
+      (let [found (set (keys (:fns context)))
+            nodes (select-keys fns pending)
+            member-groups (select-keys members pending)
+            member-rows (mapcat val member-groups)
+            slots (select-keys fields (map :slot-id member-rows))
+            edges (into [] (mapcat #(get bindings %)) pending)
+            remaining (- remaining (count member-rows) (count edges))]
+        (when (or (> (+ (count pending) (count found)) max-functions) (neg? remaining))
+          (context/reject! :stored-input-function-limit {}))
+        (when-not (= pending (set (keys nodes)))
+          (context/reject! :missing-stored-input-dependency {}))
+        (recur (set/difference (dependencies (vals nodes) (vals slots) edges) found pending)
+               (-> context
+                   (update :fns merge nodes)
+                   (update :fields merge slots)
+                   (update :members merge member-groups)
+                   (update :bindings into (map (juxt :id identity) edges)))
+               remaining)))))
+
+
 (defn- collect*
   "Read the reachable v2 declaration and binding rows in bounded breadth-first
    batches. The caller supplies an owned read snapshot and its authorizer.

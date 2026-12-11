@@ -11,6 +11,7 @@
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
+    [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-lists :as lists]
@@ -148,7 +149,8 @@
                    (scoped-writers physical))
         typed (annotations/replay-form-inputs source replayed field-domains form-aliases with-schema history)
         typed (callback-maps/replay-form-forwarding source replayed typed)
-        typed (callback-maps/replay-shared-execute-validation source typed)]
+        typed (callback-maps/replay-shared-execute-validation source typed)
+        typed (formatted-writes/replay source typed packages with-schema)]
     (inheritance-error/replay source typed with-schema @reader-history)))
 
 

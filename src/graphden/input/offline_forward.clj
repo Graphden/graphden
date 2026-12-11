@@ -11,6 +11,7 @@
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as field-history]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]
     [graphden.util.ns-path :as ns-path]))
 
 
@@ -46,7 +47,9 @@
                               (concat (:bindings frame) (:env-bindings frame)))]
     (when (and port (empty? more) (not (:is-fn port)) (not (:produces-callable? port)))
       (let [id (:id (::bindings/origin (meta port)))]
-        (when (uuid? id) {:edge id :target (:ref-id port) :scope [id] :native source})))))
+        (when (uuid? id)
+          {:edge id :target (:ref-id port) :scope [id]
+           :native (or (get-in graph [:slot-map source :source-slot-id]) source)})))))
 
 
 (defn- list-edge
@@ -93,6 +96,26 @@
        (let [{:keys [canonical? prior?]} (get-in domains [:fields (:id field)])]
          (or canonical? prior?))
        (get-in domains [:fields (:id source) :canonical?])))
+
+
+(defn- collection-field?
+  [{:keys [fields native-ids]} stored field]
+  (let [source (stored (:source-slot-id field))
+        target (stored (:source-slot-id source))
+        {:keys [type canonical?]} (get fields (:id field))
+        native (get fields (:id target))
+        port (:type native)
+        sequence-id (ids/primitive-fn-id :sequence)
+        union (types/union-members port)
+        list-type (if union (some #(when (types/list-type? %) %) union) port)]
+    (and source target canonical?
+         (= sequence-id (:type-fn-id field) (:type-fn-id source) (:type-fn-id target))
+         (= (:name field) (:name source)) (= (:org-id field) (:org-id source) (:org-id target))
+         (nil? (:source-slot-id target)) (contains? native-ids (get-in native [:membership :fn-id]))
+         (or (:canonical? native) (:prior? native))
+         (types/list-type? type) (not (types/type-any? (some-fn types/type-var? types/marker-type? types/fn-type?) type))
+         (types/list-type? list-type) (types/type-var? (types/list-elem list-type))
+         (or (nil? union) (= #{:null list-type} (set union))))))
 
 
 (defn- nested-receiver
@@ -198,21 +221,40 @@
       found?)))
 
 
-(defn- bound-list-frames
+(defn- closed-initializer
+  [graph owner binding supplied]
+  (let [index (routes/reference-initializer-index graph owner binding supplied)
+        id (:id binding)]
+    (when (and (:complete? index)
+               (every? #(and (= :writer (get-in % [:origin :kind]))
+                             (= id (first (get-in % [:origin :uses])))) (:reads index)))
+      (:frame-fn-ids index))))
+
+
+(defn- bound-forward-frames
   [{:keys [graph bindings-by-id]} owner field alias source address]
   (let [accepted (:accepted (surface/surface-names owner graph))]
     (when-not (accepted field)
       (let [entries (surface/surface-entries owner graph)
             read #(trace graph owner entries % (Object.) alias source address)
             alone (read {})
-            others (read (zipmap accepted accepted))
+            supplied (zipmap accepted accepted)
+            others (read supplied)
             origin (:origin alone)
             binding (bindings-by-id (:binding-id origin))]
-        (when (and (= origin (:origin others)) (= :writer (:kind origin)) (= :value (:writer-kind origin))
+        (when (and (= origin (:origin others)) (= :writer (:kind origin))
                    (= [] (:uses origin) (:callbacks origin))
-                   (:value-present binding) (nil? (:ref-fn-id binding)) (= alias (:slot-id binding))
+                   (= alias (:slot-id binding))
                    (some #{(:fn-id binding)} (lookups/inheritance-chain* owner graph)))
-          (into (:frames alone) (:frames others)))))))
+          (let [frames (into (:frames alone) (:frames others))]
+            (case (:writer-kind origin)
+              :value (when (bindings/value-binding? binding) frames)
+              :ref (when (and (= :deferred (:transport origin)) (bindings/ref-binding? binding))
+                     (let [initial (closed-initializer graph owner binding {})
+                           full (closed-initializer graph owner binding (surface/translate-arguments entries supplied))]
+                       (when (and (seq initial) (= initial full))
+                         (into frames initial))))
+              nil)))))))
 
 
 (defn- stable-use?
@@ -220,7 +262,7 @@
   (when (and (fn-birth owner) (unique-reachable-field? graph owner field alias source)
              (= address (if revision (list-edge ctx owner source) (direct-edge graph owner source))))
     (when-let [frames (or (observed-frames graph owner (keyword field) alias source address)
-                          (when revision (bound-list-frames ctx owner (keyword field) alias source address)))]
+                          (bound-forward-frames ctx owner (keyword field) alias source address))]
       (let [cutoff (max birth (fn-birth owner))
             history-owners (mapcat #(lookups/inheritance-chain* % graph) (conj frames owner target))]
         (every? #(and (fn-birth %) (<= (get last-birth % Long/MAX_VALUE) cutoff)) history-owners)))))
@@ -291,6 +333,7 @@
         candidates (filter (fn [{:keys [slot-id]}]
                              (let [field (fields slot-id)]
                                (or (contains? nested-fields slot-id) (contains? list-fields slot-id)
+                                   (collection-field? domains fields field)
                                    (same-field? field (fields (:source-slot-id field)))))) (:fn-slot source))]
     (when (and (seq candidates) (uuid? (:id root)) (nil? (:base-branch-id root)) (empty? more) (empty? (:branch-merge source)))
       (let [graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)

@@ -262,6 +262,28 @@
             (check (assoc-in projected [:reference :source] address) supplied))))))
 
 
+(deftest public-record-materialization-requires-supplied-fields
+  (let [scope [(random-uuid) []]
+        path [(random-uuid)]
+        address [scope path]
+        body [scope (conj path (random-uuid))]
+        domain [:union :input-stream :jsonb]
+        type {:body domain}
+        route {:kind :input-field :address address :whole-bindable? true}
+        analysis {:public-input {:routes {[:request] route}}}
+        expressions {address {:op :record :type type :fields [[:body body]]}
+                     body {:op :supplied :type domain}}
+        obligation {:address address :expected-type type :trigger :container-materialization}
+        check #(#'ir/container-validator %1 %2 {} obligation)]
+    (is (= {:source address :required [:body] :key-type :any}
+           (check analysis expressions)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (check (assoc-in analysis [:public-input :routes [:request] :whole-bindable?] false)
+                 expressions)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (check analysis (assoc-in expressions [body :op] :invoke))))))
+
+
 (deftest projected-lookup-records-keep-nested-supplied-validators
   (let [owner (random-uuid)
         lookup (ids/fn-id "core.collections" :get)

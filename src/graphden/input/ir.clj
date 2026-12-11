@@ -567,9 +567,17 @@
         (get-in node [:bindings address :reference :actual-type])))))
 
 
+(defn- nullable-list-domain
+  [type]
+  (let [arms (set (types/union-members type))
+        domain (first (disj arms :null))]
+    (when (and (types/list-type? domain) (= #{:null domain} arms))
+      domain)))
+
+
 (defn- stored-list-read
   [analysis expressions [[_ scope] field :as address] expected]
-  (when (types/list-type? expected)
+  (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
     (let [{:keys [op type value target-id]} (get expressions address)
           node (get-in analysis [:scopes scope])
           {:keys [binding-id expected-type origin-fn-id reference]} (get-in node [:bindings address])
@@ -585,16 +593,39 @@
                 result (get-in target [:signature :return])
                 args (get-in target [:signature-source :root-entry :args])
                 callable? (some #(types/type-any? (some-fn types/fn-type? #{:fn :fn-ref}) %) (vals args))]
-            (when (and producer (map? args) (not callable?) (= "ref" (:expression-kind row))
+            (when (and producer (or (map? args) (get-in target [:signature-source :generated-list]))
+                       (not callable?) (= "ref" (:expression-kind row))
                        (= target-id (:ref-fn-id row)) (= expected (:type declared))
                        (types/list-type? result) (= result (:actual-type reference)))
-              (mapped-records/->ComputedElements (types/list-elem expected))))
+              (mapped-records/->ComputedElements (types/list-elem domain))))
           :literal
           (when (and (= :literal (:mode reference)) (= "value" (:expression-kind row))
                      (:value-present row) (vector? value) (= value (:value row))
                      (types/subtype? (:actual-type reference) expected))
             expected)
           nil)))))
+
+
+(declare ^:private checked-projection-source)
+
+
+(defn- projected-stored-list-read
+  [analysis expressions address expected]
+  (when-let [domain (nullable-list-domain expected)]
+    (when (= :read (get-in expressions [address :op]))
+      (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
+        ;; A declared root list remains an ordinary stored reference even
+        ;; when an intermediate native alias erases its element type.
+        (when (= [(ffirst address) []] (first source))
+          (let [expression (get expressions source)]
+            (case (:op expression)
+              :invoke (let [type (:type expression)]
+                        (when (contains? #{domain expected} type)
+                          (stored-list-read analysis expressions source type)))
+              :supplied (when (or (supplied-read-type expression domain)
+                                  (supplied-read-type expression expected))
+                          expected)
+              nil)))))))
 
 
 (defn- read-validator
@@ -668,6 +699,8 @@
                       (supplied-read-type (get expressions address) expected-type)
                       (when (empty? additional-types)
                         (projected-supplied-read-type analysis expressions address expected-type))
+                      (when (empty? additional-types)
+                        (projected-stored-list-read analysis expressions address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (host/read-type expected-type)
@@ -873,6 +906,13 @@
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
+        supplied-boundary? (and (= source address) (empty? (second scope)) (empty? additional-types)
+                                (supplied-record? expressions address expected-type)
+                                (validatable-record? expected-type)
+                                (some (fn [node]
+                                        (= [address :input-field true]
+                                           ((juxt :address :kind :whole-bindable?) node)))
+                                      (vals (get-in analysis [:public-input :routes]))))
         supplied-native? (and native-input? (not flat-record?) (empty? additional-types)
                               (or (= :record (:op expression))
                                   (record-projection analysis expressions address expected-type))
@@ -885,7 +925,7 @@
         dictionary (cond
                      (and (= 1 (count additional-types))
                           (obligations/materialized-dictionary? expected-type (first additional-types))) :keyword
-                     (or supplied-native?
+                     (or supplied-boundary? supplied-native?
                          (and (empty? additional-types)
                               (or supplied-lookup? flat-record?)
                               (or (and native-input? (= :record (:op expression)))
@@ -899,7 +939,7 @@
     (when-not (and (= :container-materialization trigger) (= :record (:op origin))
                    (= expected-type (:type origin)) dictionary
                    (= (set (keys expected-type)) (set (map first fields)))
-                   (or supplied-lookup? supplied-native?
+                   (or supplied-boundary? supplied-lookup? supplied-native?
                        (every? (fn [[name address]]
                                  (= {:op :supplied :type (get expected-type name)}
                                     (select-keys (get expressions address) [:op :type]))) fields)))
@@ -908,7 +948,7 @@
 
 
 (defn- checked-projection-source
-  [analysis expressions address expected bound]
+  [analysis expressions address expected bound & [supplied?]]
   (loop [at address seen #{}]
     (when-not (seen at)
       (let [{:keys [op source nil-when-absent?]} (expressions at)
@@ -924,6 +964,7 @@
           (when (and (seq seen) (not (bound at)) (= :value (get-in binding [:reference :mode]))
                      (= :ref (get-in binding [:expression :kind])))
             at)
+          :supplied (when (and supplied? (seq seen) (not (bound at))) at)
           nil)))))
 
 

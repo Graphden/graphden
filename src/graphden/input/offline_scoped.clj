@@ -266,13 +266,44 @@
              :public public :implicit (set (keys needed))}))))))
 
 
+(defn- closed-callback-reads
+  [graph owner binding port supplied]
+  (when-let [{:keys [row parameters positional]} (routes/callable-writer graph (:fn-id binding) port)]
+    (when (and (= row binding) (= 1 (count parameters)))
+      (let [{:keys [id slot-id ref-fn-id]} binding
+            edge [owner slot-id ref-fn-id id]
+            trace (routes/reference-initializer-index graph owner binding supplied)
+            parameter (first parameters)
+            closed? (fn [{:keys [origin reader]}]
+                      (and (= [edge] (:callbacks reader))
+                           (case (:kind origin)
+                             :writer (= id (first (:uses origin)))
+                             :positional (and (= edge (:edge origin))
+                                              (= parameter (:parameter origin) (positional (:slot-id reader))))
+                             false)))]
+        (when (and (:complete? trace) (seq (:reads trace)) (every? closed? (:reads trace))
+                   (some #(= :positional (get-in % [:origin :kind])) (:reads trace)))
+          (:reads trace))))))
+
+
+(defn- closed-inherited-callback?
+  [graph owner binding port]
+  (let [entries (surface/surface-entries owner graph)
+        accepted (:accepted (surface/surface-names owner graph))
+        complete (surface/translate-arguments entries (zipmap accepted (repeat (Object.))))
+        omitted (closed-callback-reads graph owner binding port {})]
+    (and omitted (= omitted (closed-callback-reads graph owner binding port complete)))))
+
+
 (defn- bindings-needed
-  [{:keys [graph] :as layout} producer index supplied-index owner {:keys [ref-fn-id id]}]
+  [{:keys [graph] :as layout} producer index supplied-index owner {:keys [ref-fn-id id] :as binding}]
   (if-not ref-fn-id
     {:dependencies #{} :captures #{}}
     (let [port (some #(when (= id (:id (::bindings/origin (meta %)))) %) (bindings/collect-env-bindings owner graph))
-          edges (get-in index [:callback-edges id])]
-      (when (or (plain-reference? port) edges (represented-callback? graph index owner port))
+          edges (get-in index [:callback-edges id])
+          closed (delay (and (not= owner (:fn-id binding))
+                             (closed-inherited-callback? graph owner binding port)))]
+      (when (or (plain-reference? port) edges (represented-callback? graph index owner port) @closed)
         (when-let [{:keys [open? dependencies]} (producer ref-fn-id edges)]
           (when-let [captures (if open?
                                 (if-let [writers (get-in index [:captured-writers id])]
@@ -280,7 +311,8 @@
                                   (or (public-captures (assoc layout :implicit (constantly nil))
                                                        (supplied-index owner false) id edges)
                                       (when (seq ((:implicit layout) owner))
-                                        (public-captures layout (supplied-index owner true) id edges))))
+                                        (public-captures layout (supplied-index owner true) id edges))
+                                      (when @closed {:captures #{}})))
                                 {:captures #{}})]
             (assoc captures :dependencies dependencies)))))))
 

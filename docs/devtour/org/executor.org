@@ -300,13 +300,13 @@ Caches referenced-function results during one top-level execution. The key inclu
 :PROPERTIES:
 :CUSTOM_ID: executor/map-fn
 :FILE: resources/packages/core/hof/impls.clj
-:LINE: 11
+:LINE: 24
 :MINS: 1.4
 :END:
 
 ~map-fn~ is a [[file:glossary.org::#term/hof][higher-order function]]: ~func~ receives a callable prepared by ~hof-wrap~. ~doall~ realizes the result sequence while the Clojure [[file:glossary.org::#term/dynamic-binding][dynamic bindings]] for [[file:glossary.org::#term/effect][effect]] checks, tracing, and cancellation are still active. Deferring realization beyond this scope would run the callbacks after those [[file:glossary.org::#term/dynamic-binding][dynamic bindings]] had ended.
 
-- source :: [[file:../../../resources/packages/core/hof/impls.clj::(defbase map-fn ][resources/packages/core/hof/impls.clj:11]]
+- source :: [[file:../../../resources/packages/core/hof/impls.clj::(defbase map-fn ][resources/packages/core/hof/impls.clj:24]]
 - see also :: [[file:executor.org::#executor/arg-builder][arg-builder]]
 
 * 22. fix-fn

@@ -1,10 +1,12 @@
 (ns graphden.input.offline-inheritance-error
-  "Replay a closed literal at both readers of the shipped inheritance error."
+  "Replay the original reason at both readers of the shipped inheritance error."
   (:require
     [graphden.input.migration :as migration]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.field-history :as field-history]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (def ^:private wrapper (ids/fn-id "app.inheritance" :_inheritance-wire-error))
@@ -25,6 +27,8 @@
 (def ^:private message (ids/slot-id ex-info-id :message))
 (def ^:private reason-alias (ids/slot-id exception-owner :reason))
 (def ^:private data-field (ids/slot-id data-owner :reason))
+(def ^:private label-owner (ids/fn-id "app.inheritance" :_inheritance-wire-field))
+(def ^:private label-field (ids/slot-id label-owner :wire-field))
 
 
 (def ^:private reader-pair
@@ -38,7 +42,9 @@
              (empty? (get-in graph [:children-by-fn owner]))
              (= [(:id writer)] (mapv :id (get-in graph [:bindings-by-fn owner])))
              (= message (get-in graph [:slot-map reason-alias :source-slot-id])))
-    (let [trace (routes/literal-reader-index graph owner writer)]
+    (let [trace (if (:value-present writer)
+                  (routes/literal-reader-index graph owner writer)
+                  (routes/reference-reader-index graph owner writer {}))]
       (when (:complete? trace)
         (into #{} (comp (filter #(= (:id writer) (:binding-id (key %))))
                         (mapcat val) (map (juxt :fn-id :slot-id :uses :item-id (comp vec :callbacks))))
@@ -123,12 +129,84 @@
        :old old})))
 
 
+(defn- computed-claim
+  [{:keys [rows versions source-versions history stored-ids occupied functions members fields shared-revision]}
+   {:keys [id fn-id slot-id ref-fn-id] :as writer}]
+  (let [row (rows id)
+        stamp (matching-version row :input-binding-id versions)
+        original (matching-version writer :binding-id source-versions)
+        input (:input-type-fn-id (functions fn-id))
+        existing (members input)
+        field (when (uuid? input)
+                {:id (ids/fn-slot-id input reason-alias) :fn-id input :slot-id reason-alias
+                 :position (inc (reduce max -1 (map :position existing)))})
+        readers (mapv (fn [{:keys [scope-path target-path]}]
+                        {:id (migration/derived-id :inheritance-computed-reason-reader id scope-path target-path)
+                         :fn-id fn-id :scope-path scope-path :target-path target-path :value-present false
+                         :expression-kind "projection" :projection-scope-path [] :projection-path [reason-alias]})
+                      (locations row))
+        stamp-keys [:change-id :change-revision :branch-id :created-at :author-id :author-label]
+        stamped (fn [foreign value]
+                  (assoc (merge (select-keys stamp stamp-keys) value)
+                         :id (migration/derived-id :inheritance-computed-reason-version foreign (:id value) (:id stamp))
+                         foreign (:id value)))
+        additions {:fn-slot [field] :fn-slot-version [(stamped :fn-slot-id field)]
+                   :input-binding readers :input-binding-version (mapv (partial stamped :input-binding-id) readers)}]
+    (when (and stamp original (= (:id stamp) (:id original))
+               (= (mapv stamp stamp-keys) (mapv original stamp-keys))
+               (<= shared-revision (:change-revision stamp))
+               (= reason-alias slot-id) (uuid? input) (contains? functions input)
+               (uuid? ref-fn-id) (reference? row fn-id reason-alias ref-fn-id)
+               (false? (:value-present writer))
+               (not-any? some? (map writer [:value :type-override-fn-id :required :resolver-fn-id
+                                            :terminal :list-append :list-closed :org-id]))
+               (= "reason" (get-in fields [reason-alias :name]))
+               (not-any? #(= "reason" (get-in fields [(:slot-id %) :name])) existing)
+               (not-any? occupied (map address readers))
+               (not-any? stored-ids (map :id (mapcat val additions)))
+               (revisions/same-readers? history fn-id writer reader-pair original-readers))
+      additions)))
+
+
+(defn- attach-computed
+  [source plan context candidates with-schema]
+  (let [label-input (:id (migration/input-type-record {:id label-owner}))
+        declaration (some #(when (= label-input (:id %)) %) (get-in plan [:additions :fn]))
+        revised-label? (some #(= [label-field [field-history/tag (str label-field)]]
+                                 ((juxt :field-id :type) %))
+                             (receipt/entries (:constraint declaration)))]
+    (if (and (seq candidates) revised-label?)
+      (let [kinds [:fn :fn-slot :slot :input-binding]
+            target (migration/target-snapshot (select-keys source kinds)
+                                              (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
+            context (assoc context
+                           :functions (into {} (map (juxt :id identity)) (:fn target))
+                           :members (group-by :fn-id (:fn-slot target))
+                           :fields (into {} (map (juxt :id identity)) (:slot target))
+                           :occupied (into #{} (map address) (:input-binding target)))
+            claims (with-schema #(into (sorted-map)
+                                       (keep (fn [writer]
+                                               (when-let [rows (computed-claim context writer)]
+                                                 [(:id writer) rows]))) candidates))]
+        (if (seq claims)
+          (let [additions (apply merge-with into (vals claims))]
+            (-> plan
+                (update :additions #(merge-with into % additions))
+                (update-in [:mapping :binding-origins] into (map (juxt address :id)) (:input-binding additions))
+                (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                (not (and (= :cross-reference-input code) (claims id)))) %))))
+          plan))
+      plan)))
+
+
 (defn replay
-  "Relocate only immutable strings from child declarations whose original
-   reader pair is stable at every cutoff. Leave the shared wrapper untouched."
+  "Replay immutable strings and shared computed reasons in their original
+   reader pair. Keep computed references in their declaration scope."
   [source plan with-schema history]
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        candidates (filter #(and (issues (:id %)) (= reason-alias (:slot-id %)) (string? (:value %))) (:binding source))]
+        candidates (filter #(and (issues (:id %)) (= reason-alias (:slot-id %))) (:binding source))
+        literals (filter #(string? (:value %)) candidates)
+        refs (filter :ref-fn-id candidates)]
     (if (and history (seq candidates))
       (let [bindings (get-in plan [:additions :input-binding])
             versions (get-in plan [:additions :input-binding-version])
@@ -141,21 +219,23 @@
                      :shared-revision (when (every? some? shared-versions) (apply max (map :change-revision shared-versions)))
                      :source-versions (group-by :binding-id (:binding-version source)) :history history
                      :stored-ids (into (set (keys rows)) (map :id) versions)}
-            claims (when (and (stored-readers? rows) (:shared-revision context)
-                              (= #{(:id (first (:branch source)))} (set (map :branch-id shared-versions))))
-                     (with-schema #(into [] (keep (partial claim context)) candidates)))
+            evidenced? (and (stored-readers? rows) (:shared-revision context)
+                            (= #{(:id (first (:branch source)))} (set (map :branch-id shared-versions))))
+            claims (when evidenced? (with-schema #(into [] (keep (partial claim context)) literals)))
             replace-rows (fn [existing k copies]
                            (let [by-id (into {} (map (juxt :id identity)) (map k claims))]
                              (into (mapv #(get by-id (:id %) %) existing) (map copies) claims)))
             claimed (set (map (comp :id :original) claims))]
-        (if (seq claims)
-          (-> plan
-              (update-in [:additions :input-binding] replace-rows :original :copy)
-              (update-in [:additions :input-binding-version] replace-rows :version :copy-version)
-              (update-in [:mapping :binding-origins]
-                         #(reduce (fn [m {:keys [old original copy]}]
-                                    (assoc (dissoc m old) (address original) (:id original) (address copy) (:id copy))) % claims))
-              (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                              (not (and (= :cross-reference-input code) (claimed id)))) %)))
-          plan))
+        (let [updated (if (seq claims)
+                        (-> plan
+                            (update-in [:additions :input-binding] replace-rows :original :copy)
+                            (update-in [:additions :input-binding-version] replace-rows :version :copy-version)
+                            (update-in [:mapping :binding-origins]
+                                       #(reduce (fn [m {:keys [old original copy]}]
+                                                  (assoc (dissoc m old) (address original) (:id original) (address copy) (:id copy)))
+                                                % claims))
+                            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                           (not (and (= :cross-reference-input code) (claimed id)))) %)))
+                       plan)]
+          (if evidenced? (attach-computed source updated context refs with-schema) updated)))
       plan)))

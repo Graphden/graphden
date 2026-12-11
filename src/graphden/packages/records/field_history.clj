@@ -168,6 +168,10 @@
    (field "web.crud" :_query-param-keyword-key :request) query-request-reader
    (field "app.ui-components" :_ui-failure-type :result) nullable-ui-result
    (field "app.ui-components" :_anon-f889aaf4a9bb89ad :result) nullable-ui-result
+   (field "app.inheritance" :_inheritance-wire-field :wire-field)
+   {:before :keyword :before-id (ids/primitive-fn-id :keyword)
+    :after [:union :null :keyword] :before-required false
+    :source (field "core.logic" :const :value) :restore-from-original? true}
    response-envelope
    {:before :nullable-keyword-map :before-id (ids/fn-id "core.refinements" :nullable-keyword-map)
     :after [:union :null :keyword-map] :before-required true :after-required false

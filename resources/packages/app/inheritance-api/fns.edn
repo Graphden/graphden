@@ -13,7 +13,7 @@
    :args {:value {:as :wire-ids, :type :any}}}
   {:name :_inheritance-wire-field,
    :parent :const,
-   :args {:value {:as :wire-field, :type :keyword}}}
+   :args {:value {:as :wire-field, :type [:union :null :keyword]}}}
   {:name :_inheritance-wire-error,
    :parent :throw,
    :args

@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as paths]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-types :as offline-types]
     [graphden.input.source-annotations :as annotations]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as history]
@@ -890,6 +891,10 @@
    [:parse-service-from-form 12] [:parse-service-create-from-form 14]])
 
 
+(def form-parser-fields
+  (into #{} (map (fn [[name]] (ids/slot-id (ids/fn-id "web.crud" name) :form-data))) form-parser-readers))
+
+
 (defn- form-physical-readers
   [graph owner]
   (let [marker (Object.)
@@ -904,7 +909,7 @@
 
 (defn replay-form-inputs
   "Place an original form input at its proven parsing readers."
-  [source plan {:keys [prepared] :as field-domains} with-schema history]
+  [source plan {:keys [prepared] :as field-domains} aliases with-schema history]
   (let [[root & siblings] (:branch source)
         module "web.crud"
         id (partial ids/fn-id module)
@@ -913,24 +918,37 @@
     (if (and prepared history root (empty? siblings) (nil? (:base-branch-id root))
              (empty? (:branch-merge source)) (some (comp owners :id) (:fn source)))
       (let [emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
-            {:keys [graph] :as ctx} (source-context source emitted owners root field-domains history)
-            service (id :parse-service-from-form)]
-        (with-schema
-          #(reduce (fn [current [owner reader-count]]
-                     (let [field (ids/slot-id owner :form-data)
-                           slot (get-in graph [:slot-map field])
-                           policy (history/revision slot)]
-                       (if (and (= :_form-data-shape (:before policy)) (= field (:id slot)))
-                         (install-template-input ctx current
-                                                 {:template owner :argument :form-data :reader-count reader-count
-                                                  :annotation? (fn [arg] (= :_form-data-shape (:type arg)))
-                                                  :physical-type (id :_form-data-shape) :source-field (:source policy)
-                                                  :readers (form-physical-readers graph owner) :form-pins? true
-                                                  :projection-kind :form-data-reader :follow-projections? true
-                                                  :relay (when (= owner (id :parse-service-create-from-form))
-                                                           {:owner service :field (ids/slot-id service :form-data)})})
-                         current)))
-                   plan counts)))
+            {:keys [graph descendants] :as ctx} (source-context source emitted owners root field-domains history)
+            service (id :parse-service-from-form)
+            copies (frequencies (map (juxt :fn-id :slot-id) (get-in plan [:additions :fn-slot])))
+            [result members]
+            (with-schema
+              #(reduce (fn [[current members :as state] [owner reader-count]]
+                         (let [field (ids/slot-id owner :form-data)
+                               slot (get-in graph [:slot-map field])
+                               policy (history/revision slot)
+                               targets (mapv (fn [descendant]
+                                               [(:id (migration/input-type-record {:id descendant})) field])
+                                             (descendants owner))]
+                           (if (and (= :_form-data-shape (:before policy)) (= field (:id slot)) (aliases field)
+                                    (every? (fn [target] (= 1 (copies target))) targets))
+                             (let [projected (install-template-input ctx current
+                                                                     {:template owner :argument :form-data :reader-count reader-count
+                                                                      :annotation? (fn [arg] (= :_form-data-shape (:type arg)))
+                                                                      :physical-type (id :_form-data-shape) :source-field (:source policy)
+                                                                      :readers (form-physical-readers graph owner) :form-pins? true
+                                                                      :projection-kind :form-data-reader :follow-projections? true
+                                                                      :relay (when (= owner (id :parse-service-create-from-form))
+                                                                               {:owner service :field (ids/slot-id service :form-data)})})]
+                               (if (identical? current projected)
+                                 state
+                                 [projected (into members targets)]))
+                             state)))
+                       [plan #{}] counts))]
+        (if (seq members)
+          (offline-types/attach-aliases result aliases {:fields-only? true
+                                                        :field-member? (comp members (juxt :fn-id :slot-id))})
+          result))
       plan)))
 
 

@@ -6,9 +6,37 @@
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-public-bindings :as public]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-types :as offline-types]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]))
+
+
+(deftest late-field-types-preserve-existing-field-and-binding-receipts
+  (let [owner (random-uuid)
+        input (random-uuid)
+        field (random-uuid)
+        member {:id (random-uuid) :fn-id input :slot-id field :position 1}
+        physical (ids/primitive-fn-id :any)
+        original-field [(str (random-uuid)) (str physical) (str (random-uuid)) 0 [:union :text :null]]
+        original-binding [(str owner) (str (random-uuid)) [] [(str field)] (str physical) [:union :text :null] "existing"]
+        record {:id input :constraint [receipt/binding-tag [original-field] [original-binding]]}
+        projection {:id (random-uuid) :fn-id owner :expression-kind "projection"
+                    :projection-path [field] :type-override-fn-id physical}
+        plan {:additions {:fn [record]
+                          :fn-version [(assoc record :fn-id input)]
+                          :fn-slot [member]
+                          :fn-slot-version [(assoc member :fn-slot-id (:id member))]
+                          :input-binding [projection]}}
+        type [:union :null [:map :any :any]]
+        aliases {field {:type type :physical physical :default-nil? true}}
+        adjusted (:additions (offline-types/attach-aliases plan aliases {:fields-only? true}))
+        expected [receipt/binding-tag
+                  [original-field [(str field) (str physical) (str (:id member)) 1 type]]
+                  [original-binding]]]
+    (is (= expected (get-in adjusted [:fn 0 :constraint]) (get-in adjusted [:fn-version 0 :constraint])))
+    (is (= {:value nil} (get-in adjusted [:fn-slot 0 :input-default]) (get-in adjusted [:fn-slot-version 0 :input-default])))
+    (is (= [projection] (:input-binding adjusted)))))
 
 
 (deftest borrowed-domain-retains-the-original-fk-and-stamped-membership
@@ -74,7 +102,7 @@
         capture {:source source :address [[inner] [reader]]}
         found {inner {:implicit #{source} :public #{capture}}}
         address [[outer edge inner] [reader]]]
-    (let [projected (#'scoped/projected-read found (random-uuid) outer source address)]
+    (let [projected (#'scoped/projected-read found {} (random-uuid) outer source address)]
       (is (= (migration/derived-id :lexical-read outer (first address) (second address)) (:id projected)))
       (is (= [[outer edge] [source]] ((juxt :scope-path :target-path) projected))))
     (is (= [[inner] [reader]] (public/capture-address found [[inner] [reader]])))

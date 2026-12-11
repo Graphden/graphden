@@ -569,14 +569,23 @@
         (group-by :fn-id bindings)))
 
 
+(defn- merge-field-receipts
+  [existing [_ added :as constraint]]
+  (if (receipt/receipt? existing)
+    (let [field-ids (into #{} (map first) added)
+          unchanged (remove (comp field-ids first) (second existing))]
+      (assoc existing 1 (vec (sort-by #(nth % 3) (into (vec unchanged) added)))))
+    constraint))
+
+
 (defn attach-aliases
-  [plan aliases]
+  [plan aliases & [{:keys [fields-only? field-member?] :or {field-member? (constantly true)}}]]
   (if-let [aliases (seq (filter (comp :type val) aliases))]
     (let [aliases (into {} aliases)
           revise (partial revise-projection-type aliases)
-          plan (-> plan
-                   (update-in [:additions :input-binding] #(mapv revise %))
-                   (update-in [:additions :input-binding-version] #(mapv revise %)))
+          plan (cond-> plan
+                 (not fields-only?) (update-in [:additions :input-binding] #(mapv revise %))
+                 (not fields-only?) (update-in [:additions :input-binding-version] #(mapv revise %)))
           bindings (get-in plan [:additions :input-binding])
           projected (into #{} (keep (fn [{:keys [id expression-kind projection-path]}]
                                       (let [slot (first projection-path)
@@ -587,23 +596,24 @@
           defaults (into #{} (filter #(get-in aliases [% :default-nil?])) retained)
           defaulted (fn [rows]
                       (mapv #(cond-> %
-                               (and (defaults (:slot-id %)) (nil? (:input-default %)))
+                               (and (defaults (:slot-id %)) (field-member? %) (nil? (:input-default %)))
                                (assoc :input-default {:value nil}))
                             rows))
           entries (->> (get-in plan [:additions :fn-slot])
-                       (keep (fn [{:keys [slot-id id fn-id position]}]
+                       (keep (fn [{:keys [slot-id id fn-id position] :as member}]
                                (let [{:keys [type physical native?]} (aliases slot-id)]
-                                 (when (and type (or native? (retained slot-id)))
+                                 (when (and type (or native? (retained slot-id)) (field-member? member))
                                    [fn-id [(str slot-id) (str physical) (str id) position type]]))))
                        (group-by first))
           receipts (reduce-kv (fn [result owner domains]
                                 (update result owner (fn [[_ fields]] [receipt/binding-tag (or fields []) domains])))
                               (update-vals entries #(vector receipt/tag (mapv second %)))
-                              (binding-receipts bindings aliases))
+                              (if fields-only? {} (binding-receipts bindings aliases)))
           attach (fn [id-key rows]
                    (mapv (fn [row]
                            (if-let [constraint (receipts (id-key row))]
-                             (assoc row :constraint constraint)
+                             (assoc row :constraint
+                                    (if fields-only? (merge-field-receipts (:constraint row) constraint) constraint))
                              row)) rows))]
       (-> plan
           (update-in [:additions :fn-slot] defaulted)

@@ -104,6 +104,8 @@
         with-schema (scoped/original-schema packages)
         field-domains (when packages (types/package-fields packages source))
         structural-aliases (when field-domains (types/structural-aliases field-domains source))
+        form-aliases (select-keys structural-aliases annotations/form-parser-fields)
+        structural-aliases (apply dissoc structural-aliases annotations/form-parser-fields)
         nominals (when field-domains
                    (merge-with into (types/canonical-nominals field-domains source)
                                (types/canonical-record-domains field-domains source)))
@@ -143,8 +145,7 @@
         replayed (if (= (count (:exceptions verified)) (count (:exceptions physical)))
                    physical
                    (scoped-writers physical))
-        form-inputs (annotations/replay-form-inputs source replayed field-domains with-schema history)
-        typed (if (identical? replayed form-inputs) form-inputs (types/attach-aliases form-inputs structural-aliases))]
+        typed (annotations/replay-form-inputs source replayed field-domains form-aliases with-schema history)]
     (inheritance-error/replay source typed with-schema @reader-history)))
 
 

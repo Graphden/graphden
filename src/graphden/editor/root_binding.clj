@@ -3,6 +3,7 @@
    protected, graph-visible personal-root resolver."
   (:require
     [graphden.editor.config-resolution :as resolution]
+    [graphden.input.read-view :as view]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.binding-read :as binding-read]
@@ -11,8 +12,9 @@
 
 
 (def ^:private handler-id (ids/fn-id "app.editor" :_editor-handler))
-(def ^:private root-slot-id (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root))
-(def ^:private selector-slot-id (ids/slot-id (ids/fn-id "app.editor" :client-handler) :root-selector))
+(def ^:private carrier-id (ids/fn-id "app.editor" :client-handler))
+(def ^:private root-slot-id (ids/slot-id carrier-id :root))
+(def ^:private selector-slot-id (ids/slot-id carrier-id :root-selector))
 
 
 (defn- reject!
@@ -32,25 +34,56 @@
          (not (:list-append row)) (not (:list-closed row)) (not (:terminal row)))))
 
 
-(defn capture!
-  "Read and validate both exact handler bindings in the current snapshot."
+(defn- owned-handler
   [storage]
   (let [handler (sp/read-entity storage :fn handler-id)]
     (when-not (and handler (owned/owned-fn-id? handler-id)
                    (= tenancy/public-org (or (:org-id handler) tenancy/public-org)))
       (reject! :root-owner))
-    ;; The bounded query charges all identities owned by the handler before
-    ;; applying mutable slot predicates. Read that finite owner set once, then
-    ;; require exactly one visible binding for each protected edge.
-    (let [bindings (binding-read/owner-bindings storage handler-id)
-          roots (binding-read/exact-slot bindings root-slot-id)
-          selectors (binding-read/exact-slot bindings selector-slot-id)]
-      (when-not (and (static-ref? roots nil)
-                     (static-ref? selectors resolution/root-resolver-id))
-        (reject! :root-binding))
-      {:root (:ref-fn-id (first roots))
-       :root-row (first roots)
-       :selector-row (first selectors)})))
+    handler))
+
+
+(defn capture!
+  "Read and validate both exact handler bindings in the current snapshot."
+  [storage]
+  (owned-handler storage)
+  ;; The bounded query charges all handler identities before filtering by slot.
+  (let [bindings (binding-read/owner-bindings storage handler-id)
+        roots (binding-read/exact-slot bindings root-slot-id)
+        selectors (binding-read/exact-slot bindings selector-slot-id)]
+    (when-not (and (static-ref? roots nil)
+                   (static-ref? selectors resolution/root-resolver-id))
+      (reject! :root-binding))
+    {:root (:ref-fn-id (first roots))
+     :root-row (first roots)
+     :selector-row (first selectors)}))
+
+
+(defn capture-structured!
+  "Read the editor's identity edges from the caller's authorized V2 snapshot."
+  [storage authorize!]
+  (let [handler (owned-handler storage)
+        bindings (view/owner-bindings storage handler-id authorize!)
+        root-rows (filterv #(= [root-slot-id] (:target-path %)) bindings)
+        selector-rows (filterv #(= [selector-slot-id] (:target-path %)) bindings)
+        [root] root-rows
+        [selector] selector-rows]
+    (when-not (and (= [carrier-id] (:parent-ids handler))
+                   (static-ref? root-rows nil)
+                   (static-ref? selector-rows resolution/root-resolver-id)
+                   (every? #(= ["ref" []] ((juxt :expression-kind :scope-path) %)) [root selector]))
+      (reject! :root-binding))
+    {:root (:ref-fn-id root) :root-row root :selector-row selector}))
+
+
+(defn http-execution-view
+  "Keep the editor configuration for browser selection and prepare the HTML
+   route's independent execution view from the same authorized snapshot."
+  [storage authorize!]
+  (let [{:keys [root-row selector-row] :as metadata} (capture-structured! storage authorize!)]
+    {:metadata metadata
+     :execution (view/collect-execution-projection storage (ids/fn-id "app.routes" :editor) authorize!
+                                                   [root-row selector-row] #{handler-id carrier-id})}))
 
 
 (defn selected-root

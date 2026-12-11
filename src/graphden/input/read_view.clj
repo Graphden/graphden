@@ -6,7 +6,9 @@
     [graphden.input.authority :as authority]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
+    [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
+    [graphden.input.rows :as rows]
     [graphden.input.type-values :as type-values]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.field-receipt :as field-receipt]
@@ -108,7 +110,7 @@
   "Read the reachable v2 declaration and binding rows in bounded breadth-first
    batches. The caller supplies an owned read snapshot and its authorizer.
    Every source owner is authorized before any of its relations are loaded."
-  [storage roots authorize! detached]
+  [storage roots authorize! detached?]
   (loop [pending (set roots), view {:fns {} :fields {} :members {} :bindings {}}, remaining max-relations]
     (if (empty? pending)
       (freeze view)
@@ -119,9 +121,9 @@
             [members remaining] (owned-rows storage :fn-slot owners remaining)
             [bindings remaining] (owned-rows storage :input-binding binding-owners remaining)
             slots (exact-rows storage :slot (into #{} (map :slot-id) members))
-            edges (if detached
+            edges (if detached?
                     (map (fn [row]
-                           (if (= detached [(:fn-id row) (:id row)])
+                           (if (detached? row)
                              (dissoc row :ref-fn-id :value)
                              row)) bindings)
                     bindings)
@@ -143,15 +145,73 @@
   (collect* storage roots authorize! nil))
 
 
+(defn owner-bindings
+  "Read one checked owner's V2 rows without opening its reference targets."
+  [storage owner authorize!]
+  (let [{:keys [owners]} (authorized-source authorize! (exact-rows storage :fn #{owner}))]
+    (when-not (contains? owners owner)
+      (context/reject! :input-source-interface-only {}))
+    (let [[bindings remaining] (owned-rows storage :input-binding owners max-relations)]
+      (when (neg? remaining) (context/reject! :stored-input-function-limit {}))
+      (mapv rows/normalize bindings))))
+
+
+(defn collect-execution-projection
+  "Read the bounded executable closure with separately handled metadata
+   edges. The caller supplies the exact authorized rows and contract owners."
+  [storage root authorize! metadata-edges contract-owners]
+  (let [edges (into {} (map (juxt :id identity)) metadata-edges)
+        fields (into #{} (map (comp peek :target-path)) metadata-edges)
+        view (collect* storage [root] authorize! (comp edges :id))
+        contracts (into #{} (keep (comp :input-type-fn-id (:fns view))) contract-owners)]
+    (when-not (= (count contract-owners) (count contracts))
+      (context/reject! :input-metadata-changed {}))
+    (doseq [[id expected] edges
+            :let [found (some-> (get-in view [:bindings id]) rows/normalize)]]
+      (when-not (= expected found) (context/reject! :input-metadata-changed {})))
+    (when (some (fn [row]
+                  (let [{:keys [id scope-path target-path projection-scope-path projection-path]} (rows/normalize row)]
+                    (and (not (edges id))
+                         (or (some edges scope-path) (some edges projection-scope-path)
+                             (some fields target-path) (some fields projection-path)))))
+                (vals (:bindings view)))
+      (context/reject! :input-metadata-still-referenced {}))
+    (-> view
+        (update :bindings #(apply dissoc % (keys edges)))
+        (update :members (fn [members]
+                           (reduce (fn [result contract]
+                                     (update result contract #(filterv (fn [row] (not (fields (:slot-id row)))) %)))
+                                   members contracts)))
+        (dissoc :snapshot-id)
+        context/build-context)))
+
+
 (defn collect-for-removal
   "Read the owner's binding and the graph that would remain after unlinking
    it. Do not follow that one row's targets. Other routes must still be visible."
   [storage owner binding-id authorize!]
-  (let [ctx (collect* storage [owner] authorize! [owner binding-id])
+  (let [ctx (collect* storage [owner] authorize! #(= [owner binding-id] [(:fn-id %) (:id %)]))
         row (get-in ctx [:bindings binding-id])]
     (if (= owner (:fn-id row))
       (-> ctx (update :bindings dissoc binding-id) (assoc :detached-binding row))
       ctx)))
+
+
+(defn collect-route-topology
+  "Keep the mount groups and their list constructors in one authorized
+   snapshot. Leave the references to route factories available for later
+   per-occurrence preparation, under the same caller-owned read snapshot."
+  [storage groups authorize!]
+  (let [shape (collect* storage groups authorize! (comp groups :fn-id))
+        constructors (into #{}
+                           (comp (filter (comp groups :fn-id))
+                                 (map rows/normalize)
+                                 (keep (fn [{:keys [fn-id id scope-path target-path ref-fn-id expression-kind]}]
+                                         (when (and (= "ref" expression-kind) (empty? scope-path) (= 1 (count target-path))
+                                                    (= ref-fn-id (:builder-id (builder/origin fn-id (peek target-path) id))))
+                                           ref-fn-id))))
+                           (vals (:bindings shape)))]
+    (collect* storage groups authorize! (comp constructors :fn-id))))
 
 
 (defn collect

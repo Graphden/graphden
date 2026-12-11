@@ -23,6 +23,7 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
+    [graphden.input.parsed-record-proof :as parsed-record]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.resolvers :as resolvers]
@@ -701,6 +702,8 @@
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
+                        (conditional/projected-literal-result-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
                         (legacy-lookups/read-type analysis expressions scopes (::input-bindings analysis) address))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
                       (when (= :invoke op)
@@ -1113,7 +1116,10 @@
 
                 (and (= :container-type kind)
                      (or (computed-native-record? analysis expressions scopes entry)
-                         (lookup-native-record? analysis expressions scopes entry)))
+                         (lookup-native-record? analysis expressions scopes entry)
+                         (and (validatable-record? expected-type)
+                              (parsed-record/lookup-result? analysis expressions scopes entry
+                                                            #(record-projection analysis expressions % expected-type)))))
                 (assoc-in plan [:value-obligations address] [expected-type])
                 (= :container-type kind)
                 (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)

@@ -202,6 +202,44 @@
   (list-domain/native? graph scopes scope (:if native-ids) {:test :any :then 'a :else 'b} [:union 'a 'b] #{}))
 
 
+(defn- constant-branch
+  [analysis expressions scopes address]
+  (let [expression (get expressions address)]
+    (if (= :literal (:op expression))
+      expression
+      (when-let [scope (list-domain/value-scope analysis expressions address)]
+        (let [id (:const native-ids)]
+          (when (list-domain/native? analysis scopes scope id {:value 'a} 'a #{})
+            (let [value (get expressions [scope [(ids/slot-id id :value)]])]
+              (when (= :literal (:op value)) value))))))))
+
+
+(defn projected-literal-result-type
+  "Check a stored projection of a conditional with two constant branches.
+   The consuming read still validates its nullable record contract."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [{:keys [op source]} (get expressions address)
+        binding (get-in analysis [:scopes (second scope) :bindings address])
+        arms (set (types/union-members expected))
+        [record & more] (disj arms :null)]
+    (when (and (= :read op) (= :projection (get-in binding [:reference :mode]))
+               (= source (get-in binding [:reference :source]))
+               (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
+               (arms :null) (empty? more) (types/record-type? record)
+               (every? types/primitive? (vals record)))
+      (when-let [producer (list-domain/value-scope analysis expressions source)]
+        (when (and (native-conditional? analysis scopes producer)
+                   (every? (fn [branch]
+                             (when-let [literal (constant-branch
+                                                  analysis expressions scopes [producer [(ids/slot-id (:if native-ids) branch)]])]
+                               (let [value (:value literal)]
+                                 (or (nil? value)
+                                     (and (map? value) (= (set (keys record)) (set (keys value)))
+                                          (types/subtype? (update-vals value literals/classify-literal) record))))))
+                           [:then :else]))
+          expected)))))
+
+
 (defn literal-result-type
   "Both physical branches of an ordinary native conditional are literals
    satisfying this concrete scalar refinement. The read retains its validator."

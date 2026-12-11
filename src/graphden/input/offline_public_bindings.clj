@@ -39,17 +39,33 @@
           (group-by :ext-name routes))))
 
 
+(defn- complete-reader?
+  [{:keys [implicit public]} field suffix]
+  (let [[capture & others] (filter #(= field (:source %)) public)]
+    (and (contains? implicit field) capture (empty? others) (= suffix (:address capture)))))
+
+
+(defn- emitted-reader?
+  [{:keys [implicit public]} field suffix]
+  (and (contains? implicit field)
+       (some #(= [field suffix] [(:source %) (:address %)]) public)))
+
+
 (defn capture-address
-  "Route through a nested writer's implicit field if it alone supplies the
-   complete remaining UUID path to the same physical reader."
-  [found [scope fields :as address]]
-  (or (some (fn [position]
-              (let [inner (found (scope position))
-                    suffix [(subvec scope position) fields]
-                    [field] fields
-                    [capture & others] (filter #(= field (:source %)) (:public inner))]
-                (when (and (= [field] fields) (contains? (:implicit inner) field)
-                           capture (empty? others) (= suffix (:address capture)))
-                  [(subvec scope 0 position) fields])))
-            (range 1 (count scope)))
+  "Route through a nested writer's implicit field when its emitted projection
+   supplies the complete remaining UUID path to the physical reader."
+  [found [scope fields :as address] & [captures-at-reference]]
+  (or (when (= 1 (count fields))
+        (let [field (first fields)]
+          (some (fn [position]
+                  (let [suffix [(subvec scope position) fields]
+                        direct (found (scope position))
+                        candidates (when captures-at-reference
+                                     (filter (fn [{:keys [implicit]}] (contains? implicit field))
+                                             (captures-at-reference (scope (dec position)))))
+                        [nested & more] candidates]
+                    (when (or (complete-reader? direct field suffix)
+                              (and (empty? more) (emitted-reader? nested field suffix)))
+                      [(subvec scope 0 position) fields])))
+                (range 1 (count scope)))))
       address))

@@ -118,3 +118,28 @@
         safe (assoc-in view [:bindings alias :public-name] "different")]
     (is (= :ambiguous-public-name (:code issue)))
     (is (= safe (input-storage/validate-view! safe)))))
+
+
+(deftest nested-scope-edges-belong-to-their-relative-owner
+  (let [[root middle base sibling shared target descriptor enter step overlay alternate] (repeatedly 11 random-uuid)
+        edge (fn [id owner scope to]
+               {:id id :fn-id owner :scope-path scope :target-path [] :expression-kind "ref" :ref-fn-id to})
+        view {:fns {root {:id root} middle {:id middle :parent-ids [base]}
+                    base {:id base} sibling {:id sibling :parent-ids [base]} shared {:id shared}
+                    target {:id target :input-type-fn-id descriptor} descriptor {:id descriptor}}
+              :members {} :fields {}
+              :bindings {enter (edge enter root [] middle) step (edge step base [] shared)
+                         alternate (edge alternate base [] shared)
+                         overlay (edge overlay middle [step] target)}}
+        row {:id (random-uuid) :fn-id root :scope-path [enter step overlay] :target-path []
+             :expression-kind "value" :value-present true :value {}}
+        validate #(try (input-storage/validate-row! % row)
+                       (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))]
+    (is (= row (validate view)))
+    (is (= row (validate (assoc-in view [:bindings overlay :fn-id] base))))
+    (testing "A sibling can use the same declaration without gaining the other caller's overlay"
+      (is (= :invalid-scope (validate (assoc-in view [:bindings enter :ref-fn-id] sibling)))))
+    (testing "Another use of the same target has a different physical path"
+      (is (= :invalid-scope (validate (assoc-in view [:bindings overlay :scope-path] [alternate])))))
+    (testing "An owner deeper in the path cannot introduce an overlay at the earlier frame"
+      (is (= :invalid-scope (validate (assoc-in view [:bindings overlay :fn-id] shared)))))))

@@ -41,18 +41,20 @@
 
 (defn- scoped-owner
   [{:keys [fns bindings]} row scope]
-  (first
-    (reduce (fn [[owner prefix] edge-id]
-              (let [edge (some-> (get bindings edge-id) rows/normalize)
-                    declaration? (and (empty? (:scope-path edge))
-                                      (contains? (ancestor-ids fns owner) (:fn-id edge)))
-                    overlay? (and (= prefix (:scope-path edge))
-                                  (contains? (ancestor-ids fns (:fn-id row)) (:fn-id edge)))]
-                (when-not (and edge (= "ref" (:expression-kind edge))
-                               (or declaration? overlay?))
-                  (reject! :invalid-scope))
-                [(:ref-fn-id edge) (conj prefix edge-id)]))
-            [(:fn-id row) []] scope)))
+  (loop [depth 0 owners [(:fn-id row)]]
+    (if (= depth (count scope))
+      (peek owners)
+      (let [edge (some-> (get bindings (scope depth)) rows/normalize)
+            relative (:scope-path edge)
+            ;; An overlay is authored relative to one enclosing use. Its path
+            ;; length identifies exactly which visited owner could declare it.
+            anchor (- depth (count relative))]
+        (when-not (and (= "ref" (:expression-kind edge))
+                       (<= 0 anchor)
+                       (= relative (subvec scope anchor depth))
+                       (contains? (ancestor-ids fns (owners anchor)) (:fn-id edge)))
+          (reject! :invalid-scope))
+        (recur (inc depth) (conj owners (:ref-fn-id edge)))))))
 
 
 (defn- valid-reference?

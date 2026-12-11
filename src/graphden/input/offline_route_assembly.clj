@@ -22,6 +22,8 @@
 (def ^:private error-router (ids/fn-id "web.reitit" :text-error-router))
 (def ^:private app-router (ids/fn-id "app.server" :_router))
 (def ^:private app-mounts (ids/fn-id "app.routes.groups" :all))
+(def ^:private app-handler (ids/fn-id "app.server" :_app-ring-response))
+(def ^:private ring-response (ids/fn-id "web.ring-adapter" :router-ring-response))
 
 
 (def ^:private default-responses
@@ -348,4 +350,95 @@
                       current))
                   current))
               plan owners))
+    plan))
+
+
+(defn- request-claim
+  [graph history {:keys [branch functions]}]
+  (let [holder (ids/fn-id "web.ring-adapter" :ring-request)
+        field (ids/slot-id holder :request)
+        [stamp & others] (functions ring-response)
+        reads (fn [original] (set (:readers (routes/supplied-reader-ownership original ring-response :request))))
+        latest (reads graph)
+        birth (get-in history [:births ring-response])]
+    (when (and stamp (empty? others) (nil? (:deleted-at stamp)) (= branch (:branch-id stamp))
+               (uuid? (:change-id stamp)) (= birth (:change-revision stamp))
+               (= 6 (count latest))
+               (every? #(and (= [holder field] ((juxt :fn-id :slot-id) %)) (seq (:uses %))
+                             (empty? (:callbacks %)) (nil? (:item-id %))) latest)
+               (every? #(= latest (reads ((:graph history) %))) (subseq (:cuts history) >= birth)))
+      {:field field :stamp stamp :readers latest})))
+
+
+(defn- handler-claim
+  [graph history stamps]
+  (let [callee (ids/fn-id "web.ring-adapter" :router-result)
+        field (ids/slot-id ring-response :func)
+        writer (get-in graph [:binding-by-fn-slot [app-handler field]])
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        readers (reference-readers graph app-handler writer)
+        [reader & others] readers]
+    (when (and stamp (= app-router (:ref-fn-id writer))
+               (= [ring-response] (get-in graph [:fn-map app-handler :parent-ids]))
+               reader (empty? others) (seq (:uses reader)) (empty? (:callbacks reader)) (nil? (:item-id reader))
+               (= [callee (ids/slot-id callee :func)] ((juxt :fn-id :slot-id) reader))
+               (revisions/same-readers? history app-handler writer readers reference-readers))
+      {:field field :writer writer :stamp stamp :reader reader})))
+
+
+(defn replay-application-shell
+  "Keep one Ring request and the mounted router at their original call boundaries."
+  [source plan history trusted]
+  (if-let [graph (when (:graph history) ((:graph history) (:latest history)))]
+    (let [stamps (immutable-writer-stamps source)
+          request (request-claim graph history stamps)
+          handler (handler-claim graph history stamps)]
+      (if (and request handler)
+        (let [target (migration/target-snapshot source plan)
+              indexed (context-index target)
+              input (get-in indexed [:fns ring-response :input-type-fn-id])
+              input-field (:field request)
+              emitted (into {} (map (juxt :id identity)) (:input-binding target))
+              lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+              uses (scoped/list-uses source emitted lists (:branch stamps))
+              writer-id (get-in handler [:writer :id])
+              backend-field (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query)
+              backend (some #(when (= [app-handler [] [backend-field] "ref" (ids/fn-id "storage.pg" :pg-query)]
+                                      (mapv % [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])) (:id %))
+                            (get-in indexed [:bindings app-handler]))
+              row (fn [owner source-field reader]
+                    (let [[scope path] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])]
+                      {:id (migration/derived-id :archived-application-shell-reader owner source-field scope path)
+                       :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+                       :value-present false :projection-scope-path [] :projection-path [source-field]}))]
+          (if (and backend (uuid? input) (contains? (:fns indexed) input)
+                   (not-any? #(= input-field (:slot-id %)) (get-in indexed [:members input]))
+                   (= [app-handler [] [(:field handler)] "ref" app-router]
+                      (mapv (emitted writer-id) [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+            (let [declared (append-member plan target input input-field (:stamp request) :archived-request-member-version)
+                  connected (positional/install-projections declared target (mapv (partial row ring-response input-field)
+                                                                                 (sort-by :uses (:readers request)))
+                                                             [(:stamp request)])
+                  candidate (positional/install-projections connected target [(row app-handler (:field handler) (:reader handler))]
+                                                             [(:stamp handler)])]
+              (if (and (not= declared plan) (not= connected declared) (not= candidate connected))
+                (try
+                  (let [region (-> (context-index (migration/target-snapshot source candidate))
+                                   (update-in [:bindings app-handler] #(filterv (fn [row] (not (#{writer-id backend} (:id row)))) %)))
+                        checked (compile/compile-stored (view/collect-frozen app-handler region) app-handler trusted)
+                        public (get-in checked [:analysis :public-input :routes])
+                        read-port (fn [name] ((juxt :kind :whole-bindable? :address) (public [name])))]
+                    (if (and (= [:input-field true [[app-handler []] [input-field]]] (read-port :request))
+                             (= [:input-field true [[app-handler []] [(:field handler)]]] (read-port :func))
+                             (not (contains? public [:m :func])))
+                      (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
+                                                                 (not (and (= :cross-reference-input code) (= writer-id id)))) %))
+                      plan))
+                  (catch clojure.lang.ExceptionInfo error
+                    (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                      plan
+                      (throw error))))
+                plan))
+            plan))
+        plan))
     plan))

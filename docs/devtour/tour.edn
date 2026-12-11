@@ -1789,9 +1789,11 @@
 
     {:file "resources/packages/app/editor/editor-edit-structured-input.js" :defn openStructuredInputPopover
      :say "Uses the shared inline popover to bind, edit, remove or rename an input confirmed
-           by the current subtree. Edit and removal compare the displayed version with the
-           preview. The editor repeats the command with its preview basis, then reloads
-           the graph. A refused proposal keeps the draft in the popover."
+           by the current subtree. Edit preloads the stored literal or function reference.
+           Tagged JSON preserves keyword and text values inside records. Edit and removal
+           compare the displayed version with the preview. The editor repeats the command
+           with its preview basis, then reloads the graph. A refused proposal keeps the draft
+           in the popover."
      :see [[:editor "appendStructuredInputStrip"] [:crud "with-plan"]]}
 
     {:file "resources/packages/app/editor/editor-canvas-bindings-graph.js" :defn projection

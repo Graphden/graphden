@@ -58,6 +58,35 @@
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 
+(deftest native-lookup-checks-the-materialized-dictionary-domain
+  (let [scope [(random-uuid) []]
+        binding-id (random-uuid)
+        producer [(first scope) [binding-id]]
+        dictionary [:map :text :any]
+        expected [:union :null [:list :any] dictionary [:set :any]]
+        reader (native-source "core.collections" :get
+                              '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any)
+        native (update (native-source "app.layout" :_layout-safe-strip-facts {:elements :any :graph :any} dictionary)
+                       :root-entry assoc :materialized-result? true)
+        target (:base-fn-id native)
+        address [scope (get-in reader [:argument-paths :coll])]
+        binding {:binding-id binding-id :expected-type expected :expression {:kind :ref :fn-id target}
+                 :reference {:mode :value :actual-type dictionary}}
+        analysis {:scopes {[] {:signature-source reader :bindings {address binding}}
+                           [binding-id] {:fn-id target :signature-source native :signature {:return dictionary}}}}
+        expressions {address {:op :invoke :type expected :scope producer :binding-id binding-id :target-id target}}
+        scopes {scope reader producer native}
+        prove #(lookup/materialized-dictionary-input %1 %2 %3 address expected)
+        check (validator/build (prove analysis expressions scopes))
+        value {"node" {:details nil}}]
+    (is (= dictionary (prove analysis expressions scopes)))
+    (is (identical? value (check value)))
+    (is (thrown? clojure.lang.ExceptionInfo (check {:node nil})))
+    (is (nil? (prove analysis expressions (update-in scopes [producer :root-entry] dissoc :materialized-result?))))
+    (is (nil? (prove (assoc-in analysis [:scopes [binding-id] :signature :return] :any) expressions scopes)))
+    (is (nil? (prove analysis (assoc-in expressions [address :binding-id] (random-uuid)) scopes)))))
+
+
 (def ^:private empty-source
   (native-source "core.collections" :empty? '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool))
 

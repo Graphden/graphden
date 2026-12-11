@@ -774,6 +774,8 @@
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)
                       (lookup-abi/empty-operand-read-type analysis expressions scopes address expected-type)
+                      (when (empty? additional-types)
+                        (lookup-abi/materialized-dictionary-input analysis expressions scopes address expected-type))
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))

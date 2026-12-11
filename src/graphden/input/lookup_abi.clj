@@ -34,6 +34,25 @@
         (select-keys lookup [:argument :path])))))
 
 
+(defn materialized-dictionary-input
+  "Keep the checked key domain of an authenticated native dictionary at a native lookup read."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [{:keys [root-entry argument-paths]} (get scopes scope)
+        {argument :argument native-path :path} (collection-argument root-entry 'a)
+        binding (get-in analysis [:scopes (second scope) :bindings address])
+        actual (get-in binding [:reference :actual-type])]
+    (when (and argument (= path native-path (get argument-paths argument))
+               (= expected (:expected-type binding) (get-in expressions [address :type]))
+               (contains? #{[:map :keyword :any] [:map :text :any]} actual)
+               (some #{actual} (types/union-members expected))
+               (domain/native? analysis scopes scope (:fn-id root-entry) (:args root-entry) :any #{}))
+      (when-let [producer (domain/value-scope analysis expressions address)]
+        (let [{:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
+          (when (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
+                     (= actual (types/resolve-alias return) (get-in analysis [:scopes (second producer) :signature :return])))
+            actual))))))
+
+
 (defn literal-result-type
   "Check a concrete scalar refinement from a native lookup of a literal map."
   [analysis [[root path] :as address] binding expected]

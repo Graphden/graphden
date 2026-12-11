@@ -147,7 +147,7 @@
              terminal (or append-only-tail
                           (get legacy-list-ends scope)
                           (lists/certified-terminal-row ctx fn-id scope contract implementation))
-             local (filterv #(empty? (:scope-path %)) owned)
+             local (callback-map/with-forwarding ctx scope (filterv #(empty? (:scope-path %)) owned))
              terminal-overridden? (when terminal
                                     (some #(and (= (:target-path terminal) (:target-path %))
                                                 (or (nil? append-only-tail) (rows/occupied? %))) local))

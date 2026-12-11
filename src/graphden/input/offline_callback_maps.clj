@@ -16,7 +16,7 @@
 
 
 (def ^:private handler (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
-(def ^:private selector (ids/fn-id "core.collections" :_callback-envelope-value))
+(def ^:private selector callback-map/selector-id)
 (def ^:private selector-ports [:envelope :preferred :secondary :fallback])
 
 
@@ -244,7 +244,7 @@
       rows)))
 
 
-(defn- existing-origin
+(defn- writer-trace
   [context owner address]
   (loop [address address
          visited #{}]
@@ -253,7 +253,80 @@
         (when (empty? extra)
           (if (= "projection" (:expression-kind row))
             (recur [(into prefix (:projection-scope-path row)) (:projection-path row)] (conj visited address))
-            (cond-> {:address address} row (assoc :writer (:id row)))))))))
+            (cond-> {:address address :visited (conj visited address)} row (assoc :writer (:id row)))))))))
+
+
+(defn- existing-origin
+  [context owner address]
+  (some-> (writer-trace context owner address) (dissoc :visited)))
+
+
+(defn- forwarding-path
+  [context owner address]
+  (loop [[current :as address] address
+         steps []]
+    (let [[[prefix row] & extra] (local-writers context owner address)]
+      (cond
+        (nil? row) {:address address :steps steps}
+        (and (empty? extra) (< (count prefix) (count current)))
+        (when-let [source (callback-map/forwarding-source row)]
+          (recur [prefix source] (conj steps [address (:id row)])))
+        :else nil))))
+
+
+(defn- fallback-claim
+  [context owner fallback]
+  (if (= "projection" (:expression-kind fallback))
+    (when-let [{:keys [visited] :as trace}
+               (writer-trace context owner [(:projection-scope-path fallback) (:projection-path fallback)])]
+      {:logical-fallback (dissoc trace :visited) :protected visited})
+    (when fallback {:logical-fallback fallback})))
+
+
+(defn- matching-selection?
+  [claim other]
+  (migration/same-edn? (select-keys claim [:keys :logical-fallback])
+                       (select-keys other [:keys :logical-fallback])))
+
+
+(defn- split-forwarded-selection
+  [{:keys [rows]} owner envelope protected claims]
+  (let [per-reader (group-by :physical claims)
+        intermediates (into #{} (comp (mapcat #(rest (:steps %))) (map first)) claims)
+        parts (for [[address [claim & others]] per-reader]
+                (let [[[physical projection]] (:steps claim)]
+                  (when (and (= physical address) (= (second address) [(second (:keys claim))])
+                             (not (protected address)) (not (intermediates address))
+                             (callback-map/generated-forwarding? (rows projection))
+                             (every? (partial matching-selection? claim) others))
+                    (let [rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))]
+                      {:rows rows :forwarded {(:id (first rows)) projection}}))))]
+    (when (every? some? parts)
+      (apply merge-with into parts))))
+
+
+(defn- forwarded-dictionary-projections
+  [context writer owner envelope reads]
+  (let [claims (mapv (fn [{:keys [reader keys fallback]}]
+                       (when-let [physical (reader-address context writer owner reader)]
+                         (if keys
+                           (when-let [trace (forwarding-path context owner physical)]
+                             (let [fallback (read-fallback context writer owner fallback)]
+                               (when-let [claim (fallback-claim context owner fallback)]
+                                 (assoc (merge trace claim) :physical physical :keys keys :fallback fallback))))
+                           (when-let [trace (writer-trace context owner physical)]
+                             {:protected (:visited trace)}))))
+                     reads)
+        raw (filter :keys claims)
+        protected (into #{} (mapcat :protected) claims)]
+    (when (and (seq raw) (every? some? claims))
+      (let [groups (for [[address [claim & others :as group]] (group-by :address raw)]
+                     (if (every? (partial matching-selection? claim) others)
+                       (when-not (protected address)
+                         {:rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))})
+                       (split-forwarded-selection context owner envelope protected group)))]
+        (when (every? some? groups)
+          (apply merge-with into groups))))))
 
 
 (defn- item-dictionary-projections
@@ -549,9 +622,9 @@
 
 
 (defn- installed-route
-  [context source-row scope record generated fixed]
+  [context source-row scope record {:keys [rows forwarded]} fixed]
   (let [{writer :id caller :fn-id target :ref-fn-id} source-row
-        rows (into (vec generated) fixed)
+        rows (into (vec rows) fixed)
         claims (into #{} (keep (fn [{:keys [fn-id id]}] (when (= target fn-id) id))) rows)
         addresses (map (juxt :fn-id :scope-path :target-path) rows)
         occupied? (fn [address]
@@ -561,7 +634,7 @@
                (not-any? occupied? addresses)
                (not (occupied? [caller scope [handler]])))
       {:rows rows :scope scope
-       :constraint (callback-map/declaration writer caller record claims)})))
+       :constraint (callback-map/declaration writer caller record claims forwarded)})))
 
 
 (defn- install
@@ -668,7 +741,10 @@
                 (when-let [{:keys [context relocated borrowed]} (available-readers context writer target version absent)]
                   (let [observed (map-reads graph caller entry abi absent)
                         {:keys [field record additions]} (private-input target writer)
-                        generated (when (seq observed) (dictionary-projections context writer target field observed))
+                        generated (when (seq observed)
+                                    (or (when-let [rows (dictionary-projections context writer target field observed)]
+                                          {:rows rows})
+                                        (forwarded-dictionary-projections context writer target field observed)))
                         fixed (when generated (fixed-projections context writer target observed))]
                     (when (some? fixed)
                       (when-let [claimed (installed-route context source (first scope-support) record generated fixed)]

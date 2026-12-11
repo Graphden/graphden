@@ -2,7 +2,9 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.bindings :as bindings]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.list-builder :as lists]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as maps]
     [graphden.packages.records.ids :as ids]))
 
@@ -57,3 +59,33 @@
     (is (#'maps/read-existed? context 5 read))
     (is (not (#'maps/read-existed? (assoc-in context [:item-history item-id 0 :change-revision] 6) 5 read)))
     (is (not (#'maps/read-existed? (assoc-in context [:versions writer-id 0 :change-revision] 6) 5 read)))))
+
+
+(deftest callback-selector-replaces-only-its-certified-forwarding-row
+  (let [[parent callback parser leaf edge reader use field carrier extra] (repeatedly 10 random-uuid)
+        path [edge reader use]
+        input (migration/derived-id :json-request-field parser)
+        previous-id (migration/derived-id :json-request-reader parser [use] field)
+        selector-id (migration/derived-id :callback-envelope-lookup callback [reader use] [field])
+        inherited {:id previous-id :fn-id parser :scope-path [use] :target-path [field]
+                   :expression-kind "projection" :value-present false
+                   :projection-scope-path [] :projection-path [input]}
+        selector {:id selector-id :fn-id callback :scope-path [reader use] :target-path [field]
+                  :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
+        handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
+                 :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
+        constraint (callback-map/declaration edge parent carrier #{selector-id} {selector-id previous-id})
+        ctx {:bindings {edge handler previous-id inherited selector-id selector}
+             :fns {callback {:constraint constraint}}}
+        as-overlay (fn [row origin-use-path]
+                     (assoc row :fn-id leaf :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path origin-use-path))
+        original (as-overlay inherited [edge reader])
+        replacement (as-overlay selector [edge])
+        both [original replacement]
+        select-input #(callback-map/with-forwarding %1 [parent path] %2)]
+    (is (= [replacement] (select-input ctx both)))
+    (is (= [original] (select-input ctx [original])))
+    (is (= both (select-input (update-in ctx [:fns callback] dissoc :constraint) both)))
+    (is (= both (select-input (assoc-in ctx [:bindings previous-id :required] true) both)))
+    (let [occupied (conj both {:id extra :scope-path [] :target-path [field] :expression-kind "value"})]
+      (is (= occupied (select-input ctx occupied))))))

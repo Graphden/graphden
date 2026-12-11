@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -12,6 +13,7 @@
 (def ^:private tag "graphden.input/callback-envelope/2")
 (def ^:private domain [:map :any :any])
 (def ^:private handler-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)])
+(def selector-id (ids/fn-id "core.collections" :_callback-envelope-value))
 
 
 (defn- canonical-id
@@ -22,19 +24,33 @@
 
 
 (defn declaration
-  [binding owner carrier local-ids]
-  [tag [[(str binding) (str owner) (str carrier) (mapv str (sort local-ids))]]])
+  [binding owner carrier local-ids forwarded]
+  [tag [(cond-> [(str binding) (str owner) (str carrier) (mapv str (sort local-ids))]
+          (seq forwarded) (conj (mapv #(mapv str %) (sort-by key forwarded))))]])
+
+
+(defn- forwarding-receipt
+  [locals entries]
+  (when (vector? entries)
+    (let [pairs (mapv #(when (and (vector? %) (= 2 (count %))) (mapv canonical-id %)) entries)
+          selectors (into #{} (map first) pairs)]
+      (when (and (= (count pairs) (count selectors))
+                 (every? (fn [[selector projection]]
+                           (and (locals selector) projection (not (locals projection)))) pairs))
+        (into {} pairs)))))
 
 
 (defn- receipt-entry
   [item]
-  (when (and (vector? item) (= 4 (count item)) (vector? (peek item)))
-    (let [[binding owner carrier local-ids] item
+  (when (and (vector? item) (<= 4 (count item) 5) (vector? (get item 3)))
+    (let [[binding owner carrier local-ids forwarded] item
           ids (mapv canonical-id [binding owner carrier])
-          locals (mapv canonical-id local-ids)]
+          local-ids (mapv canonical-id local-ids)
+          locals (set local-ids)
+          forwarded (forwarding-receipt locals (if (= 4 (count item)) [] forwarded))]
       (when (and (every? some? ids) (seq locals) (every? some? locals)
-                 (= (count locals) (count (set locals))))
-        (conj ids (set locals))))))
+                 (= (count locals) (count local-ids)) (some? forwarded))
+        (conj ids locals forwarded)))))
 
 
 (defn- entries
@@ -81,6 +97,76 @@
                      (context/reject! :invalid-callback-envelope {:fn-id target}))
                    (-> contract (update :fields conj arg) (assoc-in [:type :arg] domain)))
                  contract)}))
+
+
+(defn forwarding-source
+  "A projection with no independent expression or metadata."
+  [{:keys [target-path projection-path projection-scope-path] :as row}]
+  (when (and (= "projection" (:expression-kind row)) (= [] projection-scope-path)
+             (= 1 (count target-path) (count projection-path)) (uuid? (first projection-path))
+             (false? (:value-present row))
+             (not-any? some? (map row [:type-override-fn-id :required :description :terminal :public-name
+                                       :value :ref-fn-id :resolver-fn-id :org-id])))
+    projection-path))
+
+
+(defn generated-forwarding?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (when-let [source (forwarding-source row)]
+    (let [field (first target-path)]
+      (or (= id (migration/derived-id :forwarded-field fn-id scope-path field))
+          (and (= source [(migration/derived-id :json-request-field fn-id)])
+               (= id (migration/derived-id :json-request-reader fn-id scope-path field)))))))
+
+
+(defn- covered-row
+  [ctx path {:keys [id origin-fn-id origin-use-path] :as row}]
+  (let [stored (some-> (get-in ctx [:bindings id]) rows/normalize)
+        columns [:id :target-path :expression-kind :ref-fn-id :projection-path :projection-scope-path]]
+    (when (and stored (= origin-fn-id (:fn-id stored)) (vector? origin-use-path)
+               (= path (into origin-use-path (:scope-path stored)))
+               (= (mapv stored columns) (mapv row columns)))
+      stored)))
+
+
+(defn- claimed-forwarding
+  [ctx path {:keys [id origin-fn-id origin-use-path] :as row}]
+  (when (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row)))
+    (let [[claim & others] (filter (fn [[binding _ _ _ forwarded]]
+                                     (and (= binding (peek origin-use-path)) (contains? forwarded id)))
+                                   (entries (get-in ctx [:fns origin-fn-id])))]
+      (when (and claim (empty? others))
+        (when-let [{:keys [scope-path target-path]} (covered-row ctx path row)]
+          (let [[binding owner _ _ forwarded] claim
+                edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
+            (when (and (seq scope-path)
+                       (= id (migration/derived-id :callback-envelope-lookup origin-fn-id scope-path target-path))
+                       (= [binding owner "ref" origin-fn-id handler-path]
+                          (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
+              (forwarded id))))))))
+
+
+(defn with-forwarding
+  "At a migrated callback reader, choose its certified selector over the
+   inherited forwarding row at that same address. Other overlaps still fail."
+  [ctx [_ path] local]
+  (let [claims (into {} (keep (fn [row]
+                                (when-let [id (claimed-forwarding ctx path row)]
+                                  [(:id row) id]))) local)]
+    (if (seq claims)
+      (let [by-field (group-by :target-path (filter rows/occupied? local))
+            removed (into #{}
+                          (keep (fn [{:keys [id target-path origin-use-path]}]
+                                  (when-let [projection (claims id)]
+                                    (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))]
+                                      (when (and (= projection (:id old)) (empty? extra)
+                                                 (vector? (:origin-use-path old))
+                                                 (< (count origin-use-path) (count (:origin-use-path old)))
+                                                 (some->> old (covered-row ctx path) generated-forwarding?))
+                                        projection)))))
+                          local)]
+        (filterv #(not (removed (:id %))) local))
+      local)))
 
 
 (defn parameters

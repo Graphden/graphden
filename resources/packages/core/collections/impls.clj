@@ -175,6 +175,10 @@
   (vec (sort coll)))
 
 
+(defbase concat-operand-fn [value]
+  (into [] cat [value]))
+
+
 (defbase concat-fn [colls]
   (into [] cat colls))
 
@@ -1049,6 +1053,7 @@
    :drop {:impl drop-fn :taint-propagate? true}
    :reverse {:impl reverse-fn :taint-propagate? true}
    :sort {:impl sort-fn :taint-propagate? true}
+   :concat-operand {:impl concat-operand-fn :taint-propagate? true}
    :concat {:impl concat-fn :return-type-rule concat-return-rule
             :local-type-rules #{:return-type-rule} :taint-propagate? true}
    :flatten {:impl flatten-fn :return-type-rule flatten-return-rule

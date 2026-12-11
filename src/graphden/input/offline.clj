@@ -160,8 +160,10 @@
                 (with-schema
                   #(let [trusted (native-links/stored-native-roots packages)
                          callbacks (html/replay source typed (:prepared field-domains) original trusted)
-                         closed (html/closed-pages source callbacks original trusted)]
-                     (html/editor-page source closed original trusted)))
+                         closed (html/closed-pages source callbacks original trusted)
+                         editor (html/editor-page source closed original trusted)]
+                     (html/public-page source editor original trusted
+                                       (get-in packages [:base-fn-defs :concat-operand]))))
                 typed)]
     (inheritance-error/replay source typed with-schema original)))
 

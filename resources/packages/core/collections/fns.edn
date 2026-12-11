@@ -249,6 +249,11 @@
    :args {:coll {:type [:list a] :description "List to sort."}}
    :return-type [:list a]}
 
+  {:name :concat-operand
+   :description "Collect the elements contributed by one operand of Clojure's concat. Nil contributes no elements, strings contribute characters, and maps contribute entries."
+   :args {:value {:type :any :required false :description "Operand to traverse."}}
+   :return-type [:list :any]}
+
   {:name :concat
    :description "Concatenate a sequence of sequences into one (Clojure's `(apply concat colls)`)."
    :args {:colls {:type [:list [:list :any]] :description "Sequence of sequences to concatenate; each item may be a literal collection or a fn-ref."}}

@@ -125,6 +125,8 @@
                :edges {:root #{[:read :leaf] [:other :cycle]} :cycle #{[:next :cycle]}}
                :readers {:leaf #{reader}}}]
     (is (= {:reads #{(assoc-in reader [:reader :uses] [:read])}} (transfer/replay graph)))
+    (is (= {:reads #{(assoc-in reader [:reader :uses] [])}}
+           (transfer/replay {:root :leaf :readers {:leaf #{reader}}})))
     (is (= {:error :transfer-replay-cycle}
            (transfer/replay (assoc-in graph [:edges :cycle] #{[:next :cycle] [:read :leaf]}))))))
 

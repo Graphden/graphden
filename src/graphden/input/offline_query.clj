@@ -1,0 +1,346 @@
+(ns graphden.input.offline-query
+  "Recover the named request and local parameter name of stored query lookups."
+  (:require
+    [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-forward-paths :as paths]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.field-history :as field-history]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]
+    [graphden.types.nominal :as nominal]))
+
+
+(def ^:private query (ids/fn-id "web.crud" :query-param))
+(def ^:private request-slot (ids/slot-id query :request))
+(def ^:private name-slot (ids/slot-id query :param-name))
+(def ^:private request-type (ids/fn-id "web.ring-adapter" :ring-request-shape))
+
+
+(defn- request-reads
+  [graph owner binding]
+  (when (= #{:request} (:accepted (surface/surface-names owner graph)))
+    (let [entries (surface/surface-entries owner graph)
+          marker (Object.)
+          trace #(routes/reference-initializer-index graph owner binding (surface/translate-arguments entries %))
+          [absent supplied explicit-nil :as traces] (mapv trace [{} {:request marker} {:request nil}])
+          request (fn [index]
+                    (into {} (keep (fn [{:keys [reader origin]}]
+                                     (when (= :request (:name reader)) [reader origin])))
+                          (:reads index)))
+          [prior present nils] (mapv request traces)
+          readers (set (keys present))]
+      (when (and (every? :complete? traces)
+                 (= 3 (count readers)) (= readers (set (keys prior)) (set (keys nils)))
+                 (every? #(= :absent (:kind %)) (vals prior))
+                 (every? (fn [reader]
+                           (let [port (present reader)]
+                             (and (= :supplied (:kind port)) (identical? marker (:value port))
+                                  (= (:slot-id reader) (:input-key port))
+                                  (= (assoc port :value nil) (nils reader))
+                                  (empty? (:callbacks reader)) (nil? (:item-id reader)))))
+                         readers))
+        {:readers readers :frames (into #{} (mapcat :frame-fn-ids) [absent supplied explicit-nil])}))))
+
+
+(defn- name-reads
+  [graph owner writer]
+  (let [trace (routes/literal-reader-index graph owner writer)
+        readers (into #{} (mapcat (fn [[origin readers]]
+                                    (when (= (:id writer) (:binding-id origin)) readers)))
+                      (:readers-by-origin trace))]
+    (when (and (:complete? trace) (= 3 (count readers))
+               (every? #(and (= :param-name (:name %)) (empty? (:callbacks %))) readers))
+      readers)))
+
+
+(defn- receiver
+  [graph owner writer]
+  (let [trace (routes/reference-reader-index graph owner writer {})
+        readers (into #{} (mapcat (fn [[origin readers]]
+                                    (when (= (:id writer) (:binding-id origin)) readers)))
+                      (:readers-by-origin trace))
+        [reader & others] readers
+        native (when reader (routes/native-reader-slots graph reader))]
+    (when (and (:complete? trace) (empty? others) (= owner (:fn-id reader))
+               (empty? (:uses reader)) (empty? (:callbacks reader)) (nil? (:item-id reader))
+               (= #{(:slot-id reader)} native)
+               (= (get-in graph [:slot-map (:slot-id writer) :name])
+                  (get-in graph [:slot-map (:slot-id reader) :name])))
+      (:slot-id reader))))
+
+
+(defn- stable-version
+  [{:keys [root versions]} row]
+  (let [[version & others] (versions (:id row))
+        shape [:fn-id :slot-id :value-present :value :ref-fn-id :type-override-fn-id
+               :required :resolver-fn-id :terminal :list-append :list-closed]]
+    (when (and version (empty? others) (= root (:branch-id version))
+               (nil? (:deleted-at version)) (pos-int? (:change-revision version))
+               (migration/same-edn? (mapv row shape) (mapv version shape)))
+      version)))
+
+
+(defn- stable-frames?
+  [{:keys [graph history]} frames cutoff]
+  (every? #(<= (history % Long/MAX_VALUE) cutoff)
+          (into #{} (mapcat #(lookups/inheritance-chain* % graph)) frames)))
+
+
+(defn- trail-addresses
+  [{:keys [graph addresses] :as context} root prefix readers cutoff native-ports?]
+  (let [read-addresses (mapv (fn [{:keys [fn-id slot-id item-id] :as reader}]
+                               (when-let [trail (seq (paths/trail context root reader cutoff))]
+                                 (let [native (when (and native-ports? (not item-id)) (routes/native-reader-slots graph reader))
+                                       projected? (fn [port]
+                                                    (some #(= ["projection" [] [slot-id]]
+                                                              ((juxt :expression-kind :projection-scope-path :projection-path) %))
+                                                          (addresses [fn-id [] [port]])))]
+                                   [(into prefix (map :id) trail) (conj (into #{} (remove projected?) native) slot-id)])))
+                             readers)]
+    (when (every? some? read-addresses)
+      (into #{} (mapcat (fn [[scope ports]] (map #(vector scope [%]) ports))) read-addresses))))
+
+
+(defn- inherited-request
+  [{:keys [graph emitted] :as context} child binding readers cutoff]
+  (if-let [{:keys [id ref-fn-id] :as writer} (get-in graph [:binding-by-fn-slot [child request-slot]])]
+    (let [version (stable-version context writer)
+          source (routes/reference-initializer-index graph child binding {})
+          initializer (routes/reference-initializer-index graph child writer {})
+          observed (filter #(= :request (get-in % [:reader :name])) (:reads source))]
+      (when (and version (<= (:change-revision version) cutoff) (nil? (:org-id writer))
+                 (uuid? ref-fn-id) (false? (:value-present writer))
+                 (= [child [] [request-slot] "ref" ref-fn-id]
+                    ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) (emitted id)))
+                 (:complete? source) (:complete? initializer)
+                 (= readers (into #{} (map :reader) observed))
+                 (every? #(= [:writer id [] []]
+                             ((juxt :kind :binding-id :uses :callbacks) (:origin %)))
+                         observed)
+                 (not-any? #(#{:absent :supplied} (get-in % [:origin :kind])) (:reads initializer))
+                 (stable-frames? context (into (:frame-fn-ids source) (:frame-fn-ids initializer)) cutoff))
+        {:binding-id id}))
+    (when (= readers (:readers (request-reads graph child binding))) {})))
+
+
+(defn- owner-proof
+  [{:keys [graph descendants] :as context} {:keys [fn-id ref-fn-id id] :as writer}]
+  (let [label (get-in graph [:binding-by-fn-slot [ref-fn-id name-slot]])
+        writer-version (stable-version context writer)
+        name-version (when label (stable-version context label))]
+    (when (and writer-version name-version (false? (:value-present writer))
+               (:value-present label) (string? (:value label))
+               (nil? (:org-id writer)) (nil? (:org-id label))
+               (= [query] (get-in graph [:fn-map ref-fn-id :parent-ids]))
+               (not-any? some? (map writer [:resolver-fn-id :list-append :list-closed :terminal :type-override-fn-id])))
+      (let [port (receiver graph fn-id writer)
+            input (request-reads graph fn-id writer)
+            cutoff (:change-revision writer-version)
+            named (name-reads graph ref-fn-id label)
+            heirs (disj (descendants fn-id #{}) fn-id)
+            inherited (when input (mapv #(inherited-request context % writer (:readers input) cutoff) heirs))]
+        (when (and port input named (<= (:change-revision name-version) cutoff)
+                   (stable-frames? context (into (conj (:frames input) fn-id ref-fn-id) heirs) cutoff)
+                   (every? some? inherited)
+                   (every? #(and (nil? (get-in graph [:fn-map % :org-id])) (= port (receiver graph % writer))) heirs))
+          (let [requests (trail-addresses context fn-id [] (:readers input) cutoff false)
+                labels (trail-addresses context ref-fn-id [id] named cutoff true)]
+            (when (and requests labels)
+              {:port port :requests (conj requests [[id] [request-slot]]) :labels labels
+               :owners (conj heirs fn-id) :bound-requests (into #{} (keep :binding-id) inherited)
+               :writer-version writer-version})))))))
+
+
+(defn- stamped
+  [row identity version]
+  (assoc (merge row (select-keys version [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
+         identity (:id row) :id (migration/derived-id :query-input-version (:id row) (:id version))))
+
+
+(defn- projection
+  [owner [source-scope source] [scope path]]
+  {:id (migration/derived-id :query-projection owner scope path)
+   :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+   :projection-scope-path source-scope :projection-path [source] :value-present false})
+
+
+(defn- template-trace
+  [graph owner arguments]
+  (routes/origin-cell-index graph owner
+                            (surface/translate-arguments (surface/surface-entries owner graph) arguments)))
+
+
+(defn- marker-readers
+  [trace marker]
+  (into #{} (keep (fn [{:keys [reader origin]}]
+                    (when (and (= :supplied (:kind origin)) (identical? marker (:value origin))) reader)))
+        (:reads trace)))
+
+
+(defn- template-child?
+  [{:keys [graph] :as context} child request-readers name-readers cutoff]
+  (let [label (some #(get-in graph [:binding-by-fn-slot [% name-slot]]) (lookups/inheritance-chain* child graph))
+        version (when label (stable-version context label))
+        marker (Object.)
+        trace (template-trace graph child {:request marker})]
+    (and version (string? (:value label)) (:value-present label) (<= (:change-revision version) cutoff)
+         (= #{:request} (:accepted (surface/surface-names child graph)))
+         (:complete? trace) (= request-readers (marker-readers trace marker))
+         (= name-readers (name-reads graph child label))
+         (stable-frames? context (map first (:original-frames trace)) cutoff))))
+
+
+(defn- template-rows
+  [{:keys [graph function-versions addresses] :as context} children]
+  (let [[version & later] (function-versions query)
+        cutoff (:change-revision version)
+        request (Object.)
+        label (Object.)
+        trace (template-trace graph query {:request request :param-name label})
+        requests (marker-readers trace request)
+        labels (marker-readers trace label)]
+    (when (and version (empty? later) (= (:root context) (:branch-id version))
+               (nil? (:deleted-at version)) (pos-int? cutoff) (:complete? trace)
+               (= #{:request :param-name} (:accepted (surface/surface-names query graph)))
+               (= 3 (count requests) (count labels))
+               (every? #(empty? (:callbacks %)) (concat requests labels))
+               (stable-frames? context (map first (:original-frames trace)) cutoff)
+               (every? #(template-child? context % requests labels cutoff) children))
+      (let [paths (trail-addresses context query [] requests cutoff false)
+            names (trail-addresses context query [] labels cutoff true)]
+        (when (and paths names)
+          (let [rows (into (mapv (partial projection query [[] request-slot]) (sort paths))
+                           (map (partial projection query [[] name-slot])) (sort names))]
+            (when (every? #(not-any? :expression-kind
+                                     (addresses ((juxt :fn-id :scope-path :target-path) %))) rows)
+              {:input-binding rows
+               :input-binding-version (mapv #(stamped % :input-binding-id version) rows)})))))))
+
+
+(defn- template-renames
+  [graph owners]
+  (into #{}
+        (filter (fn [id]
+                  (every? #{request-slot name-slot}
+                          (keep (fn [membership]
+                                  (let [field (get-in graph [:slot-map (:slot-id membership)])]
+                                    (when (:source-slot-id field) (:id field))))
+                                (mapcat #(get-in graph [:fn-slots-by-fn %])
+                                        (lookups/inheritance-chain* id graph))))))
+        owners))
+
+
+(defn- query-rows
+  [{:keys [addresses members fields template?]} {:keys [fn-id id]}
+   {:keys [port requests labels owners bound-requests writer-version]}]
+  (let [field (migration/derived-id :query-request-field fn-id)
+        input-id (migration/derived-id :query-request-type request-type)
+        slot {:id field :name "request" :type-fn-id input-id :required false}
+        memberships (mapv (fn [owner]
+                            (let [type-id (:id (migration/input-type-record {:id owner}))]
+                              {:id (migration/derived-id :query-request-membership type-id field)
+                               :fn-id type-id :slot-id field
+                               :position (inc (reduce max -1 (keep :position (members type-id))))
+                               :input-default {:value nil}}))
+                          (sort owners))
+        rows (if template?
+               [(projection fn-id [[] field] [[id] [request-slot]])]
+               (into (mapv (partial projection fn-id [[] field]) (sort requests))
+                     (map (partial projection fn-id [[id] name-slot])) (sort labels)))
+        available? (fn [row]
+                     (not-any? :expression-kind
+                               (addresses ((juxt :fn-id :scope-path :target-path) row))))]
+    (when (and (not-any? (fn [membership]
+                           (= "request" (:name (fields (:slot-id membership)))))
+                         (mapcat #(members (:fn-id %)) memberships))
+               (every? available? rows)
+               (= (count rows) (count (set (map (juxt :scope-path :target-path) rows)))))
+      {:input-type {:id input-id :constraint [:union :null [nominal/tag (str request-type)]]}
+       :writer-version writer-version :relocations (assoc (zipmap bound-requests (repeat [field])) id [port])
+       :rows {:slot [slot] :fn-slot memberships :input-binding rows
+              :fn-slot-version (mapv #(stamped % :fn-slot-id writer-version) memberships)
+              :input-binding-version (mapv #(stamped % :input-binding-id writer-version) rows)}})))
+
+
+(defn- independent-claims
+  [claims]
+  (let [memberships #(map :fn-id (get-in % [:rows :fn-slot]))
+        counts (frequencies (mapcat memberships (vals claims)))]
+    (into {} (filter (fn [[_ claim]] (every? #(= 1 (counts %)) (memberships claim)))) claims)))
+
+
+(defn replay
+  "Lower stored literal query lookups after their published request types are restored."
+  [source plan with-schema history]
+  (let [cross (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        type-id (:id (migration/input-type-record {:id query}))
+        declaration (some #(when (= type-id (:id %)) %) (get-in plan [:additions :fn]))
+        revised? (some #(= [request-slot request-type [field-history/tag (str request-slot)]]
+                           ((juxt :field-id :type-id :type) %))
+                       (receipt/entries (:constraint declaration)))]
+    (if (and history revised? (some #(= query (:id %)) (:fn source)))
+      (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                          :bindings (:binding source) :list-items (:binding-list-item source)})
+            candidates (filter #(and (cross (:id %)) (= [query] (get-in graph [:fn-map (:ref-fn-id %) :parent-ids])))
+                               (:binding source))
+            owners (into #{query} (map :fn-id) candidates)
+            descendants (reduce (fn [result {:keys [id]}]
+                                  (reduce #(update %1 %2 (fnil conj #{}) id)
+                                          result (filter owners (lookups/inheritance-chain* id graph))))
+                                {} (:fn source))
+            rows (get-in plan [:additions :input-binding])
+            emitted (into {} (map (juxt :id identity)) rows)
+            root (:id (first (:branch source)))
+            lists (into #{} (keep #(when (and (:list-append %) (= "ref" (:expression-kind (emitted (:id %))))) (:id %)))
+                        (:binding source))
+            context {:graph graph :root root :history @history :descendants descendants :emitted emitted
+                     :versions (group-by :binding-id (:binding-version source))
+                     :function-versions (group-by :fn-id (:fn-version source))
+                     :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
+                     :list-uses (scoped/list-uses source emitted lists root) :list-rows emitted
+                     :members (group-by :fn-id (get-in plan [:additions :fn-slot]))
+                     :fields (into {} (map (juxt :id identity)) (into (:slot source) (get-in plan [:additions :slot])))
+                     :addresses (group-by (juxt :fn-id :scope-path :target-path) rows)}
+            query-owners (descendants query #{})
+            template (with-schema #(template-rows context (disj query-owners query)))
+            context (assoc context :template? (boolean template))
+            plan (if template
+                   (let [renames (template-renames graph query-owners)]
+                     (-> plan
+                         (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                         (not (and (= :rename-projection-required code) (renames id)))) %))
+                         (update :additions #(merge-with into % template))))
+                   plan)
+            claims (independent-claims
+                     (with-schema
+                       #(into {}
+                              (keep (fn [[_ [writer & others]]]
+                                      (when (and (empty? others) (= "ref" (:expression-kind (emitted (:id writer)))))
+                                        (when-let [proof (owner-proof context writer)]
+                                          (when-let [claim (query-rows context writer proof)]
+                                            [(:id writer) claim])))))
+                              (group-by :fn-id candidates))))]
+        (if (seq claims)
+          (let [ordered (map val (sort-by key claims))
+                {:keys [input-type writer-version]} (apply min-key (comp :change-revision :writer-version) ordered)
+                additions (apply merge-with into (map :rows ordered))
+                relocations (into {} (mapcat :relocations) ordered)
+                relocate (fn [id-key row]
+                           (if-let [port (relocations (id-key row))]
+                             (assoc row :target-path port) row))]
+            (-> plan
+                (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                (not (and (= :cross-reference-input code) (relocations id)))) %))
+                (update-in [:additions :input-binding] #(mapv (partial relocate :id) %))
+                (update-in [:additions :input-binding-version] #(mapv (partial relocate :input-binding-id) %))
+                (update-in [:additions :fn] conj (assoc input-type :parent-ids []))
+                (update-in [:additions :fn-version] conj (stamped input-type :fn-id writer-version))
+                (update :additions #(merge-with into % additions))
+                (update-in [:mapping :binding-origins]
+                           #(into {} (map (fn [[[scope _ :as address] id]]
+                                            [(if-let [port (relocations id)] [scope port] address) id])) %))))
+          plan))
+      plan)))

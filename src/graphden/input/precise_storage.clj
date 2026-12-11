@@ -174,7 +174,8 @@
           revision (history/revision field)
           receipt-owner (first (filter #(= :fn (:kind %)) (get type-rows owner)))]
       (when (and revision (= (:after revision) type)
-                 (= type-id (:type-fn-id field) (records/resolve-type-ref (:before revision) names))
+                 (= type-id (:type-fn-id field)
+                    (or (:before-id revision) (records/resolve-type-ref (:before revision) names)))
                  (some (fn [{:keys [field-id membership-id position] :as entry}]
                          (and (= id field-id) (= type-id (:type-id entry))
                               (= (assoc revision :id (history/revision-id field)) (history/resolve-token (:type entry)))

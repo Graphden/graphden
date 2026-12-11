@@ -353,7 +353,10 @@
         stamps [:branch-id :change-id :change-revision]
         [birth & more] (versions (:id membership))
         lineage (fn-versions owner)]
-    (when (and root revision (migration/same-edn? type (:after revision))
+    (when (and root revision
+               (or (migration/same-edn? type (:after revision))
+                   (and (:restore-from-original? revision)
+                        (migration/same-edn? type (:before revision))))
                (= type-id (or (:before-id revision) (record-types/resolve-type-ref (:before revision) names)))
                (or (not (contains? revision :before-required)) (= (:before-required revision) (:required row)))
                (= module (paths (:namespace-id (fns owner))))
@@ -369,17 +372,18 @@
 
 
 (defn- revised-alias
-  [{:keys [names] :as context} {:keys [type module row membership] :as field}]
+  [{:keys [names] :as context} {:keys [module row membership] :as field}]
   (when-let [{:keys [revision] :as policy} (published-field-revision context field)]
     (when (:before-id revision)
       (cond-> (assoc (dissoc policy :revision)
                      :default-nil? (and (:default-nil? revision)
                                         (false? (get revision :after-required (:required row)))
                                         (nil? (:input-default membership))))
+        (:declared-input? revision) (assoc :declared-input? true)
         (not (contains? revision :after-required))
         (assoc :binding-id (ids/binding-id (:fn-id membership) (:source-slot-id row))
-               :binding-type (precise/schema type names module)
-               :binding-physical (record-types/resolve-type-ref type names))))))
+               :binding-type (precise/schema (:after revision) names module)
+               :binding-physical (record-types/resolve-type-ref (:after revision) names))))))
 
 
 (defn structural-aliases
@@ -399,7 +403,9 @@
                     (when-let [policy (published-field-revision history-context field)]
                       [id (assoc (dissoc policy :revision) :native? true)])
 
-                    (and (:source-slot-id row) (contains? (history/revision row) :after-required))
+                    (and (:source-slot-id row)
+                         (let [revision (history/revision row)]
+                           (or (contains? revision :after-required) (:restore-from-original? revision))))
                     (when-let [policy (revised-alias history-context field)] [id policy])
 
                     (and (:source-slot-id row)
@@ -456,7 +462,8 @@
                                             expected (get-in aliases [slot :binding-id] id)]
                                         (when (and (= "projection" expression-kind) (= id expected)) slot))))
                           bindings)
-          defaults (into #{} (filter #(get-in aliases [% :default-nil?])) projected)
+          retained (into projected (keep (fn [[slot policy]] (when (:declared-input? policy) slot))) aliases)
+          defaults (into #{} (filter #(get-in aliases [% :default-nil?])) retained)
           defaulted (fn [rows]
                       (mapv #(cond-> %
                                (and (defaults (:slot-id %)) (nil? (:input-default %)))
@@ -465,7 +472,7 @@
           entries (->> (get-in plan [:additions :fn-slot])
                        (keep (fn [{:keys [slot-id id fn-id position]}]
                                (let [{:keys [type physical native?]} (aliases slot-id)]
-                                 (when (and type (or native? (projected slot-id)))
+                                 (when (and type (or native? (retained slot-id)))
                                    [fn-id [(str slot-id) (str physical) (str id) position type]]))))
                        (group-by first))
           receipts (reduce-kv (fn [result owner domains]

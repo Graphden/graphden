@@ -44,7 +44,7 @@
             (recur (into (pop pending)
                          (keep (fn [[edge child]]
                                  (when (productive child) [child (conj uses edge) ancestors])))
-                         (edges state))
-                   (into result (map #(assoc-in % [:reader :uses] uses)) (readers state))
+                         (get edges state))
+                   (into result (map #(assoc-in % [:reader :uses] uses)) (get readers state))
                    (dec remaining))))
         {:reads result}))))

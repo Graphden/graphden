@@ -71,7 +71,7 @@
       :else (position-history-issue topology memberships bindings))))
 
 
-(defn- nominal-data-types
+(defn- nominal-data-type
   [fns fields by-owner versions]
   (let [type-versions (group-by :fn-id versions)
         lookups {:fn-by-id fns :slot-by-id fields :slots-by-fn by-owner}
@@ -90,10 +90,11 @@
                              (type-versions id)))
             (try
               (let [shape (record-types/stored-type-ref id lookups)]
-                (and (types/well-formed? shape)
-                     (not (types/type-any? #(or (#{:fn :fn-ref} %) (types/fn-type? %)
-                                                (types/marker-type? %)
-                                                (and standalone-collection? (types/type-var? %))) shape))))
+                (when (and (types/well-formed? shape)
+                           (not (types/type-any? #(or (#{:fn :fn-ref} %) (types/fn-type? %)
+                                                      (types/marker-type? %)
+                                                      (and standalone-collection? (types/type-var? %))) shape)))
+                  shape))
               (catch clojure.lang.ExceptionInfo _ false))))))))
 
 
@@ -185,8 +186,8 @@
                  :versions-by-slot (group-by (juxt :fn-id :slot-id) binding-version)
                  :binding-versions binding-versions :fn-versions (group-by :fn-id fn-version)}
         any-id (ids/primitive-fn-id :any)
-        primitives (into #{} (map ids/primitive-fn-id) [:any :text :bool :int :numeric :keyword :uuid :null :jsonb])
-        nominal-data? (nominal-data-types fns fields by-owner fn-version)]
+        primitives (into {} (map #(vector (ids/primitive-fn-id %) %)) [:any :text :bool :int :numeric :keyword :uuid :null :jsonb])
+        nominal-data (nominal-data-type fns fields by-owner fn-version)]
     (checked-chains
       (into {}
             (keep (fn [{owner :fn-id alias-id :slot-id member-id :id :as membership}]
@@ -206,10 +207,15 @@
                       (when (and (uuid? destination) (string? name) (uuid? parent) (or (empty? others) inherited)
                                  (not= (:name source) name)
                                  (or inherited (and native-parent? (nil? (:source-slot-id source))) (uuid? predecessor))
-                                 (or callable-pin? (primitives type-id) (nominal-data? type-id) (contains? erased-aliases alias-id))
+                                 (or callable-pin? (primitives type-id) (nominal-data type-id) (contains? erased-aliases alias-id))
                                  (or callable-pin? (= type-id (:type-fn-id source))
                                      (and (= any-id (:type-fn-id source))
-                                          (= type-id (:type-override-fn-id origin))))
+                                          (= type-id (:type-override-fn-id origin)))
+                                     (and native-parent? (= type-id (:type-override-fn-id origin))
+                                          (let [domain (or (primitives type-id) (nominal-data type-id))
+                                                native (nominal-data (:type-fn-id source))]
+                                            (and domain (types/union-type? native)
+                                                 (= #{:null domain} (set (types/union-members native)))))))
                                  (false? (:required field)) (= alias-id (ids/slot-id owner name))
                                  (= member-id (ids/fn-slot-id owner alias-id))
                                  (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))

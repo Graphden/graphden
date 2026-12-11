@@ -21,6 +21,19 @@
 (def ^:private response-envelope (field "web.errors" :json-envelope-response :envelope))
 (def ^:private form-body (field "web.crud" :form-decode :string))
 (def ^:private resource-paths (field "core.system" :concat-resources :paths))
+(def ^:private query-request (field "web.crud" :query-param :request))
+(def ^:private ring-request (ids/fn-id "web.ring-adapter" :ring-request-shape))
+
+
+(def ^:private nullable-query-request
+  {:before :ring-request-shape :before-id ring-request
+   :after [:union :null :ring-request-shape] :restore-from-original? true})
+
+
+(def ^:private query-request-reader
+  (assoc nullable-query-request :source (field "core.collections" :get-in :map)))
+
+
 (def ^:private response-headers [:union :null [:map [:union :keyword :text] :text]])
 (def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
@@ -64,6 +77,12 @@
    {:before [:list :text] :before-id (ids/primitive-fn-id :sequence)
     :after [:list :text] :before-required true :after-required false
     :source (field "core.system" :_concat-resources-list :paths) :default-nil? true}
+   query-request
+   (assoc nullable-query-request :before-required true :after-required false
+          :source (field "web.crud" :_query-param-string-key :request) :default-nil? true
+          :declared-input? true)
+   (field "web.crud" :_query-param-string-key :request) query-request-reader
+   (field "web.crud" :_query-param-keyword-key :request) query-request-reader
    response-envelope
    {:before :nullable-keyword-map :before-id (ids/fn-id "core.refinements" :nullable-keyword-map)
     :after [:union :null :keyword-map] :before-required true :after-required false
@@ -140,13 +159,15 @@
 
 (defn logical-body
   [revision]
-  (condp = (:id revision)
-    subtype-candidate [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :type-expression))]]
-    present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
-    response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
-    form-body [:union :null :text]
-    resource-paths [:union :null [:list :text]]
-    (:after revision)))
+  (if (= ring-request (:before-id revision))
+    [:union :null [nominal/tag (str ring-request)]]
+    (condp = (:id revision)
+      subtype-candidate [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :type-expression))]]
+      present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
+      response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
+      form-body [:union :null :text]
+      resource-paths [:union :null [:list :text]]
+      (:after revision))))
 
 
 (defn revision

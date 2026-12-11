@@ -50,6 +50,28 @@
                   (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
 
 
+(deftest stored-mixed-literal-remains-editable-after-runtime-validated-binding
+  (let [[root use field-id binding-id] (repeatedly 4 random-uuid)
+        target [field-id]
+        scope-path [use]
+        address [[root scope-path] target]
+        type [:list :any]
+        field {:id field-id :name :fragment :type type}
+        row {:id binding-id :fn-id root :scope-path scope-path :target-path target
+             :expression-kind "value" :value-present true :value [:p "hello"]}
+        ctx (context/build-context {:bindings {binding-id row}})
+        scope {:bindings {address {:origin-fn-id root :binding-id binding-id :expected-type type}}
+               :proofs {address {:status :deferred :reason :runtime-type-obligation}}
+               :obligations [{:id [address :value-type :field-read] :expected-type type}]}
+        graph {:fn-id root :compiled-input? true}
+        project #(#'structured/occupied-field %1 %2 %3 address [:body :fragment] field field)]
+    (is (= {:path [:body :fragment] :type type :binding-id binding-id} (project ctx graph scope)))
+    (is (nil? (project ctx (dissoc graph :compiled-input?) scope)))
+    (is (nil? (project ctx graph (update-in scope [:obligations 0] assoc :additional-types [[:list :text]]))))
+    (is (nil? (project ctx graph (assoc scope :obligations []))))
+    (is (nil? (project (assoc-in ctx [:bindings binding-id :value] "not a list") graph scope)))))
+
+
 (deftest compiled-runtime-checks-support-editor-inputs
   (let [field {:kind :input-field :name :request :type :any :whole-bindable? true}
         graph {:status :checked :coverage {:recursive-availability true}

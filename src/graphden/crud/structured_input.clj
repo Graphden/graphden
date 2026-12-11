@@ -16,6 +16,7 @@
     [graphden.storage.graph-writer :as writer]
     [graphden.types.check :as check]
     [graphden.types.core :as types]
+    [graphden.types.validator :as validator]
     [graphden.versioning.storage.core :as vs]))
 
 
@@ -123,16 +124,37 @@
         row))))
 
 
+(defn- checked-literal?
+  "Discharge this field's deferred value check without executing the graph."
+  [scope address row declared-type]
+  (when (= "value" (:expression-kind row))
+    (when-let [{:keys [expected-type additional-types]}
+               (some #(when (= [address :value-type :field-read] (:id %)) %) (:obligations scope))]
+      (let [domains (distinct (into [declared-type expected-type] additional-types))]
+        (when-not (some concealed-type? domains)
+          (try
+            (doseq [type domains]
+              (validator/validate! type (:value row)))
+            true
+            (catch clojure.lang.ExceptionInfo error
+              (case (:type (ex-data error))
+                (:execution-error/type-mismatch :types/unsupported-validator) false
+                (throw error)))))))))
+
+
 (defn- occupied-field
-  [ctx root scope address path node declared]
+  [ctx {:keys [fn-id compiled-input?]} scope address path node declared]
   (let [{:keys [binding-id origin-fn-id expected-type]} (get-in scope [:bindings address])
-        row (when (= root origin-fn-id) (own-command-row root (get-in ctx [:bindings binding-id])))]
+        row (when (= fn-id origin-fn-id) (own-command-row fn-id (get-in ctx [:bindings binding-id])))
+        {:keys [status reason]} (get-in scope [:proofs address])]
     (when (and row (= [(get-in address [0 1]) (second address)]
                       ((juxt :scope-path :target-path) row))
                (<= 1 (count path) 64)
-               (= :checked (get-in scope [:proofs address :status]))
                (some? expected-type) (= expected-type (:type node))
-               (not-any? concealed-type? [expected-type (:type declared)]))
+               (not-any? concealed-type? [expected-type (:type declared)])
+               (or (= :checked status)
+                   (and compiled-input? (= :deferred status) (= :runtime-type-obligation reason)
+                        (checked-literal? scope address row expected-type))))
       {:path path :type expected-type :binding-id binding-id})))
 
 
@@ -151,7 +173,7 @@
               (let [address [[fn-id uses] ids]]
                 (when (and node declared (some? (:type declared)) (some? (:type node))
                            (not (contains? hidden-input-addresses address)))
-                  (let [fact (occupied-field ctx fn-id scope address names node declared)
+                  (let [fact (occupied-field ctx graph scope address names node declared)
                         child (children address)]
                     (cond
                       (and child (not-any? concealed-type? [(:type node) (:type declared)]))

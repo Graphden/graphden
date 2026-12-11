@@ -122,7 +122,9 @@
                        plan) forwards)
           annotated (annotations/replay source verified field-domains with-schema history)
           request-wrappers (parser-wrappers/replay source annotated with-schema history)]
-      (positional/replay source request-wrappers field-domains with-schema history))))
+      (annotations/replay-branch-reference
+        source (positional/replay source request-wrappers field-domains with-schema history)
+        field-domains with-schema history))))
 
 
 (defn- source-plan

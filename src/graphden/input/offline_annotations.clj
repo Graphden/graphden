@@ -134,8 +134,9 @@
         physical (set (map :slot-id readers))
         frames (into #{} (mapcat :original-frames) [absent others named full])]
     (when (and (contains? accepted field)
-               (if expected-readers (= expected-readers physical) (contains? physical slot))
-               (< 1 (count physical))
+               (if expected-readers
+                 (= expected-readers physical)
+                 (and (contains? physical slot) (< 1 (count physical))))
                (every? :complete? [absent others named full])
                (= readers (observations full selection))
                (every? #(and (birth %) (<= (last-birth % Long/MAX_VALUE) cutoff))
@@ -190,6 +191,9 @@
 
 
 (def ^:private html-error-response (ids/fn-id "web.crud" :html-error-response))
+
+
+(def ^:private branch-reference (ids/fn-id "app.branches" :resolve-branch-ref))
 
 
 (def ^:private request-body-field (ids/slot-id (ids/fn-id "web.crud" :_request-body) :request))
@@ -388,9 +392,34 @@
       plan)))
 
 
+(defn- open-template-trail
+  [at-path lineage [receiver original]]
+  (let [field [receiver]]
+    (loop [steps original]
+      (let [scope (mapv :id steps)
+            occupied (into []
+                           (mapcat (fn [from]
+                                     (let [owners (set (lineage (:ref-fn-id (nth steps (dec from)))))]
+                                       (map #(vector from %)
+                                            (filter (comp owners :fn-id)
+                                                    (at-path [(subvec scope from) field]))))))
+                           (range 1 (inc (count steps))))
+            [[from row] & extra] occupied]
+        (cond
+          (nil? row) [receiver steps]
+          (and (empty? extra) (< from (count steps))
+               (= "projection" (:expression-kind row))
+               (= [] (:projection-scope-path row)) (= field (:projection-path row))
+               (false? (:value-present row))
+               (not-any? some? (map row [:org-id :value :ref-fn-id :resolver-fn-id :type-override-fn-id
+                                         :required :description :terminal :public-name])))
+          (recur (subvec steps 0 from))
+          :else nil)))))
+
+
 (defn- install-template-input
   [{:keys [graph descendants declarations paths] :as ctx} plan
-   {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind]}]
+   {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind follow-projections?]}]
   (let [field (ids/slot-id template argument)
         owner (get-in graph [:fn-map template])
         declaration (declarations template)
@@ -422,13 +451,18 @@
                                                       (let [slot (:slot-id member)]
                                                         (or (= field slot) (nil? (get-in graph [:slot-map slot :source-slot-id])))))
                                                     (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage id))))) owners)
+                trails (if follow-projections?
+                         (let [at-path (group-by (juxt :scope-path :target-path) (vals by-id))]
+                           (mapv (partial open-template-trail at-path lineage) trails))
+                         trails)
                 projections (mapv (fn [[reader steps]]
-                                    (let [scope (mapv :id steps)
-                                          row {:id (migration/derived-id projection-kind template scope reader)
-                                               :fn-id template :scope-path scope :target-path [reader] :value-present false
-                                               :expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
-                                      {:row row :steps steps
-                                       :lineages (into [lineages] (map #(set (lineage (:ref-fn-id %)))) steps)}))
+                                    (when (seq steps)
+                                      (let [scope (mapv :id steps)
+                                            row {:id (migration/derived-id projection-kind template scope reader)
+                                                 :fn-id template :scope-path scope :target-path [reader] :value-present false
+                                                 :expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
+                                        {:row row :steps steps
+                                         :lineages (into [lineages] (map #(set (lineage (:ref-fn-id %)))) steps)})))
                                   (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))]
             (install-template-projections plan lineages stamps projections renamed))
           plan))
@@ -741,9 +775,54 @@
       plan)))
 
 
+(defn- source-context
+  [source emitted owners root {:keys [declarations prepared]} history]
+  (let [installed-lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+        graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                             :bindings (:binding source) :list-items (:binding-list-item source)})
+                     :namespace-paths (ns-path/path-map (:ns source)))
+        descendants (reduce (fn [found {:keys [id]}]
+                              (reduce #(update %1 %2 (fnil conj []) id)
+                                      found (filter owners (lookups/inheritance-chain* id graph))))
+                            {} (:fn source))
+        fn-versions (group-by :fn-id (:fn-version source))]
+    {:graph graph :root (:id root) :descendants descendants :fn-versions fn-versions
+     :declarations (into {} (map (juxt :fn-id identity)) declarations)
+     :prepared prepared :paths (:namespace-paths graph) :last-birth @history
+     :birth (update-vals fn-versions
+                         #(when (every? (comp pos-int? :change-revision) %) (reduce min (map :change-revision %))))
+     :versions (group-by :binding-id (:binding-version source))
+     :item-versions (:binding-list-item-version source)
+     :reference-users (group-by :ref-fn-id (:binding source))
+     :list-targets (into #{} (keep :ref-fn-id) (:binding-list-item source))
+     :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
+     :list-uses (scoped/list-uses source emitted installed-lists (:id root))
+     :list-rows emitted}))
+
+
+(defn replay-branch-reference
+  "Retain the original branch ref input after the nested forwarding rows exist."
+  [source plan {:keys [prepared] :as field-domains} with-schema history]
+  (let [[root & siblings] (:branch source)]
+    (if (and prepared history root (empty? siblings) (nil? (:base-branch-id root))
+             (empty? (:branch-merge source)) (some (comp #{branch-reference} :id) (:fn source)))
+      (let [module "app.branches"
+            reader (ids/slot-id (ids/fn-id module :_branch-ref-input) :ref)
+            emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
+            ctx (source-context source emitted #{branch-reference} root field-domains history)]
+        (with-schema
+          #(install-template-input ctx plan
+                                   {:template branch-reference :argument :ref :reader-count 5
+                                    :annotation? #{{:type :nullable-text :required false}}
+                                    :physical-type (ids/fn-id "core.refinements" :nullable-text)
+                                    :source-field reader :readers #{reader}
+                                    :projection-kind :branch-reference-reader :follow-projections? true})))
+      plan)))
+
+
 (defn replay
   "Place an unchanged type-only binding at each original physical reader."
-  [source plan {:keys [declarations prepared]} with-schema history]
+  [source plan {:keys [prepared] :as field-domains} with-schema history]
   (let [[root & siblings] (:branch source)
         cross (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         candidates (filter #(and (cross (:id %)) (:type-override-fn-id %) (false? (:value-present %))
@@ -752,28 +831,8 @@
              root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
       (let [rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) rows)
-            installed-lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-            graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
-                                                 :bindings (:binding source) :list-items (:binding-list-item source)})
-                         :namespace-paths (ns-path/path-map (:ns source)))
             owners (into #{json-parser configuration-result legacy-lookups/response-signature html-error-response} (map :fn-id) candidates)
-            descendants (reduce (fn [found {:keys [id]}]
-                                  (reduce #(update %1 %2 (fnil conj []) id)
-                                          found (filter owners (lookups/inheritance-chain* id graph))))
-                                {} (:fn source))
-            fn-versions (group-by :fn-id (:fn-version source))
-            ctx {:graph graph :root (:id root) :descendants descendants :fn-versions fn-versions
-                 :declarations (into {} (map (juxt :fn-id identity)) declarations)
-                 :prepared prepared :paths (:namespace-paths graph) :last-birth @history
-                 :birth (update-vals fn-versions
-                                     #(when (every? (comp pos-int? :change-revision) %) (reduce min (map :change-revision %))))
-                 :versions (group-by :binding-id (:binding-version source))
-                 :item-versions (:binding-list-item-version source)
-                 :reference-users (group-by :ref-fn-id (:binding source))
-                 :list-targets (into #{} (keep :ref-fn-id) (:binding-list-item source))
-                 :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
-                 :list-uses (scoped/list-uses source emitted installed-lists (:id root))
-                 :list-rows emitted}
+            ctx (source-context source emitted owners root field-domains history)
             paths (with-schema
                     #(reduce (fn [paths {:keys [id fn-id slot-id type-override-fn-id description] :as row}]
                                (let [emission (emitted id)]

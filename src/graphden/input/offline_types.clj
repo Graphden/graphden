@@ -253,6 +253,62 @@
        (some #(<= (:change-revision %) cutoff) versions)))
 
 
+(defn missing-inline-records
+  "Materialize an omitted anonymous record only from its published field shape
+   and original physical type ID. Never replace an existing declaration."
+  [{:keys [fields names]} source]
+  (let [[root & siblings] (:branch source)
+        branch (:id root)]
+    (when (and (uuid? branch) (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
+      (let [fns (into {} (map (juxt :id identity)) (:fn source))
+            fn-versions (group-by :fn-id (:fn-version source))
+            member-versions (group-by :fn-slot-id (:fn-slot-version source))
+            stored (into {} (map (fn [kind] [kind (into #{} (map :id) (get source kind))])) [:fn :slot :fn-slot])
+            paths (ns-path/path-map (:ns source))
+            candidates
+            (keep (fn [{:keys [type type-id module canonical? row membership]}]
+                    (let [owner (:fn-id membership)
+                          [birth & other] (member-versions (:id membership))
+                          cutoff (:change-revision birth)]
+                      (when (and canonical? (map? type) (seq type) (not (fns type-id)) (not (fn-versions type-id))
+                                 (= module (paths (:namespace-id (fns owner))))
+                                 (not-any? :org-id [row membership (fns owner)])
+                                 (= (:id membership) (ids/fn-slot-id owner (:id row))) (empty? other)
+                                 (immutable-born-row? membership [birth] branch cutoff [:fn-id :slot-id :position :input-default])
+                                 (some #(= (select-keys birth [:branch-id :change-id :change-revision])
+                                           (select-keys % [:branch-id :change-id :change-revision])) (fn-versions owner)))
+                        (try
+                          (let [original (parse/inline-record-rows-for-return-type type names)
+                                declaration (precise/record-declaration {:namespace module :type type} original names type-id)
+                                rows (:declaration-records declaration)
+                                owner-row (first rows)
+                                references (into (into (persisted/references owner-row) (receipt/references owner-row))
+                                                 (keep :type-fn-id) rows)]
+                            (when (and (= type-id (:id owner-row)) (= 1 (count (filter #(= :fn (:kind %)) rows)))
+                                       (not-any? (fn [{:keys [kind id]}] ((stored kind) id)) rows)
+                                       (every? fns references))
+                              {:type-id type-id :birth birth :rows rows}))
+                          (catch clojure.lang.ExceptionInfo _ nil)))))
+                  (vals fields))
+            witnessed (keep (fn [[_ candidates]]
+                              (let [expected (:rows (first candidates))]
+                                (when (every? #(migration/same-edn? expected (:rows %)) candidates)
+                                  (first (sort-by (comp (juxt :change-revision :id) :birth) candidates)))))
+                            (group-by :type-id candidates))
+            stamp (fn [row id-key birth]
+                    (merge (dissoc row :namespace-id :parent-ids)
+                           (select-keys birth [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+                           {id-key (:id row) :id (migration/derived-id :inline-record-version (:id row) (:id birth))}))]
+        (reduce (fn [result {:keys [birth rows]}]
+                  (reduce (fn [result {:keys [kind] :as record}]
+                            (let [row (dissoc record :kind)]
+                              (cond-> (update result kind (fnil conj []) row)
+                                (= :fn kind) (update :fn-version (fnil conj []) (stamp row :fn-id birth))
+                                (= :fn-slot kind) (update :fn-slot-version (fnil conj []) (stamp row :fn-slot-id birth)))))
+                          result rows))
+                {} witnessed)))))
+
+
 (defn- callable-binder?
   [{:keys [type type-id canonical? membership]} base alias-birth ctx]
   (let [{:keys [fns fn-versions member-versions native-ids]} ctx

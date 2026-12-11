@@ -137,7 +137,8 @@
         branch-inputs (annotations/replay-branch-reference
                         source (positional/replay source request-wrappers field-domains with-schema history)
                         field-domains with-schema history)
-        route-inputs (callback-maps/replay source branch-inputs with-schema
+        response-inputs (annotations/replay-action-response source branch-inputs field-domains with-schema history)
+        route-inputs (callback-maps/replay source response-inputs with-schema
                                            (get-in packages [:base-fn-defs :_callback-envelope-value]))
         route-inputs (callback-maps/replay-positional source route-inputs with-schema)
         physical (native-links/replay-direct-writers source route-inputs field-domains with-schema)
@@ -145,7 +146,8 @@
         replayed (if (= (count (:exceptions verified)) (count (:exceptions physical)))
                    physical
                    (scoped-writers physical))
-        typed (annotations/replay-form-inputs source replayed field-domains form-aliases with-schema history)]
+        typed (annotations/replay-form-inputs source replayed field-domains form-aliases with-schema history)
+        typed (callback-maps/replay-form-forwarding source replayed typed)]
     (inheritance-error/replay source typed with-schema @reader-history)))
 
 

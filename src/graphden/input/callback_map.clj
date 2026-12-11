@@ -4,6 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.host-callable :as host]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
@@ -15,6 +16,18 @@
 (def ^:private domain [:map :any :any])
 (def ^:private handler-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)])
 (def selector-id (ids/fn-id "core.collections" :_callback-envelope-value))
+(def ^:private action-response-id (ids/fn-id "web.crud" :html-action-response))
+
+
+(def ^:private action-result-ports
+  (into #{} (map #(ids/slot-id (ids/fn-id "web.crud" %) :result))
+        [:_action-status :_action-body :_action-headers-raw]))
+
+
+(def ^:private published-form-parsers
+  (into #{} (map #(ids/fn-id "web.crud" %))
+        [:parse-ns-from-form :parse-fn-from-form :parse-slot-from-form :parse-fn-slot-from-form
+         :parse-binding-from-form :parse-binding-list-item-from-form :parse-service-from-form :parse-service-create-from-form]))
 
 
 (defn- canonical-id
@@ -66,6 +79,18 @@
   (map #(nth % 2) (entries row)))
 
 
+(defn with-forwarding-claims
+  "Add offline-proved read replacements for a single migrated occurrence."
+  [row claims]
+  (let [[[binding owner carrier locals prior :as entry] & others] (entries row)]
+    (if (and (seq claims) entry (empty? others) (every? locals (keys claims))
+             (not-any? locals (vals claims))
+             (every? (fn [[selector projection]]
+                       (= projection (get prior selector projection))) claims))
+      (assoc row :constraint (declaration binding owner carrier locals (merge prior claims)))
+      row)))
+
+
 (defn- expected-dictionary?
   [expected]
   (and (types/fn-type? expected)
@@ -111,13 +136,30 @@
     projection-path))
 
 
+(defn action-result-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (and (= action-response-id fn-id)
+       (= [(ids/slot-id action-response-id :result)] (forwarding-source row))
+       (action-result-ports (first target-path))
+       (= id (migration/derived-id :action-result-reader action-response-id scope-path (first target-path)))))
+
+
+(defn form-data-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (and (published-form-parsers fn-id)
+       (= [(ids/slot-id fn-id :form-data)] (forwarding-source row))
+       (= id (migration/derived-id :form-data-reader fn-id scope-path (first target-path)))))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
     (let [field (first target-path)]
       (or (= id (migration/derived-id :forwarded-field fn-id scope-path field))
           (and (= source [(migration/derived-id :json-request-field fn-id)])
-               (= id (migration/derived-id :json-request-reader fn-id scope-path field)))))))
+               (= id (migration/derived-id :json-request-reader fn-id scope-path field)))
+          (action-result-reader? row)
+          (form-data-reader? row)))))
 
 
 (defn- covered-row
@@ -157,13 +199,18 @@
     (if (seq claims)
       (let [by-field (group-by :target-path (filter rows/occupied? local))
             removed (into #{}
-                          (keep (fn [{:keys [id target-path origin-use-path]}]
+                          (keep (fn [{:keys [id target-path origin-use-path origin-fn-id]}]
                                   (when-let [projection (claims id)]
-                                    (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))]
+                                    (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
+                                          stored (when (= projection (:id old)) (covered-row ctx path old))]
                                       (when (and (= projection (:id old)) (empty? extra)
                                                  (vector? (:origin-use-path old))
-                                                 (< (count origin-use-path) (count (:origin-use-path old)))
-                                                 (some->> old (covered-row ctx path) generated-forwarding?))
+                                                 (generated-forwarding? stored)
+                                                 (or (< (count origin-use-path) (count (:origin-use-path old)))
+                                                     (and (= origin-use-path (:origin-use-path old))
+                                                          (action-result-reader? stored)
+                                                          (some #{(:origin-fn-id old)}
+                                                                (butlast (inheritance/declaration-order ctx origin-fn-id))))))
                                         projection)))))
                           local)]
         (filterv #(not (removed (:id %))) local))

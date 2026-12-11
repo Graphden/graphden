@@ -39,6 +39,22 @@
     (is (= domain (history/logical-body (history/resolve-token (history/token slot)))))))
 
 
+(deftest action-result-admits-partial-maps-under-its-historical-field
+  (let [field (ids/slot-id (ids/fn-id "web.crud" :html-action-response) :result)
+        source (ids/slot-id (ids/fn-id "web.crud" :_action-status) :result)
+        partial (ids/fn-id "web.crud" :_partial-response-shape)
+        domain [:union :null [:map :any :any]]
+        physical (ids/primitive-fn-id :any)
+        resolve-type {:_partial-response-shape partial domain physical}
+        slot (history/immutable-slot {:kind :slot :id field :type-fn-id physical
+                                      :source-slot-id source :required false} resolve-type)
+        stored-contract (history/resolve-token (history/token slot))]
+    (is (= partial (:type-fn-id slot)))
+    (is (true? (:required slot)))
+    (is (false? (:after-required stored-contract)))
+    (is (= domain (history/logical-body stored-contract)))))
+
+
 (defn- force-value
   [value]
   (cond (map? value) (into {} (map (fn [[key item]] [key (force-value item)])) value)

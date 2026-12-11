@@ -278,6 +278,15 @@
            (and (false? value-present) (nil? value) (nil? (:value emitted)))))))
 
 
+(defn- compatible-template-pin?
+  [ctx field raw emitted form-pins? literal-pins?]
+  (if (or form-pins? (and literal-pins? (:value-present raw)))
+    (plain-form-pin? ctx field raw emitted)
+    (and (stable-template-pin? ctx nil raw)
+         (= [(:fn-id raw) [] [field] "ref" (:ref-fn-id raw)]
+            (mapv emitted [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))))
+
+
 (defn- json-request-claims
   [{:keys [graph birth descendants declarations paths] :as ctx}]
   (let [owners (descendants json-parser)
@@ -475,7 +484,7 @@
 (defn- install-template-input
   [{:keys [graph descendants declarations paths] :as ctx} plan
    {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind
-           follow-projections? form-pins? relay]}]
+           follow-projections? form-pins? literal-pins? relay]}]
   (let [field (ids/slot-id template argument)
         owner (get-in graph [:fn-map template])
         declaration (declarations template)
@@ -495,16 +504,10 @@
         (if (and (= reader-count (count trails))
                  (= readers (into #{} (map first) trails))
                  (every? (comp seq second) trails)
-                 (every? (fn [raw]
-                           (let [emitted (by-id (:id raw))]
-                             (if form-pins?
-                               (plain-form-pin? ctx field raw emitted)
-                               (and (stable-template-pin? ctx nil raw)
-                                    (= [(:fn-id raw) [] [field] "ref" (:ref-fn-id raw)]
-                                       (mapv emitted [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))))) pins)
+                 (every? #(compatible-template-pin? ctx field % (by-id (:id %)) form-pins? literal-pins?) pins)
                  (every? (fn [id]
                            (let [row (pin id)]
-                             (= trails (if (and form-pins? (:value-present row))
+                             (= trails (if (and (or form-pins? literal-pins?) (:value-present row))
                                          (literal-template-trails ctx id row)
                                          (named-reader-trails ctx id row field readers)))))
                          (remove #{template} owners)))
@@ -882,6 +885,81 @@
                                     :physical-type (ids/fn-id "core.refinements" :nullable-text)
                                     :source-field reader :readers #{reader}
                                     :projection-kind :branch-reference-reader :follow-projections? true})))
+      plan)))
+
+
+(def ^:private action-response (ids/fn-id "web.crud" :html-action-response))
+
+
+(defn- action-result-reader
+  [name]
+  (ids/slot-id (ids/fn-id "web.crud" name) :result))
+
+
+(defn- action-response-member
+  [{:keys [graph root birth member-versions] :as ctx} emitted [builder port target] position]
+  (let [declaring (ids/fn-id "core.system" builder)
+        field (ids/slot-id declaring port)
+        source (get-in graph [:binding-by-fn-slot [action-response field]])
+        [member & others] (filter #(= field (:slot-id %)) (get-in graph [:fn-slots-by-fn declaring]))
+        [version & later] (member-versions (:id member))
+        row (emitted (:id source))
+        columns [:fn-id :slot-id :position :input-default]]
+    (when (and member (empty? others) version (empty? later)
+               (= root (:branch-id version)) (nil? (:deleted-at version)) (uuid? (:change-id version))
+               (pos-int? (:change-revision version)) (birth action-response)
+               (<= (:change-revision version) (birth action-response))
+               (= (mapv member columns) (mapv version columns))
+               (stable-template-pin? ctx nil source)
+               (= (ids/fn-id "web.crud" target) (:ref-fn-id source))
+               (= [action-response [] [field] "ref" (:ref-fn-id source)]
+                  (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+      (assoc (migration/input-membership-record {:id action-response} member) :position position))))
+
+
+(defn replay-action-response
+  "Retain the original action result readers and bound response fields."
+  [source plan {:keys [prepared] :as field-domains} with-schema history]
+  (let [[root & siblings] (:branch source)]
+    (if (and prepared history root (empty? siblings) (nil? (:base-branch-id root))
+             (empty? (:branch-merge source)) (some (comp #{action-response} :id) (:fn source)))
+      (let [emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
+            ctx (assoc (source-context source emitted #{action-response} root field-domains history)
+                       :member-versions (group-by :fn-slot-id (:fn-slot-version source)))
+            input-id (:id (migration/input-type-record {:id action-response}))
+            prior (filter #(= input-id (:fn-id %)) (get-in plan [:additions :fn-slot]))
+            position (inc (reduce max -1 (keep :position prior)))
+            members (mapv #(action-response-member ctx emitted %1 %2)
+                          [[:_ring-response--w-headers :headers :_action-headers]
+                           [:_ring-response--w-status :status :_action-status]]
+                          (range position (+ position 2)))
+            stamps (published-owner-stamps ctx action-response)
+            headers (:slot-id (first members))
+            slot (get-in ctx [:graph :slot-map headers])
+            token (when slot (history/token (with-meta slot {::history/logical-type [:union :null [:map :any :any]]})))
+            revision (history/resolve-token token)]
+        (if (and stamps revision (= (:type-fn-id slot) (:before-id revision)) (every? some? members)
+                 (not-any? (set (map :slot-id members)) (map :slot-id prior)))
+          (let [projected (with-schema
+                            #(install-template-input ctx plan
+                                                     {:template action-response :argument :result :reader-count 3
+                                                      :annotation? (fn [arg]
+                                                                     (= [[:union :null [:map :any :any]] false]
+                                                                        ((juxt :type :required) arg)))
+                                                      :physical-type (ids/fn-id "web.crud" :_partial-response-shape)
+                                                      :source-field (action-result-reader :_action-status)
+                                                      :readers (set (map action-result-reader
+                                                                         [:_action-status :_action-body :_action-headers-raw]))
+                                                      :projection-kind :action-result-reader :literal-pins? true}))]
+            (if (identical? plan projected)
+              plan
+              (-> projected
+                  (update-in [:additions :fn-slot] into members)
+                  (update-in [:additions :fn-slot-version] into
+                             (for [member members stamp stamps] (projection-version member :fn-slot-id stamp)))
+                  (offline-types/attach-aliases {headers {:type token :physical (:type-fn-id slot) :declared-input? true}}
+                                                {:fields-only? true :field-member? #(= input-id (:fn-id %))}))))
+          plan))
       plan)))
 
 

@@ -129,6 +129,11 @@
    (field "web.crud" :html-error-response :reason)
    {:before :text :before-id (ids/primitive-fn-id :text) :after :any
     :before-required true :after-required false :source #uuid "c8f0439c-21ef-535c-b834-f022fb2f79c7"}
+   (field "web.crud" :html-action-response :result)
+   {:before :_partial-response-shape :before-id (ids/fn-id "web.crud" :_partial-response-shape)
+    :after [:union :null [:map :any :any]] :before-required true :after-required false
+    :source (field "web.crud" :_action-status :result)
+    :declared-input? true :default-nil? true}
    #uuid "b417d9a1-10f9-5f16-a72a-e5205d639b64"
    {:before :int :before-id (ids/primitive-fn-id :int) :after :any :before-required false}
    #uuid "c8f0439c-21ef-535c-b834-f022fb2f79c7"

@@ -117,3 +117,56 @@
     (is (not (callback-map/host-selector? ctx [parent [use]] reader)))
     (is (not (callback-map/host-selector? (assoc-in ctx [:bindings fallback :value] false) scope reader)))
     (is (not (callback-map/host-selector? (update-in ctx [:bindings] dissoc id) scope reader)))))
+
+
+(deftest callback-selector-covers-an-action-result-reader-of-its-own-ancestor
+  (let [[parent callback edge step carrier] (repeatedly 5 random-uuid)
+        action (ids/fn-id "web.crud" :html-action-response)
+        result (ids/slot-id action :result)
+        field (ids/slot-id (ids/fn-id "web.crud" :_action-body) :result)
+        path [edge step]
+        old (migration/derived-id :action-result-reader action [step] field)
+        id (migration/derived-id :callback-envelope-lookup callback [step] [field])
+        projection {:id old :fn-id action :scope-path [step] :target-path [field] :value-present false
+                    :expression-kind "projection" :projection-scope-path [] :projection-path [result]}
+        selector {:id id :fn-id callback :scope-path [step] :target-path [field] :value-present false
+                  :expression-kind "ref" :ref-fn-id callback-map/selector-id}
+        handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
+                 :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
+        ctx {:bindings {edge handler old projection id selector}
+             :fns {action {:parent-ids []}
+                   callback {:parent-ids [action]
+                             :constraint (callback-map/declaration edge parent carrier #{id} {id old})}}}
+        overlay (fn [row] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path [edge]))
+        original (overlay projection)
+        replacement (overlay selector)
+        both [original replacement]]
+    (is (= [replacement] (callback-map/with-forwarding ctx [parent path] both)))
+    (is (= [original] (callback-map/with-forwarding ctx [parent path] [original])))
+    (is (= both (callback-map/with-forwarding (assoc-in ctx [:fns callback :parent-ids] []) [parent path] both)))
+    (is (= both (callback-map/with-forwarding (assoc-in ctx [:bindings old :required] true) [parent path] both)))))
+
+
+(deftest a-late-form-reader-is-added-to-the-matching-callback-versions
+  (let [[parent callback edge step carrier field selector prior-selector prior-projection] (repeatedly 9 random-uuid)
+        parser (ids/fn-id "web.crud" :parse-ns-from-form)
+        old (migration/derived-id :form-data-reader parser [step] field)
+        row {:id old :fn-id parser :scope-path [step] :target-path [field] :value-present false
+             :expression-kind "projection" :projection-scope-path [] :projection-path [(ids/slot-id parser :form-data)]}
+        lookup {:id selector :fn-id callback :scope-path [step] :target-path [field]
+                :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
+        locals #{selector prior-selector}
+        constraint (callback-map/declaration edge parent carrier locals {prior-selector prior-projection})
+        expected (callback-map/declaration edge parent carrier locals {prior-selector prior-projection selector old})
+        changes {:fn [{:id callback :constraint constraint}]
+                 :fn-version [{:id (random-uuid) :fn-id callback :constraint constraint}]}
+        plan {:changes changes :additions {:input-binding [lookup row]}}]
+    (with-redefs-fn {#'maps/source-context (fn [_ _] {})
+                     #'maps/late-form-selection (fn [_ forms candidate]
+                                                  (when (and (forms old) (= selector (:id candidate)))
+                                                    [selector old]))}
+      (fn []
+        (let [result (maps/replay-form-forwarding {} {:additions {:input-binding [lookup]}} plan)]
+          (is (= expected (get-in result [:changes :fn 0 :constraint])))
+          (is (= expected (get-in result [:changes :fn-version 0 :constraint]))))
+        (is (= plan (maps/replay-form-forwarding {} plan plan)))))))

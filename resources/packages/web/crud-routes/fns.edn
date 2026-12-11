@@ -240,7 +240,7 @@
    :args {:status :_action-status
           :headers :_action-headers
           :body :_action-body
-          :result {:type :_partial-response-shape
+          :result {:type [:union :null [:map :any :any]] :required false
                    :description "Partial Ring response from a `process-*` / `_*-apply` stage — `:status` / `:body` / optional `:headers`. Caller binds this to the process-fn's return."}}}
 
   ;; --- entity create / update — parse → validate → branch graphs.

@@ -268,9 +268,14 @@
     (let [[[prefix row] & extra] (local-writers context owner address)]
       (cond
         (nil? row) {:address address :steps steps}
-        (and (empty? extra) (< (count prefix) (count current)))
-        (when-let [source (callback-map/forwarding-source row)]
-          (recur [prefix source] (conj steps [address (:id row)])))
+        (seq extra) nil
+        (= "projection" (:expression-kind row))
+        (when (or (< (count prefix) (count current))
+                  (and (callback-map/action-result-reader? row)
+                       (not= (:fn-id row) (frame-at context owner prefix))))
+          (when-let [source (callback-map/forwarding-source row)]
+            (recur [prefix source] (conj steps [address (:id row)]))))
+        (seq steps) {:address address :steps steps :writer (:id row)}
         :else nil))))
 
 
@@ -295,7 +300,7 @@
         intermediates (into #{} (comp (mapcat #(rest (:steps %))) (map first)) claims)
         parts (for [[address [claim & others]] per-reader]
                 (let [[[physical projection]] (:steps claim)]
-                  (when (and (= physical address) (= (second address) [(second (:keys claim))])
+                  (when (and (= physical address) (= (second address) [(peek (:keys claim))])
                              (not (protected address)) (not (intermediates address))
                              (callback-map/generated-forwarding? (rows projection))
                              (every? (partial matching-selection? claim) others))
@@ -311,9 +316,13 @@
                        (when-let [physical (reader-address context writer owner reader)]
                          (if keys
                            (when-let [trace (forwarding-path context owner physical)]
-                             (let [fallback (read-fallback context writer owner fallback)]
+                             (let [original fallback
+                                   fallback (read-fallback context writer owner original)]
                                (when-let [claim (fallback-claim context owner fallback)]
-                                 (assoc (merge trace claim) :physical physical :keys keys :fallback fallback))))
+                                 (when (or (nil? (:writer trace))
+                                           (and (= (:writer trace) (:binding-id original))
+                                                (= (select-keys trace [:address :writer]) (:logical-fallback claim))))
+                                   (assoc (merge trace claim) :physical physical :keys keys :fallback fallback)))))
                            (when-let [trace (writer-trace context owner physical)]
                              {:protected (:visited trace)}))))
                      reads)
@@ -321,7 +330,7 @@
         protected (into #{} (mapcat :protected) claims)]
     (when (and (seq raw) (every? some? claims))
       (let [groups (for [[address [claim & others :as group]] (group-by :address raw)]
-                     (if (every? (partial matching-selection? claim) others)
+                     (if (and (not-any? :writer group) (every? (partial matching-selection? claim) others))
                        (when-not (protected address)
                          {:rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))})
                        (split-forwarded-selection context owner envelope protected group)))]
@@ -794,6 +803,54 @@
                          (install current context accepted)
                          current)))
                    plan (sort-by :id (filter (comp single :ref-fn-id) possible)))))
+      plan)))
+
+
+(defn- late-form-selection
+  [{:keys [rows source-rows] :as context} form-ids {:keys [fn-id id scope-path target-path]}]
+  (let [address [scope-path target-path]
+        [[prefix projection] & extra] (remove #(= id (:id (second %))) (local-writers context fn-id address))]
+    (when (and (empty? extra) (form-ids (:id projection))
+               (< (count prefix) (count scope-path)))
+      (let [[preferred secondary fallback]
+            (map #(rows (migration/derived-id :callback-envelope-operand id %)) [:preferred :secondary :fallback])
+            original (when (= "projection" (:expression-kind fallback))
+                       (existing-origin context fn-id [(:projection-scope-path fallback) (:projection-path fallback)]))
+            source [prefix (:projection-path projection)]
+            projected (existing-origin context fn-id source)]
+        (when (and (= "value" (:expression-kind preferred) (:expression-kind secondary))
+                   (true? (:value-present preferred)) (true? (:value-present secondary))
+                   (= target-path [(:value preferred)]) (nil? (:value secondary))
+                   (contains? source-rows (:writer original))
+                   (or (= original projected) (= {:address source} projected)))
+          [id (:id projection)])))))
+
+
+(defn replay-form-forwarding
+  "Record proven overlays where the form migration subsequently adds a relay."
+  [source before plan]
+  (let [prior (into #{} (map :id) (get-in before [:additions :input-binding]))
+        forms (filter #(and (not (prior (:id %))) (callback-map/form-data-reader? %))
+                      (get-in plan [:additions :input-binding]))]
+    (if (seq forms)
+      (let [context (source-context source (migration/target-snapshot source plan))
+            form-ids (into #{} (map :id) forms)
+            targets (into #{} (map :target-path) forms)
+            claims (->> (get-in plan [:additions :input-binding])
+                        (filter #(and (= selector (:ref-fn-id %)) (targets (:target-path %))))
+                        (keep #(when-let [claim (late-form-selection context form-ids %)]
+                                 [(:fn-id %) claim]))
+                        (group-by first))
+            pairs (update-vals claims #(into {} (map second) %))
+            revise (fn [id-key rows]
+                     (mapv (fn [row]
+                             (if-let [forwarding (pairs (id-key row))]
+                               (callback-map/with-forwarding-claims row forwarding)
+                               row))
+                           rows))]
+        (-> plan
+            (update-in [:changes :fn] (partial revise :id))
+            (update-in [:changes :fn-version] (partial revise :fn-id))))
       plan)))
 
 

@@ -270,13 +270,13 @@ Resolves an authored input declaration inside a frozen type snapshot. Stable fie
 :PROPERTIES:
 :CUSTOM_ID: types/analyze-effective-input
 :FILE: src/graphden/input/analysis.clj
-:LINE: 251
+:LINE: 253
 :MINS: 3.0
 :END:
 
 Builds an offline graph of evaluated reference uses. Each use has a binding-ID scope; scoped overlays must fit its target's unoccupied fields. Identity refs do not import target inputs, and callable producers expose constructor inputs. Required addresses and typed projections expose their source inputs. Metadata narrows contracts; value cycles reject. Callable plans separate invocation parameters and captures by origin. Deferred field/container obligations remain explicit. Stored-value resolvers consume their own literal argument without capturing ambient caller fields; execution remains inactive.
 
-- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:251]]
+- source :: [[file:../../../src/graphden/input/analysis.clj::(defn analyze-effective-input][src/graphden/input/analysis.clj:253]]
 - referenced from :: [[file:types.org::#types/verify-bindings][verify-bindings]], [[file:types.org::#types/migrate-forwarded-field][migrate-forwarded-field]], [[file:types.org::#types/compile-stored][compile-stored]], [[file:crud.org::#crud/read-input][read-input]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
 
 * 21. export-closed
@@ -311,26 +311,26 @@ Includes checked named residual routes and the wire type for each supported supp
 :PROPERTIES:
 :CUSTOM_ID: types/infer-use
 :FILE: src/graphden/input/signatures.clj
-:LINE: 519
+:LINE: 520
 :MINS: 4.5
 :END:
 
 Feeds canonical scoped input facts through the existing type-rule engine using explicit implementation argument paths. Frozen registry views preserve rule lookup isolation; implementation functions never run here. Returned substitutions and proofs must join graph checking before the inferred signature can be treated as checked.
 
-- source :: [[file:../../../src/graphden/input/signatures.clj::(defn infer-use][src/graphden/input/signatures.clj:519]]
+- source :: [[file:../../../src/graphden/input/signatures.clj::(defn infer-use][src/graphden/input/signatures.clj:520]]
 - referenced from :: [[file:types.org::#types/resolve-closure][resolve-closure]]
 
 * 24. resolve-closure
 :PROPERTIES:
 :CUSTOM_ID: types/resolve-closure
 :FILE: src/graphden/input/stored_implementations.clj
-:LINE: 113
+:LINE: 128
 :MINS: 1.6
 :END:
 
 Matches a frozen stored declaration to the host's native implementation by UUID. It checks the declared argument and return types and maps each implementation argument name to the original field ID. Only audited rules belonging to that frozen signature participate in checking the closure.
 
-- source :: [[file:../../../src/graphden/input/stored_implementations.clj::(defn resolve-closure][src/graphden/input/stored_implementations.clj:113]]
+- source :: [[file:../../../src/graphden/input/stored_implementations.clj::(defn resolve-closure][src/graphden/input/stored_implementations.clj:128]]
 - see also :: [[file:types.org::#types/infer-use][infer-use]]
 - referenced from :: [[file:types.org::#types/compile-stored][compile-stored]]
 

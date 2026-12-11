@@ -512,10 +512,17 @@
   [graph owner writer abi sample]
   (let [row (:row abi)
         edge [owner (:slot-id row) (:ref-fn-id row) (:id row)]]
-    (when (and (= row (::bindings/origin (meta writer)))
+    (when (and (uuid? (:id row))
+               (= row (::bindings/origin (meta writer)))
                (< 1 (count (:parameters abi))))
-      (origin-index* graph owner {} {:mode :named
-                                     :callback-map-sample [edge (:parameters abi) (:positional abi) sample]}))))
+      (let [entry {:mode :named :callback-map-sample [edge (:parameters abi) (:positional abi) sample]}
+            trace (origin-index* graph owner {} entry)]
+        (if (and (= 1 (:callback-map-probes trace))
+                 (= :sparse-callback-presence (some-> trace :answers ::origins :error ex-data :reason)))
+          ;; The root frame still computes the full captured environment.
+          ;; An unrelated sparse callable must not obscure this allocation's reads.
+          (origin-index* graph owner {} entry [(:id row)] true)
+          trace)))))
 
 
 (defn- unused-root-reference?

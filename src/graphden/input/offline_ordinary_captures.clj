@@ -1,6 +1,7 @@
 (ns graphden.input.offline-ordinary-captures
   "Restore ordinary lexical readers whose original writer and addresses are stable."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
@@ -21,7 +22,7 @@
 
 
 (defn- readers
-  [graph owner writer]
+  [reader-shape graph owner writer]
   (let [literal? (true? (:value-present writer))
         capture (fn [arguments]
                   (let [trace (if literal?
@@ -31,13 +32,16 @@
                         reads (into #{} (comp (filter selected) (mapcat val)) (:readers-by-origin trace))
                         modes (into #{} (comp (filter selected) (mapcat val) (map :mode)) (:initializers trace))]
                     (when (and (:complete? trace) (seq reads) (or literal? (= #{:value} modes))
-                               (every? #(and (seq (:uses %)) (empty? (:callbacks %)) (nil? (:item-id %))) reads))
+                               (every? #(and (seq (:uses %)) (nil? (:item-id %)) (reader-shape graph %)) reads))
                       reads)))
         accepted (:accepted (surface/surface-names owner graph))
         supplied (surface/translate-arguments (surface/surface-entries owner graph)
                                               (zipmap (sort accepted) (repeatedly #(Object.))))
         absent (capture {})]
-    (when (and absent (or (empty? supplied) (= absent (capture supplied)))) absent)))
+    (when (and absent (or (empty? supplied) (= absent (capture supplied)))
+               (or (empty? supplied) (not-any? (comp seq :callbacks) absent)
+                   (= absent (capture (update-vals supplied (constantly nil))))))
+      absent)))
 
 
 (defn archived-writer-stamp
@@ -66,7 +70,7 @@
 
 
 (defn- recovered
-  [{:keys [fns fields members by-id]} history original stamps-context list-uses occupied
+  [{:keys [fns fields members by-id]} history original stamps-context list-uses occupied trace-readers
    {:keys [id fn-id slot-id ref-fn-id value-present value] :as writer}]
   (let [input (:input-type-fn-id (fns fn-id))
         name (:name (fields slot-id))
@@ -82,8 +86,8 @@
                (= [id fn-id [] [slot-id] (if value-present "value" "ref") ref-fn-id value]
                   (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value])))
       (when-let [stamp (archived-writer-stamp stamps-context writer)]
-        (when-let [physical (readers original fn-id effective)]
-          (when (revisions/same-readers? history fn-id writer physical readers)
+        (when-let [physical (trace-readers original fn-id effective)]
+          (when (revisions/same-readers? history fn-id writer physical trace-readers)
             (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id]}]
                                         (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id))) physical)]
               (when (every? (fn [[scope path reader]]
@@ -138,14 +142,15 @@
                                         (not (and (= :cross-reference-input code) (claimed id)))) %)))))
 
 
-(defn- compilable?
-  [target trusted [owner claims]]
+(defn- preserves-inputs?
+  [prepare target trusted [owner claims]]
   (try
-    (let [prepared (compile/compile-stored (view/collect-frozen owner target) owner trusted)
+    (let [prepared (prepare (view/collect-frozen owner target) owner trusted)
           public (get-in prepared [:analysis :public-input])
           supplied (into #{} (map :address) (vals (:routes public)))
           inputs (into #{} (map :name) (get-in public [:root :fields]))]
-      (and (= inputs (:inputs (first claims)))
+      (and (= :checked (get-in prepared [:analysis :status]))
+           (= inputs (:inputs (first claims)))
            (not-any? #(supplied [[owner []] [(get-in % [:member :slot-id])]]) claims)))
     (catch clojure.lang.ExceptionInfo error
       (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
@@ -177,12 +182,11 @@
                     (every? #(and (= 1 (ids %)) (not (existing %))) (new-ids claim)))) claims)))
 
 
-(defn replay
-  "Install complete archived lexical projections for independent, compilable owners."
-  [source plan history trusted]
+(defn- replay-writers
+  [source plan history trusted writer-shape reader-shape prepare]
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         children (into #{} (mapcat :parent-ids) (:fn source))
-        candidates (filter #(and (issues (:id %)) (not (children (:fn-id %)))
+        candidates (filter #(and (issues (:id %)) (not (children (:fn-id %))) (writer-shape %)
                                  (or (:value-present %) (uuid? (:ref-fn-id %)))) (:binding source))]
     (if (and (:graph history) (seq candidates))
       (let [target (index-target source plan)
@@ -193,12 +197,13 @@
             lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
             uses (scoped/list-uses source (:by-id target) lists branch)
             previous (set (map address (vals (:by-id target))))
-            claims (into [] (keep (partial recovered target history original provenance uses previous)) candidates)]
+            trace-readers (partial readers reader-shape)
+            claims (into [] (keep (partial recovered target history original provenance uses previous trace-readers)) candidates)]
         (loop [claims (independent-claims source plan claims)]
           (if (seq claims)
             (let [candidate (install plan claims)
                   frozen (index-target source candidate)
-                  accepted (into #{} (comp (filter (partial compilable? frozen trusted)) (map key))
+                  accepted (into #{} (comp (filter (partial preserves-inputs? prepare frozen trusted)) (map key))
                                  (group-by :owner claims))
                   remaining (filterv #(accepted (:owner %)) claims)]
               (if (= (count remaining) (count claims))
@@ -206,3 +211,31 @@
                 (recur remaining)))
             plan)))
       plan)))
+
+
+(defn replay
+  "Install complete archived lexical projections for independent, compilable owners."
+  [source plan history trusted]
+  (replay-writers source plan history trusted (constantly true) (fn [_ reader] (empty? (:callbacks reader)))
+                  compile/compile-stored))
+
+
+(defn- sidebar-count-reader?
+  [graph {:keys [callbacks]}]
+  (let [[[owner field target id] & others] callbacks
+        map-id (ids/fn-id "core.hof" :map)
+        row (get-in graph [:binding-by-fn-slot [owner field]])]
+    (and owner (empty? others)
+         (= map-id (:id (lookups/root-fn owner (:fn-map graph) graph)))
+         (= field (ids/slot-id map-id :func))
+         (= target (ids/fn-id "web.crud" :_graph-tree-count-row) (:ref-fn-id row))
+         (= id (:id row) (ids/binding-id owner field))
+         (= ["namespace-id"] (get-in graph [:fn-map target :lambda-params])))))
+
+
+(defn replay-sidebar-counts
+  "Restore the one computed sidebar snapshot shared through the original unary count callback."
+  [source plan history trusted]
+  (let [facts (ids/fn-id "web.crud" :_graph-tree-facts)]
+    (replay-writers source plan history trusted #(= facts (:ref-fn-id %)) sidebar-count-reader?
+                    compile/analyze-stored)))

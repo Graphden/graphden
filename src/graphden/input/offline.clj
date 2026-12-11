@@ -18,6 +18,7 @@
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-json-readers :as json-readers]
+    [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
     [graphden.input.offline-list-returns :as list-returns]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
@@ -30,6 +31,7 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.config :as storage-config]
     [graphden.storage.protocol.core :as sp]
@@ -178,8 +180,10 @@
                decoded (json-readers/replay source compared original trusted)
                annotated (list-returns/replay source decoded field-domains)
                positioned (route-assembly/replay source annotated original trusted)
-               defaults (route-assembly/replay-default-responses source positioned original trusted)]
-           (ordinary-captures/replay source defaults original trusted)))
+               defaults (route-assembly/replay-default-responses source positioned original trusted)
+               ordinary (ordinary-captures/replay source defaults original trusted)
+               sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)]
+           (lexical-callbacks/replay source sidebar original trusted [(ids/fn-id "app.routes" :api-entities)])))
       inherited)))
 
 

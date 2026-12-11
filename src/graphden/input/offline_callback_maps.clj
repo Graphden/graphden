@@ -6,6 +6,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.input.callback-map :as callback-map]
+    [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
@@ -129,9 +130,44 @@
         :else nil))))
 
 
+(defn- item-address
+  [{:keys [graph rows source-rows original-items] :as context} owner scope
+   {:keys [fn-id slot-id list-slot-id item-owner item-id item-position]}]
+  (let [[operand & more] (filter #(and (= :seq (:kind %)) (= list-slot-id (:slot-id %)))
+                                 (bindings/collect-bindings fn-id graph))
+        selected (get (:items operand) item-position)
+        original (original-items item-id)
+        fragment (source-rows (:binding-id original))
+        row (rows item-id)
+        local (:scope-path row)
+        link (rows (:id fragment))
+        builder (:ref-fn-id link)
+        position (:position original)
+        field (when (and (uuid? builder) (nat-int? position)) (ids/slot-id builder (str "item-" position)))
+        source (or (:projection-slot-id selected)
+                   (when (and (map? (:value selected)) (not (:literal selected)) (get-in selected [:value :as]))
+                     (get-in graph [:slot-by-fn-name [item-owner (keyword (get-in selected [:value :as]))] :id])))
+        address [(into scope local) [field]]]
+    (when (and operand (empty? more) selected (= item-id (:id selected)) (= slot-id source)
+               original (nil? (:ref-fn-id original)) (not (:literal original))
+               (= slot-id (get-in graph [:slot-by-fn-name [item-owner (keyword (get-in original [:value :as]))] :id]))
+               (= item-owner (or (:binder-fn-id operand) fn-id))
+               fragment (:list-append fragment) (= list-slot-id (:slot-id fragment))
+               (some #{(:fn-id fragment)} (lookups/inheritance-chain* fn-id graph))
+               (= (:fn-id fragment) (:fn-id row) (:fn-id link)) (= [(:id fragment)] local)
+               (= [] (:scope-path link)) (= [list-slot-id] (:target-path link))
+               (= "ref" (:expression-kind link)) (= builder (:builder-id (lists/origin (:fn-id fragment) list-slot-id (:id fragment))))
+               (= item-id (ids/binding-list-item-id (:id fragment) position))
+               (= "projection" (:expression-kind row)) (false? (:value-present row))
+               (= [] (:projection-scope-path row)) (= [slot-id] (:projection-path row))
+               (= [field] (:target-path row))
+               (= [[scope row]] (local-writers context owner address)))
+      address)))
+
+
 (defn- reader-address
   [{:keys [graph list-uses] :as context} writer owner {:keys [fn-id uses slot-id item-id] :as reader}]
-  (when (and (= writer (first uses)) (nil? item-id))
+  (when (= writer (first uses))
     (let [[scope] (scoped/replay-address list-uses [(subvec uses 1) []])
           visible (slots-at context fn-id)
           field (if (visible slot-id)
@@ -139,7 +175,10 @@
                   (let [[one & more] (seq (routes/native-reader-slots graph reader))]
                     (when (empty? more) one)))]
       (when (and (= fn-id (frame-at context owner scope)) (visible field))
-        [scope [field]]))))
+        (if item-id
+          (when (and (= field slot-id) (item-address context owner scope reader))
+            [scope [slot-id]])
+          [scope [field]])))))
 
 
 (defn- original-writer-address
@@ -163,7 +202,7 @@
        :projection-scope-path scope :projection-path path})))
 
 
-(defn- dictionary-projections
+(defn- plain-dictionary-projections
   [context writer owner envelope reads]
   (let [raw (filter :keys reads)
         rows (mapv (fn [{:keys [reader keys fallback]}]
@@ -217,6 +256,39 @@
             (cond-> {:address address} row (assoc :writer (:id row)))))))))
 
 
+(defn- item-dictionary-projections
+  [context writer owner envelope reads]
+  (let [claims (mapv (fn [{:keys [reader keys fallback]}]
+                       (let [physical (reader-address context writer owner reader)
+                             address (some->> physical (open-address context owner))
+                             reaches (when (and physical (nil? keys))
+                                       (:address (existing-origin context owner physical)))]
+                         {:address address :reaches reaches :keys keys :item? (some? (:item-id reader))
+                          :fallback (when keys (read-fallback context writer owner fallback))}))
+                     reads)
+        raw (filter :keys claims)
+        groups (group-by :address (filter :address claims))
+        protected (into #{} (keep :reaches) claims)]
+    (when (and (seq raw) (every? #(and (:address %) (:fallback %)) raw))
+      (let [rows (for [[address consumers] groups
+                       :let [[claim & others] (filter :keys consumers)]
+                       :when claim]
+                   (when (and (not (protected address))
+                              (or (empty? others) (some :item? consumers))
+                              (or (not-any? :item? consumers) (every? :keys consumers))
+                              (every? #(migration/same-edn? (select-keys claim [:keys :fallback])
+                                                            (select-keys % [:keys :fallback])) others))
+                     (ordered-lookup owner envelope address (:keys claim) (:fallback claim))))]
+        (when (every? some? rows)
+          (into [] cat rows))))))
+
+
+(defn- dictionary-projections
+  [context writer owner envelope reads]
+  ((if (some (comp :item-id :reader) reads) item-dictionary-projections plain-dictionary-projections)
+   context writer owner envelope reads))
+
+
 (defn- copy-capture
   [owner [scope field] [source path]]
   {:id (migration/derived-id :callback-envelope-original-read owner scope field)
@@ -260,14 +332,37 @@
               [])))))))
 
 
+(defn- isolated-item-copy?
+  [context writer owner frequencies address fallback copies]
+  (let [source (original-writer-address context writer owner fallback)
+        [scope _] address
+        [parent _] source
+        [copy & more] copies]
+    (and (= :writer (:kind fallback)) source copy (empty? more)
+         (< (count parent) (count scope)) (= parent (subvec scope 0 (count parent)))
+         (= {:address address} (existing-origin context owner address))
+         (= (:binding-id fallback) (:writer (existing-origin context owner source)))
+         (= 1 (get frequencies address)) (nil? (get-in context [:rows (:id copy)]))
+         (= copy (copy-capture owner address source)))))
+
+
 (defn- fixed-projections
   [context writer owner reads]
-  (let [rows (mapv (fn [{:keys [reader fallback]}]
+  (let [consumers (delay
+                    (let [origins (mapv (fn [{:keys [reader]}]
+                                          (when-let [address (reader-address context writer owner reader)]
+                                            (:address (existing-origin context owner address))))
+                                        reads)]
+                      (when (every? some? origins) (frequencies origins))))
+        rows (mapv (fn [{:keys [reader fallback]}]
                      (when-let [address (reader-address context writer owner reader)]
-                       (case (:kind fallback)
-                         :writer (writer-capture context writer owner address fallback)
-                         :positional (positional-capture context writer owner address reader fallback)
-                         nil)))
+                       (let [rows (case (:kind fallback)
+                                    :writer (writer-capture context writer owner address fallback)
+                                    :positional (positional-capture context writer owner address reader fallback)
+                                    nil)]
+                         (when (or (nil? (:item-id reader)) (= [] rows)
+                                   (and (seq rows) (isolated-item-copy? context writer owner @consumers address fallback rows)))
+                           rows))))
                    (remove :keys reads))]
     (when (every? some? rows)
       (into [] (comp cat (distinct)) rows))))
@@ -402,7 +497,7 @@
    {:keys [reader fallback]}]
   (let [{binding :binding-id raw-slot :slot-id actual :fn-id origin-uses :uses} fallback
         row (rows binding)]
-    (when (and (= :writer (:kind fallback)) (= actual (:fn-id reader) (:fn-id row))
+    (when (and (nil? (:item-id reader)) (= :writer (:kind fallback)) (= actual (:fn-id reader) (:fn-id row))
                (= origin-uses (:uses reader))
                (= [] (:scope-path row)) (= [raw-slot] (:target-path row))
                (some? (:expression-kind row)) (stable-binding context (source-rows binding)))
@@ -500,10 +595,23 @@
 (defn- read-existed?
   [{:keys [branch function-versions list-uses source-rows] :as context}
    cutoff {:keys [reader fallback]}]
-  (let [paths (into (set (:uses reader)) (:uses fallback))
+  (let [item-id (:item-id reader)
+        item (get-in context [:original-items item-id])
+        [birth & later] (get-in context [:item-history item-id])
+        columns [:binding-id :position :value :literal :org-id :ref-fn-id]
+        paths (into (set (:uses reader)) (:uses fallback))
         frames (into (set (keep identity [(:fn-id reader) (:fn-id fallback)]))
                      (mapcat (fn [[owner _ target]] [owner target])) (:callbacks reader))]
-    (and (every? (fn [id]
+    (and (or (nil? item-id)
+             (and item birth (empty? later)
+                  (every? (fn [id]
+                            (let [version (stable-binding context (source-rows id))]
+                              (and version (<= (:change-revision version) cutoff))))
+                          (cond-> [(:binding-id item)] (= :writer (:kind fallback)) (conj (:binding-id fallback))))
+                  (= branch (:branch-id birth)) (nil? (:deleted-at birth))
+                  (pos-int? (:change-revision birth)) (<= (:change-revision birth) cutoff)
+                  (migration/same-edn? (mapv item columns) (mapv birth columns))))
+         (every? (fn [id]
                    (let [[version & later] (function-versions id)]
                      (and version (empty? later) (= branch (:branch-id version))
                           (nil? (:deleted-at version)) (pos-int? (:change-revision version))
@@ -585,6 +693,8 @@
   [source plan branch]
   (assoc (source-context source (migration/target-snapshot source plan))
          :branch branch
+         :original-items (into {} (map (juxt :id identity)) (:binding-list-item source))
+         :item-history (group-by :item-id (:binding-list-item-version source))
          :versions (group-by :binding-id (:binding-version source))
          :function-versions (group-by :fn-id (:fn-version source))))
 

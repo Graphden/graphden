@@ -1,0 +1,59 @@
+(ns graphden.input.offline-callback-item-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.bindings :as bindings]
+    [graphden.input.list-builder :as lists]
+    [graphden.input.offline-callback-maps :as maps]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest only-an-isolated-empty-item-source-can-borrow-an-ancestor-writer
+  (let [[owner target use writer source field inherited] (repeatedly 7 random-uuid)
+        root {:id source :fn-id owner :scope-path [] :target-path [inherited]
+              :expression-kind "value" :value-present true :value false}
+        edge {:id use :fn-id owner :scope-path [] :target-path [(random-uuid)]
+              :expression-kind "ref" :ref-fn-id target}
+        context (#'maps/index-rows {:graph {:fn-map {}} :list-uses {} :relocated {}} {source root use edge})
+        address [[use] [field]]
+        fallback {:kind :writer :binding-id source :fn-id owner :uses [writer] :slot-id inherited}
+        proposal (#'maps/writer-capture context writer owner address fallback)
+        accepted? (fn [view count original rows]
+                    (#'maps/isolated-item-copy? view writer owner {address count} address original rows))]
+    (is (accepted? context 1 fallback proposal))
+    (is (not (accepted? context 2 fallback proposal)))
+    (is (not (accepted? context 1 (assoc fallback :binding-id (random-uuid)) proposal)))
+    (is (not (accepted? context 1 fallback [(assoc (first proposal) :projection-path [field])])))
+    (let [occupied {:id (random-uuid) :fn-id owner :scope-path [use] :target-path [field]
+                    :expression-kind "value" :value-present true :value nil}
+          view (#'maps/index-rows context (assoc (:rows context) (:id occupied) occupied))]
+      (is (not (accepted? view 1 fallback proposal))))))
+
+
+(deftest physical-list-operand-and-source-writer-must-exist-at-the-callback-revision
+  (let [[owner target slot source-slot writer-id branch] (repeatedly 6 random-uuid)
+        fragment (ids/binding-id owner target)
+        item-id (ids/binding-list-item-id fragment 0)
+        builder (:builder-id (lists/origin owner target fragment))
+        operand (ids/slot-id builder "item-0")
+        original {:id item-id :binding-id fragment :position 0 :value {:as :part}}
+        list-row {:id fragment :fn-id owner :slot-id target :list-append true}
+        writer {:id writer-id :fn-id owner :slot-id source-slot :value-present true :value false}
+        link {:id fragment :fn-id owner :scope-path [] :target-path [target] :ref-fn-id builder :expression-kind "ref"}
+        row {:id item-id :fn-id owner :scope-path [fragment] :target-path [operand] :value-present false
+             :expression-kind "projection" :projection-scope-path [] :projection-path [slot]}
+        stamp {:branch-id branch :change-id (random-uuid) :created-at (java.time.Instant/now) :change-revision 5}
+        context (#'maps/index-rows
+                 {:graph {:fn-map {} :slot-by-fn-name {[owner :part] {:id slot}}}
+                  :source-rows {fragment list-row writer-id writer} :original-items {item-id original}
+                  :branch branch :item-history {item-id [(merge original stamp)]}
+                  :versions {fragment [(merge list-row stamp)] writer-id [(merge writer stamp)]}
+                  :list-uses {} :function-versions {owner [stamp]}}
+                 {fragment link item-id row})
+        reader {:fn-id owner :item-id item-id :item-owner owner :item-position 0 :slot-id slot :list-slot-id target}
+        read {:reader reader :fallback {:kind :writer :binding-id writer-id :fn-id owner}}]
+    (with-redefs [bindings/collect-bindings (fn [_ _] [{:kind :seq :slot-id target :items [original]}])]
+      (is (= [[fragment] [operand]] (#'maps/item-address context owner [] reader)))
+      (is (nil? (#'maps/item-address (assoc-in context [:rows item-id :projection-path] [source-slot]) owner [] reader))))
+    (is (#'maps/read-existed? context 5 read))
+    (is (not (#'maps/read-existed? (assoc-in context [:item-history item-id 0 :change-revision] 6) 5 read)))
+    (is (not (#'maps/read-existed? (assoc-in context [:versions writer-id 0 :change-revision] 6) 5 read)))))

@@ -11,6 +11,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]
     [graphden.util.ns-path :as ns-path]))
 
 
@@ -177,6 +178,175 @@
          identity (:id row) :id (migration/derived-id :annotated-input-version (:id row) (:id version))))
 
 
+(def ^:private json-parser (ids/fn-id "web.crud" :parse-json-body))
+
+
+(def ^:private request-body-field (ids/slot-id (ids/fn-id "web.crud" :_request-body) :request))
+
+
+(def ^:private request-reader-fields
+  #{request-body-field (ids/slot-id (ids/fn-id "web.crud" :_request-content-type) :request)})
+
+
+(defn- json-request-trails
+  [{:keys [graph birth last-birth] :as ctx} owner pin]
+  (when-let [cutoff (birth owner)]
+    (if (:ref-fn-id pin)
+      (let [trace (routes/reference-reader-index graph owner pin {})
+            readers (into #{} (mapcat val)
+                          (filter #(= (:id pin) (:binding-id (key %))) (:readers-by-origin trace)))]
+        (when (and (:complete? trace) (every? #(<= (last-birth % Long/MAX_VALUE) cutoff) (:frame-fn-ids trace))
+                   (every? #(and (empty? (:callbacks %)) (nil? (:item-id %))
+                                 (seq (routes/native-reader-slots graph %))) readers))
+          (into #{} (map (fn [reader] [(:slot-id reader) (paths/trail ctx owner reader cutoff)])) readers)))
+      (named-record-readers ctx owner request-body-field cutoff))))
+
+
+(defn- stable-json-pin?
+  [{:keys [root birth versions]} {:keys [id fn-id ref-fn-id type-override-fn-id value-present org-id] :as pin}]
+  (let [[version & later] (versions id)]
+    (and (nil? org-id) (false? value-present)
+         (= id (ids/binding-id fn-id (:slot-id pin)))
+         (not-any? some? (map pin [:value :required :resolver-fn-id :terminal :list-append :list-closed]))
+         (or (and (uuid? ref-fn-id) (nil? type-override-fn-id))
+             (and (nil? ref-fn-id) (= (ids/fn-id "web.ring-adapter" :ring-request-shape) type-override-fn-id)))
+         version (empty? later) (= root (:branch-id version)) (nil? (:deleted-at version))
+         (= (birth fn-id) (:change-revision version))
+         (migration/same-edn? (mapv pin shape) (mapv version shape)))))
+
+
+(defn- json-request-claims
+  [{:keys [graph birth descendants declarations paths] :as ctx}]
+  (let [owners (descendants json-parser)
+        declaration (declarations json-parser)
+        stored (get-in graph [:fn-map json-parser])
+        trails (json-request-trails ctx json-parser nil)
+        pins (keep #(get-in graph [:binding-by-fn-slot [% request-body-field]]) owners)
+        by-owner (into {} (map (juxt :fn-id identity)) pins)]
+    (when (and (birth json-parser) (some #{json-parser} owners) declaration (nil? (:org-id stored))
+               (= "web.crud" (:namespace declaration) (paths (:namespace-id stored)))
+               (= 3 (count trails)) (= request-reader-fields (into #{} (map first) trails))
+               (every? (comp seq second) trails)
+               (every? #(stable-json-pin? ctx %) pins)
+               (every? #(= trails (json-request-trails ctx % (by-owner %))) (remove #{json-parser} owners))
+               (not-any? (fn [owner]
+                           (some #(get-in graph [:binding-by-fn-slot [owner %]])
+                                 (disj request-reader-fields request-body-field))) owners))
+      {:owners owners :trails trails :pins pins})))
+
+
+(defn- json-request-stamps
+  [{:keys [fn-versions root]} owner]
+  (let [versions (fn-versions owner)]
+    (when (and (seq versions)
+               (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                             (uuid? (:change-id %)) (pos-int? (:change-revision %))) versions))
+      versions)))
+
+
+(defn- json-request-adaptations
+  [plan pins reader-addresses]
+  (let [rows (get-in plan [:additions :input-binding])
+        by-id (into {} (map (juxt :id identity)) rows)
+        by-owner (group-by :fn-id rows)
+        memberships (group-by :fn-id (get-in plan [:additions :fn-slot]))]
+    (mapv (fn [{:keys [id fn-id ref-fn-id type-override-fn-id]}]
+            (let [saved (by-id id)
+                  input-id (:id (migration/input-type-record {:id fn-id}))
+                  member (filter #(= request-body-field (:slot-id %)) (memberships input-id))
+                  projections (filter #(and (= "projection" (:expression-kind %))
+                                            (= [] (:projection-scope-path %))
+                                            (= [request-body-field] (:projection-path %))
+                                            (reader-addresses ((juxt :scope-path :target-path) %)))
+                                      (by-owner fn-id))]
+              (when (and (= [fn-id ref-fn-id type-override-fn-id] (mapv saved [:fn-id :ref-fn-id :type-override-fn-id]))
+                         (= [] (:scope-path saved)) (= [request-body-field] (:target-path saved))
+                         (= (when ref-fn-id "ref") (:expression-kind saved))
+                         (if ref-fn-id
+                           (and (empty? member) (empty? projections))
+                           (and (= 1 (count member)) (= (count reader-addresses) (count projections)))))
+                {:pin id :type type-override-fn-id
+                 :copies (into #{} (map :id) projections) :members (into #{} (map :id) member)})))
+          pins)))
+
+
+(defn- json-request-members
+  [{:keys [graph] :as ctx} plan owners field replaced]
+  (let [by-type (group-by :fn-id (get-in plan [:additions :fn-slot]))
+        fields (into (:slot-map graph) (map (juxt :id identity)) (get-in plan [:additions :slot]))]
+    (mapv (fn [owner]
+            (let [input-id (:id (migration/input-type-record {:id owner}))
+                  prior (by-type input-id)]
+              (when-let [versions (when-not (some #(and (not (replaced (:id %)))
+                                                        (= "request" (:name (fields (:slot-id %))))) prior)
+                                    (json-request-stamps ctx owner))]
+                (let [position (or (some #(when (replaced (:id %)) (:position %)) prior)
+                                   (inc (reduce max -1 (keep :position prior))))
+                      member {:id (migration/derived-id :json-request-member owner)
+                              :fn-id input-id :slot-id field :position position
+                              :org-id (get-in graph [:fn-map owner :org-id])}]
+                  {:member member :versions (mapv #(projection-version (dissoc member :org-id) :fn-slot-id %) versions)}))))
+          (sort owners))))
+
+
+(defn- install-json-request
+  [{:keys [graph] :as ctx} plan {:keys [owners trails pins]} stamps]
+  (let [field (migration/derived-id :json-request-field json-parser)
+        lineages (into #{} (mapcat #(lookups/inheritance-chain* % graph)) owners)
+        projections (mapv (fn [[reader steps]]
+                            (let [scope (mapv :id steps)
+                                  row {:id (migration/derived-id :json-request-reader json-parser scope reader)
+                                       :fn-id json-parser :scope-path scope :target-path [reader] :value-present false
+                                       :expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
+                              {:row row :steps steps
+                               :lineages (into [lineages] (map #(set (lookups/inheritance-chain* (:ref-fn-id %) graph))) steps)}))
+                          (sort-by (fn [[reader trail]] [(mapv :id trail) reader]) trails))
+        rows (mapv :row projections)
+        addresses (into #{} (map (juxt :scope-path :target-path)) rows)
+        adaptations (json-request-adaptations plan pins addresses)]
+    (if (every? some? adaptations)
+      (let [moved (into #{} (map :pin) adaptations)
+            typed (into {} (keep (fn [{:keys [pin type]}] (when type [pin type]))) adaptations)
+            nullable-id (migration/derived-id :json-request-nullable json-parser)
+            nullable-type (when-let [type (first (vals typed))]
+                            {:id nullable-id :parent-ids [] :constraint [:union :null [nominal/tag (str type)]]})
+            copies (into #{} (mapcat :copies) adaptations)
+            old-members (into #{} (mapcat :members) adaptations)
+            memberships (json-request-members ctx plan owners field old-members)
+            revise (fn [id-key entries]
+                     (into [] (comp (remove (comp copies id-key))
+                                    (map #(cond-> %
+                                            (moved (id-key %)) (assoc :target-path [field])
+                                            (typed (id-key %)) (assoc :type-override-fn-id nullable-id)))) entries))
+            stored (into (revise :id (get-in plan [:additions :input-binding])) rows)
+            at-path (group-by (juxt :scope-path :target-path) stored)]
+        (if (and (every? some? memberships) (every? #(paths/visible-trail? at-path %) projections)
+                 (every? (fn [{:keys [scope-path target-path id]}]
+                           (= [id] (mapv :id (filter #(lineages (:fn-id %)) (at-path [scope-path target-path]))))) rows))
+          (-> plan
+              (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                              (not (and (= :cross-reference-input code) (moved id)))) %))
+              (cond-> nullable-type
+                (update-in [:additions :fn] conj nullable-type)
+                nullable-type (update-in [:additions :fn-version] into
+                                         (map (partial projection-version (dissoc nullable-type :parent-ids) :fn-id)) stamps))
+              (update-in [:additions :slot] conj {:id field :name "request" :type-fn-id (ids/primitive-fn-id :any) :required false})
+              (update-in [:additions :fn-slot] #(into (filterv (comp not old-members :id) %) (map :member) memberships))
+              (update-in [:additions :fn-slot-version]
+                         #(into (filterv (comp not old-members :fn-slot-id) %)
+                                (mapcat :versions) memberships))
+              (assoc-in [:additions :input-binding] stored)
+              (update-in [:additions :input-binding-version]
+                         #(into (revise :input-binding-id %)
+                                (for [row rows stamp stamps] (projection-version row :input-binding-id stamp))))
+              (update-in [:mapping :binding-origins]
+                         #(into (into {} (remove (comp (into copies moved) val)) %)
+                                (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id]))
+                                (into rows (filter (comp moved :id) stored)))))
+          plan))
+      plan)))
+
+
 (defn- json-text-pin
   [{:keys [graph versions reference-users list-targets] :as ctx} owner projections]
   (let [parse-body (ids/fn-id "web.crud" :parse-json-body)
@@ -249,22 +419,24 @@
         cross (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         candidates (filter #(and (cross (:id %)) (:type-override-fn-id %) (false? (:value-present %))
                                  (nil? (:ref-fn-id %))) (:binding source))]
-    (if (and prepared history (seq candidates) root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
+    (if (and prepared history (or (seq candidates) (some #(= json-parser (:id %)) (:fn source)))
+             root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
       (let [rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) rows)
             installed-lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
             graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
-            owners (set (map :fn-id candidates))
+            owners (into #{json-parser} (map :fn-id) candidates)
             descendants (reduce (fn [found {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           found (filter owners (lookups/inheritance-chain* id graph))))
                                 {} (:fn source))
-            ctx {:graph graph :root (:id root) :descendants descendants
+            fn-versions (group-by :fn-id (:fn-version source))
+            ctx {:graph graph :root (:id root) :descendants descendants :fn-versions fn-versions
                  :declarations (into {} (map (juxt :fn-id identity)) declarations)
                  :prepared prepared :paths (:namespace-paths graph) :last-birth @history
-                 :birth (update-vals (group-by :fn-id (:fn-version source))
+                 :birth (update-vals fn-versions
                                      #(when (every? (comp pos-int? :change-revision) %) (reduce min (map :change-revision %))))
                  :versions (group-by :binding-id (:binding-version source))
                  :reference-users (group-by :ref-fn-id (:binding source))
@@ -295,9 +467,16 @@
                                             (map (fn [{:keys [id fn-id scope-path target-path]}]
                                                    [[[fn-id scope-path] target-path] id]))
                                             (installed moved paths :id))))]
-        (with-schema #(reduce (fn [result {:keys [id] :as row}]
-                                (if-let [scopes (paths id)]
-                                  (install-root-record ctx result row scopes (emitted id))
-                                  result))
-                              annotated (sort-by :id candidates))))
+        (with-schema
+          (fn []
+            (let [installed (reduce (fn [result {:keys [id] :as row}]
+                                      (if-let [scopes (paths id)]
+                                        (install-root-record ctx result row scopes (emitted id))
+                                        result))
+                                    annotated (sort-by :id candidates))]
+              (if-let [stamps (json-request-stamps ctx json-parser)]
+                (if-let [claims (json-request-claims ctx)]
+                  (install-json-request ctx installed claims stamps)
+                  installed)
+                installed)))))
       plan)))

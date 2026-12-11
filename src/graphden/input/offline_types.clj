@@ -399,6 +399,9 @@
                     (when-let [policy (published-field-revision history-context field)]
                       [id (assoc (dissoc policy :revision) :native? true)])
 
+                    (and (:source-slot-id row) (contains? (history/revision row) :after-required))
+                    (when-let [policy (revised-alias history-context field)] [id policy])
+
                     (and (:source-slot-id row)
                          (vector? type) (#{:list :map :tuple :union :refine} (first type))
                          (not (types/type-any? #(or (types/type-var? %) (types/fn-type? %)) type))

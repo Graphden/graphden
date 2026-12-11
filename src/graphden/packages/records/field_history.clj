@@ -19,6 +19,7 @@
 (def ^:private every-predicate (field "core.hof" :every? :pred))
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
 (def ^:private response-envelope (field "web.errors" :json-envelope-response :envelope))
+(def ^:private form-body (field "web.crud" :form-decode :string))
 (def ^:private response-headers [:union :null [:map [:union :keyword :text] :text]])
 (def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
@@ -54,6 +55,10 @@
    {:before :keyword-or-text :before-id (ids/fn-id "core.refinements" :keyword-or-text)
     :after [:union :null :keyword :text] :before-required true :after-required false
     :source (field "app.common" :method-map :method) :default-nil? true}
+   form-body
+   {:before :nullable-text :before-id (ids/fn-id "core.refinements" :nullable-text)
+    :after :nullable-text :before-required true :after-required false
+    :source (field "web.crud" :_form-decode-raw :string) :default-nil? true}
    response-envelope
    {:before :nullable-keyword-map :before-id (ids/fn-id "core.refinements" :nullable-keyword-map)
     :after [:union :null :keyword-map] :before-required true :after-required false
@@ -134,6 +139,7 @@
     subtype-candidate [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :type-expression))]]
     present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
     response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
+    form-body [:union :null :text]
     (:after revision)))
 
 
@@ -153,7 +159,9 @@
 (defn immutable-slot
   [row resolve-type]
   (let [id (when (= :slot (:kind row)) (revision-id row))
-        matched (some #(when (and % (= (:type-fn-id row) (resolve-type (:after %)))) %)
+        matched (some #(when (and % (= (:type-fn-id row) (resolve-type (:after %)))
+                                  (or (not= (:before %) (:after %)) (not (contains? % :after-required))
+                                      (= (:required row) (:after-required %)))) %)
                       [(nullable-collections id) (revisions id)])]
     (if-let [{:keys [before after descriptions before-required after-required]} matched]
       (with-meta (cond-> (assoc row :type-fn-id (resolve-type before))

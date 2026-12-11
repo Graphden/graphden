@@ -158,7 +158,8 @@
               (mapv #(select-keys (list-rows %) [:id :target-path :ref-fn-id]) path))))))))
 
 
-(defn- trail
+(defn trail
+  "Resolve a reader to its original references and any migrated list operands."
   [ctx owner reader birth]
   (let [target (:fn-id reader)
         source (:slot-id reader)
@@ -229,7 +230,7 @@
 
 
 (defn visible-trail?
-  "Every intermediate reference and the terminal projection must be the sole
+  "Every intermediate reference and the terminal binding must be the sole
    applicable row, including rows authored in enclosing scopes."
   [at-path {:keys [row steps lineages pins type-metadata]}]
   (let [path (:scope-path row)]
@@ -243,5 +244,5 @@
                                       r)
                          [one & more] applicable]
                      (and (empty? more) (= (:id step) (:id one)) (= (:ref-fn-id step) (:ref-fn-id one))
-                          (= (if (< i (count steps)) "ref" "projection") (:expression-kind one)))))
+                          (= (if (< i (count steps)) "ref" (:expression-kind row)) (:expression-kind one)))))
                  (map-indexed vector (conj steps row))))))

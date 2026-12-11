@@ -216,6 +216,27 @@
                               writer)))))))
 
 
+(declare replay-address)
+
+
+(defn- parser-transport
+  "Match original request reads to the shared input of the migrated parser."
+  [source emitted list-uses]
+  (let [parser (ids/fn-id "web.crud" :parse-json-body)
+        field (migration/derived-id :json-request-field parser)
+        references (into #{} (keep (fn [{:keys [id ref-fn-id]}] (when (= parser ref-fn-id) id))) (:binding source))
+        reads (into #{} (keep (fn [{:keys [fn-id expression-kind projection-path scope-path target-path]}]
+                                (when (and (= parser fn-id) (= "projection" expression-kind) (= [field] projection-path))
+                                  [scope-path target-path]))) (vals emitted))]
+    (when (= 3 (count reads))
+      {:field field
+       :reader (fn [{:keys [uses slot-id callbacks item-id]}]
+                 (when (and (empty? callbacks) (nil? item-id))
+                   (let [[offset & extra] (keep-indexed (fn [i id] (when (references id) (inc i))) uses)]
+                     (when (and offset (empty? extra) (reads (replay-address list-uses [(subvec uses offset) [slot-id]])))
+                       [(subvec uses 0 offset) [field] parser #{field}]))))})))
+
+
 (defn- public-arguments
   [{:keys [graph members fields implicit]} owner]
   (let [routes (surface/surface-entries owner graph)
@@ -235,7 +256,7 @@
 
 
 (defn- public-captures
-  [{:keys [forwarded?] :as layout} index writer edges]
+  [{:keys [forwarded? parser-transport] :as layout} index writer edges]
   (when (and (:complete? index) (= edges (get-in index [:callback-edges writer])))
     (let [reads (filter #(= writer (first (get-in % [:reader :uses]))) (:reads index))
           captures
@@ -249,9 +270,12 @@
                                      (not= writer (:binding-id origin)))
                                 {:writer (:binding-id origin)})
                       :supplied (when (and (uuid? (:value origin)) (empty? (:callbacks reader)))
-                                  (when-let [fields (reader-field layout reader)]
-                                    {:source (:value origin)
-                                     :address [(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]}))
+                                  (if (= (:field parser-transport) (:value origin))
+                                    (when-let [address ((:reader parser-transport) reader)]
+                                      {:source (:value origin) :address address})
+                                    (when-let [fields (reader-field layout reader)]
+                                      {:source (:value origin)
+                                       :address [(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]})))
                       :positional (when (or (= writer (peek (:edge origin))) (contains? edges (:edge origin))) {})
                       nil)))
                 reads)]
@@ -424,6 +448,7 @@
       (let [scoped-rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) scoped-rows)
             list-uses (list-uses source emitted migrated-lists (:id root))
+            parser-transport (parser-transport source emitted list-uses)
             forwarded? (forwarded-readers list-uses forwards)
             forwarded-writers (into #{} (keep (fn [{:keys [receiver steps]}]
                                                 (when receiver (:id (first steps))))) forwards)
@@ -459,14 +484,22 @@
             fields (:slot-map graph)
             implicit (memoize (fn [id]
                                 (when (and (= 1 (count branch-ids)) domains)
-                                  (let [input-id (:id (migration/input-type-record {:id id}))]
-                                    (public-bindings/implicit-arguments
-                                      {:graph graph :fields fields :domains domains}
-                                      (members input-id #{}) id (surface/surface-entries id graph))))))
+                                  (let [input-id (:id (migration/input-type-record {:id id}))
+                                        owned (members input-id #{})
+                                        entries (surface/surface-entries id graph)
+                                        implicit (public-bindings/implicit-arguments
+                                                   {:graph graph :fields fields :domains domains}
+                                                   owned id entries)
+                                        request (some #(when (= :request (:ext-name %)) %) entries)]
+                                    (cond-> implicit
+                                      (and parser-transport request (not (contains? implicit :request))
+                                           (not (owned (:field parser-transport)))
+                                           (not-any? #(= "request" (:name (fields %))) owned))
+                                      (assoc :request (:field parser-transport)))))))
             function-birth (update-vals (group-by :fn-id (:fn-version source))
                                         #(when (every? (comp pos-int? :change-revision) %)
                                            (reduce min (map :change-revision %))))
-            layout {:graph graph :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
+            layout {:graph graph :parser-transport parser-transport :implicit implicit :frame-history history :writer-birth births :forwarded? forwarded?
                     :forwarded-writers forwarded-writers
                     :occupied (into #{} (keep #(when (and (empty? (:scope-path %)) (= 1 (count (:target-path %))))
                                                  [(:fn-id %) (first (:target-path %))])) scoped-rows)

@@ -113,7 +113,7 @@
 
 
 (defn- named-record-readers
-  [{:keys [graph birth last-birth] :as ctx} owner slot cutoff]
+  [{:keys [graph birth last-birth] :as ctx} owner slot cutoff & [expected-readers]]
   (let [field (keyword (get-in graph [:slot-map slot :name]))
         entries (surface/surface-entries owner graph)
         accepted (:accepted (surface/surface-names owner graph))
@@ -130,7 +130,9 @@
         readers (observations named selection)
         physical (set (map :slot-id readers))
         frames (into #{} (mapcat :original-frames) [absent others named full])]
-    (when (and (contains? accepted field) (contains? physical slot) (< 1 (count physical))
+    (when (and (contains? accepted field)
+               (if expected-readers (= expected-readers physical) (contains? physical slot))
+               (< 1 (count physical))
                (every? :complete? [absent others named full])
                (= readers (observations full selection))
                (every? #(and (birth %) (<= (last-birth % Long/MAX_VALUE) cutoff))
@@ -181,6 +183,9 @@
 (def ^:private json-parser (ids/fn-id "web.crud" :parse-json-body))
 
 
+(def ^:private configuration-result (ids/fn-id "app.ui-components" :configuration-result))
+
+
 (def ^:private request-body-field (ids/slot-id (ids/fn-id "web.crud" :_request-body) :request))
 
 
@@ -188,8 +193,8 @@
   #{request-body-field (ids/slot-id (ids/fn-id "web.crud" :_request-content-type) :request)})
 
 
-(defn- json-request-trails
-  [{:keys [graph birth last-birth] :as ctx} owner pin]
+(defn- named-reader-trails
+  [{:keys [graph birth last-birth] :as ctx} owner pin slot fields]
   (when-let [cutoff (birth owner)]
     (if (:ref-fn-id pin)
       (let [trace (routes/reference-reader-index graph owner pin {})
@@ -199,17 +204,22 @@
                    (every? #(and (empty? (:callbacks %)) (nil? (:item-id %))
                                  (seq (routes/native-reader-slots graph %))) readers))
           (into #{} (map (fn [reader] [(:slot-id reader) (paths/trail ctx owner reader cutoff)])) readers)))
-      (named-record-readers ctx owner request-body-field cutoff))))
+      (named-record-readers ctx owner slot cutoff fields))))
 
 
-(defn- stable-json-pin?
-  [{:keys [root birth versions]} {:keys [id fn-id ref-fn-id type-override-fn-id value-present org-id] :as pin}]
+(defn- json-request-trails
+  [ctx owner pin]
+  (named-reader-trails ctx owner pin request-body-field request-reader-fields))
+
+
+(defn- stable-template-pin?
+  [{:keys [root birth versions]} expected-type {:keys [id fn-id ref-fn-id type-override-fn-id value-present org-id] :as pin}]
   (let [[version & later] (versions id)]
     (and (nil? org-id) (false? value-present)
          (= id (ids/binding-id fn-id (:slot-id pin)))
          (not-any? some? (map pin [:value :required :resolver-fn-id :terminal :list-append :list-closed]))
          (or (and (uuid? ref-fn-id) (nil? type-override-fn-id))
-             (and (nil? ref-fn-id) (= (ids/fn-id "web.ring-adapter" :ring-request-shape) type-override-fn-id)))
+             (and (nil? ref-fn-id) (uuid? expected-type) (= expected-type type-override-fn-id)))
          version (empty? later) (= root (:branch-id version)) (nil? (:deleted-at version))
          (= (birth fn-id) (:change-revision version))
          (migration/same-edn? (mapv pin shape) (mapv version shape)))))
@@ -227,7 +237,7 @@
                (= "web.crud" (:namespace declaration) (paths (:namespace-id stored)))
                (= 3 (count trails)) (= request-reader-fields (into #{} (map first) trails))
                (every? (comp seq second) trails)
-               (every? #(stable-json-pin? ctx %) pins)
+               (every? #(stable-template-pin? ctx (ids/fn-id "web.ring-adapter" :ring-request-shape) %) pins)
                (every? #(= trails (json-request-trails ctx % (by-owner %))) (remove #{json-parser} owners))
                (not-any? (fn [owner]
                            (some #(get-in graph [:binding-by-fn-slot [owner %]])
@@ -235,7 +245,13 @@
       {:owners owners :trails trails :pins pins})))
 
 
-(defn- json-request-stamps
+(defn- installed-json-request?
+  [plan]
+  (let [field (migration/derived-id :json-request-field json-parser)]
+    (some #(= field (:id %)) (get-in plan [:additions :slot]))))
+
+
+(defn- published-owner-stamps
   [{:keys [fn-versions root]} owner]
   (let [versions (fn-versions owner)]
     (when (and (seq versions)
@@ -279,7 +295,7 @@
                   prior (by-type input-id)]
               (when-let [versions (when-not (some #(and (not (replaced (:id %)))
                                                         (= "request" (:name (fields (:slot-id %))))) prior)
-                                    (json-request-stamps ctx owner))]
+                                    (published-owner-stamps ctx owner))]
                 (let [position (or (some #(when (replaced (:id %)) (:position %)) prior)
                                    (inc (reduce max -1 (keep :position prior))))
                       member {:id (migration/derived-id :json-request-member owner)
@@ -343,6 +359,67 @@
                          #(into (into {} (remove (comp (into copies moved) val)) %)
                                 (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id]))
                                 (into rows (filter (comp moved :id) stored)))))
+          plan))
+      plan)))
+
+
+(defn- install-configuration-outcome
+  [{:keys [graph descendants declarations paths] :as ctx} plan]
+  (let [module "app.ui-components"
+        outcome (ids/slot-id configuration-result :outcome)
+        expected (ids/fn-id module :_configuration-outcome)
+        source-field (ids/slot-id (ids/fn-id module :_configuration-succeeded?) :outcome)
+        owner (get-in graph [:fn-map configuration-result])
+        declaration (declarations configuration-result)
+        field (get-in graph [:slot-map outcome])
+        owners (descendants configuration-result)
+        stamps (published-owner-stamps ctx configuration-result)]
+    (if (and stamps (some #{configuration-result} owners) declaration (nil? (:org-id owner))
+             (= module (:namespace declaration) (paths (:namespace-id owner)))
+             (= {:type :_configuration-outcome} (get-in declaration [:args :outcome]))
+             (= expected (:type-fn-id field)) (= source-field (:source-slot-id field)))
+      (let [readers (into #{} (map #(ids/slot-id (ids/fn-id module %) :outcome))
+                          [:_configuration-succeeded? :_configuration-value :_configuration-failure-type :_configuration-failure-reason])
+            trails (named-reader-trails ctx configuration-result nil outcome readers)
+            lineage (fn [id] (lookups/inheritance-chain* id graph))
+            pin (fn [id] (some #(get-in graph [:binding-by-fn-slot [% outcome]]) (lineage id)))
+            pins (into #{} (keep pin) owners)
+            by-id (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))]
+        (if (and (= 14 (count trails)) (= readers (into #{} (map first) trails)) (every? (comp seq second) trails)
+                 (every? (fn [raw]
+                           (let [emitted (by-id (:id raw))]
+                             (and (stable-template-pin? ctx nil raw)
+                                  (= [(:fn-id raw) [] [outcome] "ref" (:ref-fn-id raw)]
+                                     (mapv emitted [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))))) pins)
+                 (every? #(= trails (named-reader-trails ctx % (pin %) outcome readers)) (remove #{configuration-result} owners)))
+          (let [lineages (into #{} (mapcat lineage) owners)
+                renamed (into #{} (filter (fn [id]
+                                            (every? (fn [member]
+                                                      (let [slot (:slot-id member)]
+                                                        (or (= outcome slot) (nil? (get-in graph [:slot-map slot :source-slot-id])))))
+                                                    (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage id))))) owners)
+                projections (mapv (fn [[reader steps]]
+                                    (let [scope (mapv :id steps)
+                                          row {:id (migration/derived-id :configuration-outcome-reader configuration-result scope reader)
+                                               :fn-id configuration-result :scope-path scope :target-path [reader] :value-present false
+                                               :expression-kind "projection" :projection-scope-path [] :projection-path [outcome]}]
+                                      {:row row :steps steps
+                                       :lineages (into [lineages] (map #(set (lineage (:ref-fn-id %)))) steps)}))
+                                  (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))
+                rows (mapv :row projections)
+                at-path (group-by (juxt :scope-path :target-path) (into (get-in plan [:additions :input-binding]) rows))]
+            (if (and (every? #(paths/visible-trail? at-path %) projections)
+                     (every? (fn [{:keys [scope-path target-path id]}]
+                               (= [id] (mapv :id (filter #(lineages (:fn-id %)) (at-path [scope-path target-path]))))) rows))
+              (-> plan
+                  (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                  (not (and (= :rename-projection-required code) (renamed id)))) %))
+                  (update-in [:additions :input-binding] into rows)
+                  (update-in [:additions :input-binding-version] into
+                             (for [row rows stamp stamps] (projection-version row :input-binding-id stamp)))
+                  (update-in [:mapping :binding-origins] into
+                             (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) rows))
+              plan))
           plan))
       plan)))
 
@@ -419,7 +496,7 @@
         cross (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         candidates (filter #(and (cross (:id %)) (:type-override-fn-id %) (false? (:value-present %))
                                  (nil? (:ref-fn-id %))) (:binding source))]
-    (if (and prepared history (or (seq candidates) (some #(= json-parser (:id %)) (:fn source)))
+    (if (and prepared history (or (seq candidates) (some (comp #{json-parser configuration-result} :id) (:fn source)))
              root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
       (let [rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) rows)
@@ -427,7 +504,7 @@
             graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
-            owners (into #{json-parser} (map :fn-id) candidates)
+            owners (into #{json-parser configuration-result} (map :fn-id) candidates)
             descendants (reduce (fn [found {:keys [id]}]
                                   (reduce #(update %1 %2 (fnil conj []) id)
                                           found (filter owners (lookups/inheritance-chain* id graph))))
@@ -473,10 +550,12 @@
                                       (if-let [scopes (paths id)]
                                         (install-root-record ctx result row scopes (emitted id))
                                         result))
-                                    annotated (sort-by :id candidates))]
-              (if-let [stamps (json-request-stamps ctx json-parser)]
-                (if-let [claims (json-request-claims ctx)]
-                  (install-json-request ctx installed claims stamps)
-                  installed)
-                installed)))))
+                                    annotated (sort-by :id candidates))
+                  json-plan (if-let [stamps (when-not (installed-json-request? installed)
+                                              (published-owner-stamps ctx json-parser))]
+                              (if-let [claims (json-request-claims ctx)]
+                                (install-json-request ctx installed claims stamps)
+                                installed)
+                              installed)]
+              (install-configuration-outcome ctx json-plan)))))
       plan)))

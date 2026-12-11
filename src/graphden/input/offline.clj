@@ -97,6 +97,7 @@
         plan (list-plan plan list-result)
         ;; Query bindings can be dependencies of the scoped callback writers.
         plan (query/replay source plan with-schema history)
+        plan (annotations/replay source plan field-domains with-schema history)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         {:keys [addresses additions borrowed-types implicit-members]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains) forwards)]
     (let [verified (forward/verify-addresses

@@ -291,22 +291,35 @@
     type))
 
 
+(defn- ancestor-scope?
+  [[source-owner source] [owner path]]
+  (and (= owner source-owner) (< (count source) (count path))
+       (= source (subvec path 0 (count source)))))
+
+
 (defn- projected-supplied-read-type
-  [analysis expressions [scope :as address] expected]
-  (let [{:keys [op source type]} (get expressions address)
-        [source-scope path] source
-        node (get-in analysis [:scopes (second scope)])
-        {:keys [expression reference expected-type]} (get-in node [:bindings address])]
-    ;; The port retains its own read check. An ordinary supplied cell is
-    ;; already a data boundary; forwarding it does not turn it into a lazy
-    ;; constructed record or authorize a different declared domain.
-    (when (and (= :read op) (= scope source-scope)
-               (= {:kind :projection :scope scope :path path} expression)
-               (= :projection (:mode reference)) (= source (:source reference))
-               (= expected type expected-type (:actual-type reference)
-                  (:type (descriptor/find-node (:declared-contract node) path)))
-               (= expected (supplied-read-type (get expressions source) expected)))
-      expected)))
+  [analysis expressions address expected]
+  ;; Follow exact projections to a supplied cell with the same checked type.
+  ;; The consuming port retains a read validator at the end of the chain.
+  (loop [[scope field :as at] address seen #{}]
+    (when-not (seen at)
+      (let [{:keys [op source type] :as cell} (get expressions at)
+            [source-scope path] source
+            node (get-in analysis [:scopes (second scope)])
+            {:keys [expression reference expected-type]} (get-in node [:bindings at])]
+        (case op
+          :read
+          (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope))
+                     (= {:kind :projection :scope source-scope :path path} expression)
+                     (= :projection (:mode reference)) (= source (:source reference))
+                     (= expected type expected-type (:actual-type reference)))
+            (recur source (conj seen at)))
+
+          :supplied
+          (when (and (seq seen) (= expected (:type (descriptor/find-node (:declared-contract node) field))))
+            (supplied-read-type cell expected))
+
+          nil)))))
 
 
 (defn- jsonb-scalar-union?
@@ -1632,12 +1645,6 @@
                                (= (:type expression) domain)))))
           (reject! :unsupported-closure-scope {:scope scope}))))
     (supplied-record-containers! by-address expressions targets)))
-
-
-(defn- ancestor-scope?
-  [[source-owner source] [owner path]]
-  (and (= owner source-owner) (< (count source) (count path))
-       (= source (subvec path 0 (count source)))))
 
 
 (defn- root-projection-lifetimes

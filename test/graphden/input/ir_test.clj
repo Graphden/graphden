@@ -70,7 +70,17 @@
                      (assoc-in analysis [:scopes [] :bindings target :reference :source] target)
                      (assoc-in analysis [:scopes [] :bindings target :expression :path] [port])
                      (assoc-in analysis [:scopes [] :declared-contract :fields 0 :type] :any)]]
-      (is (nil? (read-type [changed expressions target domain]))))))
+      (is (nil? (read-type [changed expressions target domain]))))
+    (let [reader [[owner [binding-id]] [(random-uuid)]]
+          path [:scopes [binding-id] :bindings reader]
+          projected (-> binding
+                        (assoc-in [:expression :path] [port])
+                        (assoc-in [:reference :source] target))
+          graph (assoc-in analysis path projected)
+          cells (assoc expressions reader {:op :read :type domain :source target})]
+      (is (= domain (read-type [graph cells reader domain])))
+      (is (nil? (read-type [(assoc-in graph (conj path :expected-type) :any) cells reader domain])))
+      (is (nil? (read-type [graph (assoc-in cells [target :op] :record) reader domain]))))))
 
 
 (deftest a-literal-empty-map-can-inhabit-an-open-map-arm-without-binding-its-key-type

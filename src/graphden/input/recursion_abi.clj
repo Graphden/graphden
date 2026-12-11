@@ -1,6 +1,7 @@
 (ns graphden.input.recursion-abi
   "Match the native fix callback and the original readers of its two inputs."
   (:require
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -20,6 +21,23 @@
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
 (def ^:private zipmap-paths (set (for [field [:keys :vals]] [(ids/slot-id zipmap-id field)])))
 (def ^:private query-id (ids/fn-id "storage.pg" :pg-query))
+
+
+(def ^:private branch-state-readers
+  (into {}
+        (map (fn [[name field]] [(ids/fn-id "storage.branches" name) field]))
+        [[:_branch-chain-cur-id #uuid "278fd297-807e-5cf7-a9a5-625da824f494"]
+         [:_branch-chain-cur-chain #uuid "a82490bc-a089-5835-b2e4-cc16aa7de6b9"]
+         [:_branch-chain-result #uuid "f7a5897a-63e5-5221-a697-45bb1a7201e2"]]))
+
+
+(defn- archived-state-reader?
+  [{:keys [fn-id configured-contract]} path bound type]
+  (when-let [field (branch-state-readers fn-id)]
+    (let [input (descriptor/find-node configured-contract path)]
+      (and (= :any type (:type input)) (= [field] path) (= :input (:name input))
+           (= (ids/binding-id fn-id (first lookup-path)) (:binding-id bound))
+           (= fn-id (:origin-fn-id bound))))))
 
 
 (defn step?
@@ -50,10 +68,13 @@
          (= address (get-in bound [:reference :source]))
          (case parameter
            :input (and (= native-field (:path (lookup/collection-argument root-entry 'a)))
-                       (let [arms (set (types/union-members type))
-                             [dictionary & more] (filter types/map-type? arms)]
-                         (and dictionary (empty? more) (= :any (types/map-val dictionary))
-                              (= #{:null [:list :any]} (disj arms dictionary)))))
+                       (or (archived-state-reader? node path bound type)
+                           (let [arms (set (types/union-members type))
+                                 [dictionary & more] (filter types/map-type? arms)
+                                 native-arms (set (remove types/map-type?
+                                                          (types/union-members (get-in root-entry [:args :coll]))))]
+                             (and dictionary (empty? more) (= :any (types/map-val dictionary))
+                                  (= native-arms (disj arms dictionary))))))
            :self (and (= '{:func [:fn {:arg a} b :any :unknown] :arg a} (:args root-entry))
                       (= 'b (:return root-entry))
                       (let [raw (variables/type-in-scope scope (get-in root-entry [:args :func]))]
@@ -80,7 +101,8 @@
 
 (defn lower-step-inputs
   "Use the checked runtime domain of the native step inputs for memoization.
-   The continuation is a host value created by fix."
+   The continuation is a host value created by fix. Its state is keyed by
+   the opaque cell identity even at archived readers declared as Any."
   [graph expressions closures]
   (reduce (fn [result {:keys [address name]}]
             (let [{:keys [op type]} (get expressions address)]

@@ -234,12 +234,14 @@
         structural-readers (when-not declared
                              (or recursive
                                  (nested-structural-readers ctx graph (second to) direct structural-nested structural-names)))
-        params (reference/select-call-site-params
-                 {:structural-names structural-names
-                  :declared declared
-                  :free-names (into (mapv :name fields) (filter (set (keys structural-readers))) structural-names)
-                  :candidate-names (delay (implicit-candidates ctx graph fields lexical))
-                  :own-names (into #{} (comp (filter #(= :input-field (:kind %))) (map :name)) fields)})
+        params (if recursive
+                 recursion/parameters
+                 (reference/select-call-site-params
+                   {:structural-names structural-names
+                    :declared declared
+                    :free-names (into (mapv :name fields) (filter (set (keys structural-readers))) structural-names)
+                    :candidate-names (delay (implicit-candidates ctx graph fields lexical))
+                    :own-names (into #{} (comp (filter #(= :input-field (:kind %))) (map :name)) fields)}))
         selected (set params)
         parameter-fields (cond
                            declared (explicit-parameter-fields direct nested declared target-fn-id lookup-type)

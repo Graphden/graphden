@@ -20,6 +20,7 @@
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.mapped-sequence :as mapped-records]
+    [graphden.input.materialized-record :as materialized-record]
     [graphden.input.metadata :as metadata]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
@@ -653,10 +654,10 @@
 
 
 (defn- stored-list-read
-  [analysis expressions [[_ scope] field :as address] expected]
+  [analysis expressions scopes [scope field :as address] expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
     (let [{:keys [op type value target-id]} (get expressions address)
-          node (get-in analysis [:scopes scope])
+          node (get-in analysis [:scopes (second scope)])
           {:keys [binding-id expected-type origin-fn-id reference]} (get-in node [:bindings address])
           row (get (::input-bindings analysis) binding-id)
           declared (descriptor/find-node (:declared-contract node) field)]
@@ -669,12 +670,23 @@
                 target (get-in analysis [:scopes (second producer)])
                 result (get-in target [:signature :return])
                 args (get-in target [:signature-source :root-entry :args])
+                generated (get-in target [:signature-source :generated-list])
                 callable? (some #(types/type-any? (some-fn types/fn-type? #{:fn :fn-ref}) %) (vals args))]
-            (when (and producer (or (map? args) (get-in target [:signature-source :generated-list]))
+            (when (and producer (or (map? args) generated)
                        (not callable?) (= "ref" (:expression-kind row))
                        (= target-id (:ref-fn-id row)) (= expected (:type declared))
                        (types/list-type? result) (= result (:actual-type reference)))
-              (mapped-records/->ComputedElements (types/list-elem domain))))
+              (let [element (types/list-elem domain)
+                    concat-id (ids/fn-id "core.collections" :concat)]
+                ;; The native concat treats nil operands as empty, including
+                ;; the nil returned by keys and vals on an empty map.
+                (mapped-records/->ComputedElements
+                  (if (and generated (= [:list [:list :any]] domain)
+                           (= field [(ids/slot-id concat-id :colls)])
+                           (list-domain/native? analysis scopes scope concat-id
+                                                {:colls domain} [:list :any] #{}))
+                    (types/make-union [:null element])
+                    element)))))
           :literal
           (when (and (= :literal (:mode reference)) (= "value" (:expression-kind row))
                      (:value-present row) (vector? value) (= value (:value row))
@@ -806,7 +818,7 @@
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
                       (callback-input/every-read-type scopes address expected-type)
                       (when (and (#{:literal :invoke} op) (empty? additional-types))
-                        (stored-list-read analysis expressions address expected-type)))))]
+                        (stored-list-read analysis expressions scopes address expected-type)))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op)
                (or (not (host/host-contract? expected-type)) (nil? check)))
       (reject! :supplied-callable-validation-required details))
@@ -1094,7 +1106,7 @@
           nil)))))
 
 
-(defn- materialized-assoc-source
+(defn- materialized-record-source
   [analysis expressions [scope path :as address] expected]
   (or (checked-projection-source analysis expressions address expected #{})
       (let [{:keys [op source type]} (get expressions address)]
@@ -1203,6 +1215,10 @@
         dictionary-selections (into #{} (filter #(raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers %))
                                     (keys expressions))
         raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes dictionary-carriers)
+        native-records (into {} (keep (fn [{:keys [kind address] :as obligation}]
+                                        (when (= :container-type kind)
+                                          (when-let [receipt (materialized-record/proof analysis expressions scopes obligation)]
+                                            [address receipt])))) obligations)
         unconsumed (unconsumed-record-members analysis expressions scopes closures)
         inherited (inherited-value-checks analysis expressions scopes closures obligations)
         sources (into {} (vals inherited))
@@ -1237,7 +1253,7 @@
                 (and (= :container-type kind)
                      (or (computed-native-record? analysis expressions scopes entry)
                          (materialized-assoc-record? analysis expressions scopes entry)
-                         (when-let [source (materialized-assoc-source analysis expressions address expected-type)]
+                         (when-let [source (materialized-record-source analysis expressions address expected-type)]
                            (materialized-assoc-record? analysis expressions scopes (assoc entry :address source)))
                          (lookup-native-record? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
@@ -1251,6 +1267,13 @@
                               (parsed-record/lookup-result? analysis expressions scopes entry
                                                             #(record-projection analysis expressions % expected-type)))))
                 (assoc-in plan [:value-obligations address] [expected-type])
+                (and (= :container-type kind) (contains? native-records address))
+                (assoc-in plan [:value-obligations address] [(native-records address)])
+                (and (= :container-type kind) (= :container-materialization trigger) (empty? additional-types)
+                     (= expected-type (:type (get expressions address)))
+                     (when-let [source (materialized-record-source analysis expressions address expected-type)]
+                       (= expected-type (:type (native-records source)))))
+                (assoc-in plan [:value-obligations address] [])
                 (= :container-type kind)
                 (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)
                                                                               (assoc-callable-record-source analysis expressions scopes closures entry))]

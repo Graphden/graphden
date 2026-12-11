@@ -13,6 +13,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.mapped-sequence :as mapped-records]
+    [graphden.input.materialized-record :as materialized-record]
     [graphden.input.memo :as memo]
     [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
@@ -32,6 +33,7 @@
 (defn- field-validator
   [analysis scopes address types]
   (let [checks (mapv #(or (mapped-records/build-check %)
+                          (materialized-record/build-check %)
                           (host/build-check %)
                           (validator/build (or (callback-input/every-read-type scopes address %)
                                                (generic/read-type analysis scopes address %) %))) (distinct types))]

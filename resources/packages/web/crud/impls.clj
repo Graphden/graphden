@@ -301,7 +301,7 @@
    :with-graph-load-memo {:impl with-graph-load-memo :taint-propagate? true}
    :_free-arg-facts _free-arg-facts
    :service-blocking-free-args service-blocking-free-args
-   :_graph-tree-facts graph-tree-facts
+   :_graph-tree-facts {:impl graph-tree-facts :materialized-result? true}
    :_project-graph-cohort project-graph-cohort
    :_graph-index-facts graph-index-facts
    :graph-subtree graph-subtree

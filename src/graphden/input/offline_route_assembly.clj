@@ -5,8 +5,10 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as positional]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -14,6 +16,15 @@
 (def ^:private postwalk (ids/fn-id "core.collections" :postwalk))
 (def ^:private update-keys-id (ids/fn-id "core.collections" :update-keys))
 (def ^:private conditional (ids/fn-id "core.logic" :cond))
+(def ^:private router (ids/fn-id "web.reitit" :router))
+(def ^:private default-handler (ids/fn-id "web.reitit" :_router-default-handler))
+(def ^:private error-router (ids/fn-id "web.reitit" :text-error-router))
+
+
+(def ^:private default-responses
+  [[:r404 :_r404-body :not-found-response]
+   [:r405 :_r405-body :method-not-allowed-response]
+   [:r500 :_r500-body :error-response]])
 
 
 (defn- allocation
@@ -92,4 +103,86 @@
                 (recur updated (update-in indexed [:bindings (:fn-id spec)] into rows) rest)))
             current)))
       plan)
+    plan))
+
+
+(defn- default-readers
+  [graph owner writer]
+  (let [trace (routes/reference-reader-index graph owner writer {})
+        used? #(= (:id writer) (:binding-id (key %)))]
+    (when (:complete? trace)
+      (into #{} (comp (filter used?) (mapcat val)) (:readers-by-origin trace)))))
+
+
+(defn- default-response-claim
+  [source history graph indexed emitted [preset body field]]
+  (let [namespace "web.reitit.text"
+        owner (ids/fn-id namespace preset)
+        target (ids/fn-id namespace body)
+        outer (ids/fn-id "web.reitit" :ring-handler)
+        default-binding (ids/binding-id router (ids/slot-id outer :default-handler))
+        native (ids/fn-id "web.reitit" :ring-create-default-handler)
+        slot (ids/slot-id (if (= :error-response field) router native) field)
+        reader (if (= :error-response field) (ids/slot-id default-handler field) slot)
+        writer (get-in graph [:binding-by-fn-slot [owner slot]])
+        [stamp & other] (filter #(= (:id writer) (:binding-id %)) (:binding-version source))
+        cohort (default-readers graph error-router writer)
+        member-type (get-in indexed [:fns owner :input-type-fn-id])
+        members (get-in indexed [:members member-type])
+        columns [:fn-id :slot-id :value-present :value :ref-fn-id :type-override-fn-id :resolver-fn-id
+                 :required :terminal :list-append :list-closed]
+        emitted-row (emitted (:id writer))]
+    (when (and (= [router] (get-in graph [:fn-map owner :parent-ids]))
+               (= (:id writer) (ids/binding-id owner slot)) (= target (:ref-fn-id writer))
+               (= [owner [] [slot] "ref" target]
+                  (mapv emitted-row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               stamp (empty? other) (nil? (:deleted-at stamp)) (nil? (:org-id writer))
+               (= (:branch-id stamp) (get-in source [:branch 0 :id]))
+               (uuid? (:change-id stamp)) (pos-int? (:change-revision stamp))
+               (migration/same-edn? (mapv writer columns) (mapv stamp columns))
+               (uuid? member-type)
+               (= #{[default-handler [default-binding] reader [] nil]}
+                  (into #{} (map (juxt :fn-id :uses :slot-id :callbacks :item-id)) cohort))
+               (revisions/same-readers? history error-router writer cohort default-readers))
+      {:stamp stamp
+       :member (when-not (some #(= slot (:slot-id %)) members)
+                 {:id (ids/fn-slot-id member-type slot) :fn-id member-type :slot-id slot
+                  :position (inc (reduce max -1 (map :position members)))})
+       :alias (when (not= reader slot)
+                {:id (migration/derived-id :archived-router-default-response (:id writer))
+                 :fn-id owner :scope-path [default-binding] :target-path [reader]
+                 :expression-kind "projection" :value-present false
+                 :projection-scope-path [] :projection-path [slot]})})))
+
+
+(defn replay-default-responses
+  "Keep the three archived textual fallback values in their original frames."
+  [source plan history trusted]
+  (if-let [graph (when (:graph history) ((:graph history) (:latest history)))]
+    (let [target (migration/target-snapshot source plan)
+          indexed (context-index target)
+          emitted (into {} (map (juxt :id identity)) (:input-binding target))
+          claims (mapv (partial default-response-claim source history graph indexed emitted) default-responses)]
+      (if (every? some? claims)
+        (let [candidate (reduce (fn [plan {:keys [member alias stamp]}]
+                                  (let [version (when member
+                                                  (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision
+                                                                                   :created-at :author-id :author-label]) member)
+                                                         :fn-slot-id (:id member)
+                                                         :id (migration/derived-id :router-default-member-version (:id member) (:id stamp))))]
+                                    (cond-> plan
+                                      member (update-in [:additions :fn-slot] conj member)
+                                      version (update-in [:additions :fn-slot-version] conj version)
+                                      alias (positional/install-projections target [alias] [stamp]))))
+                                plan claims)
+              checked (context-index (migration/target-snapshot source candidate))]
+          (try
+            (let [compiled (compile/compile-stored (view/collect-frozen error-router checked) error-router trusted)
+                  fields (filter #(= :input-field (:kind %)) (vals (get-in compiled [:analysis :public-input :routes])))]
+              (if (= [:routes] (mapv :name fields)) candidate plan))
+            (catch clojure.lang.ExceptionInfo error
+              (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                plan
+                (throw error)))))
+        plan))
     plan))

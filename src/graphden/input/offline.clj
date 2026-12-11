@@ -177,8 +177,9 @@
                compared (branch-rows/replay source inherited original trusted)
                decoded (json-readers/replay source compared original trusted)
                annotated (list-returns/replay source decoded field-domains)
-               positioned (route-assembly/replay source annotated original trusted)]
-           (ordinary-captures/replay source positioned original trusted)))
+               positioned (route-assembly/replay source annotated original trusted)
+               defaults (route-assembly/replay-default-responses source positioned original trusted)]
+           (ordinary-captures/replay source defaults original trusted)))
       inherited)))
 
 

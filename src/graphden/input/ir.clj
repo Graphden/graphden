@@ -827,6 +827,27 @@
                                       {:entries [:list :any]} [:map :any :any] #{})))))))
 
 
+(defn- materialized-assoc-record?
+  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (validatable-record? expected-type)
+             ;; Check the assembled record without demanding lazy collections
+             ;; or traversing payloads admitted by the JSONB validator.
+             (not (types/type-any? #(or (types/list-type? %) (#{:sequence :jsonb} %)) expected-type)))
+    (when-let [producer (list-domain/value-scope analysis expressions address)]
+      (let [assoc-id (ids/fn-id "core.collections" :assoc)
+            [scope] address
+            bound (get-in analysis [:scopes (second scope) :bindings address])
+            actual (get-in bound [:reference :actual-type])
+            key-expression (get expressions [producer [(ids/slot-id assoc-id :key)]])]
+        (and (= expected-type (:expected-type bound) (:type (get expressions address)))
+             (types/record-type? actual) (types/subtype? actual expected-type)
+             (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+             (= :literal (:op key-expression)) (contains? expected-type (:value key-expression))
+             (list-domain/native? analysis scopes producer assoc-id
+                                  '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{}))))))
+
+
 (defn- record-projection
   [analysis expressions [scope :as address] expected]
   (let [{:keys [op source type]} (get expressions address)
@@ -1040,6 +1061,19 @@
           nil)))))
 
 
+(defn- materialized-assoc-source
+  [analysis expressions [scope path :as address] expected]
+  (or (checked-projection-source analysis expressions address expected #{})
+      (let [{:keys [op source type]} (get expressions address)]
+        (when (and (= :read op) (= expected type) (= path (second source))
+                   (ancestor-scope? (first source) scope)
+                   (some (fn [route]
+                           (= [address source :dependency-input (peek (second scope))]
+                              ((juxt :from :source :role :via) route)))
+                         (:input-routes analysis)))
+          source))))
+
+
 (defn- inherited-value-checks
   [analysis expressions scopes closures obligations]
   (let [checks (into {} (keep (fn [{:keys [address kind trigger additional-types] :as o}]
@@ -1169,6 +1203,9 @@
 
                 (and (= :container-type kind)
                      (or (computed-native-record? analysis expressions scopes entry)
+                         (materialized-assoc-record? analysis expressions scopes entry)
+                         (when-let [source (materialized-assoc-source analysis expressions address expected-type)]
+                           (materialized-assoc-record? analysis expressions scopes (assoc entry :address source)))
                          (lookup-native-record? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
@@ -1833,6 +1870,22 @@
                  external))))
 
 
+(defn- opaque-walk-argument
+  [analysis scopes [scope path] callable-type parameters call-sites]
+  (when (and (= #{} (types/fn-effects callable-type)) (= 1 (count call-sites))
+             (captures/direct-unary-sites? parameters call-sites))
+    (let [filter-id (ids/fn-id "core.hof" :filter)
+          walk-id (ids/fn-id "core.collections" :postwalk)]
+      (when (or (and (= [(ids/slot-id filter-id :pred)] path)
+                     (list-domain/native? analysis scopes scope filter-id
+                                          '{:pred [:fn {:item a} :bool #{} :unknown]
+                                            :coll [:union :null [:list a]]} '[:list a] #{}))
+                (and (= [(ids/slot-id walk-id :f)] path)
+                     (list-domain/native? analysis scopes scope walk-id
+                                          '{:f [:fn {:value v} v :any :unknown] :coll :any} :any #{})))
+        (:target (first call-sites))))))
+
+
 (defn- closure-plans
   [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
@@ -1908,13 +1961,15 @@
                                                        (declared-record-parameter? analysis scope parameters call-sites callable-type))
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
                                               (returned-route-handler? analysis expressions scopes address parameters external)))
-                         literals (when detachable? (get-in lifetimes [:literal-addresses scope]))]
+                         literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
+                         opaque-argument (opaque-walk-argument analysis scopes address callable-type parameters call-sites)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)
                                 (seq literals) (assoc :literal-addresses literals)
+                                opaque-argument (assoc :opaque-argument opaque-argument)
                                 detachable? (assoc :detachable? true))]))))
           plans)))
 
@@ -2164,6 +2219,7 @@
              {:version 1 :root-scope root :snapshot-id snapshot-id
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
+              :opaque-walk-arguments (into #{} (keep :opaque-argument) (vals closures))
               ::callback-input/primary-reads (::callback-input/primary-reads analysis)
               :required-addresses (get-in layouts [root :required-addresses])
               :parameters (get-in layouts [root :parameters])}))))

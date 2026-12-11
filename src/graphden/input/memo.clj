@@ -145,6 +145,11 @@
                                           (variables/canonical-value-binders type)
                                           type)
                                  known]
+                                ;; Pure native walks can visit route values
+                                ;; containing callables or lazy collections.
+                                (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)
+                                     (get cells address))
+                                [:cell type (get cells address)]
                                 ;; An authenticated dictionary can carry a host service
                                 ;; function. Share its identity only within the call frame.
                                 (and (= :supplied op) (contains? dictionaries address)

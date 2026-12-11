@@ -240,12 +240,25 @@
 (declare replay-address)
 
 
-(defn- parser-transport
+(defn parser-transport
   "Match original request reads to the shared input of the migrated parser."
-  [source emitted list-uses]
+  [source graph emitted list-uses plan]
   (let [parser (ids/fn-id "web.crud" :parse-json-body)
         field (migration/derived-id :json-request-field parser)
-        references (into #{} (keep (fn [{:keys [id ref-fn-id]}] (when (= parser ref-fn-id) id))) (:binding source))
+        members (into #{} (keep #(when (= field (:slot-id %)) [(:fn-id %) (:id %)]))
+                      (get-in plan [:additions :fn-slot]))
+        occupied (into #{} (keep (fn [{:keys [fn-id scope-path target-path expression-kind]}]
+                                   (when (and (= [] scope-path) (= [field] target-path) expression-kind) fn-id))) (vals emitted))
+        free-parser? (memoize (fn [id]
+                                (let [lineage (lookups/inheritance-chain* id graph)]
+                                  (and (some #{parser} lineage)
+                                       (members [(:id (migration/input-type-record {:id id}))
+                                                 (migration/derived-id :json-request-member id)])
+                                       (not-any? occupied lineage)))))
+        references (into {} (keep (fn [{:keys [id ref-fn-id]}]
+                                    (when (and ref-fn-id (= ref-fn-id (:ref-fn-id (emitted id)))
+                                               (free-parser? ref-fn-id))
+                                      [id ref-fn-id]))) (:binding source))
         reads (into #{} (keep (fn [{:keys [fn-id expression-kind projection-path scope-path target-path]}]
                                 (when (and (= parser fn-id) (= "projection" expression-kind) (= [field] projection-path))
                                   [scope-path target-path]))) (vals emitted))]
@@ -255,7 +268,7 @@
                  (when (and (empty? callbacks) (nil? item-id))
                    (let [[offset & extra] (keep-indexed (fn [i id] (when (references id) (inc i))) uses)]
                      (when (and offset (empty? extra) (reads (replay-address list-uses [(subvec uses offset) [slot-id]])))
-                       [(subvec uses 0 offset) [field] parser #{field}]))))})))
+                       [(subvec uses 0 offset) [field] (references (uses (dec offset))) #{field}]))))})))
 
 
 (defn- query-wrapper-projections
@@ -631,13 +644,13 @@
       (let [scoped-rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) scoped-rows)
             list-uses (list-uses source emitted migrated-lists (:id root))
-            parser-transport (parser-transport source emitted list-uses)
             forwarded? (forwarded-readers list-uses forwards)
             forwarded-writers (into #{} (keep (fn [{:keys [receiver steps]}]
                                                 (when receiver (:id (first steps))))) forwards)
             graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
                          :namespace-paths (ns-path/path-map (:ns source)))
+            parser-transport (parser-transport source graph emitted list-uses plan)
             query-transport (query-transport source graph emitted list-uses domains plan)
             candidates (set (map :fn-id writers))
             descendants (reduce (fn [owners {:keys [id]}]

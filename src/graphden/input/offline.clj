@@ -13,6 +13,7 @@
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
+    [graphden.input.offline-parser-wrappers :as parser-wrappers]
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
@@ -119,8 +120,9 @@
                                                            [[[owner scope] path] id]
                                                            [address id]))) %))))
                        plan) forwards)
-          annotated (annotations/replay source verified field-domains with-schema history)]
-      (positional/replay source annotated field-domains with-schema history))))
+          annotated (annotations/replay source verified field-domains with-schema history)
+          request-wrappers (parser-wrappers/replay source annotated with-schema history)]
+      (positional/replay source request-wrappers field-domains with-schema history))))
 
 
 (defn- source-plan

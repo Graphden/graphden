@@ -81,11 +81,13 @@
             {:keys [parameter readers] :as evidence} (original-ports original fn-id effective)
             transport (partial scoped-reader analysis edges list-uses to)
             witnessed (mapv transport readers)
-            [canonical & others] (filter #(and (:primary? %) (empty? (get-in % [:reader :uses]))) readers)
+            primary-readers (filter (fn [[{:keys [primary?]} addresses]]
+                                      (and primary? (contains? addresses primary)))
+                                    (map vector readers witnessed))
             target (conj ports primary)
             stamp (ordinary/archived-writer-stamp stamps writer)]
         (when (and stamp (= parameters [parameter]) (seq readers) (every? seq witnessed)
-                   canonical (empty? others) ((transport canonical) primary)
+                   (= 1 (count primary-readers))
                    (= target (set/intersection target (into #{} cat witnessed)))
                    (every? #(some target %) witnessed)
                    (revisions/same-readers? history fn-id writer evidence original-ports))

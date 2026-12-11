@@ -34,8 +34,33 @@
           declarations)))
 
 
+(defn- bound-native-port?
+  [{:keys [graph versions birth branch]} owner local native name]
+  (let [row (get-in graph [:binding-by-fn-slot [owner local]])
+        [current version & later] (versions [owner local])
+        shape [:fn-id :slot-id :ref-fn-id :value-present :type-override-fn-id :resolver-fn-id
+               :required :terminal :list-append :list-closed]]
+    (when (and row (= row current) version (empty? later)
+               (= (:id row) (:binding-id version)) (= branch (:branch-id version))
+               (nil? (:deleted-at version)) (= (birth owner) (:change-revision version))
+               (= (mapv row shape) (mapv version shape))
+               (uuid? (:ref-fn-id row)) (false? (:value-present row))
+               (or (nil? (:type-override-fn-id row))
+                   (= (:type-override-fn-id row)
+                      (get-in graph [:slot-map local :type-fn-id])
+                      (get-in graph [:slot-map native :type-fn-id])))
+               (not-any? some? (map row [:resolver-fn-id :required :terminal :list-append :list-closed]))
+               (not (contains? (:accepted (surface/surface-names owner graph)) name)))
+      (let [trace (routes/reference-reader-index graph owner row {})
+            [read & extra] (filter #(= (:id row) (get-in % [:origin :binding-id])) (:reads trace))
+            reader (:reader read)]
+        (and (:complete? trace) reader (empty? extra)
+             (= [owner local [] [] nil] (mapv reader [:fn-id :slot-id :uses :callbacks :item-id]))
+             (= #{native} (routes/native-reader-slots graph reader)))))))
+
+
 (defn- port-link
-  [{:keys [graph versions birth]} lineage owner declaring [local native]]
+  [{:keys [graph versions birth] :as context} lineage owner declaring [local native]]
   (let [base (first (get-in graph [:fn-map declaring :parent-ids]))
         field (get-in graph [:slot-map local])
         target (get-in graph [:slot-map native])
@@ -54,8 +79,9 @@
                (not-any? versions (map #(vector % native) lineage)))
       (try
         (let [[reader & others] (:readers (routes/supplied-reader-ownership graph owner name))]
-          (when (and reader (empty? others) (= [] (:uses reader) (:callbacks reader))
-                     (= owner (:fn-id reader)) (contains? #{native local} (:slot-id reader)))
+          (when (or (and reader (empty? others) (= [] (:uses reader) (:callbacks reader))
+                         (= owner (:fn-id reader)) (contains? #{native local} (:slot-id reader)))
+                    (and (nil? reader) (bound-native-port? context owner local native name)))
             [(:id member) native]))
         (catch clojure.lang.ExceptionInfo _ nil)))))
 
@@ -73,8 +99,8 @@
             birth (update-vals (group-by :fn-id (:fn-version raw))
                                #(when (every? (comp pos-int? :change-revision) %)
                                   (reduce min (map :change-revision %))))
-            context {:graph graph :versions (group-by (juxt :fn-id :slot-id)
-                                                      (concat (:binding raw) (:binding-version raw)))
+            context {:graph graph :branch (:id root) :versions (group-by (juxt :fn-id :slot-id)
+                                                                         (concat (:binding raw) (:binding-version raw)))
                      :birth birth}]
         (when (seq links)
           (with-schema

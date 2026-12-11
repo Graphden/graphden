@@ -127,7 +127,8 @@
                           source (positional/replay source request-wrappers field-domains with-schema history)
                           field-domains with-schema history)
           route-inputs (callback-maps/replay source branch-inputs with-schema
-                                             (get-in packages [:base-fn-defs :_callback-envelope-value]))]
+                                             (get-in packages [:base-fn-defs :_callback-envelope-value]))
+          route-inputs (callback-maps/replay-positional source route-inputs with-schema)]
       (native-links/replay-direct-writers source route-inputs field-domains with-schema))))
 
 

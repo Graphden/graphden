@@ -518,7 +518,7 @@
 
 (defn- published-parameters
   [{:keys [lambda-params]}]
-  (when (and (vector? lambda-params) (< 1 (count lambda-params))
+  (when (and (vector? lambda-params)
              (every? #(or (string? %) (simple-keyword? %)) lambda-params))
     (let [names (mapv keyword lambda-params)]
       (when (and (= (count names) (count (set names))) (every? simple-keyword? names))
@@ -547,7 +547,7 @@
     (when (and (stable-targets target) version target-version (empty? newer)
                (= branch (:branch-id target-version)) (nil? (:deleted-at target-version))
                (nil? (:constraint target-row)) (nil? (:constraint target-version)) (nil? (:org-id target-row))
-               (published-parameters target-row)
+               (< 1 (count (published-parameters target-row)))
                (= [writer caller [] [handler] "ref" target]
                   (mapv raw [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
       (let [entry (some #(when (= source (::bindings/origin (meta %))) %)
@@ -568,19 +568,36 @@
                                :relocated relocated :borrowed borrowed)))))))))))))
 
 
+(defn- unresolved-handlers
+  [source plan]
+  (let [unresolved (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (unresolved (:id %))) (:binding source))))
+
+
+(defn- original-branch
+  [{:keys [branch branch-merge]}]
+  (let [[root & other] branch]
+    (when (and root (empty? other) (nil? (:base-branch-id root)) (empty? branch-merge))
+      (:id root))))
+
+
+(defn- route-context
+  [source plan branch]
+  (assoc (source-context source (migration/target-snapshot source plan))
+         :branch branch
+         :versions (group-by :binding-id (:binding-version source))
+         :function-versions (group-by :fn-id (:fn-version source))))
+
+
 (defn replay
   "Install complete, original dictionary callback routes after physical input migration."
   [source plan with-schema selector-declaration]
-  (let [[branch & other] (:branch source)
-        unresolved (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        possible (filter #(and (= handler (:slot-id %)) (:ref-fn-id %) (unresolved (:id %))) (:binding source))]
-    (if (and selector-declaration (seq possible) branch (empty? other) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+  (let [branch (original-branch source)
+        possible (unresolved-handlers source plan)]
+    (if (and selector-declaration branch (seq possible))
       (let [by-target (group-by :ref-fn-id (:binding source))
             single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target))) by-target)
-            base (assoc (source-context source (migration/target-snapshot source plan))
-                        :branch (:id branch)
-                        :versions (group-by :binding-id (:binding-version source))
-                        :function-versions (group-by :fn-id (:fn-version source))
+            base (assoc (route-context source plan branch)
                         :selector-declaration selector-declaration
                         :stable-targets single)]
         (with-schema
@@ -591,4 +608,54 @@
                          (install current context accepted)
                          current)))
                    plan (sort-by :id (filter (comp single :ref-fn-id) possible)))))
+      plan)))
+
+
+(defn- positional-route-scope
+  [{:keys [graph functions rows function-versions branch by-port list-uses] :as context}
+   {writer :id caller :fn-id target :ref-fn-id :as source}]
+  (let [parameters (published-parameters (functions target))
+        [version & later] (function-versions target)
+        stamp (stable-binding context source)
+        row (rows writer)]
+    (when (and parameters (<= (count parameters) 1) version (empty? later)
+               (= branch (:branch-id version)) (nil? (:deleted-at version))
+               (= parameters (published-parameters version)) stamp
+               row (= [writer caller [] [handler] "ref" target]
+                      (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+      (let [entry (some #(when (= source (::bindings/origin (meta %))) %)
+                        (bindings/collect-env-bindings caller graph))
+            abi (when entry (routes/callable-writer graph caller entry))
+            [scope & more] (route-reference-scopes context caller)]
+        (when (and scope (empty? more) (= source (:row abi)) (= parameters (:parameters abi))
+                   (not-any? :expression-kind (by-port [caller scope [handler]])))
+          (let [trace (routes/reference-reader-index graph caller source {})
+                [{:keys [reader origin]} & others] (filter #(= writer (get-in % [:origin :binding-id])) (:reads trace))]
+            (when (and (:complete? trace) reader (empty? others)
+                       (= [handler-owner handler [] nil] ((juxt :fn-id :slot-id :callbacks :item-id) reader))
+                       (= [scope [handler]] (scoped/replay-address list-uses [(:uses reader) [handler]]))
+                       (read-existed? context (:change-revision stamp) {:reader reader :fallback origin}))
+              scope)))))))
+
+
+(defn replay-positional
+  "Replay an authored unary or nullary handler at its sole original insertion
+   into the route map. Keep the callable and reference version identities."
+  [source plan with-schema]
+  (let [branch (original-branch source)
+        possible (unresolved-handlers source plan)]
+    (if (and branch (seq possible))
+      (let [context (route-context source plan branch)
+            targets (with-schema #(into {} (keep (fn [row]
+                                                   (when-let [scope (positional-route-scope context row)]
+                                                     [(:id row) scope]))) possible))
+            move (fn [id-key row] (if-let [scope (targets (id-key row))] (assoc row :scope-path scope) row))]
+        (-> plan
+            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                            (not (and (= :cross-reference-input code) (targets id)))) %))
+            (update-in [:additions :input-binding] #(mapv (partial move :id) %))
+            (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
+            (update-in [:mapping :binding-origins]
+                       #(into {} (map (fn [[[[owner _] path :as address] id]]
+                                        [(if-let [scope (targets id)] [[owner scope] path] address) id])) %))))
       plan)))

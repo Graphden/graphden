@@ -2150,6 +2150,7 @@
                                                                        (when guard [collection [:list guard]])))
                                                                (vals specializations)))
           checks (read-obligations analysis expressions scopes closures)
+          expressions (raw-ring/dictionary-read-memo-types analysis expressions scopes checks)
           closures (update-vals closures
                                 (fn [{:keys [record-addresses] :as closure}]
                                   (let [open (select-keys (:whole-record-inputs checks) record-addresses)]

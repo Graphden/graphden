@@ -752,16 +752,18 @@
 
 
 (deftest dictionary-selector-memo-preserves-fallbacks-and-guards
-  (let [[root left-id right-id left-field right-field fallback-field] (repeatedly 6 random-uuid)
-        scope [root []]
+  (let [[root parent-id left-id right-id left-field right-field fallback-field] (repeatedly 7 random-uuid)
+        scope [root [parent-id]]
         left [scope [left-field]]
         right [scope [right-field]]
-        left-child [root [left-id]]
-        right-child [root [right-id]]
+        left-child [root [parent-id left-id]]
+        right-child [root [parent-id right-id]]
         left-fallback [left-child [fallback-field]]
         right-fallback [right-child [fallback-field]]
         selector (ids/fn-id "core.collections" :_callback-envelope-value)
-        operation (fn [id child] {:op :invoke :binding-id id :scope child :target-id selector :type :text})
+        operation (fn [id child]
+                    {:op :invoke :binding-id id :scope child :target-id selector :type :text
+                     :memo-value-owner [root []]})
         frame {:ir {:expressions {left (operation left-id left-child)
                                   right (operation right-id right-child)
                                   left-fallback {:op :supplied :type :text}
@@ -771,6 +773,7 @@
                              right-child {:argument-paths {:fallback [fallback-field]}}}
                     ::raw-ring/dictionary-selections #{left right}}
                :present (zipmap [left right left-fallback right-fallback] (repeat true))
+               :cells {left (Object.) right (Object.)}
                :supplied {left-fallback "same" right-fallback "same"}}
         keys-equal? (fn [frame]
                       (let [{:keys [left right]} (get (memo/scope-keys frame) scope)]
@@ -779,6 +782,38 @@
     (is (not (keys-equal? (assoc-in frame [:supplied right-fallback] "different"))))
     (is (not (keys-equal? (assoc-in frame [:ir :value-obligations right] [:text]))))
     (is (not (keys-equal? (update-in frame [:ir ::raw-ring/dictionary-selections] disj right))))))
+
+
+(deftest checked-dictionary-lookups-canonicalize-only-proved-memo-types
+  (let [[root use lookup-field dictionary-field] (repeatedly 4 random-uuid)
+        lookup (ids/fn-id "core.collections" :get)
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        implementation {:base-fn-id lookup
+                        :root-entry {:fn-id lookup :namespace "core.collections" :name :get
+                                     :args args :return :any :effects #{}}
+                        :argument-paths (into {} (map #(vector % [(ids/slot-id lookup %)])) (keys args))}
+        lookup-scope [root [use]]
+        at [[root []] [lookup-field]]
+        dictionary [[root []] [dictionary-field]]
+        operand (fn [key] [lookup-scope (get-in implementation [:argument-paths key])])
+        coll (operand :coll)
+        result-type (variables/type-in-scope lookup-scope '[:union :null t])
+        coll-type (variables/type-in-scope lookup-scope (:coll args))
+        expressions {at {:op :invoke :type result-type :scope lookup-scope}
+                     coll {:op :read :type coll-type :source dictionary}
+                     (operand :key) {:op :literal :value :id}
+                     (operand :default) {:op :literal :value nil}}
+        analysis {:scopes {[use] {:signature-source implementation}}}
+        checks {:value-obligations {coll [[:union :null [:list :any] [:map :any :any] [:set :any]]]}
+                :container-obligations {}
+                ::raw-ring/dictionary-selections #{dictionary}}
+        mark #(raw-ring/dictionary-read-memo-types analysis expressions {lookup-scope implementation} %)
+        marked (mark checks)]
+    (is (= (variables/canonical-value-binders result-type) (get-in marked [at :memo-type])))
+    (is (= (variables/canonical-value-binders coll-type) (get-in marked [coll :memo-type])))
+    (is (= (get-in checks [:value-obligations coll]) (get-in marked [coll :memo-read-checks])))
+    (is (= expressions (mark (assoc-in checks [:value-obligations coll] [[:map :keyword :text]]))))
+    (is (= expressions (mark (dissoc checks ::raw-ring/dictionary-selections))))))
 
 
 (deftest wider-implementation-obligation-keeps-the-narrow-field-read-validator

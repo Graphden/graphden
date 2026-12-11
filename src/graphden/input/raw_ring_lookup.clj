@@ -2,15 +2,22 @@
   "Recognize a checked callback's raw request at native Ring field readers."
   (:require
     [graphden.input.descriptor :as descriptor]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private compact-selector (ids/fn-id "core.collections" :_callback-envelope-value))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
+
+
 (def ^:private ring-reader-keys
   {(ids/fn-id "web.ring-adapter" :ring-uri) :uri
    (ids/fn-id "web.ring-adapter" :ring-query-string) :query-string})
+
+
 (def ^:private request-id (ids/fn-id "web.ring-adapter" :ring-request))
 (def ^:private request-field [(ids/slot-id request-id :request)])
 (def ^:private request-shape (ids/fn-id "web.ring-adapter" :ring-request-shape))
@@ -70,6 +77,36 @@
     (when-let [scope (call analysis scopes (expressions address) compact-selector compact-selector)]
       (let [{:keys [op source]} (expressions (argument scopes scope :envelope))]
         (and (= :read op) (contains? carriers source))))))
+
+
+(defn dictionary-read-memo-types
+  "Give native reads of an authenticated dictionary the same key across scopes.
+   The private lookup binders remain distinct in analysis and validation."
+  [analysis expressions scopes {::keys [dictionary-selections]
+                                :keys [value-obligations container-obligations]}]
+  (if (seq dictionary-selections)
+    (reduce-kv
+      (fn [result address {:keys [op scope type]}]
+        (let [entry (get-in scopes [scope :root-entry])]
+          (if (and (= :invoke op) (native? analysis scopes scope get-id)
+                   (lookup-abi/collection-argument entry 'a))
+            (let [coll (argument scopes scope :coll)
+                  {read-op :op :keys [source] coll-type :type} (expressions coll)
+                  key (expressions (argument scopes scope :key))
+                  checked-domain (types/resolve {'a :any} (get-in entry [:args :coll]))
+                  checks (value-obligations coll)]
+              (if (and (= :read read-op) (dictionary-selections source)
+                       (= :literal (:op key)) (simple-keyword? (:value key))
+                       (literal? (expressions (argument scopes scope :default)) nil)
+                       (= [checked-domain] checks) (empty? (container-obligations coll)))
+                (-> result
+                    (assoc-in [address :memo-type] (variables/canonical-value-binders type))
+                    (update coll assoc :memo-type (variables/canonical-value-binders coll-type)
+                            :memo-read-checks checks))
+                result))
+            result)))
+      expressions expressions)
+    expressions))
 
 
 (defn- selector?

@@ -70,7 +70,9 @@
               (let [memo-address [anchor address]]
                 (if-let [entry (find @result memo-address)]
                   (val entry)
-                  (let [{:keys [op source value fields scope target-id binding-id type memo-type default default-source projected-root-writer? memo-value-owner] ::list-domain/keys [tail-cell?]}
+                  (let [{:keys [op source value fields scope target-id binding-id type memo-type memo-read-checks
+                                default default-source projected-root-writer? memo-value-owner]
+                         ::list-domain/keys [tail-cell?]}
                         (get-in ir [:expressions address])
                         type (or memo-type type)
                         known (if (= :supplied op) (get supplied address default) value)
@@ -78,6 +80,7 @@
                                 (not (get present address)) [:absent]
                                 (= :read op) (let [source-key (token anchor source)]
                                                (cond
+                                                 (seq memo-read-checks) [::checked-read type source-key memo-read-checks]
                                                  (= :value (first source-key)) [:value type (last source-key)]
                                                  (#{::host-input ::host-read} (first source-key))
                                                  [::host-read type source-key (get-in ir [:value-obligations address])
@@ -95,17 +98,17 @@
                                 (cond-> [:record (into {} (map (fn [[name child]] [name (token anchor child)])) fields)]
                                   (seq (get supplied address)) (conj [:whole-input (get cells address)]))
                                 (= :closure op) [:closure type (get cells address)]
+                                (and (= :invoke op) (inside? anchor (first address))
+                                     (contains? (::raw-ring/dictionary-selections ir) address))
+                                [::dictionary-selection target-id type (arguments anchor scope)
+                                 (get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])]
                                 (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
                                 [::writer-cell type (get cells address)]
                                 (and (= :invoke op) projected-root-writer? (nil? invocation-key)) [::writer-cell type (get cells address)]
                                 (= :invoke op)
                                 (if (inside? anchor (first address))
-                                  (let [operands (arguments anchor scope)]
-                                    (if (contains? (::raw-ring/dictionary-selections ir) address)
-                                      [::dictionary-selection target-id type operands
-                                       (get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])]
-                                      (cond-> [:computation binding-id target-id type operands]
-                                        (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))))
+                                  (cond-> [:computation binding-id target-id type (arguments anchor scope)]
+                                    (get-in ir [:scopes scope :delayed-list?]) (conj :delayed-list))
                                   [:cell type (get cells address)])
                                 (contains? input-sources address) [:cell type (get input-sources address)]
                                 (and default-source (not (contains? supplied address))) [:cell type (get cells default-source)]

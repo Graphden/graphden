@@ -68,7 +68,7 @@
    :lambda-params []
    :description "Ring handler serving a CSS stylesheet — `:css-ok-response` over the `:css` free arg. Use as the `:handler` of a route, or take `:stylesheet-route` for the one-liner."
    :parent :css-ok-response
-   :args {:body {:as :css :type :css-source
+   :args {:body {:as :css :type [:union :null :css-source]
                  :description "The stylesheet body — typically a `:custom-stylesheet` ref."}}}
 
   ;; --- fragments — the tenant-side analogue of the editor's

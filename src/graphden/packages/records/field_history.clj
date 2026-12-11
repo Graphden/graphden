@@ -24,6 +24,8 @@
 (def ^:private resource-paths (field "core.system" :concat-resources :paths))
 (def ^:private query-request (field "web.crud" :query-param :request))
 (def ^:private ring-request (ids/fn-id "web.ring-adapter" :ring-request-shape))
+(def ^:private stylesheet-css (field "app.page" :stylesheet-handler :css))
+(def ^:private css-source (ids/fn-id "core.refinements" :css-source))
 
 
 (def ^:private nullable-query-request
@@ -77,6 +79,10 @@
    (field "core.system" :ring-response :body)
    {:before :text :before-id (ids/primitive-fn-id :text) :after [:union :null :text]
     :source (field "core.collections" :assoc :value) :default-nil? true}
+   stylesheet-css
+   {:before :css-source :before-id css-source :after [:union :null :css-source]
+    :before-required false :source (field "core.system" :ring-response :body)
+    :default-nil? true :restore-from-original? true}
    (field "app.common" :route :method)
    {:before :keyword-or-text :before-id (ids/fn-id "core.refinements" :keyword-or-text)
     :after [:union :null :keyword :text] :before-required true :after-required false
@@ -215,6 +221,7 @@
       present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
       response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
       form-body [:union :null :text]
+      stylesheet-css [:union :null [nominal/tag (str css-source)]]
       resource-paths [:union :null [:list :text]]
       (:after revision))))
 

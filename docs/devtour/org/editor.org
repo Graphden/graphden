@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~215 min
+[[file:index.org][index]] · ~216 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -407,7 +407,7 @@ The current root card opens the server's remaining input projection in the exist
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
 :LINE: 2
-:MINS: 10.4
+:MINS: 10.7
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. Tagged JSON preserves keyword and text values inside records. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.

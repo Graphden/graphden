@@ -1851,6 +1851,30 @@
                (range (inc depth) (inc (count reader-path)))))))
 
 
+(defn- enclosing-record-parameters
+  "Keep complete, already supplied positional records in their declaring callback."
+  [parameter-owners expressions [root _ :as scope] captures]
+  (let [leaves (into {}
+                     (keep (fn [{:keys [target]}]
+                             (let [[[owner path :as reader] field] target
+                                   [outer & other] (get parameter-owners target)]
+                               (when (and (= root owner) (= 2 (count field)) outer (empty? other)
+                                          (ancestor-scope? outer scope) (ancestor-scope? scope reader)
+                                          (= :supplied (get-in expressions [target :op])))
+                                 [target outer]))))
+                     captures)
+        records (group-by (fn [[[reader path]]] [reader (pop path)]) leaves)]
+    (into {}
+          (mapcat (fn [[address children]]
+                    (let [{:keys [op fields default-source]} (get expressions address)
+                          owners (set (map val children))
+                          outer (first owners)]
+                      (when (and (= :record op) (nil? default-source) (seq fields)
+                                 (= 1 (count owners)) (= (set (map second fields)) (set (map key children))))
+                        (conj (vec children) [address outer])))))
+          records)))
+
+
 (defn- returned-route-handler?
   [analysis expressions scopes [scope path :as address] parameters external]
   (let [handler (ids/fn-id "app.common" :assoc-handler)
@@ -1953,8 +1977,11 @@
                          ;; A caller-owned initializer can sit below this
                          ;; callback while consuming an enclosing parameter.
                          ;; Its exact reader already belongs to that frame.
-                         external (remove (partial enclosing-parameter? (::callback-scopes analysis)
-                                                   parameter-owners initializers expressions scope)
+                         enclosing-inputs (enclosing-record-parameters parameter-owners expressions scope external-captures)
+                         external (remove (fn [{:keys [target] :as capture}]
+                                            (or (contains? enclosing-inputs target)
+                                                (enclosing-parameter? (::callback-scopes analysis)
+                                                                      parameter-owners initializers expressions scope capture)))
                                           external-captures)
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)
                          detachable? (and detachable-frame?
@@ -1970,6 +1997,7 @@
                                 recursive? (assoc :recursive-parameters? true)
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)
+                                (seq enclosing-inputs) (assoc :enclosing-inputs enclosing-inputs)
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-argument (assoc :opaque-argument opaque-argument)
                                 detachable? (assoc :detachable? true))]))))
@@ -1988,6 +2016,15 @@
   [root scopes expressions closures program required resolver-plan]
   (let [callbacks (into {} (map (juxt :scope identity)) (vals closures))
         external (into #{} (mapcat :external-addresses) (vals closures))
+        enclosing-inputs (reduce (fn [owners {:keys [enclosing-inputs detachable?]}]
+                                   (when (and detachable? (seq enclosing-inputs))
+                                     (reject! :unsupported-closure-scope {}))
+                                   (merge-with (fn [left right]
+                                                 (when-not (= left right)
+                                                   (reject! :unsupported-closure-scope {}))
+                                                 left)
+                                               owners enclosing-inputs))
+                                 {} (vals closures))
         initializers (into {} (keep (fn [[address {:keys [scope lexical-value-owner]}]]
                                       (when lexical-value-owner [scope [address lexical-value-owner]]))) expressions)
         ;; A captured initializer and its ordinary dependencies live with the
@@ -2015,6 +2052,7 @@
                              external)
         address-owner (fn [address]
                         (condp contains? address
+                          enclosing-inputs (enclosing-inputs address)
                           local-defaults (owner (first address))
                           external root
                           lexical-addresses (get lexical-addresses address)
@@ -2047,6 +2085,8 @@
                                       (not (and (contains? lexical-addresses source)
                                                 (or (= (first address) (first source))
                                                     (direct-list-operand? scopes address source))))
+                                      (not (and (contains? enclosing-inputs source)
+                                                (ancestor-scope? (address-owner source) local)))
                                       (not= source (get-in callbacks [local :capture-sources address]))))))
                 :invoke (not= local (owner scope))
                 (:supplied :record)

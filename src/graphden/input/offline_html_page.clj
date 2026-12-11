@@ -568,7 +568,7 @@
         stamp (allocation-stamp source branch (:url edges))
         historic (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
         version (fn [r entity]
-                  (assoc (merge (dissoc r :parent-ids :org-id :namespace-id :kind) historic)
+                  (assoc (merge (dissoc r :parent-ids :org-id :namespace-id :kind :branch-local?) historic)
                          entity (:id r) :id (migration/derived-id :html-assets-version (:id r) (:id stamp))))
         fn-versions (group-by :fn-id (:fn-version target))
         nv (mapv (fn [k n]
@@ -652,7 +652,7 @@
         [member & extra] (map #(migration/input-membership-record fn-row (dissoc % :kind)) (:fn-slot data))
         historic (select-keys stamp [:change-id :change-revision :branch-id :created-at :author-id :author-label])
         version (fn [foreign row]
-                  (assoc (merge (dissoc row :namespace-id :parent-ids :org-id) historic)
+                  (assoc (merge (dissoc row :namespace-id :parent-ids :org-id :branch-local?) historic)
                          :id (migration/derived-id :concat-operand-version (:id row) (:id stamp))
                          foreign (:id row)))
         additions {:fn [descriptor fn-row] :slot [slot] :fn-slot [member]
@@ -687,7 +687,7 @@
         branch (get-in source [:branch 0 :id])
         stamp-keys [:change-id :change-revision :branch-id :created-at :author-id :author-label]
         version (fn [foreign row original]
-                  (-> (merge (dissoc row :namespace-id :parent-ids :org-id) (select-keys original stamp-keys))
+                  (-> (merge (dissoc row :namespace-id :parent-ids :org-id :branch-local?) (select-keys original stamp-keys))
                       (assoc :id (migration/derived-id :html-element-version (:id row) (:id original))
                              foreign (:id row))))]
     (reduce

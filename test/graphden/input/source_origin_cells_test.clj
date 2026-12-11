@@ -469,3 +469,30 @@
       (is (= #{[[root native-slot (id :body) actual] [actual] :x]} observed))
       (is (= :effective-entry-origin (some-> (routes/origin-cell-index bad-row root) :answers
                                              (get ::routes/origins) :error ex-data :reason))))))
+
+
+(deftest unary-native-callbacks-retain-physical-captures
+  (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
+            registry/*per-org-rich-override* (atom {})]
+    (let [module "origin-unary-capture"
+          id (partial ids/fn-id module)
+          forms [{:name :host :args {:cb [:fn {:item :any} :any]} :return-type :any}
+                 {:name :read :args {:item :any :label :any} :return-type :any}
+                 {:name :body :parent :read :lambda-params [:item]}
+                 {:name :root :parent :host :args {:cb :body :label {:value false}}}]
+          rows (group-by :kind (parse/parse-prepared-module (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})))
+          graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows) :bindings (:binding rows)})
+          root (id :root)
+          index (assoc (routes/origin-cell-index graph root) :allow-lexical-callbacks? true)
+          label (ids/slot-id (id :read) :label)
+          item (ids/slot-id (id :read) :item)
+          [[{:keys [binding-id]} readers]] (filter (fn [[origin _]] (= :value (:writer-kind origin)))
+                                                   (:readers-by-origin index))
+          reader (first readers)
+          prove #(routes/writer-at-native-read? index binding-id %)]
+      (is (:complete? index))
+      (is (= 1 (count readers)))
+      (is (= [label 1] [(:slot-id reader) (count (:callbacks reader))]))
+      (is (prove reader))
+      (is (not (prove (assoc reader :slot-id item))))
+      (is (not (prove (update reader :callbacks pop)))))))

@@ -549,7 +549,17 @@
   (when-not (:produces-callable? edge)
     (if (:is-fn edge)
       (when (= [owner (:slot-id edge) (:ref-id edge) binding-id] (first callbacks))
-        (when-let [{:keys [positional]} (callable-writer graph owner edge)]
+        (when-let [positional
+                   (or (:positional (callable-writer graph owner edge))
+                       (when (and (:base-name edge) (not (:env-name edge))
+                                  (= [binding-id (:slot-id edge) (:ref-id edge)]
+                                     ((juxt :id :slot-id :ref-fn-id) (raw-entry-row graph edge))))
+                         (let [target (:ref-id edge)
+                               parameters (renames/hof-lambda-params target (:slot-id edge) edge owner graph)]
+                           ;; The unary wrapper binds its entire argument to one
+                           ;; name, even when the argument itself is a map.
+                           (when (and (= 1 (count parameters)) (simple-keyword? (first parameters)))
+                             (renames/hof-lambda-slot-routes target parameters graph)))))]
           ;; The legacy HOF translation leaves existing physical keys intact.
           ;; A positional parameter may replace its physical keys on every call.
           [(apply dissoc known (keys positional)) (next callbacks)]))

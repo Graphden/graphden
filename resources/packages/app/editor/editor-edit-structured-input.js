@@ -12,7 +12,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const tagged = field.editValueFormat === 'tagged';
   const valueKind = !rename && (structuredRunValueKind(type) === 'text' || nullableText) ? 'text' : 'any';
   const compound = !rename && !scalarModes?.length && !nullableText
-    && (tagged || (valueKind !== 'text' && expectedType && typeof expectedType === 'object'));
+    && (tagged || expectedType === 'any' || (valueKind !== 'text' && expectedType && typeof expectedType === 'object'));
   const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
   const {text = valueKind === 'text' ? field.editValue ?? '' : JSON.stringify(field.editValue, null, compound ? 2 : 0) ?? '',
     nullValue = storedNull, format = tagged ? 'tagged' : ''} = draft;

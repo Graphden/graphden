@@ -5,7 +5,9 @@
     [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
     [graphden.schema.graph.schema :as schema]
+    [graphden.schema.input.schema :as input-schema]
     [graphden.storage.postgres.codec :as codec]
+    [graphden.storage.postgres.core :as postgres]
     [graphden.storage.protocol.core :as sp]
     [graphden.types.core.shapes :as shapes]
     [graphden.types.nominal :as nominal])
@@ -405,3 +407,26 @@
               {:data {:callback callable :literal ["E" [:execution-var "E"]]}}]
              [(sorted-map-by #(compare %2 %1) :z :blue :a :red) {:z :blue :a :red}]]]
       (is (= expected (jsonb-roundtrip literal))))))
+
+
+(deftest structured-input-literals-preserve-map-keys-and-legacy-values
+  (let [field (get-in input-schema/binding-fields [:value])
+        version-field (assoc field :uuid (get-in input-schema/mirror-config [:uuids :value]))
+        uuid (random-uuid)
+        value {:headers {"content-type" "application/json" :content-type "different"}
+               :items [{uuid uuid "id" false} {:_kw "user data"}
+                       {"_execution_escape" ["graphden.input/map/1" []]}]}
+        legacy {:_execution_escape ["graphden.input/map/1" []]}
+        legacy-field {:type :jsonb}
+        metadata (#'postgres/build-entity-fields-index
+                  {:fields {:binding-value {:entity :input-binding :field :value :type :jsonb}
+                            :version-value {:entity :input-binding-version :field :value :type :jsonb}}})
+        roundtrip (fn [value spec]
+                    (sp/decode-value test-codec (sp/encode-value test-codec value spec) spec))]
+    (doseq [spec [field version-field (get-in metadata [:input-binding :value]) (get-in metadata [:input-binding-version :value])]]
+      (is (= value (roundtrip value spec)))
+      (is (= legacy (sp/decode-value test-codec (sp/encode-value test-codec legacy legacy-field) spec)))
+      (is (= {:headers {:content-type "application/json"}}
+             (sp/decode-value test-codec
+                              (sp/encode-value test-codec {:headers {"content-type" "application/json"}} legacy-field)
+                              spec))))))

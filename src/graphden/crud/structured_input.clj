@@ -88,7 +88,7 @@
 (defn- checked-projection?
   [graph]
   (and (= :checked (:status graph))
-       (empty? (:obligations graph))
+       (or (:compiled-input? graph) (empty? (:obligations graph)))
        (get-in graph [:coverage :recursive-availability])
        (every? #(or (not (#{:graph-callable :callable-producer} (:mode %)))
                     (verified-callable-reference? graph %))
@@ -246,8 +246,8 @@
      (source/with-snapshot storage
                            (fn [snapshot authorize!]
                              (let [ctx (read-view/collect snapshot root authorize!)
-                                   runnable (when exec-ctx (run/runnable-input exec-ctx ctx root))
-                                   declared (or (:analysis runnable) (analyze ctx root))
+                                   {:keys [analysis runnable]} (when exec-ctx (run/editor-input exec-ctx ctx root))
+                                   declared (or analysis (analyze ctx root))
                                    reference-offer (when (and exec-ctx editor? (not runnable))
                                                      (run/reference-input-offer exec-ctx ctx root declared))
                                    graph (or (:analysis reference-offer) declared)

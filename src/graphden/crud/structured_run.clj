@@ -103,15 +103,20 @@
     (values/contract (:return signature))))
 
 
-(defn- prepare
-  "The HTTP result and argument-history boundaries require plain value types.
-   Prepare only completely checked JVM graphs with finite public contracts."
+(defn- checked-input
   [ctx frozen root]
   (let [trusted (trusted-roots ctx frozen)
         {:keys [analysis invoke]} (compile/compile-stored frozen root trusted)
-        comparison? (comparison/direct-input? ctx frozen root trusted analysis)
-        targets (into #{} (map :target-fn-id) (:dependencies analysis))
-        _ (authorize-dependencies! ctx targets)
+        targets (into #{} (map :target-fn-id) (:dependencies analysis))]
+    (authorize-dependencies! ctx targets)
+    {:analysis (assoc analysis :compiled-input? true)
+     :invoke invoke :targets targets :trusted trusted}))
+
+
+(defn- prepare-run
+  "Check the separate HTTP argument and result contracts of a compiled graph."
+  [ctx frozen root {:keys [analysis invoke targets trusted]}]
+  (let [comparison? (comparison/direct-input? ctx frozen root trusted analysis)
         surface (:public-input analysis)
         callable-allowed? (internal-callable-fields analysis)
         result-type (input/call-with-types
@@ -120,7 +125,7 @@
                         (when-not comparison? (values/contract (get-in surface [:root :type])))
                         (check-scopes! analysis callable-allowed? comparison?)
                         (values/contract (get-in analysis [:scopes [] :signature :return]))))]
-    {:analysis (assoc analysis :compiled-input? true) :targets targets
+    {:analysis analysis :targets targets
      :declared-effects (into #{} (mapcat #(get-in % [:signature :effects])) (vals (:scopes analysis)))
      :validate-args! (when comparison? comparison/check-args!)
      :invoke (executor/named-input-closure
@@ -129,6 +134,11 @@
                  (project-result result-type (invoke args context))))
      :surface surface
      :free-slots (free-slots surface)}))
+
+
+(defn- prepare
+  [ctx frozen root]
+  (prepare-run ctx frozen root (checked-input ctx frozen root)))
 
 
 (defn rejection
@@ -161,13 +171,27 @@
        (update-vals bindings source-row)])))
 
 
-(defn runnable-input
-  "Return an authorized input analysis and Repeat basis from the same frozen source."
+(defn compiled-analysis
+  "Check the authorized graph for editor operations against its stored inputs."
+  [ctx frozen root]
+  (when ctx
+    (try
+      (authorize-dependencies! ctx [root])
+      (:analysis (checked-input ctx frozen root))
+      (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
+
+
+(defn editor-input
+  "Use one compiled snapshot for the input surface and HTTP Run availability."
   [ctx frozen root]
   (try
-    (when-let [guard (:execute-guard ctx)] (guard ctx root))
-    (let [prepared (prepare ctx frozen root)]
-      (assoc (select-keys prepared [:analysis :free-slots]) :graph-hash (source-hash frozen)))
+    (authorize-dependencies! ctx [root])
+    (let [{:keys [analysis] :as compiled} (checked-input ctx frozen root)
+          runnable (try
+                     (let [prepared (prepare-run ctx frozen root compiled)]
+                       {:free-slots (:free-slots prepared) :graph-hash (source-hash frozen)})
+                     (catch clojure.lang.ExceptionInfo error (rejection error) nil))]
+      {:analysis analysis :runnable runnable})
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 

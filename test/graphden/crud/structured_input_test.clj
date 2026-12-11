@@ -48,3 +48,17 @@
       (is (= :input/invalid-command
              (try (bind/preview {} proposal) nil
                   (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
+
+
+(deftest compiled-runtime-checks-support-editor-inputs
+  (let [field {:kind :input-field :name :request :type :any :whole-bindable? true}
+        graph {:status :checked :coverage {:recursive-availability true}
+               :obligations [{:kind :value-type :trigger :field-read}]
+               :public-input {:root {:kind :input-record :type {:request :any} :fields [field]}
+                              :routes {[:request] field}}}
+        compiled (assoc graph :compiled-input? true)]
+    (is (= :unavailable (:status (structured/project-analysis graph true))))
+    (let [view (structured/project-analysis compiled true)]
+      (is (= :available (:status view)))
+      (is (= [:request] (get-in view [:fields 0 :bind-path]))))
+    (is (= :unavailable (:status (structured/project-analysis (assoc compiled :status :rejected) true))))))

@@ -32,8 +32,8 @@
 
 (defn- graph
   [exec-ctx ctx owner]
-  (or (:analysis (when (some :ref-fn-id (vals (:bindings ctx)))
-                   (run/runnable-input exec-ctx ctx owner)))
+  (or (when (some :ref-fn-id (vals (:bindings ctx)))
+        (run/compiled-analysis exec-ctx ctx owner))
       (structured/analyze ctx owner)))
 
 

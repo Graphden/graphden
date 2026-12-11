@@ -135,12 +135,12 @@
   "Check the exact prospective row against the open field and its compiled postimage."
   [exec-ctx ctx {:keys [fn-id ref-fn-id] :as command} id]
   (let [compiled (when (some #(= "ref" (:expression-kind %)) (vals (:bindings ctx)))
-                   (:analysis (run/runnable-input exec-ctx ctx fn-id)))
+                   (run/compiled-analysis exec-ctx ctx fn-id))
         before (or compiled (input/call-with-types ctx #(structured/analyze ctx fn-id)))
         row (input/call-with-types ctx #(proposed-row ctx before command id))
         after (assoc-in ctx [:bindings (:id row)] row)
         graph (if (or ref-fn-id compiled)
-                (:analysis (run/runnable-input exec-ctx after fn-id))
+                (run/compiled-analysis exec-ctx after fn-id)
                 (structured/analyze after fn-id))]
     (when-not (and (= :available (:status (input/call-with-types after #(structured/project-analysis graph))))
                    (or (nil? ref-fn-id)

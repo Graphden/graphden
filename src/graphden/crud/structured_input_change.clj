@@ -42,8 +42,8 @@
 
 (defn- open-path
   [exec-ctx ctx owner row]
-  (let [opened (or (when (seq (:scope-path row))
-                     (:analysis (run/runnable-input exec-ctx ctx owner)))
+  (let [opened (or (when (some :ref-fn-id (vals (:bindings ctx)))
+                     (run/compiled-analysis exec-ctx ctx owner))
                    (structured/analyze ctx owner))
         address [[owner (:scope-path row)] (:target-path row)]
         path (some #(when (= address (:address (val %))) (key %))
@@ -76,8 +76,8 @@
     ctx
     (fn []
       (when (= action :edit)
-        (let [before (or (when (or (:ref-fn-id row) (seq (:scope-path row)))
-                           (:analysis (run/runnable-input exec-ctx ctx fn-id)))
+        (let [before (or (when (some :ref-fn-id (vals (:bindings ctx)))
+                           (run/compiled-analysis exec-ctx ctx fn-id))
                          (structured/analyze ctx fn-id))]
           (when-not (structured/editable-binding? ctx before binding-id)
             (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))))

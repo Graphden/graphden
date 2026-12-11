@@ -89,6 +89,8 @@
                                  [field (cond-> {:type field-type :nullable? nullable?}
                                           (and (#{:fn :fn-version} entity-name) (= :constraint field))
                                           (assoc :type-constraint? true)
+                                          (and (#{:input-binding :input-binding-version} entity-name) (= :value field))
+                                          (assoc :input-literal? true)
                                           enum-name (assoc :enum-name enum-name))])
                                fields))))
            {}))))

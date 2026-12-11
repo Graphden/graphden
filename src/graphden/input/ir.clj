@@ -1753,6 +1753,27 @@
                (range (inc depth) (inc (count reader-path)))))))
 
 
+(defn- returned-route-handler?
+  [analysis expressions scopes [scope path :as address] parameters external]
+  (let [handler (ids/fn-id "app.common" :assoc-handler)
+        association (ids/fn-id "core.collections" :assoc)
+        argument (fn [name] [scope [(ids/slot-id association name)]])
+        target (argument :value)]
+    (and (<= (count parameters) 1) (seq external)
+         (= handler (get-in analysis [:scopes (second scope) :fn-id]))
+         (= [(ids/slot-id handler :handler)] path)
+         (list-domain/native? analysis scopes scope association
+                              '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+         (= {:op :literal :value {}} (select-keys (get expressions (argument :map)) [:op :value]))
+         (= {:op :literal :value "handler"} (select-keys (get expressions (argument :key)) [:op :value]))
+         (or (= address target)
+             (= {:op :read :source address} (select-keys (get expressions target) [:op :source])))
+         (every? (fn [at]
+                   (let [{:keys [op default-source]} (get expressions at)]
+                     (and (= :supplied op) (nil? default-source))))
+                 external))))
+
+
 (defn- closure-plans
   [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
@@ -1795,11 +1816,8 @@
                                        (= recursion/parameters parameters)
                                        (recursion/step? (get-in analysis [:scopes (second owner) :signature-source :root-entry])
                                                         address analysis))
-                       detachable? (and detached-closures? (not recursive?) (empty? captures) (not (contains? root-dependent scope))
-                                        (or (empty? external-captures)
-                                            (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
-                                                     (declared-record-parameter? analysis scope parameters call-sites callable-type))
-                                                 (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))))]
+                       detachable-frame? (and detached-closures? (not recursive?) (empty? captures)
+                                              (not (contains? root-dependent scope)))]
                    (when-not (and (:capture-resolved? reference)
                                   (or (nil? external-captures) (vector? external-captures)) (vector? parameters)
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
@@ -1825,6 +1843,12 @@
                                                    parameter-owners initializers expressions scope)
                                           external-captures)
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)
+                         detachable? (and detachable-frame?
+                                          (or (empty? external-captures)
+                                              (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
+                                                       (declared-record-parameter? analysis scope parameters call-sites callable-type))
+                                                   (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
+                                              (returned-route-handler? analysis expressions scopes address parameters external)))
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)

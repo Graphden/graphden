@@ -1075,6 +1075,33 @@
     (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) false)))))
 
 
+(deftest route-handler-keeps-only-verified-supplied-cells-after-return
+  (let [handler (ids/fn-id "app.common" :assoc-handler)
+        association (ids/fn-id "core.collections" :assoc)
+        root (random-uuid)
+        scope [root [(random-uuid)]]
+        argument-paths (into {} (map (fn [name] [name [(ids/slot-id association name)]])) [:map :key :value])
+        abi {:base-fn-id association :argument-paths argument-paths
+             :root-entry {:fn-id association :namespace "core.collections" :name :assoc
+                          :args '{:map [:union :null [:map a :any]] :key :any :value :any}
+                          :return :any :effects #{}}}
+        analysis {:scopes {(second scope) {:fn-id handler :signature-source abi}}}
+        scopes {scope abi}
+        argument (fn [name] [scope (argument-paths name)])
+        address [scope [(ids/slot-id handler :handler)]]
+        supplied [[root (conj (second scope) (random-uuid))] [(random-uuid)]]
+        expressions {(argument :map) {:op :literal :value {}}
+                     (argument :key) {:op :literal :value "handler"}
+                     (argument :value) {:op :read :source address}
+                     supplied {:op :supplied :type :text}}
+        proved? (fn [model plan]
+                  (#'ir/returned-route-handler? model plan scopes address [] #{supplied}))]
+    (is (proved? analysis expressions))
+    (is (not (proved? analysis (assoc-in expressions [(argument :key) :value] "other"))))
+    (is (not (proved? analysis (assoc-in expressions [supplied :default-source] (argument :map)))))
+    (is (not (proved? (assoc-in analysis [:scopes (second scope) :fn-id] (random-uuid)) expressions)))))
+
+
 (deftest assoc-materialization-retains-the-inserted-callable-contract
   (let [root (random-uuid) target (random-uuid) writer (random-uuid)
         scope [root []] child [root [writer]]

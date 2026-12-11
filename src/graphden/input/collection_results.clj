@@ -166,6 +166,13 @@
                        (domain/native? analysis scopes child (:fn-id entry) (:args entry) :text #{}))
               :text)))
 
+      (and child (= path (:coll argument-paths))
+           (= [:list :text] expected (get-in bound [:reference :actual-type])
+              (:type (get expressions address)) (get-in analysis [:scopes (second child) :signature :return]))
+           (domain/native? analysis scopes scope (ids/fn-id "core.collections" :sort) '{:coll [:list a]} '[:list a] #{})
+           (domain/native? analysis scopes child (ids/fn-id "core.collections" :keys) '{:map [:map k v]} '[:list k] #{}))
+      expected
+
       (and child (types/list-type? expected)
            (let [elements (set (types/union-members (types/list-elem expected)))]
              (and (elements :null) (elements :text)))

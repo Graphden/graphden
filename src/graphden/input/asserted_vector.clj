@@ -51,3 +51,31 @@
             (assoc-in [tail ::domain/tail-cell?] true))
         expressions))
     expressions))
+
+
+(defn lookup-comparison-read-type
+  "The literal comparison establishes the list contract of its result."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (= scope (:root-scope analysis)) (= path actual-path) (types/list-type? expected))
+    (let [node (get-in analysis [:scopes (second scope)])
+          expected-address [scope expected-path]
+          literal (get expressions expected-address)
+          value (:value literal)
+          literal-type (when (vector? value)
+                         (cond (empty? value) [:list :never]
+                               (every? string? value) [:list :text]))
+          bound (get-in node [:bindings address])
+          child (domain/value-scope analysis expressions address)
+          lookup (get-in scopes [child :root-entry :args])]
+      (when (and child (= :literal (:op literal)) (= expected literal-type)
+                 (= {:kind :value :value value} (get-in node [:bindings expected-address :expression]))
+                 (= :literal (get-in node [:bindings expected-address :reference :mode]))
+                 (not-any? #{address} (keep :source (vals expressions)))
+                 (= expected (:expected-type bound) (get-in expressions [address :type]))
+                 (= :any (get-in bound [:reference :actual-type])
+                    (get-in analysis [:scopes (second child) :signature :return]))
+                 (= #{:coll :key :default} (set (keys lookup))) (= :any (:key lookup) (:default lookup))
+                 (= #{:null [:list :any] '[:map a :any]} (set (types/union-members (:coll lookup))))
+                 (domain/native? analysis scopes scope assertion '{:actual a :expected a} 'a #{})
+                 (domain/native? analysis scopes child (ids/fn-id "core.collections" :get) lookup :any #{}))
+        :any))))

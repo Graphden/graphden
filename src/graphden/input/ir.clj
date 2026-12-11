@@ -3,6 +3,7 @@
    an internal execution IR, not authoring syntax or a production entry point."
   (:require
     [graphden.input.asserted-dictionary :as asserted-dictionary]
+    [graphden.input.asserted-vector :as asserted-vector]
     [graphden.input.callback-input :as callback-input]
     [graphden.input.captures :as captures]
     [graphden.input.collection-results :as collection-results]
@@ -731,6 +732,8 @@
                           (or (when (= expected-type (metadata/asserted-read-type node binding (get-in binding [:reference :actual-type])))
                                 expected-type)
                               (nullable-operands/assertion-read-type (:signature-source node) (second address) expected-type binding))))
+                      (when (empty? additional-types)
+                        (asserted-vector/lookup-comparison-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (collection-results/read-type analysis expressions scopes closures address expected-type
                                                       #(when-let [source (generated-list-source analysis address :operand)]

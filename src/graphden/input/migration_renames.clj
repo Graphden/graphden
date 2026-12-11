@@ -209,6 +209,7 @@
                                  (or inherited (and native-parent? (nil? (:source-slot-id source))) (uuid? predecessor))
                                  (or callable-pin? (primitives type-id) (nominal-data type-id) (contains? erased-aliases alias-id))
                                  (or callable-pin? (= type-id (:type-fn-id source))
+                                     (and (uuid? type-id) (= type-id (get-in erased-aliases [alias-id :callable-pin])))
                                      (and (= any-id (:type-fn-id source))
                                           (= type-id (:type-override-fn-id origin)))
                                      (and native-parent? (= type-id (:type-override-fn-id origin))

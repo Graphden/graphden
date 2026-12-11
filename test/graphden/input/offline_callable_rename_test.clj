@@ -62,11 +62,12 @@
         nominal-id (ids/fn-id module :nullable-sentence)
         packages {:base-fn-defs {:call native} :fn-defs [nominal child]}
         add-namespace (fn [row]
-                        (if (#{owner nominal-id} (:id row))
+                        (if (#{owner nominal-id} (or (:fn-id row) (:id row)))
                           (assoc row :namespace-id namespace-id)
                           row))
         source (-> (original [native nominal child])
                    (update :fn #(mapv add-namespace %))
+                   (update :fn-version #(mapv add-namespace %))
                    (assoc :ns [{:id namespace-id :name module}]))
         changes (fn [snapshot pkgs]
                   (offline-types/canonical-nominals (offline-types/package-fields pkgs snapshot) snapshot))
@@ -75,6 +76,14 @@
         [current] (:fn result)
         [version] (:fn-version result)
         expected [:fn {} [nominal/tag (str nominal-id)]]
+        alias (ids/slot-id owner :fragment)
+        prior (ids/slot-id (ids/fn-id module :call) :func)
+        package-plan (fn [snapshot pkgs]
+                       (let [domains (offline-types/package-fields pkgs snapshot)
+                             aliases (offline-types/structural-aliases domains snapshot)]
+                         (migration/plan snapshot aliases)))
+        projected (some #(when (= (ids/binding-id owner prior) (:id %)) %)
+                        (get-in (package-plan source packages) [:additions :input-binding]))
         changed-history (update source :fn-version
                                 (fn [rows]
                                   (mapv #(if (= (:id stored-type) (:fn-id %))
@@ -83,5 +92,9 @@
     (is (uuid? (:id stored-type)))
     (is (= (:id stored-type) (:id current) (:fn-id version)))
     (is (= expected (:constraint current) (:constraint version)))
+    (is (= [[prior] [alias] (:id stored-type) "projection"]
+           ((juxt :target-path :projection-path :type-override-fn-id :expression-kind) projected)))
     (is (empty? (:fn (changes changed-history packages))))
+    (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %))
+              (:exceptions (package-plan changed-history packages))))
     (is (empty? (:fn (changes source (update packages :fn-defs pop)))))))

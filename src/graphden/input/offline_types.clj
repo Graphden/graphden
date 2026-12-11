@@ -352,6 +352,59 @@
           (:fn-slot source))))
 
 
+(defn- pinned-callable-aliases
+  [{:keys [fields declarations native-ids]} source]
+  (let [[root & siblings] (:branch source)]
+    (when (and (uuid? (:id root)) (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
+      (let [definitions (into {} (map (juxt :fn-id identity)) declarations)
+            stored (into {} (map (juxt :id identity)) (:fn source))
+            members (group-by :fn-slot-id (:fn-slot-version source))
+            versions (group-by :fn-id (:fn-version source))
+            paths (ns-path/path-map (:ns source))
+            bindings (group-by (juxt :fn-id :slot-id) (:binding source))
+            function-shape [:name :anonymous-hash :return-type-fn-id :base-fn-id :element-fn-id :constraint
+                            :lambda-params :expects-effects :input-type-fn-id]
+            member-shape [:fn-id :slot-id :position :input-default]
+            ctx {:fns stored :native-ids native-ids :member-versions members :fn-versions versions}]
+        (into {}
+              (keep (fn [[slot-id {:keys [type type-id module row membership canonical?]}]]
+                      (when (and canonical? (types/fn-type? type) (:source-slot-id row))
+                        (let [owner (:fn-id membership)
+                              source-id (:source-slot-id row)
+                              native (fields source-id)
+                              native-member (:membership native)
+                              base (:fn-id native-member)
+                              spec (get-in definitions [owner :args (keyword (get-in native [:row :name]))])
+                              [origin & others] (bindings [owner source-id])
+                              [birth & tail] (members (:id membership))
+                              {:keys [branch-id change-revision]} birth
+                              constraint (stored type-id)]
+                          (when (and (native-ids base) (= [base] (:parent-ids (stored owner))) (empty? (:parent-ids (stored base)))
+                                     (= module (paths (:namespace-id (stored owner))))
+                                     (not-any? :org-id [(stored owner) (stored base) row (:row native) constraint])
+                                     (:canonical? native) (nil? (get-in native [:row :source-slot-id]))
+                                     (= (keyword (:name row)) (:as spec)) (migration/same-edn? type (:type spec))
+                                     (= (:id origin) (ids/binding-id owner source-id)) (empty? others)
+                                     (= type-id (:type-override-fn-id origin))
+                                     (= (:id membership) (ids/fn-slot-id owner slot-id))
+                                     (= (:id root) branch-id) (empty? tail)
+                                     (immutable-born-row? membership [birth] branch-id change-revision member-shape)
+                                     (immutable-born-row? (stored owner) (versions owner) branch-id change-revision function-shape)
+                                     (empty? (:parent-ids constraint)) (nil? (:namespace-id constraint))
+                                     (some #(and (= type-id (:id %))
+                                                 (migration/same-edn? (mapv % function-shape) (mapv constraint function-shape)))
+                                           (record-types/inline-fn-type-rows-from-form type))
+                                     (immutable-born-row? constraint (versions type-id) branch-id change-revision function-shape)
+                                     (if (= :any (:type native))
+                                       (and (= (:id native-member) (ids/fn-slot-id base source-id))
+                                            (immutable-born-row? native-member (members (:id native-member))
+                                                                 branch-id change-revision member-shape)
+                                            (immutable-born-row? (stored base) (versions base) branch-id change-revision function-shape))
+                                       (callable-binder? native base birth ctx)))
+                            [slot-id {:callable-pin type-id}])))))
+              fields)))))
+
+
 (defn- published-field-revision
   [{:keys [fn-versions fns names paths root versions]}
    {:keys [type type-id module row membership]}]
@@ -405,7 +458,7 @@
                          :fn-versions (group-by :fn-id (:fn-version source))
                          :fns (into {} (map (juxt :id identity)) (:fn source))
                          :paths (ns-path/path-map (:ns source))}]
-    (into (generic-native-aliases domains source)
+    (into (merge (generic-native-aliases domains source) (pinned-callable-aliases domains source))
           (keep (fn [[id {:keys [type type-id module row membership canonical?] :as field}]]
                   (cond
                     (and (nil? (:source-slot-id row)) (native-ids (:fn-id membership)))

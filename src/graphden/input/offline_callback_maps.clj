@@ -244,6 +244,13 @@
       rows)))
 
 
+(defn- planned-source-context
+  [source plan]
+  (let [entities [:fn :fn-slot :slot :input-binding]
+        plan (select-keys plan [:changes :additions])]
+    (source-context source (migration/target-snapshot source (update-vals plan #(select-keys % entities))))))
+
+
 (defn- writer-trace
   [context owner address]
   (loop [address address
@@ -727,6 +734,18 @@
         restored))))
 
 
+(defn- original-handler-entry
+  [graph caller source]
+  (some #(when (= source (::bindings/origin (meta %))) %)
+        (bindings/collect-env-bindings caller graph)))
+
+
+(defn- original-handler-abi
+  [graph caller source]
+  (when-let [entry (original-handler-entry graph caller source)]
+    (routes/callable-writer graph caller entry)))
+
+
 (defn- candidate
   [{:keys [graph functions rows function-versions branch stable-targets] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
@@ -740,8 +759,7 @@
                (< 1 (count (published-parameters target-row)))
                (= [writer caller [] [handler] "ref" target]
                   (mapv raw [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
-      (let [entry (some #(when (= source (::bindings/origin (meta %))) %)
-                        (bindings/collect-env-bindings caller graph))
+      (let [entry (original-handler-entry graph caller source)
             abi (when entry (routes/callable-writer graph caller entry))]
         (when (and (= source (:row abi)) (= (published-parameters target-row) (:parameters abi)))
           (let [scope-support (route-reference-scopes context caller)]
@@ -776,7 +794,7 @@
 
 (defn- route-context
   [source plan branch]
-  (assoc (source-context source (migration/target-snapshot source plan))
+  (assoc (planned-source-context source plan)
          :branch branch
          :original-items (into {} (map (juxt :id identity)) (:binding-list-item source))
          :item-history (group-by :item-id (:binding-list-item-version source))
@@ -796,13 +814,14 @@
                         :selector-declaration selector-declaration
                         :stable-targets single)]
         (with-schema
-          #(reduce (fn [current row]
-                     (let [context (if (identical? current plan) base
-                                       (merge base (source-context source (migration/target-snapshot source current))))]
-                       (if-let [accepted (candidate context row)]
-                         (install current context accepted)
-                         current)))
-                   plan (sort-by :id (filter (comp single :ref-fn-id) possible)))))
+          #(first
+             (reduce (fn [[current context :as state] row]
+                       (if-let [accepted (candidate @context row)]
+                         (let [updated (install current @context accepted)]
+                           [updated (delay (merge base (planned-source-context source updated)))])
+                         state))
+                     [plan (delay base)]
+                     (sort-by :id (filter (comp single :ref-fn-id) possible))))))
       plan)))
 
 
@@ -865,7 +884,7 @@
         forms (filter #(and (not (prior (:id %))) (callback-map/form-data-reader? %))
                       (get-in plan [:additions :input-binding]))]
     (if (seq forms)
-      (let [context (source-context source (migration/target-snapshot source plan))
+      (let [context (planned-source-context source plan)
             form-ids (into #{} (map :id) forms)
             targets (into #{} (map :target-path) forms)
             claims (->> (get-in plan [:additions :input-binding])
@@ -932,8 +951,8 @@
         prior-by-id (into {} (map (juxt :id identity)) prior)
         moved (relocated-lexical-writers original prior-by-id current)]
     (if (seq moved)
-      (let [context (source-context source (migration/target-snapshot source plan))
-            old (source-context source (migration/target-snapshot source before))
+      (let [context (planned-source-context source plan)
+            old (planned-source-context source before)
             versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
             proof {:bindings (:rows context) :fields (:stored-fields context)}
             lexical (filter #(and (not (prior-by-id (:id %))) (callback-map/lexical-reader? proof %)) current)
@@ -1033,23 +1052,40 @@
     plan))
 
 
+(defn- original-nullary?
+  [{:keys [graph cuts latest]} {:keys [fn-id ref-fn-id slot-id id]} revision abi]
+  (when (and graph latest (pos-int? revision) (<= revision latest) (= [] (:parameters abi)))
+    (every? (fn [cut]
+              (let [view (graph cut)
+                    row (get-in view [:binding-by-fn-slot [fn-id slot-id]])
+                    archived (when (= [id ref-fn-id] ((juxt :id :ref-fn-id) row))
+                               (original-handler-abi view fn-id row))]
+                (and (nil? (get-in view [:fn-map ref-fn-id :lambda-params]))
+                     (= [] (:parameters archived))
+                     (= (select-keys abi [:type :type-id :positional :captured])
+                        (select-keys archived [:type :type-id :positional :captured])))))
+            (conj (vec (subseq cuts >= revision < latest)) latest))))
+
+
 (defn- positional-route-scope
-  [{:keys [graph functions rows function-versions branch by-port list-uses] :as context}
+  [{:keys [graph functions rows function-versions branch by-port list-uses reader-history] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
   (let [parameters (published-parameters (functions target))
         [version & later] (function-versions target)
         stamp (stable-binding context source)
         row (rows writer)]
-    (when (and parameters (<= (count parameters) 1) version (empty? later)
+    (when (and (<= (count parameters) 1) version (empty? later)
                (= branch (:branch-id version)) (nil? (:deleted-at version))
                (= parameters (published-parameters version)) stamp
+               (or (some? parameters)
+                   (and reader-history (nil? (:lambda-params (functions target))) (nil? (:lambda-params version))))
                row (= [writer caller [] [handler] "ref" target]
                       (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
-      (let [entry (some #(when (= source (::bindings/origin (meta %))) %)
-                        (bindings/collect-env-bindings caller graph))
-            abi (when entry (routes/callable-writer graph caller entry))
+      (let [abi (original-handler-abi graph caller source)
             [scope & more] (route-reference-scopes context caller)]
-        (when (and scope (empty? more) (= source (:row abi)) (= parameters (:parameters abi))
+        (when (and scope (empty? more) (= source (:row abi))
+                   (if parameters (= parameters (:parameters abi))
+                       (original-nullary? reader-history source (:change-revision stamp) abi))
                    (not-any? :expression-kind (by-port [caller scope [handler]])))
           (let [trace (routes/reference-reader-index graph caller source {})
                 [{:keys [reader origin]} & others] (filter #(= writer (get-in % [:origin :binding-id])) (:reads trace))]
@@ -1061,13 +1097,13 @@
 
 
 (defn replay-positional
-  "Replay an authored unary or nullary handler at its sole original insertion
-   into the route map. Keep the callable and reference version identities."
-  [source plan with-schema]
+  "Replay a proven unary or nullary handler at its original route map
+   insertion. Keep the callable and reference version identities."
+  [source plan with-schema & [reader-history]]
   (let [branch (original-branch source)
         possible (unresolved-handlers source plan)]
     (if (and branch (seq possible))
-      (let [context (route-context source plan branch)
+      (let [context (assoc (route-context source plan branch) :reader-history reader-history)
             targets (with-schema #(into {} (keep (fn [row]
                                                    (when-let [scope (positional-route-scope context row)]
                                                      [(:id row) scope]))) possible))

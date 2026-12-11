@@ -143,7 +143,7 @@
         response-inputs (annotations/replay-action-response source branch-inputs field-domains with-schema history)
         route-inputs (callback-maps/replay source response-inputs with-schema
                                            (get-in packages [:base-fn-defs :_callback-envelope-value]))
-        route-inputs (callback-maps/replay-positional source route-inputs with-schema)
+        route-inputs (callback-maps/replay-positional source route-inputs with-schema @reader-history)
         physical (native-links/replay-direct-writers source route-inputs field-domains with-schema)
         ;; Later passes can make an original nested reader available to its writer.
         replayed (if (= (count (:exceptions verified)) (count (:exceptions physical)))

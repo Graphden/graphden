@@ -706,12 +706,12 @@
          {:name :view :parent :list :args {:items [:selected :visible-trail]}}]
         {:keys [graph impls ids]} (map-fixture definitions)
         lookup (lookups/build-lookups graph)
-        count-env-refs (->> (bindings/collect-env-bindings (:matching-pin-count ids) lookup)
-                            (filter #(= :ref (:kind %)))
-                            (mapv :ref-id))]
-    ;; The parser puts this computation in count's environment. A direct
-    ;; filter call would miss the regression: its cache already saw :item.
-    (is (= [(:matching-pins ids)] count-env-refs))
+        count-refs (->> (bindings/collect-bindings (:matching-pin-count ids) lookup)
+                        (filter #(= :ref (:kind %)))
+                        (mapv :ref-id))]
+    ;; Exercise filter through count so the nested call has to retain the
+    ;; outer item even when count owns the collection binding directly.
+    (is (= [(:matching-pins ids)] count-refs))
     (assert-differential!
       graph impls ids
       [{:entry :view

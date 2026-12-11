@@ -122,18 +122,19 @@
 (defn- nested-receiver
   [{:keys [fields native-ids]} stored field]
   (let [source (stored (:source-slot-id field))
-        native (stored (:source-slot-id source))
         revision (field-history/revision field)
         domain (get fields (:id field))
-        base (get-in fields [(:id native) :membership :fn-id])
         restored? (and (:restore-from-original? revision)
                        (:canonical? domain) (= (:before revision) (:type domain)))
+        direct? (and restored? source (nil? (:source-slot-id source)))
+        native (if direct? source (stored (:source-slot-id source)))
+        base (get-in fields [(:id native) :membership :fn-id])
         erased? (and restored? (= (ids/primitive-fn-id :any) (:type-fn-id source) (:type-fn-id native)))]
     (when (and source native (= (:name field) (:name source))
                (= (:org-id field) (:org-id source) (:org-id native))
                (= (:type-fn-id field) (:before-id revision))
                (or erased? (= (:type-fn-id source) (:type-fn-id field)))
-               (true? (:required field)) (false? (:required source)) (false? (:after-required revision))
+               (true? (:required field)) (or direct? (false? (:required source))) (false? (:after-required revision))
                (contains? native-ids base) (nil? (:source-slot-id native))
                (or restored? (:prior? domain)) (get-in fields [(:id source) :canonical?]))
       {:source (:id source) :native (:id native)})))
@@ -317,7 +318,8 @@
         (or (when direct?
               (single-forward ctx member alias src (:name field) versions birth list?))
             (when (and (or receiver (and (not direct?) ((:scalars ctx) (:type-fn-id field))))
-                       (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner)))
+                       (or (and receiver (= (:source receiver) (:native receiver)))
+                           (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner))))
               (mapv (fn [{:keys [scope lineages] :as trail}]
                       (cond-> (merge (projection member alias [scope [src]] scope src versions) trail)
                         receiver (assoc :receiver (assoc receiver :owners (peek lineages)))))
@@ -390,7 +392,7 @@
                                 claim (cond-> claim (and receiver (seq steps)) (update :steps #(mapv scoped-step %)))]
                           :when (or (not= [row] (by-id (:id row))) (not= [row] (vec visible))
                                     (and steps (not (paths/visible-trail? at-path claim)))
-                                    (and receiver
+                                    (and receiver (not= (:native receiver) (:source receiver))
                                          (let [[r & others] (filter #((:owners receiver) (:fn-id %))
                                                                     (at-path [[] [(:native receiver)]]))]
                                            (not (and r (empty? others) (= "projection" (:expression-kind r))

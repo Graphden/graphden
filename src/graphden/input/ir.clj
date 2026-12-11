@@ -803,24 +803,26 @@
 
 (defn- computed-native-record?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
-  (let [[scope] address
-        {:keys [op target-id binding-id type] into-scope :scope} (get expressions address)
-        bound (get-in analysis [:scopes (second scope) :bindings address])
-        produced (get-in analysis [:scopes (second into-scope)])
-        {:keys [base-fn-id root-entry]} (get scopes into-scope)]
-    (and (= :container-materialization trigger) (empty? additional-types)
-         (= :invoke op) (= :value (get-in bound [:reference :mode]))
-         (uuid? binding-id) (= binding-id (:binding-id bound))
-         (= into-scope [(first scope) (conj (second scope) binding-id)])
-         (uuid? target-id) (= {:kind :ref :fn-id target-id} (:expression bound))
-         (= target-id (:fn-id produced) base-fn-id (:fn-id root-entry))
-         (simple-keyword? (:name root-entry)) (string? (:namespace root-entry))
-         (= target-id (ids/fn-id (:namespace root-entry) (:name root-entry)))
-         (= [base-fn-id root-entry] ((juxt :base-fn-id :root-entry) (:signature-source produced)))
-         (types/record-type? expected-type)
-         (= expected-type type (:expected-type bound) (get-in bound [:reference :actual-type])
-            (get-in produced [:signature :return]) (:return root-entry))
-         (obligations/materializable-record? (update-vals expected-type types/strip-null)))))
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (types/record-type? expected-type)
+             (obligations/materializable-record? (update-vals expected-type types/strip-null)))
+    (when-let [producer (list-domain/value-scope analysis expressions address)]
+      (let [[scope] address
+            {:keys [target-id type]} (get expressions address)
+            bound (get-in analysis [:scopes (second scope) :bindings address])
+            produced (get-in analysis [:scopes (second producer)])
+            {:keys [base-fn-id root-entry]} (get scopes producer)]
+        (and (= expected-type type (:expected-type bound) (get-in bound [:reference :actual-type])
+                (get-in produced [:signature :return]))
+             (or (and (uuid? target-id) (= expected-type (:return root-entry))
+                      (= target-id base-fn-id (:fn-id root-entry))
+                      (simple-keyword? (:name root-entry)) (string? (:namespace root-entry))
+                      (= target-id (ids/fn-id (:namespace root-entry) (:name root-entry)))
+                      (= [base-fn-id root-entry] ((juxt :base-fn-id :root-entry) (:signature-source produced))))
+                 ;; The checked pairs rule can narrow a native map to a
+                 ;; concrete record. Validate each field at consumption.
+                 (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
+                                      {:entries [:list :any]} [:map :any :any] #{})))))))
 
 
 (defn- record-projection

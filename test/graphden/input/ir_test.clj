@@ -567,6 +567,33 @@
       (is (not (#'ir/computed-native-record? analysis {address changed-expr} {source changed-native} changed-check))))))
 
 
+(deftest pairs-to-map-record-retains-a-validator-at-the-consuming-address
+  (let [owner (random-uuid)
+        edge (random-uuid)
+        target (random-uuid)
+        pairs (ids/fn-id "core.collections" :pairs->map)
+        source [owner [edge]]
+        address [[owner []] [(random-uuid)]]
+        shape {:method :keyword :body [:union :input-stream :jsonb]}
+        native {:base-fn-id pairs :argument-paths {:entries [(ids/slot-id pairs :entries)]}
+                :root-entry {:fn-id pairs :namespace "core.collections" :name :pairs->map
+                             :args {:entries [:list :any]} :return [:map :any :any] :effects #{}}}
+        expression {:op :invoke :scope source :binding-id edge :target-id target :type shape}
+        obligation {:kind :container-type :trigger :container-materialization :address address :expected-type shape}
+        analysis {:scopes {[] {:bindings {address {:binding-id edge :expression {:kind :ref :fn-id target}
+                                                    :expected-type shape :reference {:mode :value :actual-type shape}}}}
+                           [edge] {:fn-id target :signature-source native :signature {:return shape}}}
+                  :obligations [obligation]}
+        checked (get-in (#'ir/read-obligations analysis {address expression} {source native} {})
+                        [:value-obligations address])]
+    (is (= [shape] checked))
+    (is (= {:method :get :body "text"}
+           (validator/validate! (first checked) {:method :get :body "text"})))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! (first checked) {:body "text"})))
+    (is (not (#'ir/computed-native-record? analysis {address expression}
+                                          {source (assoc-in native [:root-entry :effects] #{:db})} obligation)))))
+
+
 (deftest computed-map-checks-retain-their-native-read-boundary
   (let [owner (random-uuid)
         read-type (fn [module native field expected actual]

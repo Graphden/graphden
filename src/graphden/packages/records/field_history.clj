@@ -80,7 +80,7 @@
    {:before :text :before-id (ids/primitive-fn-id :text) :after [:union :null :text]
     :source (field "core.collections" :assoc :value) :default-nil? true}
    stylesheet-css
-   {:before :css-source :before-id css-source :after [:union :null :css-source]
+   {:before :css-source :before-id css-source :after [:union :null :text]
     :before-required false :source (field "core.system" :ring-response :body)
     :default-nil? true :restore-from-original? true}
    (field "app.common" :route :method)
@@ -221,7 +221,6 @@
       present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
       response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
       form-body [:union :null :text]
-      stylesheet-css [:union :null [nominal/tag (str css-source)]]
       resource-paths [:union :null [:list :text]]
       (:after revision))))
 

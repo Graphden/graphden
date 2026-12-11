@@ -11,6 +11,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -19,6 +20,8 @@
 (def ^:private router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-ring-response) :func))
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
+(def ^:private method-handler-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+(def ^:dynamic ^:private *application-request* nil)
 
 
 (defn- reject!
@@ -118,17 +121,60 @@
     (fn [] (route-values tree (fn [{:keys [path]}] ((factories path)))))))
 
 
-(defn prepare-stored-factory
-  "Check one mounted factory in its authorized branch snapshot. The binding
-   function supplies the named inputs captured at this exact occurrence."
-  [ctx storage authorize! {:keys [target] :as occurrence} bind-inputs]
+(defn- method-handler-abi
+  [{:keys [fn-id closures scopes]}]
+  (when (owned/owned-fn-id? fn-id)
+    (let [[handler & others]
+          (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters]}]]
+                  (when (and (= owner fn-id) (= [method-handler-port] field)
+                             (= 2 (count raw-envelope-parameters))
+                             (= #{:request :storage-query} (set raw-envelope-parameters)))
+                    (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
+                          target (:fn-id expression)]
+                      (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target))
+                        [target raw-envelope-parameters]))))
+                closures)]
+      (when (seq others) (reject! fn-id))
+      handler)))
+
+
+(defn- attach-method-envelope
+  [owner [target parameters] backend [path methods & children]]
+  (let [[[method key handler] & others]
+        (for [[method data] methods :when (map? data)
+              key [:handler "handler"]
+              :let [handler (get data key)
+                    {:graphden.executor/keys [fn-id lambda-params]} (meta handler)]
+              :when (and (fn? handler) (= target fn-id) (= parameters lambda-params))]
+          [method key handler])]
+    (when-not (and handler (empty? others)) (reject! owner))
+    (let [ring (with-meta (fn [_]
+                            (when-not *application-request* (reject! owner))
+                            (handler {:request *application-request* :storage-query backend}))
+                 (meta handler))]
+      (into [path (assoc-in methods [method key] ring)] children))))
+
+
+(defn- prepare-factory
+  [ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend]
   (let [frozen (if (= editor-route target)
                  (:execution (editor/http-execution-view storage authorize!))
                  (view/collect storage target authorize!))
         {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
         inputs (bind-inputs occurrence (:public-input analysis))
-        context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])]
-    #(runtime/execute context target inputs)))
+        context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
+        handler (when backend (method-handler-abi analysis))
+        factory #(runtime/execute context target inputs)]
+    (if handler
+      #(attach-method-envelope target handler backend (factory))
+      factory)))
+
+
+(defn prepare-stored-factory
+  "Check one mounted factory in its authorized branch snapshot. The binding
+   function supplies the named inputs captured at this exact occurrence."
+  [ctx storage authorize! occurrence bind-inputs]
+  (prepare-factory ctx storage authorize! occurrence bind-inputs nil))
 
 
 (defn- route-inputs
@@ -149,7 +195,7 @@
 
 
 (defn- compile-router
-  [ctx storage authorize! {:keys [router mount-binding mount-root groups bind-inputs]}]
+  [ctx storage authorize! {:keys [router mount-binding mount-root groups bind-inputs]} backend]
   (let [{:keys [detached-binding] :as frozen} (view/collect-for-removal storage router mount-binding authorize!)
         binding (some-> detached-binding rows/normalize)]
     (when-not (and binding (plain-row? binding) (= "ref" (:expression-kind binding))
@@ -159,7 +205,7 @@
           {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
           route (whole-field analysis router (:target-path binding))
           values (prepare storage mount-root groups authorize!
-                          #(prepare-stored-factory ctx storage authorize! % bind-inputs))
+                          #(prepare-factory ctx storage authorize! % bind-inputs backend))
           compiled (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
       #(runtime/with-fresh-call-cache
          (fn [] (runtime/execute compiled router (route-inputs route values)))))))
@@ -170,7 +216,7 @@
    input. Preserve the binding's original address when separating it from
    the assembly. The caller owns branch cache registration and invalidation."
   [ctx options]
-  (source/with-snapshot (:storage ctx) (fn [storage authorize!] (compile-router ctx storage authorize! options))))
+  (source/with-snapshot (:storage ctx) (fn [storage authorize!] (compile-router ctx storage authorize! options nil))))
 
 
 (defn- backend-inputs
@@ -207,7 +253,9 @@
                     prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage backend authorize!) backend)
                     backend-context (assoc ctx ::runtime/named-root [backend (:invoke prepared)])
                     query (runtime/make-single-arg-callable backend-context backend)
-                    build (compile-router ctx storage authorize! (assoc router-options :bind-inputs (partial backend-inputs query)))]
+                    envelope-backend (when (and (owned/owned-fn-id? handler) (owned/owned-fn-id? backend)) query)
+                    build (compile-router ctx storage authorize!
+                                          (assoc router-options :bind-inputs (partial backend-inputs query)) envelope-backend)]
                 [analysis invoke build query]))))
         router-path (whole-field analysis handler [router-port])
         request-path (whole-field analysis handler [request-port])
@@ -221,5 +269,6 @@
       (fn [request]
         (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
               inputs (-> bindings (assoc-in router-path ring) (assoc-in request-path envelope))]
-          (runtime/execute compiled handler inputs)))
+          (binding [*application-request* envelope]
+            (runtime/execute compiled handler inputs))))
       (meta ring))))

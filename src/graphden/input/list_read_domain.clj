@@ -50,8 +50,18 @@
   (native? analysis scopes scope vec-id '{:coll [:list a]} '[:list a] #{}))
 
 
+(defn- native-vector-result?
+  [analysis scopes scope]
+  (or (native-vec? analysis scopes scope)
+      (native? analysis scopes scope (ids/fn-id "core.collections" :reverse)
+               '{:coll [:list a]} '[:list a] #{})
+      (native? analysis scopes scope (ids/fn-id "core.hof" :sort-by)
+               '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
+               '[:list a] #{})))
+
+
 (defn vector-result-type
-  "Match an exact List result already realized by the native vec operation."
+  "Match an exact List result already realized by a verified native operation."
   ([analysis expressions scopes address expected]
    (vector-result-type analysis expressions scopes address expected expected))
   ([analysis expressions scopes [scope :as address] expected carrier]
@@ -61,7 +71,7 @@
          (when (and (= carrier (:type (get expressions address)) (:expected-type binding))
                     (= expected (get-in binding [:reference :actual-type])
                        (get-in analysis [:scopes (second child) :signature :return]))
-                    (native-vec? analysis scopes child))
+                    (native-vector-result? analysis scopes child))
            expected))))))
 
 

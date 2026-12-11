@@ -19,10 +19,12 @@
 (defn- root-id
   [ctx owner]
   (let [roots (filterv #(empty? (get-in ctx [:fns % :parent-ids]))
-                       (inheritance/declaration-order ctx owner))]
-    (when-not (= 1 (count roots))
-      (context/reject! :multiple-implementation-roots {:fn-id owner}))
-    (first roots)))
+                       (inheritance/declaration-order ctx owner))
+        executable (remove #(constructor/record-row? ctx %) roots)]
+    (cond
+      (= 1 (count roots)) (first roots)
+      (= 1 (count executable)) (first executable)
+      :else (context/reject! :multiple-implementation-roots {:fn-id owner}))))
 
 
 (defn- revised-native-field?

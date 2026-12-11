@@ -191,8 +191,10 @@
           replacements (filterv #(= 1 (count (get groups (get-in % [:native :id])))) replacements)
           links (into {} (map (fn [{:keys [field native]}] [(:id field) (:id native)])) replacements)
           inverse (into {} (map (fn [[local native]] [native local])) links)
-          restored (into {} (keep (fn [{:keys [field rich restore?]}]
-                                    (when restore? [(:id field) {:type-id (:type-id field) :physical (:type field) :rich rich}]))) candidates)]
+          restored (into {} (keep (fn [{:keys [owner field rich restore?]}]
+                                    (when restore?
+                                      [(:id field) {:type-id (:type-id field) :physical (:type field)
+                                                    :rich rich :binder-owner owner}]))) candidates)]
       (if (and (empty? links) (empty? restored)) abi
           (assoc abi
                  :argument-paths (update-vals argument-paths #(if (= 1 (count %)) [(get inverse (first %) (first %))] %))

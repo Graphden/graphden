@@ -151,6 +151,7 @@
             hidden (into (native/hidden-input-fields ctx fn-id) (vals (get-in ctx [:source-native-field-links fn-id])))
             fields (:fields (reduce add-field {:by-id {} :by-name {} :fields []}
                                     (remove (comp hidden :id) (mapcat :fields contracts))))
+            fields (native/separate-borrowed-binders ctx order fields)
             structural (into {} (map (juxt :name :type)) fields)
             rich (reduce #(preserve-wrappers %2 %1) structural (distinct (map :type contracts)))
             bindings (into []

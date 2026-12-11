@@ -4,6 +4,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
@@ -57,7 +58,7 @@
   [base fields args return-id return-type]
   {:fields (into {} (map (fn [field]
                            [(:id field) {:type-id (:type-id field) :physical (:type field)
-                                         :rich (get args (:name field))}])) fields)
+                                         :rich (get args (:name field)) :binder-owner base}])) fields)
    :returns {[base return-id] return-type}})
 
 
@@ -97,6 +98,20 @@
                   (context/reject! :native-field-schema-mismatch {:field-id (:id field)}))
                 (descriptor/update-node contract [(:id field)] #(rich-node % rich)))
               contract)) contract (:fields contract)))
+
+
+(defn separate-borrowed-binders
+  "Keep native binders shared within their declaration. A borrowed field's
+   type variables are independent of variables declared in the receiving
+   function's inheritance chain."
+  [ctx declaration-order fields]
+  (let [local (set declaration-order)]
+    (mapv (fn [field]
+            (let [{:keys [binder-owner rich]} (get-in ctx [::fields (:id field)])]
+              (if (and binder-owner (not (local binder-owner)) (types/type-any? types/type-var? rich))
+                (variables/descriptor-in-scope [binder-owner []] field)
+                field)))
+          fields)))
 
 
 (defn return-type

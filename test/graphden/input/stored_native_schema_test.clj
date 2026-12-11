@@ -6,6 +6,7 @@
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
     [graphden.input.generic-runtime :as generic]
+    [graphden.input.native-schema :as native]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-implementations :as implementations]
@@ -21,6 +22,27 @@
 
 
 (use-fixtures :each (fn [run] (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})] (run))))
+
+
+(deftest native-binders-stay-shared-only-within-their-declaration
+  (let [[local upstream unrelated value peer spare own] (repeatedly 7 random-uuid)
+        physical (ids/primitive-fn-id :any)
+        field (fn [id name] {:id id :name name :type-id physical :type :any})
+        first-pair [(field value :value) (field peer :peer)]
+        other (field spare :spare)
+        own (field own :own)
+        args '{:value a :peer a :spare a :own a}
+        ctx (native/execution-context {} {upstream {:native-schema (native/schema upstream first-pair args physical 'a)}
+                                          unrelated {:native-schema (native/schema unrelated [other] args physical 'a)}
+                                          local {:native-schema (native/schema local [own] args physical 'a)}})
+        fields (:fields (native/input-contract ctx {:type (zipmap (keys args) (repeat :any))
+                                                    :fields (conj first-pair other own)}))
+        [a b c d] (mapv :type (native/separate-borrowed-binders ctx [local] fields))]
+    (is (= a b))
+    (is (not= a c))
+    (is (not= a d))
+    (is (not= c d))
+    (is (= 'a d))))
 
 
 (defn- fixture
@@ -44,6 +66,25 @@
 (defn- code
   [f]
   (try (f) (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))
+
+
+(deftest record-parent-contributes-input-without-competing-with-native-implementation
+  (let [{:keys [owner rows trusted]}
+        (fixture {:name :text-input :args {:value :text} :return-type :text}
+                 {:name :with-schema :parent :text-input}
+                 (fn [args _] (runtime/resolve-arg args :value)))
+        [schema-id label-id member-id] (repeatedly 3 random-uuid)
+        rows (-> rows
+                 (assoc-in [:fns schema-id] {:id schema-id :name "ExtraInput" :parent-ids []})
+                 (assoc-in [:fields label-id] {:id label-id :name "label" :required false
+                                               :type-fn-id (ids/primitive-fn-id :text)})
+                 (assoc-in [:members schema-id] [{:id member-id :fn-id schema-id :slot-id label-id :position 0}])
+                 (update-in [:fns owner :parent-ids] conj schema-id))
+        {:keys [invoke analysis]} (input/compile-stored (context/build-context rows) owner trusted)]
+    (is (= #{:value :label} (set (map :name (get-in analysis [:public-input :root :fields])))))
+    (is (= "native value" (invoke {:value "native value" :label "schema value"} {})))
+    (is (= :multiple-implementation-roots
+           (code #(input/compile-stored (context/build-context (update rows :members dissoc schema-id)) owner trusted))))))
 
 
 (deftest cold-generics-keep-nominal-identity-and-native-results

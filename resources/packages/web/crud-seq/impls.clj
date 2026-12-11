@@ -83,9 +83,9 @@
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
   {:_seq-append-load-binding {:impl _seq-append-load-binding :taint-propagate? true}
-   :_seq-remove-load-item _seq-remove-load-item
+   :_seq-remove-load-item {:impl _seq-remove-load-item :materialized-result? true}
    :pkg-delete-guard-reason {:impl pkg-delete-guard-reason :taint-propagate? true}
    :pkg-write-guard-reason {:impl pkg-write-guard-reason :taint-propagate? true}
-   :_seq-update-load-item {:impl _seq-update-load-item :taint-propagate? true}
-   :_seq-move-load-item {:impl _seq-move-load-item :taint-propagate? true}
+   :_seq-update-load-item {:impl _seq-update-load-item :taint-propagate? true :materialized-result? true}
+   :_seq-move-load-item {:impl _seq-move-load-item :taint-propagate? true :materialized-result? true}
    :try-apply-tighten {:impl try-apply-tighten :taint-propagate? true}})

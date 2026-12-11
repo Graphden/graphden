@@ -223,19 +223,21 @@
 
 
 (defn- invoked-materialized-record-type
-  "Validate a native materialized nullable record at a checked native read."
+  "Validate a native materialized nullable record at its invocation or a checked native read."
   [analysis expressions scopes [scope :as address] expected]
   (when (types/union-type? expected)
     (let [arms (set (types/union-members expected))
-          record (first (disj arms :null))]
+          record (first (disj arms :null))
+          bound (get-in analysis [:scopes (second scope) :bindings address])
+          expression (get expressions address)]
       (when (and (= #{:null record} arms) (types/record-type? record)
-                 (materialized-record-consumer? analysis scopes address expected))
+                 (or (and (= :invoke (:op expression)) (= :value (get-in bound [:reference :mode])))
+                     (materialized-record-consumer? analysis scopes address expected)))
         (let [producer (list-domain/value-scope analysis expressions address)
-              entry (get-in scopes [producer :root-entry])
-              bound (get-in analysis [:scopes (second scope) :bindings address])]
+              entry (get-in scopes [producer :root-entry])]
           (when (and producer (true? (:materialized-result? entry))
                      (list-domain/native? analysis scopes producer (:fn-id entry) (:args entry) (:return entry) (:effects entry))
-                     (= expected (:type (get expressions address)) (:expected-type bound)
+                     (= expected (:type expression) (:expected-type bound)
                         (get-in bound [:reference :actual-type])
                         (get-in analysis [:scopes (second producer) :signature :return]))
                      (validatable-type? expected))
@@ -736,6 +738,8 @@
                       (when (empty? additional-types)
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
+                            (when-let [type (list-domain/vector-result-type analysis expressions scopes address expected-type)]
+                              (when (validatable-type? type) type))
                             (when-let [type (conditional/invoked-record-result-type analysis expressions scopes address expected-type)]
                               (when (validatable-type? type) type))
                             (let [checked (collection-results/bounded-read-type analysis expressions scopes address expected-type)]

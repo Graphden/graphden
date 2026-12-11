@@ -880,7 +880,7 @@
 
 
 (defn- container-validator
-  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  [analysis expressions scopes callback-records {:keys [address trigger expected-type additional-types]}]
   (let [[scope path] address
         native (get scopes scope)
         binding (get-in analysis [:scopes (second scope) :bindings address])
@@ -906,13 +906,15 @@
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
-        supplied-boundary? (and (= source address) (empty? (second scope)) (empty? additional-types)
+        supplied-boundary? (and (= source address) (empty? additional-types)
                                 (supplied-record? expressions address expected-type)
                                 (validatable-record? expected-type)
-                                (some (fn [node]
-                                        (= [address :input-field true]
-                                           ((juxt :address :kind :whole-bindable?) node)))
-                                      (vals (get-in analysis [:public-input :routes]))))
+                                (or (contains? callback-records address)
+                                    (and (empty? (second scope))
+                                         (some (fn [node]
+                                                 (= [address :input-field true]
+                                                    ((juxt :address :kind :whole-bindable?) node)))
+                                               (vals (get-in analysis [:public-input :routes]))))))
         supplied-native? (and native-input? (not flat-record?) (empty? additional-types)
                               (or (= :record (:op expression))
                                   (record-projection analysis expressions address expected-type))
@@ -1064,7 +1066,7 @@
                 (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)
                                                                               (assoc-callable-record-source analysis expressions scopes closures entry))]
                                                             {:source record :required (vec (sort (keys expected-type))) :key-type :any}
-                                                            (container-validator analysis expressions scopes entry))]
+                                                            (container-validator analysis expressions scopes callback-records entry))]
                   (cond-> (assoc-in plan [:container-obligations address] (dissoc proof :source))
                     (contains? whole source) (update-in [:whole-record-inputs source]
                                                         #(if (= :keyword %) :keyword key-type))))

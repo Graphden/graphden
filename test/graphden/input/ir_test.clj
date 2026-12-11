@@ -225,7 +225,7 @@
                  :reference {:mode :projection :actual-type type}}
         analysis {:scopes {[use-id] {:bindings {address binding}}}}
         check (fn [impl]
-                (try (#'ir/container-validator analysis expressions {(first address) impl}
+                (try (#'ir/container-validator analysis expressions {(first address) impl} #{}
                                                {:address address :expected-type type :trigger :container-materialization})
                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
     (is (= {:source source :required [:uri] :key-type :any} (check abi)))
@@ -238,10 +238,10 @@
                   direct-leaf {:op :supplied :type :text}}
           obligation {:address address :expected-type type :trigger :container-materialization}]
       (is (= {:source address :required [:uri] :key-type :any}
-             (#'ir/container-validator analysis record {(first address) abi} obligation)))
+             (#'ir/container-validator analysis record {(first address) abi} #{} obligation)))
       (is (thrown? clojure.lang.ExceptionInfo
             (#'ir/container-validator analysis (assoc-in record [direct-leaf :op] :literal)
-                                      {(first address) abi} obligation))))
+                                      {(first address) abi} #{} obligation))))
     (let [field-type [:union :null :uuid]
           nullable-record {:uri field-type}
           supplied (-> expressions
@@ -254,7 +254,7 @@
           impl (assoc-in abi [:root-entry :args :request] nullable-record)
           obligation {:address address :expected-type nullable-record :trigger :container-materialization}
           check #(#'ir/container-validator (assoc-in analysis [:scopes [use-id] :bindings address] %1)
-                                           %2 {(first address) impl} obligation)]
+                                           %2 {(first address) impl} #{} obligation)]
       (is (= {:source source :required [:uri] :key-type :any} (check projected supplied)))
       (is (thrown? clojure.lang.ExceptionInfo
             (check projected (assoc-in supplied [leaf :optional-native-read?] true))))
@@ -262,26 +262,28 @@
             (check (assoc-in projected [:reference :source] address) supplied))))))
 
 
-(deftest public-record-materialization-requires-supplied-fields
-  (let [scope [(random-uuid) []]
-        path [(random-uuid)]
-        address [scope path]
-        body [scope (conj path (random-uuid))]
-        domain [:union :input-stream :jsonb]
-        type {:body domain}
-        route {:kind :input-field :address address :whole-bindable? true}
-        analysis {:public-input {:routes {[:request] route}}}
-        expressions {address {:op :record :type type :fields [[:body body]]}
-                     body {:op :supplied :type domain}}
-        obligation {:address address :expected-type type :trigger :container-materialization}
-        check #(#'ir/container-validator %1 %2 {} obligation)]
-    (is (= {:source address :required [:body] :key-type :any}
-           (check analysis expressions)))
-    (is (thrown? clojure.lang.ExceptionInfo
-          (check (assoc-in analysis [:public-input :routes [:request] :whole-bindable?] false)
-                 expressions)))
-    (is (thrown? clojure.lang.ExceptionInfo
-          (check analysis (assoc-in expressions [body :op] :invoke))))))
+(deftest record-materialization-requires-a-proven-input-and-supplied-fields
+  (doseq [callback? [false true]]
+    (let [scope [(random-uuid) (if callback? [(random-uuid)] [])]
+          path [(random-uuid)]
+          address [scope path]
+          body [scope (conj path (random-uuid))]
+          domain [:union :input-stream :jsonb]
+          type {:body domain}
+          route {:kind :input-field :address address :whole-bindable? true}
+          analysis (if callback? {} {:public-input {:routes {[:request] route}}})
+          callbacks (if callback? #{address} #{})
+          expressions {address {:op :record :type type :fields [[:body body]]}
+                       body {:op :supplied :type domain}}
+          obligation {:address address :expected-type type :trigger :container-materialization}
+          check #(#'ir/container-validator %1 %2 {} %3 obligation)]
+      (is (= {:source address :required [:body] :key-type :any}
+             (check analysis expressions callbacks)))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (check (assoc-in analysis [:public-input :routes [:request] :whole-bindable?] false)
+                   expressions #{})))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (check analysis (assoc-in expressions [body :op] :invoke) callbacks))))))
 
 
 (deftest projected-lookup-records-keep-nested-supplied-validators
@@ -308,7 +310,7 @@
                      nested {:op :record :fields [[:mode leaf]] :type (:inputs type)}
                      leaf {:op :supplied :type mode-type}}
         obligation {:address address :expected-type type :trigger :container-materialization}
-        check #(#'ir/container-validator analysis % {scope abi} obligation)]
+        check #(#'ir/container-validator analysis % {scope abi} #{} obligation)]
     (is (= {:source source :required [:inputs] :key-type :any} (check expressions)))
     (doseq [unproved [(assoc-in expressions [leaf :type] :text)
                       (assoc-in expressions [leaf :optional-native-read?] true)

@@ -1,5 +1,5 @@
 (ns graphden.input.wire-values
-  "Exact literal transport for structured input authoring and closed Run scalars."
+  "Exact literal transport for authoring and unambiguous structured Run values."
   (:require
     [graphden.executor.browser-plan :as wire]
     [graphden.types.core :as types]))
@@ -56,18 +56,35 @@
         (throw error)))))
 
 
-(defn keyword-routes
+(defn tagged-map?
+  "A raw vector is invalid for a dictionary or record, including nullable ones."
+  [type]
+  (let [base (types/resolve-alias type)
+        members (if (types/union-type? base) (map types/resolve-alias (types/union-members base)) [base])
+        map-member? (some-fn types/map-type? types/record-type?)]
+    (and (some map-member? members)
+         (every? #(or (= :null %) (map-member? %)) members))))
+
+
+(defn argument-formats
   [surface]
-  (into [] (keep (fn [[path {:keys [kind type]}]]
-                   (when (and (= :input-field kind) (scalar-modes type)) path)))
+  (into {} (keep (fn [[path {:keys [kind type]}]]
+                   (when (= :input-field kind)
+                     (cond
+                       (scalar-modes type) [path :keyword]
+                       (tagged-map? type) [path :map]))))
         (:routes surface)))
 
 
 (defn decode-arguments
-  [keyword-paths args]
-  (reduce (fn [value path]
-            (let [literal (get-in value path)]
-              (if (and (vector? literal) (= "keyword" (first literal)))
-                (assoc-in value path (decode-literal [:keyword] literal))
-                value)))
-          args keyword-paths))
+  [formats args]
+  (reduce-kv (fn [value path format]
+               (let [literal (get-in value path)]
+                 (if (vector? literal)
+                   (case format
+                     :keyword (assoc-in value path (decode-literal [:keyword] literal))
+                     :map (if (contains? #{"map" "nil"} (first literal))
+                            (assoc-in value path (decode-typed-literal literal))
+                            value))
+                   value)))
+             args formats))

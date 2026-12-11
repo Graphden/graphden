@@ -12,6 +12,20 @@ function structuredRunValueKind(type) {
   return 'json';
 }
 
+function structuredRunMapFormat(host, label, path) {
+  const format = document.createElement('select');
+  format.className = 'arg-value-edit-input';
+  format.setAttribute('aria-label', 'Value format for ' + path.join('.'));
+  format.add(new Option('JSON', 'json'));
+  format.add(new Option('Tagged JSON', 'tagged'));
+  host.insertBefore(format, label);
+  return format;
+}
+
+function isTaggedRunMap(value) {
+  return Array.isArray(value) && (value[0] === 'map' || value[0] === 'nil');
+}
+
 function structuredRunLeaf(field, host, path) {
   const modes = field['scalar-input-modes'];
   const kind = modes?.length ? 'scalar' : structuredRunValueKind(field.type);
@@ -53,6 +67,8 @@ function structuredRunLeaf(field, host, path) {
       },
     };
   }
+
+  const format = field['tagged-map-input?'] ? structuredRunMapFormat(host, label, path) : null;
 
   // An explicit empty string is a value. An optional empty text entry
   // needs a way to opt back out without submitting that empty value.
@@ -99,6 +115,7 @@ function structuredRunLeaf(field, host, path) {
       }
       return () => {
         control.value = raw;
+        if (format) format.value = isTaggedRunMap(value) ? 'tagged' : 'json';
         control.removeAttribute('aria-invalid');
         edited = present;
         if (include) {
@@ -120,6 +137,10 @@ function structuredRunLeaf(field, host, path) {
       if (kind === 'int' && !Number.isSafeInteger(value)) return fail('Enter an integer within the supported range.');
       if (kind === 'number' && !Number.isFinite(value)) return fail('Enter a finite number.');
       if (kind === 'json' && control.value.trim() === '') return fail('Enter a JSON value.');
+      if (format?.value === 'tagged' && !isTaggedRunMap(value)) return fail('Enter a tagged map or nil.');
+      if (format?.value === 'json' && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
+        return fail('Enter a JSON object or null.');
+      }
       return {value};
     },
   };

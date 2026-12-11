@@ -63,6 +63,7 @@
           modes (when-not fields (wire-values/scalar-modes type))
           info (cond-> (select-keys node [:kind :name :required :required-now?])
                  modes (assoc :scalar-input-modes modes)
+                 (and (not fields) (wire-values/tagged-map? type)) (assoc :tagged-map-input? true)
                  bindable? (assoc :bind-path path :type type)
                  renameable? (assoc :rename-path path))]
       (if fields

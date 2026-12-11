@@ -24,9 +24,9 @@
   (let [{:keys [owner context]} (keyword-field)
         graph (structured/analyze context owner)
         surface (:public-input graph)
-        paths (wire/keyword-routes surface)
+        paths (wire/argument-formats surface)
         binding-id (random-uuid)]
-    (is (= [[:method]] paths))
+    (is (= {[:method] :keyword} paths))
     (is (= [:text :keyword :null]
            (get-in (structured/project-analysis graph true) [:fields 0 :scalar-input-modes])))
     (doseq [expected ["false" "" "null" ":delete" :delete :http/delete nil]]
@@ -49,7 +49,7 @@
         body (request/read-json-body {:body "{\"argument\":[\"keyword\",null,\"delete\"]}"})]
     (is (nil? (wire/scalar-modes type)))
     (is (= ["keyword" nil "delete"] (wire/decode-literal (wire/scalar-modes type) (:argument body))))
-    (is (= body (wire/decode-arguments (wire/keyword-routes surface) body)))))
+    (is (= body (wire/decode-arguments (wire/argument-formats surface) body)))))
 
 
 (deftest editable-compound-literals-preserve-key-kinds-and-tag-shaped-vectors
@@ -64,3 +64,23 @@
     (is (= {:edit-value nil} (wire/edit-literal nil nil)))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
           (wire/decode-typed-literal ["map" [["status" ["keyword" nil ""]]]])))))
+
+
+(deftest only-map-and-null-paths-decode-tagged-run-maps
+  (let [value {:method :post :header ":post" :data {"key" [["nil"] ["map" []]]}}
+        encoded (:edit-value (wire/edit-literal nil value))
+        map-type [:union :null {:method :keyword :header :text :data [:map :text :any]}]
+        list-type [:union :null [:map :text :any] [:list :any]]
+        surface {:routes {[:options :record] {:kind :input-field :type map-type}
+                          [:untyped] {:kind :input-field :type :any}
+                          [:collection] {:kind :input-field :type list-type}}}
+        formats (wire/argument-formats surface)
+        args {:options {:record encoded} :untyped encoded :collection encoded}]
+    (is (= {[:options :record] :map} formats))
+    (is (= (assoc-in args [:options :record] value) (wire/decode-arguments formats args)))
+    (is (= {:options {:record nil}} (wire/decode-arguments formats {:options {:record ["nil"]}})))
+    (is (= {:options {:record {:method "GET"}}}
+           (wire/decode-arguments formats {:options {:record {:method "GET"}}})))
+    (is (= {} (wire/decode-arguments formats {})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid structured literal"
+          (wire/decode-arguments formats {:options {:record ["map" "not-entries"]}})))))

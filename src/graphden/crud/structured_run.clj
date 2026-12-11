@@ -296,8 +296,8 @@
       (let [ctx (assoc ctx :storage storage)
             {:keys [frozen invocation roots refs public]} (invocation-input ctx storage authorize! root args)
             {:keys [invoke surface targets] :as prepared} (prepare ctx invocation root)
-            keyword-paths (input/call-with-types invocation #(wire-values/keyword-routes surface))
-            clean-args (fn [sent] (wire-values/decode-arguments keyword-paths (remaining-args (if (nil? sent) {} sent) refs)))
+            formats (input/call-with-types invocation #(wire-values/argument-formats surface))
+            clean-args (fn [sent] (wire-values/decode-arguments formats (remaining-args (if (nil? sent) {} sent) refs)))
             supplied (clean-args args)
             graph-hash (source-hash frozen)]
         (arguments/route-values surface supplied)

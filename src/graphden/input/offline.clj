@@ -183,7 +183,8 @@
                positioned (route-assembly/replay source annotated original trusted)
                defaults (route-assembly/replay-default-responses source positioned original trusted)
                mounted (route-assembly/replay-route-mount source defaults original trusted)
-               ordinary (ordinary-captures/replay source mounted original trusted)
+               headers (route-assembly/replay-header-defaults source mounted original trusted)
+               ordinary (ordinary-captures/replay source headers original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]
                lexical (lexical-callbacks/replay source sidebar original trusted graph-routes)]

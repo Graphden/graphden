@@ -117,6 +117,29 @@
       (into #{} (comp (filter used?) (mapcat val)) (:readers-by-origin trace)))))
 
 
+(defn- immutable-writer-stamps
+  [source]
+  {:branch (get-in source [:branch 0 :id])
+   :writers (group-by :binding-id (:binding-version source))
+   :functions (group-by :fn-id (:fn-version source))})
+
+
+(defn- append-member
+  [plan target input slot stamp version-kind]
+  (let [members (filter #(= input (:fn-id %)) (:fn-slot target))
+        member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot
+                :position (inc (reduce max -1 (map :position members)))}
+        version (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]) member)
+                       :fn-slot-id (:id member)
+                       :id (migration/derived-id version-kind (:id member) (:id stamp)))]
+    (if (or (some #(= (:id member) (:id %)) (:fn-slot target))
+            (some #(= (:id version) (:id %)) (:fn-slot-version target)))
+      plan
+      (-> plan
+          (update-in [:additions :fn-slot] conj member)
+          (update-in [:additions :fn-slot-version] conj version)))))
+
+
 (defn- default-response-claim
   [source history graph indexed emitted [preset body field]]
   (let [namespace "web.reitit.text"
@@ -205,10 +228,7 @@
           [reader & others] members
           scope (:uses reader)
           leaf (:slot-id reader)
-          stamp (ordinary/archived-writer-stamp
-                  {:branch (get-in source [:branch 0 :id])
-                   :writers (group-by :binding-id (:binding-version source))
-                   :functions (group-by :fn-id (:fn-version source))} writer)]
+          stamp (ordinary/archived-writer-stamp (immutable-writer-stamps source) writer)]
       (when (and stamp (= app-mounts (:ref-fn-id writer))
                  (= [error-router] (get-in graph [:fn-map app-router :parent-ids]))
                  (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
@@ -235,35 +255,97 @@
                (= [app-router [] [field] "ref" app-mounts]
                   (mapv existing [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
                (not-any? #(= field (:slot-id %)) members))
-        (let [member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field
-                      :position (inc (reduce max -1 (map :position members)))}
-              version (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]) member)
-                             :fn-slot-id (:id member)
-                             :id (migration/derived-id :archived-route-mount-member-version (:id member) (:id stamp)))
-              projection {:id (migration/derived-id :archived-route-mount-reader writer-id)
+        (let [projection {:id (migration/derived-id :archived-route-mount-reader writer-id)
                           :fn-id app-router :scope-path scope :target-path [leaf] :expression-kind "projection"
                           :value-present false :projection-scope-path [] :projection-path [field]}
-              candidate (positional/install-projections plan target [projection] [stamp])]
-          (if (or (= plan candidate) (some #(= (:id member) (:id %)) (:fn-slot target))
-                  (some #(= (:id version) (:id %)) (:fn-slot-version target)))
+              declared (append-member plan target input field stamp :archived-route-mount-member-version)
+              candidate (positional/install-projections declared target [projection] [stamp])]
+          (if (or (= plan declared) (= declared candidate))
             plan
             (try
-              (let [region (-> indexed
-                               (update-in [:members input] (fnil conj []) member)
+              (let [member (peek (get-in candidate [:additions :fn-slot]))
+                    region (-> indexed
+                               (update-in [:members input] into [member])
                                (assoc-in [:bindings app-router] (conj (filterv #(not= writer-id (:id %)) rows) projection)))
                     result (compile/compile-stored (view/collect-frozen app-router region) app-router trusted)
                     public (get-in result [:analysis :public-input :routes [:routes]])]
                 (if (= [:input-field true [[app-router []] [field]]]
                        ((juxt :kind :whole-bindable? :address) public))
-                  (-> candidate
-                      (update-in [:additions :fn-slot] conj member)
-                      (update-in [:additions :fn-slot-version] conj version)
-                      (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                      (not (and (= :cross-reference-input code) (= writer-id id)))) %)))
+                  (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
+                                                             (not (and (= :cross-reference-input code) (= writer-id id)))) %))
                   plan))
               (catch clojure.lang.ExceptionInfo error
                 (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                   plan
                   (throw error))))))
         plan))
+    plan))
+
+
+(defn- header-default-claim
+  [graph history stamps owner]
+  (let [merge-in (ids/fn-id "core.collections" :merge-in)
+        merger (ids/fn-id "core.collections" :_merge-in-fn)
+        port (ids/slot-id merger :defaults)
+        target (ids/fn-id "web.ring-adapter" :default-security-headers)
+        writer (get-in graph [:binding-by-fn-slot [owner port]])
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        readers (reference-readers graph owner writer)
+        [reader & others] readers
+        [call & other-uses] (:uses reader)
+        [allocation & other-allocations] (:callbacks reader)
+        callback-port (ids/slot-id (ids/fn-id "core.collections" :update-in) :f)]
+    (when (and stamp (= [merge-in] (get-in graph [:fn-map owner :parent-ids]))
+               (= target (:ref-fn-id writer))
+               (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
+               reader (empty? others) call (empty? other-uses) (empty? other-allocations)
+               (= [owner callback-port merger call] allocation)
+               (= call (ids/binding-id merge-in callback-port))
+               (= [merger port] ((juxt :fn-id :slot-id) reader))
+               (uuid? (:item-id reader))
+               (revisions/same-readers? history owner writer readers reference-readers))
+      {:source writer :stamp stamp :scope [call]})))
+
+
+(defn replay-header-defaults
+  "Keep the security-header defaults in the original update allocation."
+  [source plan history trusted]
+  (if-let [graph (when (:graph history) ((:graph history) (:latest history)))]
+    (let [stamps (immutable-writer-stamps source)
+          owners (map (partial ids/fn-id "web.ring-adapter") [:router-ring-response :secure-headers-wrap])]
+      (reduce (fn [current owner]
+                (if-let [{:keys [stamp scope] {writer :id port :slot-id target :ref-fn-id} :source}
+                         (header-default-claim graph history stamps owner)]
+                  (let [snapshot (migration/target-snapshot source current)
+                        index (context-index snapshot)
+                        rows (get-in index [:bindings owner])
+                        existing (some #(when (= writer (:id %)) %) rows)
+                        input (get-in index [:fns owner :input-type-fn-id])
+                        member? (some #(= port (:slot-id %)) (get-in index [:members input]))]
+                    (if (and (uuid? input) (contains? (:fns index) input) (not member?)
+                             (= [owner [] [port] "ref" target]
+                                (mapv existing [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+                      (let [declared (append-member current snapshot input port stamp :archived-header-default-member-version)
+                            row {:id (migration/derived-id :archived-header-default-reader writer scope)
+                                 :fn-id owner :scope-path scope :target-path [port] :expression-kind "projection"
+                                 :value-present false :projection-scope-path [] :projection-path [port]}
+                            candidate (positional/install-projections declared snapshot [row] [stamp])]
+                        (if (and (not= current declared) (not= declared candidate))
+                          (try
+                            (let [region (context-index (migration/target-snapshot source candidate))
+                                  analysis (:analysis (compile/analyze-stored (view/collect-frozen owner region) owner trusted))
+                                  [edge & extras] (filter #(= [[owner scope] [port]] (:from %)) (:projections analysis))]
+                              (if (and (= :checked (:status analysis)) edge (empty? extras)
+                                       (= [[owner []] [port]] (:source edge)))
+                                (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
+                                                                          (not (and (= :cross-reference-input code) (= writer id)))) %))
+                                current))
+                            (catch clojure.lang.ExceptionInfo error
+                              (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                                current
+                                (throw error))))
+                          current))
+                      current))
+                  current))
+              plan owners))
     plan))

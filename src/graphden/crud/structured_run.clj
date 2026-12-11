@@ -113,18 +113,33 @@
      :invoke invoke :targets targets :trusted trusted}))
 
 
+(defn- configured-data-return
+  "A pure graph with no public arguments keeps its configured values on the JVM.
+   Its dictionary result is still validated and bounded by the HTTP codec."
+  [analysis]
+  (let [result (get-in analysis [:scopes [] :signature :return])]
+    (when (and (= {} (get-in analysis [:public-input :root :type]))
+               (= [:map :any :any] result)
+               (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis))))
+      result)))
+
+
 (defn- prepare-run
   "Check the separate HTTP argument and result contracts of a compiled graph."
   [ctx frozen root {:keys [analysis invoke targets trusted]}]
   (let [comparison? (comparison/direct-input? ctx frozen root trusted analysis)
         surface (:public-input analysis)
         callable-allowed? (internal-callable-fields analysis)
+        configured-return (when-not comparison? (configured-data-return analysis))
         result-type (input/call-with-types
                       frozen
                       (fn []
                         (when-not comparison? (values/contract (get-in surface [:root :type])))
-                        (check-scopes! analysis callable-allowed? comparison?)
-                        (values/contract (get-in analysis [:scopes [] :signature :return]))))]
+                        (if configured-return
+                          (do (run! #(check-jvm-signature! (:signature %)) (vals (:scopes analysis)))
+                              (validator/checked-type configured-return))
+                          (do (check-scopes! analysis callable-allowed? comparison?)
+                              (values/contract (get-in analysis [:scopes [] :signature :return]))))))]
     {:analysis analysis :targets targets
      :declared-effects (into #{} (mapcat #(get-in % [:signature :effects])) (vals (:scopes analysis)))
      :validate-args! (when comparison? comparison/check-args!)

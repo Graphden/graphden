@@ -19,6 +19,30 @@
 (use-fixtures :once (golden/fixture (ns-name *ns*)))
 
 
+(deftest configured-pure-dictionary-run-keeps-the-result-wire-boundary
+  (let [root (random-uuid)
+        nested [(random-uuid)]
+        type [:map :any :any]
+        signature {:execution #{:jvm-server} :effects #{} :return type}
+        analysis {:public-input {:root {:type {}}}
+                  :scopes {[] {:signature signature :configured-contract {:type {}}}
+                           nested {:signature signature :configured-contract {:type {:form-data type}}}}}
+        prepare (fn [analysis result]
+                  (#'run/prepare-run {} {} root {:analysis analysis :invoke (constantly result)}))
+        rejection (fn [action]
+                    (try (action) (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))
+        result {:name "configured"}
+        approved (prepare analysis result)
+        opaque (prepare analysis {:value (Object.)})]
+    (is (= {} (:free-slots approved)))
+    (is (= result ((:invoke approved) {} {})))
+    (is (= :browser-plan/unsupported (rejection #((:invoke opaque) {} {}))))
+    (is (= :browser-plan/unsupported
+           (rejection #(prepare (assoc-in analysis [:public-input :root :type] {:form-data type}) result))))
+    (is (= :browser-plan/unsupported
+           (rejection #(prepare (assoc-in analysis [:scopes nested :signature :effects] #{:db}) result))))))
+
+
 (defn- migrate-floor!
   [storage floor]
   (binding [access/*offline?* true]

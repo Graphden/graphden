@@ -68,13 +68,14 @@
                     (get-in ir [:scopes scope :argument-paths])))
             (token
               [anchor address]
-              (let [memo-address [anchor address]]
+              (let [expression (get-in ir [:expressions address])
+                    memo-address [(if (#{:literal :supplied :closure} (:op expression)) ::leaf anchor) address]]
                 (if-let [entry (find @result memo-address)]
                   (val entry)
                   (let [{:keys [op source value fields scope target-id binding-id type memo-type memo-read-checks
                                 default default-source projected-root-writer? memo-value-owner]
                          ::list-domain/keys [tail-cell?]}
-                        (get-in ir [:expressions address])
+                        expression
                         type (or memo-type type)
                         known (if (= :supplied op) (get supplied address default) value)
                         value (cond

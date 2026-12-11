@@ -639,7 +639,7 @@
 
 
 (defn- value-addresses
-  [source writers migrated-lists cross-references plan history domains package-namespaces forwards prepared]
+  [source writers migrated-lists cross-references plan history domains reader-history forwards prepared]
   (let [[root & other-roots] (filter #(nil? (:base-branch-id %)) (:branch source))
         branch-ids (into #{} (map :id) (:branch source))]
     (when (and root (empty? other-roots) (empty? (:branch-merge source))
@@ -661,7 +661,6 @@
                                           owners (filter candidates (lookups/inheritance-chain* id graph))))
                                 {} (:fn source))
             versions (group-by :binding-id (:binding-version source))
-            reader-history (delay (revisions/reader-history source package-namespaces))
             births (memoize (fn [id] (when-let [rows (versions id)] (historical-identity (first rows) rows))))
             with-edges (fn [id index] (assoc index :callback-edges (frames/evidence graph id index history births)))
             index (memoize (fn [id]
@@ -818,10 +817,9 @@
 (defn- addresses
   "Find all unchanged paths of a literal or reference. Require
    the same native readers for every definition inheriting the writer."
-  [source cross-references with-schema migrated-lists plan history domains packages forwards prepared]
+  [source cross-references with-schema migrated-lists plan history domains reader-history forwards prepared]
   (when-let [writers (seq (filter #(and (cross-references (:id %)) (value-expression? %)) (:binding source)))]
-    (let [package-namespaces (into #{} (map :namespace) (:fn-defs packages))]
-      (with-schema #(value-addresses source writers migrated-lists cross-references plan history domains package-namespaces forwards prepared)))))
+    (with-schema #(value-addresses source writers migrated-lists cross-references plan history domains reader-history forwards prepared))))
 
 
 (defn- stamped-row
@@ -905,16 +903,23 @@
           {} (public-claims bindings found)))
 
 
+(defn original-revisions
+  "Keep one lazy set of original revision graphs for successive replay passes."
+  [source packages]
+  (delay (revisions/reader-history source (into #{} (map :namespace) (:fn-defs packages)))))
+
+
 (defn replay
   "Lower proven single readers directly. Keep a shared writer in its
    declaration and let its readers project the same evaluated value."
-  [source plan cross-references packages & [with-schema history domains forwards prepared]]
+  [source plan cross-references packages & [with-schema history domains forwards prepared reader-history]]
   (let [emitted-refs (into #{} (keep #(when (= "ref" (:expression-kind %)) (:id %)))
                            (get-in plan [:additions :input-binding]))
         migrated-lists (into #{} (keep #(when (and (:list-append %) (emitted-refs (:id %))) (:id %))) (:binding source))
         proofs (borrowed/verified source plan domains)
         domains (reduce-kv (fn [fields id proof] (assoc-in fields [id ::public-bindings/receipt] proof)) domains proofs)
-        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan history domains packages forwards prepared)
+        found (addresses source cross-references (or with-schema (original-schema packages)) migrated-lists plan history domains
+                         (or reader-history (original-revisions source packages)) forwards prepared)
         bindings (into {} (map (juxt :id identity)) (:binding source))
         types (into {} (map (juxt :id :type-fn-id)) (:slot source))
         versions (group-by :binding-id (:binding-version source))

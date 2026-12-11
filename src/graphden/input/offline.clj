@@ -12,6 +12,7 @@
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-forward :as forward]
+    [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
@@ -72,11 +73,11 @@
 
 
 (defn- install-scoped-writers
-  [source plan packages with-schema history field-domains forwards]
+  [source plan packages with-schema history field-domains forwards reader-history]
   (let [cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         {:keys [addresses additions borrowed-types implicit-members]}
         (scoped/replay source plan cross-references packages with-schema history
-                       (:fields field-domains) forwards (:prepared field-domains))]
+                       (:fields field-domains) forwards (:prepared field-domains) reader-history)]
     (if (seq addresses)
       (let [locate (fn [id row]
                      (if-let [[scope path] (addresses id)]
@@ -114,6 +115,7 @@
         forwards (forward/claims source with-schema {:lists list-result :domains field-domains})
         aliases (reference-alias/claims source (:prepared field-domains) with-schema)
         history (frames/original-history source forward/history)
+        reader-history (scoped/original-revisions source packages)
         replacements (when (and field-domains history)
                        (native-links/claims source field-domains with-schema history))
         plan (-> (migration/plan canonical structural-aliases forwards aliases replacements)
@@ -126,7 +128,7 @@
         ;; Query bindings can be dependencies of the scoped callback writers.
         plan (query/replay source plan with-schema history)
         plan (annotations/replay source plan field-domains with-schema history)
-        scoped-writers #(install-scoped-writers source % packages with-schema history field-domains forwards)
+        scoped-writers #(install-scoped-writers source % packages with-schema history field-domains forwards reader-history)
         verified (forward/verify-addresses (scoped-writers plan) forwards)
         annotated (annotations/replay source verified field-domains with-schema history)
         request-wrappers (parser-wrappers/replay source annotated with-schema history)
@@ -136,11 +138,12 @@
         route-inputs (callback-maps/replay source branch-inputs with-schema
                                            (get-in packages [:base-fn-defs :_callback-envelope-value]))
         route-inputs (callback-maps/replay-positional source route-inputs with-schema)
-        physical (native-links/replay-direct-writers source route-inputs field-domains with-schema)]
-    ;; Later passes can make an original nested reader available to its writer.
-    (if (= (count (:exceptions verified)) (count (:exceptions physical)))
-      physical
-      (scoped-writers physical))))
+        physical (native-links/replay-direct-writers source route-inputs field-domains with-schema)
+        ;; Later passes can make an original nested reader available to its writer.
+        replayed (if (= (count (:exceptions verified)) (count (:exceptions physical)))
+                   physical
+                   (scoped-writers physical))]
+    (inheritance-error/replay source replayed with-schema @reader-history)))
 
 
 (defn- source-plan

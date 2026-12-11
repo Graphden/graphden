@@ -25,6 +25,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
     [graphden.input.offline-positional :as positional]
+    [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-route-assembly :as route-assembly]
@@ -183,8 +184,10 @@
                defaults (route-assembly/replay-default-responses source positioned original trusted)
                mounted (route-assembly/replay-route-mount source defaults original trusted)
                ordinary (ordinary-captures/replay source mounted original trusted)
-               sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)]
-           (lexical-callbacks/replay source sidebar original trusted [(ids/fn-id "app.routes" :api-entities)])))
+               sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
+               graph-routes [(ids/fn-id "app.routes" :api-entities)]
+               lexical (lexical-callbacks/replay source sidebar original trusted graph-routes)]
+           (positional-callbacks/replay source lexical original trusted graph-routes)))
       inherited)))
 
 

@@ -16,6 +16,9 @@
 
 (def ^:private list-id (ids/fn-id "core.collections" :list))
 (def ^:private editor-route (ids/fn-id "app.routes" :editor))
+(def ^:private router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-ring-response) :func))
+(def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
+(def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
 
 
 (defn- reject!
@@ -135,29 +138,85 @@
           (rseq (pop path))))
 
 
+(defn- whole-field
+  [analysis owner path]
+  (let [[route & others] (keep (fn [[names entry]]
+                                 (when (and (= [[owner []] path] (:address entry))
+                                            (= :input-field (:kind entry)) (:whole-bindable? entry)) names))
+                               (get-in analysis [:public-input :routes]))]
+    (when-not (and (seq route) (empty? others)) (reject! owner))
+    route))
+
+
+(defn- compile-router
+  [ctx storage authorize! {:keys [router mount-binding mount-root groups bind-inputs]}]
+  (let [{:keys [detached-binding] :as frozen} (view/collect-for-removal storage router mount-binding authorize!)
+        binding (some-> detached-binding rows/normalize)]
+    (when-not (and binding (plain-row? binding) (= "ref" (:expression-kind binding))
+                   (= mount-root (:ref-fn-id binding)))
+      (reject! router))
+    (let [execution (context/build-context (dissoc frozen :snapshot-id :detached-binding))
+          {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
+          route (whole-field analysis router (:target-path binding))
+          values (prepare storage mount-root groups authorize!
+                          #(prepare-stored-factory ctx storage authorize! % bind-inputs))
+          compiled (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
+      #(runtime/with-fresh-call-cache
+         (fn [] (runtime/execute compiled router (route-inputs route values)))))))
+
+
 (defn prepare-router
   "Compile the stored Reitit assembly with its ordered mounts as one typed
    input. Preserve the binding's original address when separating it from
    the assembly. The caller owns branch cache registration and invalidation."
-  [ctx {:keys [router mount-binding mount-root groups bind-inputs]}]
-  (source/with-snapshot
-    (:storage ctx)
-    (fn [storage authorize!]
-      (let [{:keys [detached-binding] :as frozen} (view/collect-for-removal storage router mount-binding authorize!)
-            binding (some-> detached-binding rows/normalize)]
-        (when-not (and binding (plain-row? binding) (= "ref" (:expression-kind binding))
-                       (= mount-root (:ref-fn-id binding)))
-          (reject! router))
-        (let [execution (context/build-context (dissoc frozen :snapshot-id :detached-binding))
-              {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
-              address [[router []] (:target-path binding)]
-              [route & extra] (keep (fn [[path entry]]
-                                      (when (and (= address (:address entry)) (= :input-field (:kind entry))
-                                                 (:whole-bindable? entry)) path))
-                                    (get-in analysis [:public-input :routes]))]
-          (when-not (and (seq route) (empty? extra)) (reject! router))
-          (let [values (prepare storage mount-root groups authorize!
-                                #(prepare-stored-factory ctx storage authorize! % bind-inputs))
-                context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
-            #(runtime/with-fresh-call-cache
-               (fn [] (runtime/execute context router (route-inputs route values))))))))))
+  [ctx options]
+  (source/with-snapshot (:storage ctx) (fn [storage authorize!] (compile-router ctx storage authorize! options))))
+
+
+(defn- backend-inputs
+  [backend _ {:keys [routes]}]
+  (reduce-kv (fn [inputs path entry]
+               (if (and (= :input-field (:kind entry)) (:whole-bindable? entry)
+                        (= storage-port (:origin-field-id entry)))
+                 (assoc-in inputs path backend)
+                 inputs))
+             {} routes))
+
+
+(defn prepare-application
+  "Prepare one branch's stored Ring handler and route tree in a shared source
+   snapshot. Enter the compiled handler with the request and its mounted router."
+  [ctx handler {:keys [router] :as router-options}]
+  (let [[analysis invoke build-router]
+        (source/with-snapshot
+          (:storage ctx)
+          (fn [storage authorize!]
+            (let [router-id (ids/binding-id handler router-port)
+                  storage-id (ids/binding-id handler storage-port)
+                  {:keys [detached-bindings] :as frozen}
+                  (view/collect-for-removals storage handler #{router-id storage-id} authorize!)
+                  router-row (some-> (get detached-bindings router-id) rows/normalize)
+                  backend-row (some-> (get detached-bindings storage-id) rows/normalize)
+                  backend (:ref-fn-id backend-row)]
+              (when-not (and (every? #(and % (plain-row? %) (= "ref" (:expression-kind %))) [router-row backend-row])
+                             (= [[router-port] router] ((juxt :target-path :ref-fn-id) router-row))
+                             (= [storage-port] (:target-path backend-row)) (uuid? backend))
+                (reject! handler))
+              (let [execution (context/build-context (dissoc frozen :snapshot-id :detached-bindings))
+                    {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution handler)
+                    prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage backend authorize!) backend)
+                    backend-context (assoc ctx ::runtime/named-root [backend (:invoke prepared)])
+                    query (runtime/make-single-arg-callable backend-context backend)
+                    build (compile-router ctx storage authorize! (assoc router-options :bind-inputs (partial backend-inputs query)))]
+                [analysis invoke build]))))
+        router-path (whole-field analysis handler [router-port])
+        request-path (whole-field analysis handler [request-port])
+        request-type (get-in analysis [:public-input :routes request-path :type])
+        request-keys #{:request-method :uri :query-string :headers :body :async-channel}
+        _ (when-not (and (map? request-type) (= request-keys (set (keys request-type)))) (reject! handler))
+        ring (build-router)
+        compiled (assoc ctx ::runtime/named-root [handler invoke])]
+    (fn [request]
+      (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
+            inputs (-> {} (assoc-in router-path ring) (assoc-in request-path envelope))]
+        (runtime/execute compiled handler inputs)))))

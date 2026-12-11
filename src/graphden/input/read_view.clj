@@ -186,14 +186,24 @@
         context/build-context)))
 
 
+(defn collect-for-removals
+  "Read the owner's selected bindings and the graph that remains after
+   unlinking them. Follow targets from every other binding."
+  [storage owner binding-ids authorize!]
+  (let [owned? #(and (= owner (:fn-id %)) (contains? binding-ids (:id %)))
+        ctx (collect* storage [owner] authorize! owned?)
+        detached (into {} (filter (comp owned? val)) (select-keys (:bindings ctx) binding-ids))]
+    (cond-> ctx
+      (seq detached) (update :bindings #(apply dissoc % (keys detached)))
+      (seq detached) (assoc :detached-bindings detached))))
+
+
 (defn collect-for-removal
-  "Read the owner's binding and the graph that would remain after unlinking
-   it. Do not follow that one row's targets. Other routes must still be visible."
+  "Read the owner's binding and the graph that remains after unlinking it."
   [storage owner binding-id authorize!]
-  (let [ctx (collect* storage [owner] authorize! #(= [owner binding-id] [(:fn-id %) (:id %)]))
-        row (get-in ctx [:bindings binding-id])]
-    (if (= owner (:fn-id row))
-      (-> ctx (update :bindings dissoc binding-id) (assoc :detached-binding row))
+  (let [ctx (collect-for-removals storage owner #{binding-id} authorize!)]
+    (if-let [row (get-in ctx [:detached-bindings binding-id])]
+      (assoc (dissoc ctx :detached-bindings) :detached-binding row)
       ctx)))
 
 

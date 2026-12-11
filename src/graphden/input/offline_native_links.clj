@@ -2,6 +2,9 @@
   "Prove same-name native input replacements on the original package graph."
   (:require
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-context :as source]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.source-rename :as rename]
@@ -87,3 +90,73 @@
                                                     lineage)]
                                  (when (seq accepted) [owner accepted]))))))
                    (keys (:fn-map graph)))))))))
+
+
+(defn- direct-native-reader
+  [graph owner binding]
+  (let [trace (routes/reference-reader-index graph owner binding {})
+        [reader & others] (filter #(= (:id binding) (get-in % [:origin :binding-id])) (:reads trace))]
+    (when (and (:complete? trace) reader (empty? others)
+               (= [owner [] [] nil] ((juxt :fn-id :uses :callbacks :item-id) (:reader reader))))
+      (let [[field & more] (routes/native-reader-slots graph (:reader reader))]
+        (when (and field (empty? more) (= field (get-in reader [:reader :slot-id]))
+                   (not-any? #(= field (:slot-id %)) (surface/public-free-entries owner graph)))
+          field)))))
+
+
+(defn- stale-port
+  [{:keys [graph native-ids children occupied]} {:keys [fn-id slot-id] :as binding}]
+  (let [{:keys [fn-map slot-map fn-slots-by-fn]} graph
+        [native & other-parents] (:parent-ids (fn-map fn-id))
+        old (slot-map slot-id)
+        name (:name old)
+        field (when (and (string? name) (native-ids native)) (ids/slot-id native (keyword name)))
+        physical (slot-map field)]
+    (when (and physical (empty? other-parents) (not (children fn-id)) (not= field slot-id)
+               (nil? (:org-id binding)) (nil? (:org-id (fn-map fn-id)))
+               (= (select-keys old [:name :type-fn-id]) (select-keys physical [:name :type-fn-id]))
+               (nil? (:source-slot-id old)) (nil? (:source-slot-id physical))
+               (some #(= field (:slot-id %)) (fn-slots-by-fn native))
+               (not-any? (fn [id] (occupied [id [] [field]])) [fn-id native]))
+      field)))
+
+
+(defn- direct-writer-target
+  [context emitted original-history {:keys [id fn-id slot-id ref-fn-id] :as binding}]
+  (let [row (emitted id)]
+    (when (and row (uuid? ref-fn-id) (= [fn-id [] [slot-id] "ref" ref-fn-id]
+                                        (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+      (when-let [field (stale-port context binding)]
+        (when (revisions/same-readers? @original-history fn-id binding field direct-native-reader)
+          [id [field]])))))
+
+
+(defn replay-direct-writers
+  "Move a stale source reference to the one native operand that used it in
+   every original revision. Keep both the writer UUID and its version UUIDs."
+  [source plan {:keys [native-ids declarations]} with-schema]
+  (let [unresolved (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filterv (fn [{:keys [id ref-fn-id]}] (and (unresolved id) (uuid? ref-fn-id))) (:binding source))]
+    (if (and (seq writers) (seq native-ids))
+      (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                          :bindings (:binding source) :list-items (:binding-list-item source)})
+            current (get-in plan [:additions :input-binding])
+            versions (get-in plan [:additions :input-binding-version])
+            emitted (into {} (map (juxt :id identity)) current)
+            children (into #{} (mapcat :parent-ids) (:fn source))
+            occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (concat current versions))
+            context {:graph graph :native-ids native-ids :children children :occupied occupied}
+            history (delay (revisions/reader-history source (into #{} (map :namespace) declarations)))
+            claims (with-schema #(into {} (keep (partial direct-writer-target context emitted history)) writers))
+            groups (group-by (fn [[id path]] [(:fn-id (emitted id)) path]) claims)
+            relocated (into {} (keep (fn [[_ [one & more]]] (when (empty? more) one))) groups)
+            move (fn [foreign row] (if-let [path (relocated (foreign row))] (assoc row :target-path path) row))]
+        (-> plan
+            (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                            (not (and (= :cross-reference-input code) (relocated id)))) %))
+            (update-in [:additions :input-binding] #(mapv (partial move :id) %))
+            (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
+            (update-in [:mapping :binding-origins]
+                       #(into {} (map (fn [[[[owner scope] _ :as address] id]]
+                                        [(if-let [path (relocated id)] [[owner scope] path] address) id])) %))))
+      plan)))

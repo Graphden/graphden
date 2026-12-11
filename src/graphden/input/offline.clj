@@ -125,9 +125,10 @@
           request-wrappers (parser-wrappers/replay source annotated with-schema history)
           branch-inputs (annotations/replay-branch-reference
                           source (positional/replay source request-wrappers field-domains with-schema history)
-                          field-domains with-schema history)]
-      (callback-maps/replay source branch-inputs with-schema
-                            (get-in packages [:base-fn-defs :_callback-envelope-value])))))
+                          field-domains with-schema history)
+          route-inputs (callback-maps/replay source branch-inputs with-schema
+                                             (get-in packages [:base-fn-defs :_callback-envelope-value]))]
+      (native-links/replay-direct-writers source route-inputs field-domains with-schema))))
 
 
 (defn- source-plan

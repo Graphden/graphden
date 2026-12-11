@@ -17,6 +17,7 @@
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
+    [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
@@ -168,7 +169,10 @@
                 typed)
         inherited (inheritance-error/replay source typed with-schema original)]
     (if (and packages original)
-      (with-schema #(branch-rows/replay source inherited original (native-links/stored-native-roots packages)))
+      (with-schema
+        #(let [trusted (native-links/stored-native-roots packages)
+               compared (branch-rows/replay source inherited original trusted)]
+           (json-readers/replay source compared original trusted)))
       inherited)))
 
 

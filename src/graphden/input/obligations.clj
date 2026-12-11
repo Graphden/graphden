@@ -86,7 +86,9 @@
 (defn- check-subsumes?
   [graph {:keys [trigger address]} narrow broad]
   (or (check-implies? narrow broad)
-      (when (and (= :field-read trigger) (types/union-type? broad))
+      (when (and (types/union-type? broad)
+                 (or (= :field-read trigger)
+                     (and (= :container-materialization trigger) (types/record-type? narrow))))
         (when-let [domain (lookup-abi/native-dictionary-check-domain graph address broad)]
           (check-implies? narrow domain)))))
 

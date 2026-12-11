@@ -3,7 +3,8 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.context :as context]
     [graphden.input.obligations :as obligations]
-    [graphden.input.variables :as variables]))
+    [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest coincident-field-read-checks-retain-the-configured-type-in-either-order
@@ -152,6 +153,31 @@
     (is (not= left right))
     (is (= :conflicting-runtime-obligations
            (try (obligations/separate graph)
+                nil
+                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))
+
+
+(deftest a-native-collection-read-retains-its-narrow-record-check
+  (let [get-id (ids/fn-id "core.collections" :get)
+        field (ids/slot-id get-id :coll)
+        scope [(random-uuid) []]
+        implementation (variables/implementation-scope get-id scope)
+        dictionary-key (variables/type-in-scope implementation 'a)
+        collection '[:union :null [:list :any] [:map a :any] [:set :any]]
+        record {:reason :text}
+        check {:code :container-type-obligation :address [scope [field]]}
+        checks (mapv #(assoc check :expected-type %) [record (variables/type-in-scope implementation collection)])
+        node {:configured-contract {:fields [{:id field :type record :fields []}]}
+              :signature {:return :any}
+              :signature-source {:base-fn-id get-id :argument-paths {:coll [field]}
+                                 :root-entry {:fn-id get-id :namespace "core.collections" :name :get :effects #{}
+                                              :args {:coll collection :key :any :default :any} :return :any}}}
+        graph {:scopes {[] node} :diagnostics checks :substitution {}}]
+    (doseq [checks [checks (reverse checks)]]
+      (is (= [[record :container-materialization]]
+             (mapv (juxt :expected-type :trigger) (:obligations (obligations/separate (assoc graph :diagnostics checks)))))))
+    (is (= :conflicting-runtime-obligations
+           (try (obligations/separate (assoc graph :substitution {dictionary-key :text}))
                 nil
                 (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))
 

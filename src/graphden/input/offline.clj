@@ -184,7 +184,8 @@
                defaults (route-assembly/replay-default-responses source positioned original trusted)
                mounted (route-assembly/replay-route-mount source defaults original trusted)
                headers (route-assembly/replay-header-defaults source mounted original trusted)
-               application (route-assembly/replay-application-shell source headers original trusted)
+               shell (route-assembly/replay-application-shell source headers original trusted)
+               application (route-assembly/replay-application-backend source shell original)
                ordinary (ordinary-captures/replay source application original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]

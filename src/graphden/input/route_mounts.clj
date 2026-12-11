@@ -187,7 +187,7 @@
   "Prepare one branch's stored Ring handler and route tree in a shared source
    snapshot. Enter the compiled handler with the request and its mounted router."
   [ctx handler {:keys [router] :as router-options}]
-  (let [[analysis invoke build-router]
+  (let [[analysis invoke build-router backend]
         (source/with-snapshot
           (:storage ctx)
           (fn [storage authorize!]
@@ -208,17 +208,18 @@
                     backend-context (assoc ctx ::runtime/named-root [backend (:invoke prepared)])
                     query (runtime/make-single-arg-callable backend-context backend)
                     build (compile-router ctx storage authorize! (assoc router-options :bind-inputs (partial backend-inputs query)))]
-                [analysis invoke build]))))
+                [analysis invoke build query]))))
         router-path (whole-field analysis handler [router-port])
         request-path (whole-field analysis handler [request-port])
         request-type (get-in analysis [:public-input :routes request-path :type])
         request-keys #{:request-method :uri :query-string :headers :body :async-channel}
         _ (when-not (and (map? request-type) (= request-keys (set (keys request-type)))) (reject! handler))
         ring (build-router)
+        bindings (backend-inputs backend nil (:public-input analysis))
         compiled (assoc ctx ::runtime/named-root [handler invoke])]
     (with-meta
       (fn [request]
         (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
-              inputs (-> {} (assoc-in router-path ring) (assoc-in request-path envelope))]
+              inputs (-> bindings (assoc-in router-path ring) (assoc-in request-path envelope))]
           (runtime/execute compiled handler inputs)))
       (meta ring))))

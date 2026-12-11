@@ -223,14 +223,13 @@
 
 
 (defn- invoked-materialized-record-type
-  "Validate a native materialized nullable record at its invocation or a checked native read."
+  "Validate native materialized nullable records at invocation or a checked native read."
   [analysis expressions scopes [scope :as address] expected]
   (when (types/union-type? expected)
     (let [arms (set (types/union-members expected))
-          record (first (disj arms :null))
           bound (get-in analysis [:scopes (second scope) :bindings address])
           expression (get expressions address)]
-      (when (and (= #{:null record} arms) (types/record-type? record)
+      (when (and (contains? arms :null) (every? types/record-type? (disj arms :null))
                  (or (and (= :invoke (:op expression)) (= :value (get-in bound [:reference :mode])))
                      (materialized-record-consumer? analysis scopes address expected)))
         (let [producer (list-domain/value-scope analysis expressions address)

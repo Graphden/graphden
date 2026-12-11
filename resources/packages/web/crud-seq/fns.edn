@@ -50,9 +50,9 @@
    :args {:value {:parent :get :args {:coll {:as :parsed} :key {:value :body} :default nil}}}}
 
   {:name :_seq-append-load-binding
-   :description "Read-only sequence-binding lookup. Returns the existing binding row, a synthetic placeholder (materialized by apply), or nil when the fn has no sequence slot. The synthetic placeholder carries extra non-canonical fields; the open `:binding-row-shape` admits supersets."
+   :description "Read-only sequence-binding lookup. Returns an existing binding row, a synthetic placeholder with the function and slot IDs, or nil when the fn has no sequence slot. Apply materializes the placeholder."
    :args {:parsed {:type :_seq-append-parsed-shape}}
-   :return-type [:union :null :binding-row-shape]
+   :return-type [:union :null :binding-row-shape {:fn-id :uuid :slot-id :uuid :synthetic :bool}]
    :effects #{:db}}
 
   {:name :_seq-append-no-seq-slot?

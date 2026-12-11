@@ -82,7 +82,7 @@
 ;; The package loader pairs each base-fn declared in this module's
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
-  {:_seq-append-load-binding {:impl _seq-append-load-binding :taint-propagate? true}
+  {:_seq-append-load-binding {:impl _seq-append-load-binding :taint-propagate? true :materialized-result? true}
    :_seq-remove-load-item {:impl _seq-remove-load-item :materialized-result? true}
    :pkg-delete-guard-reason {:impl pkg-delete-guard-reason :taint-propagate? true}
    :pkg-write-guard-reason {:impl pkg-write-guard-reason :taint-propagate? true}

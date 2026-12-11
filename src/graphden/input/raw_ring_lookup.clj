@@ -43,12 +43,31 @@
   (= {:op :literal :value value} (select-keys expression [:op :value])))
 
 
+(defn dictionary-carriers
+  [expressions closures]
+  (into #{}
+        (for [closure (vals closures)
+              :when (seq (:raw-envelope-parameters closure))
+              {:keys [address name]} (:call-sites closure)
+              :when (and (= :arg name) (= :supplied (get-in expressions [address :op])))]
+          address)))
+
+
 (defn- call
   [analysis scopes expression target native]
   (let [{:keys [op scope target-id]} expression]
     (when (and (= :invoke op) (= target target-id)
                (native? analysis scopes scope native))
       scope)))
+
+
+(defn dictionary-selection?
+  "Recognize a native selector reading the private argument of a checked callback."
+  [analysis expressions scopes carriers address]
+  (when (seq carriers)
+    (when-let [scope (call analysis scopes (expressions address) compact-selector compact-selector)]
+      (let [{:keys [op source]} (expressions (argument scopes scope :envelope))]
+        (and (= :read op) (contains? carriers source))))))
 
 
 (defn- selector?
@@ -86,14 +105,8 @@
 (defn opaque-container-reads
   "Preserve the original value at sole consumers from a verified request
    selector through the Ring request holder and into the native URI lookup."
-  [analysis expressions scopes closures]
-  (when-let [carriers (seq (for [closure (vals closures)
-                                 :when (seq (:raw-envelope-parameters closure))
-                                 call-site (:call-sites closure)
-                                 :let [address (:address call-site)]
-                                 :when (and (= :arg (:name call-site))
-                                            (= :supplied (get-in expressions [address :op])))]
-                             address))]
+  [analysis expressions scopes carriers]
+  (when (seq carriers)
     (let [reads (reduce-kv (fn [out at {:keys [op source]}]
                              (if (= :read op) (update out source (fnil conj []) at) out))
                            {} expressions)]

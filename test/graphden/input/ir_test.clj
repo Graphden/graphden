@@ -1082,6 +1082,23 @@
       (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) inner))))))
 
 
+(deftest checks-can-be-omitted-only-for-unread-members-of-private-record-views
+  (let [[root use key] (repeatedly 3 random-uuid)
+        scope [root [use]]
+        view [scope []]
+        member [scope [key]]
+        caller [[root []] [(random-uuid)]]
+        expressions {view {:op :record :fields [[:request member]]}
+                     member {:op :read :source caller}}
+        private-members #'ir/unconsumed-record-members]
+    (is (= #{member} (private-members {} expressions {} {})))
+    (is (empty? (private-members {} expressions {scope {:argument-paths {:input []}}} {})))
+    (is (empty? (private-members {} expressions {scope {:argument-paths {:request [key]}}} {})))
+    (is (empty? (private-members {} (assoc expressions caller {:op :read :source view}) {} {})))
+    (is (empty? (private-members {:public-input {:routes {[:request] {:address member}}}} expressions {} {})))
+    (is (empty? (private-members {} expressions {} {caller {:external-addresses #{view}}})))))
+
+
 (deftest route-handler-keeps-only-verified-supplied-cells-after-return
   (let [handler (ids/fn-id "app.common" :assoc-handler)
         association (ids/fn-id "core.collections" :assoc)

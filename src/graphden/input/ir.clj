@@ -1083,10 +1083,40 @@
           obligations)))
 
 
+(defn- unconsumed-record-members
+  "An internal record view can remain in the graph even when its native
+   invocation reads individual inputs. Its unused fields need no read check."
+  [analysis expressions scopes closures]
+  (let [direct (into #{}
+                     (concat (mapcat (fn [[scope {:keys [argument-paths]}]]
+                                       (map #(vector scope %) (vals argument-paths))) scopes)
+                             (mapcat (juxt :address :result-address) (vals (get-in analysis [:public-input :routes])))
+                             (mapcat (fn [{:keys [external-addresses capture-sources call-sites literal-addresses record-addresses] :as closure}]
+                                       (concat external-addresses (keys capture-sources) (vals capture-sources)
+                                               (map :address call-sites) literal-addresses record-addresses
+                                               [(::callback-input/entry-cell closure)])) (vals closures))
+                             (mapcat (juxt :source :default-source) (vals expressions))))
+        records (reduce-kv (fn [by-member address {:keys [op fields]}]
+                             (if (= :record op)
+                               (reduce (fn [out [_ member]] (update out member (fnil conj []) address)) by-member fields)
+                               by-member))
+                           {} expressions)]
+    (into #{}
+          (keep (fn [[member [view & others]]]
+                  (when (and (empty? others) (= [(first member) []] view)
+                             (= :read (get-in expressions [member :op]))
+                             (seq (second (first member)))
+                             (not (direct member)) (not (direct view)) (not (records view)))
+                    member)))
+          records)))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
-        raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes closures)
+        dictionary-carriers (raw-ring/dictionary-carriers expressions closures)
+        raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes dictionary-carriers)
+        unconsumed (unconsumed-record-members analysis expressions scopes closures)
         inherited (inherited-value-checks analysis expressions scopes closures obligations)
         sources (into {} (vals inherited))
         host-reads (projected-host-inputs analysis expressions closures obligations)
@@ -1117,6 +1147,9 @@
                 (and (= :container-type kind)
                      (or (computed-native-record? analysis expressions scopes entry)
                          (lookup-native-record? analysis expressions scopes entry)
+                         (and (= :container-materialization trigger) (empty? additional-types)
+                              (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
+                              (raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers address))
                          (and (validatable-record? expected-type)
                               (parsed-record/lookup-result? analysis expressions scopes entry
                                                             #(record-projection analysis expressions % expected-type)))))

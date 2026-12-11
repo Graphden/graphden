@@ -1167,7 +1167,11 @@
                          (lookup-native-record? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
-                              (dictionary-selections address))
+                              (or (dictionary-selections address)
+                                  (let [[scope path] address]
+                                    (and (native-record-argument? (get scopes scope) path expected-type)
+                                         (dictionary-selections (checked-projection-source
+                                                                  analysis expressions address expected-type #{}))))))
                          (and (validatable-record? expected-type)
                               (parsed-record/lookup-result? analysis expressions scopes entry
                                                             #(record-projection analysis expressions % expected-type)))))

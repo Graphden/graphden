@@ -87,7 +87,13 @@
   (reduce (fn [contract field]
             (if-let [{:keys [type-id physical rich]} (get-in ctx [::fields (:id field)])]
               (do
-                (when-not (and (= type-id (:type-id field)) (= physical (:type field)))
+                (when-not (and (= type-id (:type-id field))
+                               (or (= physical (:type field))
+                                   ;; A published field revision can be present at the native owner
+                                   ;; while an inherited member still sees the same physical slot.
+                                   (and (= physical rich)
+                                        (= (:type (descriptor/resolve-descriptor ctx type-id))
+                                           (:type field)))))
                   (context/reject! :native-field-schema-mismatch {:field-id (:id field)}))
                 (descriptor/update-node contract [(:id field)] #(rich-node % rich)))
               contract)) contract (:fields contract)))

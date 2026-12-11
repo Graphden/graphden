@@ -222,17 +222,59 @@
   (named-reader-trails ctx owner pin request-body-field request-reader-fields))
 
 
-(defn- stable-template-pin?
-  [{:keys [root birth versions]} expected-type {:keys [id fn-id ref-fn-id type-override-fn-id value-present org-id] :as pin}]
+(defn- original-template-pin?
+  [{:keys [root birth versions]} {:keys [id fn-id org-id] :as pin}]
   (let [[version & later] (versions id)]
-    (and (nil? org-id) (false? value-present)
+    (and (nil? org-id)
          (= id (ids/binding-id fn-id (:slot-id pin)))
-         (not-any? some? (map pin [:value :required :resolver-fn-id :terminal :list-append :list-closed]))
-         (or (and (uuid? ref-fn-id) (nil? type-override-fn-id))
-             (and (nil? ref-fn-id) (uuid? expected-type) (= expected-type type-override-fn-id)))
          version (empty? later) (= root (:branch-id version)) (nil? (:deleted-at version))
          (= (birth fn-id) (:change-revision version))
          (migration/same-edn? (mapv pin shape) (mapv version shape)))))
+
+
+(defn- stable-template-pin?
+  [ctx expected-type {:keys [ref-fn-id type-override-fn-id value-present] :as pin}]
+  (and (false? value-present)
+       (not-any? some? (map pin [:value :required :resolver-fn-id :terminal :list-append :list-closed]))
+       (or (and (uuid? ref-fn-id) (nil? type-override-fn-id))
+           (and (nil? ref-fn-id) (uuid? expected-type) (= expected-type type-override-fn-id)))
+       (original-template-pin? ctx pin)))
+
+
+(defn- literal-template-trails
+  [{:keys [graph birth last-birth] :as ctx} owner {:keys [id slot-id] :as pin}]
+  (let [cutoff (birth owner)
+        entries (surface/surface-entries owner graph)
+        accepted (:accepted (surface/surface-names owner graph))
+        arguments (surface/translate-arguments entries (zipmap accepted (repeat (Object.))))
+        observe (fn [supplied]
+                  (let [index (routes/literal-reader-index graph owner pin supplied)
+                        [origin & others] (keys (:readers-by-origin index))
+                        readers (get-in index [:readers-by-origin origin])]
+                    (when (and (:complete? index) (empty? others) (seq readers)
+                               (= [:writer :value id [] [] slot-id]
+                                  (mapv origin [:kind :writer-kind :binding-id :uses :callbacks :slot-id]))
+                               (every? #(<= (last-birth % Long/MAX_VALUE) cutoff) (:frame-fn-ids index))
+                               (every? #(and (empty? (:callbacks %)) (nil? (:item-id %))
+                                             (seq (routes/native-reader-slots graph %))) readers))
+                      (into #{} (map (fn [reader] [(:slot-id reader) (paths/trail ctx owner reader cutoff)])) readers))))
+        without-inputs (when cutoff (observe {}))]
+    (when (and without-inputs (= without-inputs (observe arguments)))
+      without-inputs)))
+
+
+(defn- plain-form-pin?
+  [ctx field {:keys [fn-id value-present value] :as raw} emitted]
+  (let [metadata [:org-id :ref-fn-id :resolver-fn-id :type-override-fn-id :required
+                  :description :terminal :list-append :list-closed]]
+    (and (original-template-pin? ctx raw)
+         (not-any? some? (map raw metadata))
+         (not-any? some? (map emitted metadata))
+         (= [fn-id [] [field] (when value-present "value") value-present]
+            (mapv emitted [:fn-id :scope-path :target-path :expression-kind :value-present]))
+         (if value-present
+           (and (map? value) (migration/same-edn? value (:value emitted)))
+           (and (false? value-present) (nil? value) (nil? (:value emitted)))))))
 
 
 (defn- json-request-claims
@@ -392,6 +434,14 @@
       plan)))
 
 
+(defn- template-projection?
+  [row field]
+  (and (= ["projection" [] field false]
+          (mapv row [:expression-kind :projection-scope-path :projection-path :value-present]))
+       (not-any? some? (map row [:org-id :value :ref-fn-id :resolver-fn-id :type-override-fn-id
+                                 :required :description :terminal :public-name]))))
+
+
 (defn- open-template-trail
   [at-path lineage [receiver original]]
   (let [field [receiver]]
@@ -407,19 +457,24 @@
             [[from row] & extra] occupied]
         (cond
           (nil? row) [receiver steps]
-          (and (empty? extra) (< from (count steps))
-               (= "projection" (:expression-kind row))
-               (= [] (:projection-scope-path row)) (= field (:projection-path row))
-               (false? (:value-present row))
-               (not-any? some? (map row [:org-id :value :ref-fn-id :resolver-fn-id :type-override-fn-id
-                                         :required :description :terminal :public-name])))
+          (and (empty? extra) (< from (count steps)) (template-projection? row field))
           (recur (subvec steps 0 from))
           :else nil)))))
 
 
+(defn- existing-template-relay
+  [at-path {:keys [owner field]} [reader steps]]
+  (when-let [index (first (keep-indexed #(when (= owner (:ref-fn-id %2)) %1) steps))]
+    (let [scope (mapv :id (subvec steps (inc index)))
+          [row & others] (filter #(= owner (:fn-id %)) (at-path [scope [reader]]))]
+      (when (and (empty? others) (seq scope) (template-projection? row [field]))
+        [field (subvec steps 0 (inc index))]))))
+
+
 (defn- install-template-input
   [{:keys [graph descendants declarations paths] :as ctx} plan
-   {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind follow-projections?]}]
+   {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind
+           follow-projections? form-pins? relay]}]
   (let [field (ids/slot-id template argument)
         owner (get-in graph [:fn-map template])
         declaration (declarations template)
@@ -441,10 +496,17 @@
                  (every? (comp seq second) trails)
                  (every? (fn [raw]
                            (let [emitted (by-id (:id raw))]
-                             (and (stable-template-pin? ctx nil raw)
-                                  (= [(:fn-id raw) [] [field] "ref" (:ref-fn-id raw)]
-                                     (mapv emitted [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))))) pins)
-                 (every? #(= trails (named-reader-trails ctx % (pin %) field readers)) (remove #{template} owners)))
+                             (if form-pins?
+                               (plain-form-pin? ctx field raw emitted)
+                               (and (stable-template-pin? ctx nil raw)
+                                    (= [(:fn-id raw) [] [field] "ref" (:ref-fn-id raw)]
+                                       (mapv emitted [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))))) pins)
+                 (every? (fn [id]
+                           (let [row (pin id)]
+                             (= trails (if (and form-pins? (:value-present row))
+                                         (literal-template-trails ctx id row)
+                                         (named-reader-trails ctx id row field readers)))))
+                         (remove #{template} owners)))
           (let [lineages (into #{} (mapcat lineage) owners)
                 renamed (into #{} (filter (fn [id]
                                             (every? (fn [member]
@@ -452,8 +514,10 @@
                                                         (or (= field slot) (nil? (get-in graph [:slot-map slot :source-slot-id])))))
                                                     (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage id))))) owners)
                 trails (if follow-projections?
-                         (let [at-path (group-by (juxt :scope-path :target-path) (vals by-id))]
-                           (mapv (partial open-template-trail at-path lineage) trails))
+                         (let [at-path (group-by (juxt :scope-path :target-path) (vals by-id))
+                               lowered (mapv #(or (open-template-trail at-path lineage %)
+                                                  (when relay (existing-template-relay at-path relay %))) trails)]
+                           (if relay (distinct lowered) lowered))
                          trails)
                 projections (mapv (fn [[reader steps]]
                                     (when (seq steps)
@@ -817,6 +881,56 @@
                                     :physical-type (ids/fn-id "core.refinements" :nullable-text)
                                     :source-field reader :readers #{reader}
                                     :projection-kind :branch-reference-reader :follow-projections? true})))
+      plan)))
+
+
+(def ^:private form-parser-readers
+  [[:parse-ns-from-form 6] [:parse-fn-from-form 35] [:parse-slot-from-form 8]
+   [:parse-fn-slot-from-form 6] [:parse-binding-from-form 22] [:parse-binding-list-item-from-form 11]
+   [:parse-service-from-form 12] [:parse-service-create-from-form 14]])
+
+
+(defn- form-physical-readers
+  [graph owner]
+  (let [marker (Object.)
+        input (surface/translate-arguments (surface/surface-entries owner graph) {:form-data marker})
+        trace (routes/forwarding-origin-index graph owner input)]
+    (when (:complete? trace)
+      (into #{} (keep (fn [{:keys [reader origin]}]
+                        (when (and (= :supplied (:kind origin)) (identical? marker (:value origin)))
+                          (:slot-id reader))))
+            (:reads trace)))))
+
+
+(defn replay-form-inputs
+  "Place an original form input at its proven parsing readers."
+  [source plan {:keys [prepared] :as field-domains} with-schema history]
+  (let [[root & siblings] (:branch source)
+        module "web.crud"
+        id (partial ids/fn-id module)
+        counts (mapv (fn [[owner readers]] [(id owner) readers]) form-parser-readers)
+        owners (into #{} (map first) counts)]
+    (if (and prepared history root (empty? siblings) (nil? (:base-branch-id root))
+             (empty? (:branch-merge source)) (some (comp owners :id) (:fn source)))
+      (let [emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
+            {:keys [graph] :as ctx} (source-context source emitted owners root field-domains history)
+            service (id :parse-service-from-form)]
+        (with-schema
+          #(reduce (fn [current [owner reader-count]]
+                     (let [field (ids/slot-id owner :form-data)
+                           slot (get-in graph [:slot-map field])
+                           policy (history/revision slot)]
+                       (if (and (= :_form-data-shape (:before policy)) (= field (:id slot)))
+                         (install-template-input ctx current
+                                                 {:template owner :argument :form-data :reader-count reader-count
+                                                  :annotation? (fn [arg] (= :_form-data-shape (:type arg)))
+                                                  :physical-type (id :_form-data-shape) :source-field (:source policy)
+                                                  :readers (form-physical-readers graph owner) :form-pins? true
+                                                  :projection-kind :form-data-reader :follow-projections? true
+                                                  :relay (when (= owner (id :parse-service-create-from-form))
+                                                           {:owner service :field (ids/slot-id service :form-data)})})
+                         current)))
+                   plan counts)))
       plan)))
 
 

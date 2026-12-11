@@ -142,8 +142,10 @@
         ;; Later passes can make an original nested reader available to its writer.
         replayed (if (= (count (:exceptions verified)) (count (:exceptions physical)))
                    physical
-                   (scoped-writers physical))]
-    (inheritance-error/replay source replayed with-schema @reader-history)))
+                   (scoped-writers physical))
+        form-inputs (annotations/replay-form-inputs source replayed field-domains with-schema history)
+        typed (if (identical? replayed form-inputs) form-inputs (types/attach-aliases form-inputs structural-aliases))]
+    (inheritance-error/replay source typed with-schema @reader-history)))
 
 
 (defn- source-plan

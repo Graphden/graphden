@@ -62,9 +62,9 @@
    :return-type :any}
 
   {:name :get
-   :description "Look up a key in a map/vector (Clojure's `get`). Falls back to `:default` when the key is missing."
-   :args {:coll {:type [:union :null [:map a :any] [:list :any]]
-                 :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."}
+   :description "Look up a map key, vector index, or set member (Clojure's `get`). Falls back to `:default` when the key is missing."
+   :args {:coll {:type [:union :null [:map a :any] [:list :any] [:set :any]]
+                 :description "Map, vector, or set to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."}
           :key {:type :any :description "Lookup key (or vector index)."}
           :default {:type :any :required false :description "Returned when the key is absent."}}
    :return-type :any}

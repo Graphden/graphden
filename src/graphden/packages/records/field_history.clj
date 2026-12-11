@@ -17,6 +17,7 @@
 (def ^:private first-collection (field "core.collections" :first :coll))
 (def ^:private rest-collection (field "core.collections" :rest :coll))
 (def ^:private contains-collection (field "core.collections" :contains? :coll))
+(def ^:private get-collection (field "core.collections" :get :coll))
 (def ^:private every-predicate (field "core.hof" :every? :pred))
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
 (def ^:private response-envelope (field "web.errors" :json-envelope-response :envelope))
@@ -26,6 +27,7 @@
 (def ^:private ring-request (ids/fn-id "web.ring-adapter" :ring-request-shape))
 (def ^:private stylesheet-css (field "app.page" :stylesheet-handler :css))
 (def ^:private css-source (ids/fn-id "core.refinements" :css-source))
+(def ^:private form-data-shape (ids/fn-id "web.crud" :_form-data-shape))
 
 
 (def ^:private nullable-query-request
@@ -48,7 +50,24 @@
    :default-nil? true :restore-from-original? true})
 
 
-(def ^:private revisions
+(def ^:private form-parsers
+  (let [name-reader #uuid "03fd7698-46b0-5169-b795-4fc5e20a2a53"
+        function-reader #uuid "a15a1e30-5eb2-565f-8eab-dc9f4d9f8800"
+        binding-reader #uuid "edddc902-9b02-5646-b5d4-2a67812fa25c"
+        service-field (field "web.crud" :parse-service-from-form :form-data)]
+    (into {}
+          (map (fn [[owner source]]
+                 [(field "web.crud" owner :form-data)
+                  {:before :_form-data-shape :before-id form-data-shape :source source
+                   :after [:union :null [:map :any :any] [:list :any] [:set :any]]
+                   :before-required true :after-required false :default-nil? true :restore-from-original? true}]))
+          {:parse-ns-from-form name-reader :parse-fn-from-form name-reader
+           :parse-slot-from-form name-reader :parse-fn-slot-from-form function-reader
+           :parse-binding-from-form function-reader :parse-binding-list-item-from-form binding-reader
+           :parse-service-from-form function-reader :parse-service-create-from-form service-field})))
+
+
+(def ^:private field-revisions
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
    first-collection {:before '[:list a] :after '[:union :null [:list a]]}
@@ -61,6 +80,11 @@
     :after '[:union :null [:map a :any] [:list :any] [:set :any]]
     :descriptions ["Collection to test. Nil treated as empty."
                    "Collection to test for a map key, vector index, or set member. Nil is empty."]}
+   get-collection
+   {:before '[:union :null [:map a :any] [:list :any]]
+    :after '[:union :null [:map a :any] [:list :any] [:set :any]]
+    :descriptions ["Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."
+                   "Map, vector, or set to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric."]}
    every-predicate
    {:before '[:fn {:item a} :any #{}]
     :after '[:union [:fn {:item a} :any #{}] [:set :any]]
@@ -143,6 +167,9 @@
     :source (field "web.errors" :_jer-env :envelope) :default-nil? true}})
 
 
+(def ^:private revisions (into field-revisions form-parsers))
+
+
 (def ^:private nullable-collections
   (into {rest-collection {:before '[:list a] :after '[:union :null [:list a]]}}
         (map (fn [port]
@@ -185,7 +212,7 @@
   [{:keys [id source-slot-id]}]
   (if-let [own (or (nullable-collections id) (revisions id))]
     (when (= source-slot-id (:source own)) id)
-    (when (#{subtype-candidate first-collection contains-collection every-predicate} source-slot-id) source-slot-id)))
+    (when (#{subtype-candidate first-collection contains-collection get-collection every-predicate} source-slot-id) source-slot-id)))
 
 
 (defn token

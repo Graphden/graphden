@@ -50,10 +50,10 @@
 
 (defn- set-example
   []
-  (let [base (select-keys @fixtures/web-base-definitions [:every? :some? :const :to-set :contains?])
+  (let [base (select-keys @fixtures/web-base-definitions [:every? :some? :const :to-set :contains? :get])
         authored (vec (concat (fixtures/declarations "packages/core/hof/fns.edn" #{:every?})
                               (fixtures/declarations "packages/core/logic/fns.edn" #{:some? :const})
-                              (fixtures/declarations "packages/core/collections/fns.edn" #{:contains?})
+                              (fixtures/declarations "packages/core/collections/fns.edn" #{:contains? :get})
                               (fixtures/declarations "packages/web/crud-types/fns.edn" #{:to-set})
                               (map #(assoc % :namespace "set-example")
                                    [{:name :members :parent :to-set :args {:coll {:value [nil false "known" "known"]}}}
@@ -61,6 +61,7 @@
                                     {:name :truth :parent :every? :args {:pred :accept}}
                                     {:name :membership :parent :every? :args {:pred :members}}
                                     {:name :lookup :parent :contains? :args {:coll :members}}
+                                    {:name :lookup-value :parent :get :args {:coll :members :default {:value :missing}}}
                                     {:name :body :parent :const :args {:value {:as :body :type :jsonb}}}
                                     {:name :json-lookup :parent :contains? :args {:coll :body}}])))
         prepared (parse/prepare-module authored {} {})
@@ -92,6 +93,8 @@
         (is (= #{nil false "known"} (invoke {} {}))))
       (doseq [invoke (programs :lookup)]
         (is (= [true true true false] (mapv #(invoke {:key %} {}) values))))
+      (doseq [invoke (programs :lookup-value)]
+        (is (= [nil false "known" :missing] (mapv #(invoke {:key %} {}) values))))
       (doseq [invoke (programs :truth)]
         (is (= [false true true true] (mapv #(invoke {:coll [%]} {}) values)))
         (is (false? (invoke {:coll #{nil false}} {})))

@@ -594,14 +594,14 @@
 ;; -----------------------------------------------------------------------------
 
 (defn- map-binding-target
-  "A dictionary can only inhabit the map arm of a union of maps, lists and
-   nil. Check that arm directly to infer its key parameter. Preserve the
+  "A dictionary can only inhabit the map arm of a union of maps, lists, sets
+   and nil. Check that arm directly to infer its key parameter. Preserve the
    existing record and empty-map handling for nullable maps."
   [expected actual]
   (let [members (types/union-members expected)]
     (cond
       (and members (types/map-type? actual)
-           (every? #(or (= :null %) (types/list-type? %) (types/map-type? %)) members))
+           (every? #(or (= :null %) (types/list-type? %) (types/set-type? %) (types/map-type? %)) members))
       (let [[dictionary & other] (filter types/map-type? members)]
         (if (and dictionary (empty? other)) dictionary expected))
 

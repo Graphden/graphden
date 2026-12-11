@@ -86,6 +86,9 @@
                    (obligations/separate
                      (assoc graph :diagnostics
                             (mapv #(hash-map :code :runtime-type-obligation :address address :expected-type %) types))))]
+    (doseq [[expected :as types] [[:sequence [:list :any]] [[:list :any] :sequence]]]
+      (is (= [[expected :field-read]]
+             (mapv (juxt :expected-type :trigger) (:obligations (separate types))))))
     (doseq [broad [[:list :any] [:union :null [:list :any]]]
             types [[narrow broad] [broad narrow]]]
       (is (= [narrow] (mapv :expected-type (:obligations (separate types))))))

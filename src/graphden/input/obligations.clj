@@ -12,6 +12,7 @@
 
 
 (def ^:private runtime-codes #{:runtime-type-obligation :container-type-obligation})
+(def ^:private untyped-list-types #{:sequence [:list :any]})
 
 
 (defn- obligation
@@ -86,6 +87,8 @@
 (defn- check-subsumes?
   [graph {:keys [trigger address]} narrow broad]
   (or (check-implies? narrow broad)
+      ;; Both validators check sequential? without reading any elements.
+      (and (= :field-read trigger) (untyped-list-types narrow) (untyped-list-types broad))
       (when (and (types/union-type? broad)
                  (or (= :field-read trigger)
                      (and (= :container-materialization trigger) (types/record-type? narrow))))
@@ -96,8 +99,7 @@
 (defn- required-list-intersection
   "List<Any> excludes nil. The other guard supplies the checked element type."
   [left right]
-  (let [untyped-list? #{:sequence [:list :any]}
-        domain (cond (untyped-list? left) right (untyped-list? right) left)]
+  (let [domain (cond (untyped-list-types left) right (untyped-list-types right) left)]
     (when (types/union-type? domain)
       (let [list-arm (types/strip-null domain)]
         (when (and (types/list-type? list-arm)

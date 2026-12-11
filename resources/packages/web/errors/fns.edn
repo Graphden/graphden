@@ -87,7 +87,8 @@
    :args {:status {:ref :_jer-status :type :http-status}
           :headers {:ref :_jer-headers :type :text-map}
           :body :_jer-json
-          :envelope {:type :nullable-keyword-map
+          :envelope {:type [:union :null :keyword-map]
+                     :required false
                      :description "The response envelope; :http-status (int, optional) selects the HTTP status. nil renders as an empty 200 body (a nil-returning primitive behind a guard unions :null into the computed type)."}}
    :return-type :ring-response-shape
    :return-type-wide? true}]}

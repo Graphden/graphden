@@ -9,6 +9,7 @@
     [graphden.input.offline-forward-paths :as paths]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.field-history :as field-history]
     [graphden.packages.records.ids :as ids]
     [graphden.util.ns-path :as ns-path]))
 
@@ -66,15 +67,21 @@
 (defn- scalar-types
   [source]
   (let [scalars #{:bool :int :numeric :text :keyword :uuid}
+        nullable-scalars (conj scalars :null)
         versions (group-by :fn-id (:fn-version source))
         root (:id (first (:branch source)))]
     (into (set (map ids/primitive-fn-id scalars))
           (keep (fn [{:keys [id constraint]}]
-                  (when (and (vector? constraint) (= :union (first constraint)) (seq (rest constraint))
-                             (every? scalars (rest constraint)) (seq (versions id))
-                             (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
-                                           (= constraint (:constraint %))) (versions id)))
-                    id)))
+                  (when (and (vector? constraint) (= :union (first constraint)))
+                    (let [members (set (rest constraint))]
+                      (when (and (seq members)
+                                 (or (every? scalars members)
+                                     (and (= 2 (count members)) (members :null)
+                                          (every? nullable-scalars members)))
+                                 (seq (versions id))
+                                 (every? #(and (= root (:branch-id %)) (nil? (:deleted-at %))
+                                               (= constraint (:constraint %))) (versions id)))
+                        id)))))
           (:fn source))))
 
 
@@ -86,6 +93,21 @@
        (let [{:keys [canonical? prior?]} (get-in domains [:fields (:id field)])]
          (or canonical? prior?))
        (get-in domains [:fields (:id source) :canonical?])))
+
+
+(defn- nested-receiver
+  [{:keys [fields native-ids]} stored field]
+  (let [source (stored (:source-slot-id field))
+        native (stored (:source-slot-id source))
+        revision (field-history/revision field)
+        base (get-in fields [(:id native) :membership :fn-id])]
+    (when (and source native (= (:name field) (:name source))
+               (= (:org-id field) (:org-id source) (:org-id native))
+               (= (:type-fn-id source) (:type-fn-id field) (:before-id revision))
+               (true? (:required field)) (false? (:required source)) (false? (:after-required revision))
+               (contains? native-ids base) (nil? (:source-slot-id native))
+               (get-in fields [(:id field) :prior?]) (get-in fields [(:id source) :canonical?]))
+      {:source (:id source) :native (:id native)})))
 
 
 (defn- trace
@@ -233,6 +255,7 @@
   (let [{owner :fn-id alias :slot-id} member
         field (get-in graph [:slot-map alias])
         list? (contains? (:list-fields ctx) alias)
+        receiver (get-in ctx [:nested-fields alias])
         src (:source-slot-id field)
         versions (member-versions (:id member))
         birth (when (and (seq versions) (every? (comp pos-int? :change-revision) versions))
@@ -244,11 +267,13 @@
                (nil? (:input-default member)))
       (if (or list? (directly-references-field? graph owner src))
         (single-forward ctx member alias src (:name field) versions birth list?)
-        (when (and ((:scalars ctx) (:type-fn-id field))
+        (when (and (or receiver ((:scalars ctx) (:type-fn-id field)))
                    (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner)))
-          (mapv (fn [{:keys [scope] :as trail}]
-                  (merge (projection member alias [scope [src]] scope src versions) trail))
-                (paths/prove ctx owner alias src (keyword (:name field)) birth)))))))
+          (mapv (fn [{:keys [scope lineages] :as trail}]
+                  (cond-> (merge (projection member alias [scope [src]] scope src versions) trail)
+                    receiver (assoc :receiver (assoc receiver :owners (peek lineages)))))
+                (paths/prove (cond-> ctx receiver (assoc :nested-receiver receiver))
+                             owner alias src (keyword (:name field)) birth)))))))
 
 
 (defn claims
@@ -261,9 +286,12 @@
         list-fields (when (seq (:bindings lists))
                       (into #{} (keep (fn [[id field]]
                                         (when (list-field? domains scalars field (fields (:source-slot-id field))) id))) fields))
+        nested-fields (into {} (keep (fn [[id field]]
+                                       (when-let [receiver (nested-receiver domains fields field)] [id receiver]))) fields)
         candidates (filter (fn [{:keys [slot-id]}]
                              (let [field (fields slot-id)]
-                               (or (contains? list-fields slot-id) (same-field? field (fields (:source-slot-id field)))))) (:fn-slot source))]
+                               (or (contains? nested-fields slot-id) (contains? list-fields slot-id)
+                                   (same-field? field (fields (:source-slot-id field)))))) (:fn-slot source))]
     (when (and (seq candidates) (uuid? (:id root)) (nil? (:base-branch-id root)) (empty? more) (empty? (:branch-merge source)))
       (let [graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
@@ -274,6 +302,7 @@
                                           r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn source))
             list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
             ctx {:graph graph :descendants descendants :list-fields list-fields :list-rows list-rows :scalars scalars
+                 :nested-fields nested-fields
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
                  :list-uses (if (seq list-rows) (scoped/list-uses source list-rows (:bindings lists) (:id root)) {})
                  :last-birth (history source (:id root))
@@ -293,11 +322,20 @@
   (if (seq forwards)
     (let [rows (get-in plan [:additions :input-binding])
           at-path (group-by (juxt :scope-path :target-path) rows)
-          by-id (frequencies (map :id rows))
+          by-id (group-by :id rows)
+          scoped-step (fn [step]
+                        (let [[compiled & duplicates] (by-id (:id step))
+                              field (migration/derived-id :lexical-field (:id step))]
+                          (if (and compiled (empty? duplicates) (empty? (:scope-path compiled))
+                                   (= [field] (:target-path compiled))
+                                   (= (:ref-fn-id step) (:ref-fn-id compiled)))
+                            (assoc step :target-path [field])
+                            step)))
           conflicts (for [{:keys [row owners receiver steps] :as claim} forwards
                           :let [address [(:scope-path row) (:target-path row)]
-                                visible (filter #(owners (:fn-id %)) (at-path address))]
-                          :when (or (not= 1 (by-id (:id row))) (not= [row] (vec visible))
+                                visible (filter #(owners (:fn-id %)) (at-path address))
+                                claim (cond-> claim (and receiver (seq steps)) (update :steps #(mapv scoped-step %)))]
+                          :when (or (not= [row] (by-id (:id row))) (not= [row] (vec visible))
                                     (and steps (not (paths/visible-trail? at-path claim)))
                                     (and receiver
                                          (let [[r & others] (filter #((:owners receiver) (:fn-id %))

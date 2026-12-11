@@ -53,10 +53,12 @@
   [graph owner env {:keys [ref-id slot-id]} resolver-entry value]
   (let [parameters (renames/hof-lambda-params ref-id slot-id resolver-entry owner graph)
         positional (renames/hof-lambda-slot-routes ref-id parameters graph)
-        captured (renames/build-hof-translation ref-id parameters graph)]
+        captured (renames/build-hof-translation ref-id parameters graph)
+        base (#'eager/apply-hof-translation (apply dissoc env (keys positional)) captured)]
     {:parameters parameters :positional positional :sparse? (> (count parameters) 1)
+     :base-arguments base
      :arguments (#'eager/with-hof-lambda-args
-                 (#'eager/apply-hof-translation (apply dissoc env (keys positional)) captured)
+                 base
                  (into {} (map #(vector % (if (= :positional (:kind value)) (assoc value :parameter %) value))) parameters) positional)}))
 
 
@@ -271,6 +273,7 @@
          initializers (volatile! {})
          invocations (volatile! {})
          tokens (volatile! {})
+         unproved-callbacks (when (and forwarding? (= :ref (first focus))) (volatile! #{}))
          transfers (when focus (volatile! {}))]
      (letfn [(visit-path?
                [uses]
@@ -331,16 +334,29 @@
                (when (or (not focus) (carries-writer? env))
                  (let [parameter {:kind :positional :edge edge :uses uses :callbacks callbacks}]
                    (if (and (:is-fn binding) (not (:produces-callable? binding)))
-                     (let [{:keys [arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
+                     (let [{:keys [arguments base-arguments sparse? parameters]} (invoke-callback graph fid env binding binding parameter)]
                        (if (and sparse? (not (native-complete-map? graph fid binding parameters)))
-                         (when-not (and (:env-name binding)
-                                        (or (and (= :value (first focus)) (= fid owner) (empty? uses)
-                                                 (unused-root-reference? graph owner binding))
-                                            (and forwarding? (some? lexical-caller)
-                                                 (unused-root-reference? graph fid binding lexical-caller))))
-                           (fail! #{::origins} (ex-info "Unproved original reader routing"
-                                                        {:type ::unsupported :reason :sparse-callback-presence}))
-                           arguments)
+                         (cond
+                           (and (:env-name binding)
+                                (or (and (= :value (first focus)) (= fid owner) (empty? uses)
+                                         (unused-root-reference? graph owner binding))
+                                    (and forwarding? (some? lexical-caller)
+                                         (unused-root-reference? graph fid binding lexical-caller))))
+                           nil
+
+                           (and unproved-callbacks edge)
+                           (do
+                             ;; Argument writes can shadow the selected lexical cell.
+                             ;; Start without them to find every possible read and
+                             ;; reject if this callback can read the selected cell.
+                             (vswap! unproved-callbacks conj edge)
+                             base-arguments)
+
+                           :else
+                           (do
+                             (fail! #{::origins} (ex-info "Unproved original reader routing"
+                                                          {:type ::unsupported :reason :sparse-callback-presence}))
+                             arguments))
                          arguments))
                      (reference-environment graph fid env binding parameter)))))
              (walk
@@ -454,10 +470,13 @@
            (recur)))
        (when (and transfers (not-any? :error (vals @answers)))
          (let [{replayed :reads reason :error} (transfer/replay @transfers)]
-           (if reason
+           (if-let [reason (or reason (when (and unproved-callbacks
+                                                 (some #(some @unproved-callbacks (get-in % [:reader :callbacks])) replayed))
+                                        :sparse-callback-presence))]
              (vswap! answers assoc-in [::origins :error] (ex-info "Unproved original reader routing" {:type ::unsupported :reason reason}))
              (vreset! reads replayed))))
        {:complete? (not-any? :error (vals @answers)) :entry entry :owner owner :graph graph :origins @origins :reads @reads :initializers @initializers :invocations @invocations
+        :frame-fn-ids (when transfers (into #{} (map first) (get-in @answers [::origins :seen])))
         :original-frames (when-not transfers (into #{} (map (fn [[id _ callbacks uses]] [id uses callbacks])) (get-in @answers [::origins :seen])))
         :legacy-query legacy-query
         :legacy-answers (into {} (map #(vector % (legacy-query %))) legacy-queries)
@@ -491,6 +510,29 @@
    from its allocation in the same caller environment proves zero readers."
   [graph owner supplied]
   (origin-index* graph owner supplied {:mode :named} nil false nil true))
+
+
+(defn reference-reader-index
+  "Trace every reader of one deferred source writer in its owning frame.
+   The writer initializer gets its separate ordinary lexical environment."
+  [graph owner binding supplied]
+  (when (and (uuid? (:id binding)) (bindings/ref-binding? binding)
+             (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
+    (origin-index* graph owner supplied {:mode :named} nil false [:ref (:id binding)] true)))
+
+
+(defn reference-initializer-index
+  "Trace every read under one exact original reference allocation."
+  [graph owner binding supplied]
+  (when (and (uuid? (:id binding)) (bindings/ref-binding? binding)
+             (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
+    (let [path [(:id binding)]
+          index (origin-index* graph owner supplied {:mode :named} path true)
+          frames (:original-frames index)]
+      (when (some #(= [(:ref-fn-id binding) path] (subvec % 0 2)) frames)
+        (-> index
+            (assoc :frame-fn-ids (into #{} (map first) frames))
+            (update :reads #(into #{} (filter (fn [{:keys [reader]}] (prefix-path? path (:uses reader)))) %)))))))
 
 
 (defn literal-reader-index

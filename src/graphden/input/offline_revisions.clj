@@ -68,7 +68,8 @@
 
 (defn reader-history
   "Return the original revisions and a lazy graph per cutoff. Archived inline
-   definitions can fill removed source UUIDs at older cutoffs only."
+   definitions fill removed source UUIDs at older cutoffs. The separate
+   retired graph is evidence for reader analysis and is never persisted."
   [source package-namespaces]
   (let [[root & siblings] (:branch source)
         versions (mapcat #(source (:version-entity (resolution/entity-config %))) kinds)]
@@ -84,16 +85,19 @@
             archive (delay (when (seq package-namespaces)
                              (archived-rows source histories package-namespaces)))
             paths (ns-path/path-map (:ns source))
+            build (fn [original extra]
+                    (let [rows (fn [kind] (into (original kind) (get extra kind)))]
+                      (assoc (lookups/build-lookups {:fns (rows :fn)
+                                                     :slots (rows :slot)
+                                                     :fn-slots (rows :fn-slot)
+                                                     :bindings (rows :binding)
+                                                     :list-items (rows :binding-list-item)})
+                             :namespace-paths paths)))
             graph (memoize (fn [revision]
-                             (let [extra (when (< revision latest) @archive)
-                                   rows (fn [kind] (into (rows-at source kind (histories kind) revision) (get extra kind)))]
-                               (assoc (lookups/build-lookups {:fns (rows :fn)
-                                                              :slots (into (:slot source) (:slot extra))
-                                                              :fn-slots (rows :fn-slot)
-                                                              :bindings (rows :binding)
-                                                              :list-items (rows :binding-list-item)})
-                                      :namespace-paths paths))))]
+                             (build #(if (= :slot %) (:slot source) (rows-at source % (histories %) revision))
+                                    (when (< revision latest) @archive))))]
         {:graph graph :cuts cuts :latest latest
+         :retired-graph (delay (when (seq (:fn @archive)) (build source @archive)))
          :births (update-vals (histories :fn) #(reduce min (map :change-revision %)))}))))
 
 

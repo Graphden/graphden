@@ -9,7 +9,7 @@
 
 
 (defn- observations
-  [graph owner alias source supplied marker entries]
+  [{:keys [graph nested-receiver]} owner alias source supplied marker entries]
   (let [index (routes/origin-cell-index graph owner (surface/translate-arguments entries supplied))]
     (when (:complete? index)
       (let [reads (filter (fn [{:keys [reader origin]}]
@@ -21,7 +21,7 @@
         (when (and origin (empty? others)
                    (or (not= :writer (:kind origin)) (= readers (get-in index [:readers-by-origin origin])))
                    (every? #(and (= source (:slot-id %)) (seq (:uses %)) (empty? (:callbacks %)) (nil? (:item-id %))
-                                 (= #{source} (routes/native-reader-slots graph %))) readers))
+                                 (= #{(or (:native nested-receiver) source)} (routes/native-reader-slots graph %))) readers))
           {:readers readers :origin origin :frames (into #{} (map first) (:original-frames index))})))))
 
 
@@ -54,21 +54,85 @@
       [empty-input full])))
 
 
+(defn- selected-reference
+  [{:keys [graph nested-receiver]} owner source row arguments]
+  (let [index (routes/reference-reader-index graph owner row arguments)
+        id (:id row)
+        [origin & others] (filter #(and (= id (:binding-id %)) (= [] (:uses %))) (keys (:readers-by-origin index)))
+        readers (get-in index [:readers-by-origin origin])
+        [decl & duplicates] (get-in index [:initializers origin])
+        [invocation & more] (get-in index [:invocations origin])
+        native (or (:native nested-receiver) source)]
+    (when (and (:complete? index) (seq readers) (empty? others) (empty? duplicates) (empty? more)
+               (= [:writer :ref [] [] (:slot-id row)] (mapv origin [:kind :writer-kind :uses :callbacks :slot-id]))
+               (= row (:binding decl)) (= :value (:mode decl))
+               (= {:fn-id owner :uses [] :callbacks []} (:declaration-frame decl))
+               (= :captured-value (:evaluation invocation))
+               (= {:fn-id (:ref-fn-id row) :uses [id] :callbacks []} (:frame invocation))
+               (every? #(and (= source (:slot-id %)) (seq (:uses %)) (empty? (:callbacks %)) (nil? (:item-id %))
+                             (= #{native} (routes/native-reader-slots graph %))) readers))
+      {:readers readers :frames (conj (:frame-fn-ids index) (:fn-id row) (:ref-fn-id row))
+       :pin {:id id :fn-id (:fn-id row) :field (:slot-id row) :target (:ref-fn-id row)
+             :owners (set (lookups/inheritance-chain* owner graph))}})))
+
+
+(defn- initializer-input
+  [graph owner row entries accepted]
+  (let [id (:id row)
+        target (:ref-fn-id row)
+        index #(routes/reference-initializer-index graph owner row (surface/translate-arguments entries %))
+        empty-input (index {})
+        [entry & others] (:reads empty-input)
+        reader (:reader entry)
+        field (:slot-id reader)
+        name (:name reader)
+        marker (Object.)]
+    (when (and (:complete? empty-input) reader (empty? others) (= :absent (get-in entry [:origin :kind]))
+               (= [id] (:uses reader)) (= target (:fn-id reader)) (= [] (:callbacks reader))
+               (nil? (:item-id reader)) (accepted name)
+               (not-any? #(= name (keyword (get-in graph [:slot-map % :name]))) (lookups/fn-owned-slot-ids owner graph)))
+      (let [full (index (assoc (zipmap accepted accepted) name marker))
+            [hit & extra] (:reads full)
+            [native & rest-native] (routes/native-reader-slots graph reader)]
+        (when (and (:complete? full) (= reader (:reader hit)) (empty? extra)
+                   (= :supplied (get-in hit [:origin :kind])) (= field (get-in hit [:origin :input-key]))
+                   (identical? marker (get-in hit [:origin :value]))
+                   (not-any? #(contains? (surface/translate-arguments entries {% marker}) field) (disj accepted name))
+                   native (empty? rest-native) (= native (or (get-in graph [:slot-map field :source-slot-id]) field)))
+          {:field field :native native :lineage (set (lookups/inheritance-chain* target graph))})))))
+
+
+(defn- reference-observations
+  [{:keys [graph nested-receiver] :as ctx} owner alias source entries accepted]
+  (let [row (some #(get-in graph [:binding-by-fn-slot [% alias]]) (lookups/inheritance-chain* owner graph))]
+    (when (and (:ref-fn-id row) (not (:value-present row))
+               (not-any? some? (map row [:value :type-override-fn-id :resolver-fn-id :list-append :list-closed :terminal])))
+      (let [observe #(selected-reference ctx owner source row (surface/translate-arguments entries %))
+            [empty-input full :as runs] (mapv observe [{} (zipmap accepted accepted)])]
+        (when (and empty-input full (= (:readers empty-input) (:readers full)) (= (:pin empty-input) (:pin full)))
+          (if nested-receiver
+            runs
+            (when-let [input (initializer-input graph owner row entries accepted)]
+              (mapv #(assoc-in % [:pin :input] input) runs))))))))
+
+
 (defn- frame-readers
   [{:keys [graph last-birth fn-birth] :as ctx} owner alias source field birth declaring?]
   (let [accepted (:accepted (surface/surface-names owner graph))
         entries (surface/surface-entries owner graph)
         marker (Object.)
-        read #(observations graph owner alias source % marker entries)
+        read #(observations ctx owner alias source % marker entries)
         runs (if (accepted field)
                (free-observations read accepted entries field marker)
-               (when-not declaring? (literal-observations ctx owner alias read accepted)))]
+               (when-not declaring?
+                 (or (reference-observations ctx owner alias source entries accepted)
+                     (literal-observations ctx owner alias read accepted))))]
     (when (and (seq runs) (fn-birth owner))
       (let [frames (into #{owner} (mapcat :frames) runs)
             cutoff (max birth (fn-birth owner))]
         (when (every? #(and (fn-birth %) (<= (last-birth % Long/MAX_VALUE) cutoff))
                       (mapcat #(lookups/inheritance-chain* % graph) frames))
-          (:readers (first runs)))))))
+          (select-keys (first runs) [:readers :pin]))))))
 
 
 (defn- ref-steps
@@ -78,12 +142,16 @@
         refs (filter #(and (= :ref (:kind %)) (= edge (:id (::bindings/origin (meta %))))) ports)
         lists (for [port (:bindings frame) :when (= :seq (:kind port)) item (:items port) :when (= edge (:id item))] port)
         row (bindings-by-id edge)]
-    (when (= 1 (+ (count refs) (count lists)))
-      (if row
-        (let [port (first refs)]
-          (when (and port (= (:ref-fn-id row) (:ref-id port)) (not (:is-fn port)) (not (:produces-callable? port))
-                     (not (:value-present row)) (not-any? some? (map row [:value :resolver-fn-id :list-append :list-closed :terminal])))
-            [{:id edge :target-path [(:slot-id row)] :ref-fn-id (:ref-fn-id row)}]))
+    (if row
+      (when (and (empty? lists)
+                 (or (= 1 (count refs))
+                     (and (= 2 (count refs)) (= #{true false} (set (map (comp boolean :env-name) refs)))))
+                 (every? #(and (= row (::bindings/origin (meta %)))
+                               (= (:ref-fn-id row) (:ref-id %))
+                               (not (:is-fn %)) (not (:produces-callable? %))) refs)
+                 (not (:value-present row)) (not-any? some? (map row [:value :resolver-fn-id :list-append :list-closed :terminal])))
+        [{:id edge :target-path [(:slot-id row)] :ref-fn-id (:ref-fn-id row)}])
+      (when (and (empty? refs) (= 1 (count lists)))
         (when-let [{:keys [path revision]} (list-uses edge)]
           (let [[append item] path]
             (when (and (= 2 (count path)) (= edge item) (= [append] (:list-binding-ids (first lists))) (<= revision birth))
@@ -105,36 +173,75 @@
           (when (= current target) steps))))))
 
 
+(defn- type-only?
+  [row]
+  (and (:type-override-fn-id row) (false? (:value-present row))
+       (not-any? some? (map row [:expression-kind :value :ref-fn-id :resolver-fn-id :required :description
+                                 :terminal :list-append :list-closed :projection-path :projection-scope-path :public-name]))))
+
+
+(defn- receiver-type-metadata
+  [graph target source]
+  (let [domain (get-in graph [:slot-map source :type-fn-id])]
+    (into {}
+          (keep (fn [id]
+                  (let [row (get-in graph [:binding-by-fn-slot [id source]])]
+                    (when (and (type-only? row) (= domain (:type-override-fn-id row)))
+                      [(:id row) [id domain]]))))
+          (lookups/inheritance-chain* target graph))))
+
+
 (defn prove
-  "Each descendant either has the same named readers or pins their source
-   with one selected, unchanged literal. Preserve each entire use path."
+  "Prove each named reader or inherited pin against its original uses.
+   Each resulting projection retains the complete physical path."
   [{:keys [graph descendants] :as ctx} owner alias source field birth]
   (let [children (remove #{owner} (descendants owner))
-        readers (frame-readers ctx owner alias source field birth true)]
+        readers (:readers (frame-readers ctx owner alias source field birth true))
+        inherited (when (seq readers) (mapv #(frame-readers ctx % alias source field birth false) children))]
     (when (and (seq readers) (= 1 (count (set (map :fn-id readers))))
                (some #(next (:uses %)) readers)
-               (every? #(= readers (frame-readers ctx % alias source field birth false)) children))
+               (every? #(= readers (:readers %)) inherited))
       (let [paths (mapv #(trail ctx owner % birth) readers)
             owners (into #{} (mapcat #(lookups/inheritance-chain* % graph)) (cons owner children))]
         (when (and (every? seq paths) (= (count paths) (count (distinct paths))))
           (for [steps (sort-by #(mapv :id %) paths)]
             {:scope (mapv :id steps)
              :steps steps
+             :pins (into #{} (keep :pin) inherited)
+             :type-metadata (receiver-type-metadata graph (:ref-fn-id (peek steps)) source)
              :owners owners
              :lineages (into [owners] (map (fn [{:keys [ref-fn-id]}] (conj (set (lookups/inheritance-chain* ref-fn-id graph)) ref-fn-id))) steps)}))))))
+
+
+(defn- visible-pin?
+  [at-path {:keys [id fn-id field target owners input]}]
+  (let [[one & more] (filter #(owners (:fn-id %)) (at-path [[] [field]]))]
+    (and one (empty? more) (= [id fn-id target "ref"] (mapv one [:id :fn-id :ref-fn-id :expression-kind]))
+         (or (nil? input)
+             (let [{:keys [field native lineage]} input
+                   local (fn [path] (filter #(lineage (:fn-id %)) (at-path [[] [path]])))
+                   [expression & extra] (local native)]
+               (and (empty? (filter #(owners (:fn-id %)) (at-path [[id] [field]])))
+                    (empty? (local field))
+                    (or (= native field)
+                        (and expression (empty? extra) (= "projection" (:expression-kind expression))
+                             (= [] (:projection-scope-path expression)) (= [field] (:projection-path expression))))))))))
 
 
 (defn visible-trail?
   "Every intermediate reference and the terminal projection must be the sole
    applicable row, including rows authored in enclosing scopes."
-  [at-path {:keys [row steps lineages]}]
+  [at-path {:keys [row steps lineages pins type-metadata]}]
   (let [path (:scope-path row)]
-    (every? (fn [[i step]]
-              (let [applicable (for [j (range (inc i))
-                                     r (at-path [(subvec path j i) (:target-path step)])
-                                     :when ((lineages j) (:fn-id r))]
-                                 r)
-                    [one & more] applicable]
-                (and (empty? more) (= (:id step) (:id one)) (= (:ref-fn-id step) (:ref-fn-id one))
-                     (= (if (< i (count steps)) "ref" "projection") (:expression-kind one)))))
-            (map-indexed vector (conj steps row)))))
+    (and (every? (partial visible-pin? at-path) pins)
+         (every? (fn [[i step]]
+                   (let [applicable (for [j (range (inc i))
+                                          r (at-path [(subvec path j i) (:target-path step)])
+                                          :when ((lineages j) (:fn-id r))
+                                          :when (not (and (= i j (count steps)) (type-only? r)
+                                                          (= [(:fn-id r) (:type-override-fn-id r)] (get type-metadata (:id r)))))]
+                                      r)
+                         [one & more] applicable]
+                     (and (empty? more) (= (:id step) (:id one)) (= (:ref-fn-id step) (:ref-fn-id one))
+                          (= (if (< i (count steps)) "ref" "projection") (:expression-kind one)))))
+                 (map-indexed vector (conj steps row))))))

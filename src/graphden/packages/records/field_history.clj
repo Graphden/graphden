@@ -18,6 +18,7 @@
 (def ^:private contains-collection (field "core.collections" :contains? :coll))
 (def ^:private every-predicate (field "core.hof" :every? :pred))
 (def ^:private present-names (field "app.registry" :_anon-77360ac96318012a :present-names))
+(def ^:private response-envelope (field "web.errors" :json-envelope-response :envelope))
 (def ^:private response-headers [:union :null [:map [:union :keyword :text] :text]])
 (def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
@@ -52,7 +53,11 @@
    (field "app.common" :route :method)
    {:before :keyword-or-text :before-id (ids/fn-id "core.refinements" :keyword-or-text)
     :after [:union :null :keyword :text] :before-required true :after-required false
-    :source (field "app.common" :method-map :method) :default-nil? true}})
+    :source (field "app.common" :method-map :method) :default-nil? true}
+   response-envelope
+   {:before :nullable-keyword-map :before-id (ids/fn-id "core.refinements" :nullable-keyword-map)
+    :after [:union :null :keyword-map] :before-required true :after-required false
+    :source (field "web.errors" :_jer-env :envelope) :default-nil? true}})
 
 
 (def ^:private nullable-collections
@@ -128,6 +133,7 @@
   (condp = (:id revision)
     subtype-candidate [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :type-expression))]]
     present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
+    response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
     (:after revision)))
 
 

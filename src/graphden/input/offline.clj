@@ -89,7 +89,7 @@
                  (types/attach-type-values field-domains source))
         plan (list-plan plan list-result)
         cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        {:keys [addresses additions borrowed-types implicit-members]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains))]
+        {:keys [addresses additions borrowed-types implicit-members]} (scoped/replay source plan cross-references packages with-schema history (:fields field-domains) forwards)]
     (forward/verify-addresses
       (if (seq addresses)
         (let [locate (fn [id row]

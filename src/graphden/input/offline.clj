@@ -20,6 +20,7 @@
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
+    [graphden.input.offline-ordinary-captures :as ordinary-captures]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-query :as query]
@@ -171,8 +172,9 @@
     (if (and packages original)
       (with-schema
         #(let [trusted (native-links/stored-native-roots packages)
-               compared (branch-rows/replay source inherited original trusted)]
-           (json-readers/replay source compared original trusted)))
+               compared (branch-rows/replay source inherited original trusted)
+               decoded (json-readers/replay source compared original trusted)]
+           (ordinary-captures/replay source decoded original trusted)))
       inherited)))
 
 

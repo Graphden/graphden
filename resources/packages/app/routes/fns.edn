@@ -971,12 +971,12 @@
    :args {:path "/inheritance/apply" :handler :_inheritance-apply-handler}}
 
   {:name :api-structured-input-preview
-   :description "POST /api/structured-input/preview — preview one fixture-gated input command."
+   :description "POST /api/structured-input/preview — preview an authenticated input command."
    :parent :post
    :args {:path "/structured-input/preview" :handler :_structured-input-preview-handler}}
 
   {:name :api-structured-input-apply
-   :description "POST /api/structured-input/apply — apply one previewed fixture-gated input command."
+   :description "POST /api/structured-input/apply — apply an authenticated, previewed input command."
    :parent :post
    :args {:path "/structured-input/apply" :handler :_structured-input-apply-handler}}
 

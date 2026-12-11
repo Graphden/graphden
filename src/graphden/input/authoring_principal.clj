@@ -2,7 +2,6 @@
   "Request-local authentication for named input authoring in a standalone host."
   (:require
     [graphden.auth.provider :as auth]
-    [graphden.packages.owned :as owned]
     [graphden.tenancy.context :as tenancy]))
 
 
@@ -10,9 +9,10 @@
 
 
 (defn with-standalone-request
+  "Offer the authenticated request principal to structured authoring."
   [ctx request f]
-  (if (and (:auth-provider ctx) (seq (::owned/primitive-input-types (meta (:base-fns ctx)))))
-    (binding [*standalone-proof* (delay (auth/authenticate (:auth-provider ctx) request))]
+  (if-let [provider (:auth-provider ctx)]
+    (binding [*standalone-proof* (delay (auth/authenticate provider request))]
       (f))
     (f)))
 

@@ -1,5 +1,5 @@
 {:namespace "app.structured-input"
- :description "Fixture-gated structured input command transport."
+ :description "Authenticated structured input command transport."
  :fns
  [{:name :_structured-input-command
    :description "Run a structured input preview or a version-checked mutation in the request context."

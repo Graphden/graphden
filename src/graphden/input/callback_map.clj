@@ -172,26 +172,45 @@
       stored)))
 
 
+(defn original-capture?
+  "Recognize a projected read of the original writer inside a callback."
+  [{:keys [id fn-id scope-path target-path projection-scope-path projection-path] :as row}]
+  (and (= "projection" (:expression-kind row)) (false? (:value-present row))
+       (= 1 (count target-path) (count projection-path))
+       (vector? scope-path) (vector? projection-scope-path)
+       (< (count projection-scope-path) (count scope-path))
+       (= projection-scope-path (subvec scope-path 0 (count projection-scope-path)))
+       (not-any? some? (map row [:type-override-fn-id :required :description :terminal :public-name
+                                 :value :ref-fn-id :resolver-fn-id :org-id]))
+       (= id (migration/derived-id :callback-envelope-original-read fn-id scope-path target-path))))
+
+
+(defn- selector?
+  [row]
+  (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row))))
+
+
 (defn- claimed-forwarding
   [ctx path {:keys [id origin-fn-id origin-use-path] :as row}]
-  (when (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row)))
+  (when (or (selector? row) (= "projection" (:expression-kind row)))
     (let [[claim & others] (filter (fn [[binding _ _ _ forwarded]]
                                      (and (= binding (peek origin-use-path)) (contains? forwarded id)))
                                    (entries (get-in ctx [:fns origin-fn-id])))]
       (when (and claim (empty? others))
-        (when-let [{:keys [scope-path target-path]} (covered-row ctx path row)]
+        (when-let [{:keys [scope-path target-path] :as stored} (covered-row ctx path row)]
           (let [[binding owner _ _ forwarded] claim
                 edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
             (when (and (seq scope-path)
-                       (= id (migration/derived-id :callback-envelope-lookup origin-fn-id scope-path target-path))
+                       (or (and (selector? stored)
+                                (= id (migration/derived-id :callback-envelope-lookup origin-fn-id scope-path target-path)))
+                           (original-capture? stored))
                        (= [binding owner "ref" origin-fn-id handler-path]
                           (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
               (forwarded id))))))))
 
 
 (defn with-forwarding
-  "At a migrated callback reader, choose its certified selector over the
-   inherited forwarding row at that same address. Other overlaps still fail."
+  "Use the certified callback read at its exact inherited forwarding address."
   [ctx [_ path] local]
   (let [claims (into {} (keep (fn [row]
                                 (when-let [id (claimed-forwarding ctx path row)]
@@ -199,13 +218,14 @@
     (if (seq claims)
       (let [by-field (group-by :target-path (filter rows/occupied? local))
             removed (into #{}
-                          (keep (fn [{:keys [id target-path origin-use-path origin-fn-id]}]
+                          (keep (fn [{:keys [id target-path origin-use-path origin-fn-id] :as replacement}]
                                   (when-let [projection (claims id)]
                                     (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
                                           stored (when (= projection (:id old)) (covered-row ctx path old))]
                                       (when (and (= projection (:id old)) (empty? extra)
                                                  (vector? (:origin-use-path old))
                                                  (generated-forwarding? stored)
+                                                 (or (selector? replacement) (form-data-reader? stored))
                                                  (or (< (count origin-use-path) (count (:origin-use-path old)))
                                                      (and (= origin-use-path (:origin-use-path old))
                                                           (action-result-reader? stored)
@@ -273,7 +293,7 @@
 (defn host-selector?
   "Recognize a callback's exact stored read of a supplied JVM callable."
   [ctx [_ path] row]
-  (when (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row)))
+  (when (selector? row)
     (when-let [{:keys [id fn-id scope-path target-path] :as selector} (covered-row ctx path row)]
       (when (and (seq scope-path)
                  (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path)))

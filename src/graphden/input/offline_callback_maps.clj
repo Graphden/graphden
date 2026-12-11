@@ -806,22 +806,30 @@
       plan)))
 
 
+(defn- late-form-fallback
+  [rows {:keys [id target-path] :as row}]
+  (if (callback-map/original-capture? row)
+    row
+    (let [[preferred secondary fallback]
+          (map #(rows (migration/derived-id :callback-envelope-operand id %)) [:preferred :secondary :fallback])]
+      (when (and (= "value" (:expression-kind preferred) (:expression-kind secondary))
+                 (true? (:value-present preferred)) (true? (:value-present secondary))
+                 (= target-path [(:value preferred)]) (nil? (:value secondary)))
+        fallback))))
+
+
 (defn- late-form-selection
-  [{:keys [rows source-rows] :as context} form-ids {:keys [fn-id id scope-path target-path]}]
+  [{:keys [rows source-rows] :as context} form-ids {:keys [fn-id id scope-path target-path] :as row}]
   (let [address [scope-path target-path]
         [[prefix projection] & extra] (remove #(= id (:id (second %))) (local-writers context fn-id address))]
     (when (and (empty? extra) (form-ids (:id projection))
                (< (count prefix) (count scope-path)))
-      (let [[preferred secondary fallback]
-            (map #(rows (migration/derived-id :callback-envelope-operand id %)) [:preferred :secondary :fallback])
+      (let [fallback (late-form-fallback rows row)
             original (when (= "projection" (:expression-kind fallback))
                        (existing-origin context fn-id [(:projection-scope-path fallback) (:projection-path fallback)]))
             source [prefix (:projection-path projection)]
             projected (existing-origin context fn-id source)]
-        (when (and (= "value" (:expression-kind preferred) (:expression-kind secondary))
-                   (true? (:value-present preferred)) (true? (:value-present secondary))
-                   (= target-path [(:value preferred)]) (nil? (:value secondary))
-                   (contains? source-rows (:writer original))
+        (when (and (contains? source-rows (:writer original))
                    (or (= original projected) (= {:address source} projected)))
           [id (:id projection)])))))
 
@@ -837,7 +845,8 @@
             form-ids (into #{} (map :id) forms)
             targets (into #{} (map :target-path) forms)
             claims (->> (get-in plan [:additions :input-binding])
-                        (filter #(and (= selector (:ref-fn-id %)) (targets (:target-path %))))
+                        (filter #(and (targets (:target-path %))
+                                      (or (= selector (:ref-fn-id %)) (callback-map/original-capture? %))))
                         (keep #(when-let [claim (late-form-selection context form-ids %)]
                                  [(:fn-id %) claim]))
                         (group-by first))

@@ -40,7 +40,8 @@
     (when (and absent (or (empty? supplied) (= absent (capture supplied)))) absent)))
 
 
-(defn- source-stamp
+(defn archived-writer-stamp
+  "Prove the archived writer and its owner's shared immutable birth."
   [{:keys [branch writers functions]} {:keys [id fn-id slot-id] :as writer}]
   (let [[version & later] (writers id)
         [owner & newer] (functions fn-id)]
@@ -80,7 +81,7 @@
                (not (contains? (:accepted legacy) (keyword name)))
                (= [id fn-id [] [slot-id] (if value-present "value" "ref") ref-fn-id value]
                   (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value])))
-      (when-let [stamp (source-stamp stamps-context writer)]
+      (when-let [stamp (archived-writer-stamp stamps-context writer)]
         (when-let [physical (readers original fn-id effective)]
           (when (revisions/same-readers? history fn-id writer physical readers)
             (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id]}]
@@ -103,6 +104,13 @@
   (migration/derived-id :ordinary-capture-version foreign id (:id stamp)))
 
 
+(defn projection-version
+  "Stamp a projection with the generation of its original writer."
+  [stamp row]
+  (assoc (merge (select-keys stamp stamps) row)
+         :input-binding-id (:id row) :id (version-id stamp :input-binding-id (:id row))))
+
+
 (defn- install
   [plan claims]
   (let [stamped (fn [stamp foreign row]
@@ -116,7 +124,7 @@
                                       (update :fn-slot conj member)
                                       (update :fn-slot-version conj (stamped stamp :fn-slot-id member))
                                       (update :input-binding into reads)
-                                      (update :input-binding-version into (map (partial stamped stamp :input-binding-id) reads)))))
+                                      (update :input-binding-version into (map (partial projection-version stamp) reads)))))
                               out (map-indexed vector (sort-by (comp :slot-id :member) entries))))
                     {:fn-slot [] :fn-slot-version [] :input-binding [] :input-binding-version []}
                     (vals (into (sorted-map) (group-by (comp :fn-id :member) claims))))

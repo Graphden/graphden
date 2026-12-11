@@ -873,6 +873,83 @@
       plan)))
 
 
+(defn- duplicate-reference-overlays
+  [rows stored-ids duplicate retained]
+  (let [overlays (filter #(some #{duplicate} (:scope-path %)) rows)
+        removed (into #{} (map :id) overlays)
+        affected (conj removed duplicate)
+        address (juxt :fn-id :scope-path :target-path)
+        by-port (group-by address rows)]
+    (when (and (not-any? stored-ids removed)
+               (not-any? #(and (not (removed (:id %))) (some affected (:projection-scope-path %))) rows))
+      (when (reduce (fn [rewrites row]
+                      (let [rename-path (fn [path] (mapv #(rewrites % %) path))
+                            copy (cond-> (update row :scope-path rename-path)
+                                   (:projection-scope-path row) (update :projection-scope-path rename-path))
+                            [match & extra] (by-port (address copy))]
+                        (if (and match (empty? extra) (not (removed (:id match)))
+                                 (migration/same-edn? (dissoc copy :id) (dissoc match :id)))
+                          (assoc rewrites (:id row) (:id match))
+                          (reduced nil))))
+                    {duplicate retained} (sort-by (comp count :scope-path) overlays))
+        removed))))
+
+
+(defn replay-shared-execute-validation
+  "Reuse the archived execute validation result in its rejection arm."
+  [source plan]
+  (if-let [branch (original-branch source)]
+    (let [id (partial ids/fn-id "app.execution")
+          execute (id :execute)
+          conditional (ids/fn-id "core.logic" :if)
+          then-field (ids/slot-id conditional :then)
+          validation-field (ids/slot-id (id :_execute-rejected?) :validation)
+          test-field (ids/slot-id conditional :test)
+          target (id :_execute-validation-http)
+          original-rows (into {} (map (juxt :id identity)) (:binding source))
+          revisions {:branch branch :versions (group-by :binding-id (:binding-version source))}
+          original-fn (some #(when (= execute (:id %)) %) (:fn source))
+          pin (fn [field ref]
+                (let [binding (ids/binding-id execute field)
+                      row (original-rows binding)]
+                  (when (and row (= [execute field ref false] (mapv row [:fn-id :slot-id :ref-fn-id :value-present]))
+                             (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
+                             (stable-binding revisions row))
+                    binding)))
+          then (pin then-field target)
+          validation (pin validation-field target)
+          validation-test (pin test-field (id :_execute-rejected?))]
+      (if (and (= [conditional] (:parent-ids original-fn)) (nil? (:org-id original-fn)) then validation validation-test)
+        (let [rows (get-in plan [:additions :input-binding])
+              by-id (into {} (map (juxt :id identity)) rows)
+              stored (into (set (keys original-rows)) (map :id) (:input-binding source))
+              original? (fn [binding field ref]
+                          (when-let [row (by-id binding)]
+                            (= [execute [] [field] "ref" ref]
+                               (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))))]
+          (if-let [removed (when (and (original? then then-field target) (original? validation validation-field target)
+                                      (original? validation-test test-field (id :_execute-rejected?)))
+                             (duplicate-reference-overlays rows stored then validation))]
+            (let [redirect (fn [binding row]
+                             (if (= then (binding row))
+                               (assoc row :expression-kind "projection" :ref-fn-id nil
+                                      :projection-scope-path [] :projection-path [validation-field])
+                               row))
+                  revise (fn [binding rows]
+                           (into [] (comp (remove (comp removed binding))
+                                          (map (partial redirect binding))) rows))
+                  discard #(mapv (fn [row] (callback-map/without-local-bindings row removed)) %)]
+              (-> plan
+                  (update-in [:additions :input-binding] (partial revise :id))
+                  (update-in [:additions :input-binding-version] (partial revise :input-binding-id))
+                  (update-in [:changes :fn] discard)
+                  (update-in [:changes :fn-version] discard)
+                  (update-in [:mapping :binding-origins] #(into {} (remove (comp removed val)) %))))
+            plan))
+        plan))
+    plan))
+
+
 (defn- positional-route-scope
   [{:keys [graph functions rows function-versions branch by-port list-uses] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]

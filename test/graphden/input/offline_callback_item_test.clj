@@ -189,3 +189,31 @@
     (is (not (check [claim] (assoc open :writer writer))))
     (is (not (check [[[outer] (assoc relay :id writer)]] open)))
     (is (not (check [claim claim] open)))))
+
+
+(deftest shared-reference-overlay-removal-requires-a-matching-copy
+  (let [[owner duplicate retained left right left-port right-port field inner-field] (repeatedly 9 random-uuid)
+        overlays [{:id left :fn-id owner :scope-path [duplicate] :target-path [field] :expression-kind "ref"}
+                  {:id right :fn-id owner :scope-path [retained] :target-path [field] :expression-kind "ref"}
+                  {:id left-port :fn-id owner :scope-path [duplicate left] :target-path [inner-field]
+                   :expression-kind "projection" :projection-scope-path [duplicate] :projection-path [field]}
+                  {:id right-port :fn-id owner :scope-path [retained right] :target-path [inner-field]
+                   :expression-kind "projection" :projection-scope-path [retained] :projection-path [field]}]
+        removable (fn [rows stored]
+                    (#'maps/duplicate-reference-overlays rows stored duplicate retained))]
+    (is (= #{left left-port} (removable overlays #{})))
+    (is (nil? (removable overlays #{left-port})))
+    (is (nil? (removable (pop overlays) #{})))
+    (is (nil? (removable (assoc-in overlays [3 :projection-path] [inner-field]) #{})))
+    (is (nil? (removable (conj overlays {:id (random-uuid) :scope-path [] :projection-scope-path [duplicate left]}) #{})))))
+
+
+(deftest discarded-overlay-rows-leave-no-callback-forwarding-claims
+  (let [[edge owner carrier old-reader new-reader old-source new-source] (repeatedly 7 random-uuid)
+        row {:constraint (callback-map/declaration edge owner carrier #{old-reader new-reader}
+                                                   {old-reader old-source new-reader new-source})}]
+    (is (= {:constraint (callback-map/declaration edge owner carrier #{new-reader} {})}
+           (callback-map/without-local-bindings row #{old-reader new-source})))
+    (is (= {:constraint (callback-map/declaration edge owner carrier #{old-reader new-reader}
+                                                  {old-reader old-source})}
+           (callback-map/without-local-bindings row #{new-source})))))

@@ -147,7 +147,8 @@
                    physical
                    (scoped-writers physical))
         typed (annotations/replay-form-inputs source replayed field-domains form-aliases with-schema history)
-        typed (callback-maps/replay-form-forwarding source replayed typed)]
+        typed (callback-maps/replay-form-forwarding source replayed typed)
+        typed (callback-maps/replay-shared-execute-validation source typed)]
     (inheritance-error/replay source typed with-schema @reader-history)))
 
 

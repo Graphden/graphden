@@ -769,6 +769,8 @@
                         (projected-stored-list-read analysis expressions address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
+                      (when (and (empty? additional-types) (generated-list-source analysis address :operand))
+                        (mapped-records/generated-map-operand-check analysis expressions scopes closures address expected-type))
                       (host/read-type expected-type)
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
                       (callback-input/every-read-type scopes address expected-type)

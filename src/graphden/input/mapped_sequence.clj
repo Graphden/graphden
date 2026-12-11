@@ -26,6 +26,16 @@
          false)))
 
 
+(defn- checked-map-result?
+  [analysis expressions scopes address producer-scope expected]
+  (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+    (and (= expected (get-in expressions [address :type]) (:expected-type binding)
+            (get-in binding [:reference :actual-type])
+            (get-in analysis [:scopes (second producer-scope) :signature :return]))
+         (true? (get-in scopes [producer-scope :root-entry :taint-propagate?]))
+         (domain/native? analysis scopes producer-scope map-id map-args '[:list b] #{}))))
+
+
 (defn read-check
   "Only a checked unary graph callback's exact element return authorizes this
    mode. The native map ABI guarantees a realized LazySeq of callback results."
@@ -36,8 +46,7 @@
           callback-address [producer-scope (:func paths)]
           expression (get expressions callback-address)
           {callback-scope :scope :keys [type parameters] :as callback} (get closures callback-address)
-          element (types/list-elem expected)
-          binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+          element (types/list-elem expected)]
 
       (when (and callback (= :closure (:op expression))
                  (= callback-scope (:scope expression))
@@ -45,12 +54,27 @@
                  (= 1 (count parameters) (count (types/fn-args type)))
                  (= (set parameters) (set (keys (types/fn-args type))))
                  (= element (types/fn-ret type) (get-in analysis [:scopes (second callback-scope) :signature :return]))
-                 (= expected (get-in expressions [address :type]) (:expected-type binding)
-                    (get-in binding [:reference :actual-type])
-                    (get-in analysis [:scopes (second producer-scope) :signature :return]))
-                 (true? (get-in scopes [producer-scope :root-entry :taint-propagate?]))
-                 (domain/native? analysis scopes producer-scope map-id map-args '[:list b] #{}))
+                 (checked-map-result? analysis expressions scopes address producer-scope expected))
         (->ElementCheck element)))))
+
+
+(defn generated-map-operand-check
+  "Keep dictionary elements of a checked native map lazy at a list operand.
+   The mapper's retained result type can describe a merged dictionary whose
+   callback result has a more specific key domain."
+  [analysis expressions scopes closures address expected]
+  (when (= [:list [:map :any :any]] expected)
+    (when-let [producer (domain/value-scope analysis expressions address)]
+      (let [callback-address [producer (get-in scopes [producer :argument-paths :func])]
+            expression (get expressions callback-address)
+            {callback-scope :scope :keys [parameters type]} (get closures callback-address)
+            element (types/list-elem expected)]
+        (when (and (= :closure (:op expression)) (= callback-scope (:scope expression))
+                   (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
+                   (= 1 (count parameters) (count (types/fn-args type)))
+                   (types/subtype? (get-in analysis [:scopes (second callback-scope) :signature :return]) element)
+                   (checked-map-result? analysis expressions scopes address producer expected))
+          (->ElementCheck element))))))
 
 
 (defrecord ComputedElements

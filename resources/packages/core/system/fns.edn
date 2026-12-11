@@ -18,7 +18,7 @@
   ;; `:body` free typed `:text`; `:ring-bytes-response` is the binary twin.
   {:name :ring-response-shape
    :type {:status :http-status
-          :headers [:union :null [:map [:union :keyword :text] :text]]
+          :headers [:union :null [:map :any :any]]
           :body :any}}
 
   {:name :jvm-version-shape
@@ -62,7 +62,7 @@
    :parent :assoc
    :args {:map :_ring-response--w-status
           :key {:value :headers}
-          :value {:as :headers :type [:union :null [:map [:union :keyword :text] :text]]}}}
+          :value {:as :headers :type [:union :null [:map :any :any]]}}}
 
   {:name :ring-response
    :description "Build a Ring response: `{:status :headers :body}`. Free args: `:status` (refined `:http-status`), `:headers` (stringified on output), `:body` (text or nil)."

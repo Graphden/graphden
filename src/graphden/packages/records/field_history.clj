@@ -40,6 +40,8 @@
 
 
 (def ^:private response-headers [:union :null [:map [:union :keyword :text] :text]])
+(def ^:private ring-response-headers (field "core.system" :ring-response-shape :headers))
+(def ^:private response-builder-headers (field "core.system" :_ring-response--w-headers :headers))
 (def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
 
@@ -95,9 +97,9 @@
    {:before [:union :null [:list [:union :keyword :null]]] :after [:union :null [:set [:union :keyword :null]]]}
    present-names
    {:before [:list :nullable-text] :after [:set :nullable-text] :source contains-collection}
-   (field "core.system" :ring-response-shape :headers)
+   ring-response-headers
    {:before :text-map :before-id text-map :after response-headers}
-   (field "core.system" :_ring-response--w-headers :headers)
+   response-builder-headers
    {:before :text-map :before-id text-map :after response-headers
     :source (field "core.collections" :assoc :value) :default-nil? true}
    (field "core.system" :ring-response :body)
@@ -180,6 +182,12 @@
         [:map :filter :sort-by :group-by :every?]))
 
 
+(def ^:private later-revisions
+  (into nullable-collections
+        (map (fn [id] [id (assoc (revisions id) :after [:union :null [:map :any :any]])]))
+        [ring-response-headers response-builder-headers]))
+
+
 (defn alias-declaration-type
   "A newly nullable native port retains its original when-present alias type."
   [slot declared]
@@ -190,8 +198,8 @@
 (defn prior-declaration-type
   "Return the published predecessor for this exact field and declaration."
   [slot declared]
-  (let [{:keys [before after]} (or (nullable-collections slot) (revisions slot))]
-    (when (and after (= declared after)) before)))
+  (some (fn [{:keys [before after]}] (when (and after (= declared after)) before))
+        [(later-revisions slot) (revisions slot)]))
 
 
 (defn vector-binding-type
@@ -210,7 +218,7 @@
 
 (defn revision-id
   [{:keys [id source-slot-id]}]
-  (if-let [own (or (nullable-collections id) (revisions id))]
+  (if-let [own (or (later-revisions id) (revisions id))]
     (when (= source-slot-id (:source own)) id)
     (when (#{subtype-candidate first-collection contains-collection get-collection every-predicate} source-slot-id) source-slot-id)))
 
@@ -219,7 +227,7 @@
   [row]
   (when-let [type (::logical-type (meta row))]
     (let [id (revision-id row)]
-      (cond-> [tag (str id)] (= type (:after (nullable-collections id))) (conj 2)))))
+      (cond-> [tag (str id)] (= type (:after (later-revisions id))) (conj 2)))))
 
 
 (defn revision-token?
@@ -233,7 +241,7 @@
     (let [[_ text] form
           id (when (string? text) (parse-uuid text))
           revision (cond (= form [tag (str id)]) (revisions id)
-                         (= form [tag (str id) 2]) (nullable-collections id))]
+                         (= form [tag (str id) 2]) (later-revisions id))]
       (when-not revision
         (throw (ex-info "Invalid field ABI revision" {:type :types/field-receipt :code :invalid-field-abi-revision})))
       (assoc revision :id id))))
@@ -254,7 +262,7 @@
 
 (defn revision
   [row]
-  (let [id (revision-id row)] (or (nullable-collections id) (revisions id))))
+  (let [id (revision-id row)] (or (later-revisions id) (revisions id))))
 
 
 (defn declared-field-id
@@ -271,7 +279,7 @@
         matched (some #(when (and % (= (:type-fn-id row) (resolve-type (:after %)))
                                   (or (not= (:before %) (:after %)) (not (contains? % :after-required))
                                       (= (:required row) (:after-required %)))) %)
-                      [(nullable-collections id) (revisions id)])]
+                      [(later-revisions id) (revisions id)])]
     (if-let [{:keys [before after descriptions before-required after-required]} matched]
       (with-meta (cond-> (assoc row :type-fn-id (resolve-type before))
                    (and (some? before-required) (= after-required (:required row))) (assoc :required before-required)

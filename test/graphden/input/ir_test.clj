@@ -1099,6 +1099,26 @@
     (is (empty? (private-members {} expressions {} {caller {:external-addresses #{view}}})))))
 
 
+(deftest generated-merge-reads-an-opaque-map-without-narrowing-its-keys
+  (let [[root use item] (repeatedly 3 random-uuid)
+        native (ids/fn-id "core.collections" :merge)
+        parent [root []]
+        builder [root [use]]
+        maps [(ids/slot-id native :maps)]
+        address [builder [item]]
+        expected [:union :null [:map :keyword :any]]
+        native-entry {:fn-id native :namespace "core.collections" :name :merge
+                      :args '{:maps [:list [:union :null [:map a :any]]]}
+                      :return [:map :any :any]}
+        analysis {:dependencies [{:from [parent maps] :to builder :mode :value}]
+                  :scopes {[] {:signature-source {:base-fn-id native :root-entry native-entry :argument-paths {:maps maps}}}
+                           [use] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
+                                  :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
+    (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))
+    (is (= expected (#'ir/field-read-type (assoc-in analysis [:scopes [] :signature-source :base-fn-id] root)
+                                         address expected :invoke)))))
+
+
 (deftest route-handler-keeps-only-verified-supplied-cells-after-return
   (let [handler (ids/fn-id "app.common" :assoc-handler)
         association (ids/fn-id "core.collections" :assoc)

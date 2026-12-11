@@ -177,12 +177,13 @@
         element (if tail? (types/list-elem expected) expected)
         [dictionary :as maps] (remove #{:null} (types/union-members element))
         actual (get-in binding [:reference :actual-type])
+        gradual? (and (= :invoke op) (= :any actual) (types/map-type? dictionary) (= :any (types/map-val dictionary)))
         map-arm? #(or (#{:null :empty-map} %) (types/map-type? %) (types/record-type? %))]
-    (when (and (= 1 (count maps)) (or (open-key-map? dictionary) (open-key-union-map? analysis dictionary))
+    (when (and (= 1 (count maps)) (or gradual? (open-key-map? dictionary) (open-key-union-map? analysis dictionary))
                (= #{:null dictionary} (set (types/union-members element)))
                (or tail?
                    (and (= :invoke op) (= :value (get-in binding [:reference :mode]))
-                        (every? map-arm? (or (types/union-members actual) [actual]))))
+                        (or gradual? (every? map-arm? (or (types/union-members actual) [actual])))))
                (when-let [from (generated-list-source analysis address (if tail? :tail :operand))]
                  (and (native-argument? analysis from "core.collections" :merge :maps)
                       (= '{:maps [:list [:union :null [:map a :any]]]}
@@ -473,6 +474,7 @@
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
       (hiccup-tail-type analysis address expected op)
+      (generated-merge-read analysis address expected op)
       (cond
         (and (types/set-predicate-signature expected)
              (or (#{:supplied :read} op)
@@ -540,7 +542,6 @@
                     actual-type)
                   (literal-lookup/keyword-map-read-type analysis address expected actual-type))))))
       (open-map-read analysis address expected op)
-      (generated-merge-read analysis address expected op)
       (computed-collection-read analysis address expected op)
       (lookup-abi/collection-read-domain analysis address expected op)
       (lookup-abi/keys-map-read-domain analysis address expected op)
@@ -1130,6 +1131,9 @@
                         (contains? (:container-obligations plan) address))
                 (reject! :conflicting-runtime-obligations {:address address}))
               (cond
+                (and (= [:value-type :field-read] [kind trigger]) (contains? unconsumed address))
+                plan
+
                 (raw-ring/opaque-obligation? raw-ring-reads entry)
                 plan
 

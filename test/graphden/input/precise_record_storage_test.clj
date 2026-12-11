@@ -10,6 +10,7 @@
     [graphden.input.source-named-types :as named]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.input.stored-named-types-test :as fixture]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
@@ -20,6 +21,22 @@
 (use-fixtures :each (fn [run]
                       (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
                                 types/*type-aliases-override* (atom {})] (run))))
+
+
+(deftest response-builder-headers-retain-their-physical-type-and-prior-receipt
+  (let [field (ids/slot-id (ids/fn-id "core.system" :_ring-response--w-headers) :headers)
+        source (ids/slot-id (ids/fn-id "core.collections" :assoc) :value)
+        text-map (ids/fn-id "core.refinements" :text-map)
+        old-token [history/tag (str field)]
+        old-domain [:union :null [:map [:union :keyword :text] :text]]
+        domain [:union :null [:map :any :any]]
+        physical (ids/primitive-fn-id :any)
+        resolve-type {:text-map text-map domain physical}
+        slot (history/immutable-slot {:kind :slot :id field :type-fn-id physical :source-slot-id source} resolve-type)]
+    (is (= text-map (:type-fn-id slot)))
+    (is (= (conj old-token 2) (history/token slot)))
+    (is (= old-domain (history/logical-body (history/resolve-token old-token))))
+    (is (= domain (history/logical-body (history/resolve-token (history/token slot)))))))
 
 
 (defn- force-value

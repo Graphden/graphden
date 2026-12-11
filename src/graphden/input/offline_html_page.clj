@@ -450,3 +450,177 @@
                         (add-rows installed target rows [(:stamp outer)])))))))
             installed)))
     plan))
+
+
+(defn- detached-asset-input?
+  [graph writer]
+  (let [id (:id writer)
+        inside (routes/reference-initializer-index graph (:fn-id writer) writer {})
+        detached (routes/forwarding-origin-index graph (:ref-fn-id writer) {})
+        strip (fn [m]
+                (if-let [uses (:uses m)]
+                  (assoc m :uses (if (= id (first uses)) (subvec uses 1) ::outside-initializer))
+                  m))
+        evidence #(select-keys % [:origin :reader])]
+    (and (:complete? inside) (:complete? detached)
+         (every? #(#{:writer :positional :absent} (get-in % [:origin :kind])) (:reads inside))
+         (= (frequencies (map #(update-vals (evidence %) strip) (:reads inside)))
+            (frequencies (map evidence (:reads detached)))))))
+
+
+(defn- asset-graph
+  [graph]
+  (let [app #(ids/fn-id "app.editor" %)
+        web #(ids/fn-id "web.html" %)
+        coll #(ids/fn-id "core.collections" %)
+        functions {:page (app :page) :head (app :head) :htmx (app :_head-htmx)
+                   :wrapper (web :with-cdn-script) :tag (web :_cdn-script-element) :attrs (web :_cdn-script-attrs)
+                   :hiccup (web :hiccup) :conj (coll :conj) :assoc (coll :assoc)
+                   :url (app :_htmx-js-url) :initial (app :head-elements-0) :html page}
+        specs {:page-head [:page :html :head :head] :caller [:head :conj :coll :htmx]
+               :url [:htmx :wrapper :url :url] :head [:htmx :wrapper :head :initial]
+               :item [:wrapper :conj :item :tag] :element-attrs [:tag :hiccup :attrs :attrs]
+               :tag [:tag :hiccup :tag] :children [:tag :hiccup :children]
+               :map [:attrs :assoc :map] :key [:attrs :assoc :key]
+               :value [:attrs :assoc :value] :collection [:wrapper :conj :coll]}
+        edges (into {} (keep (fn [[key [owner parent field target]]]
+                               (let [owner (functions owner) slot (ids/slot-id (functions parent) field)
+                                     row (get-in graph [:binding-by-fn-slot [owner slot]])]
+                                 (when (and (= (:id row) (ids/binding-id owner slot)) (nil? (:org-id row))
+                                            (if target (= (functions target) (:ref-fn-id row)) (nil? (:ref-fn-id row))))
+                                   [key row])))) specs)
+        parents {:page :html :head :conj :htmx :wrapper :wrapper :conj :tag :hiccup :attrs :assoc}
+        private-use? (fn [callee caller]
+                       (let [id (functions callee)]
+                         (and (= [(edges caller)] (filterv #(= id (:ref-fn-id %)) (vals (:binding-by-fn-slot graph))))
+                              (not-any? #(= id (:ref-fn-id %)) (mapcat val (:items-by-binding graph)))
+                              (not-any? #(some #{id} (:parent-ids %)) (vals (:fn-map graph))))))
+        trace (when (= (count edges) (count specs)) (routes/forwarding-origin-index graph (:page functions) {}))
+        by-writer (group-by (comp :binding-id :origin) (:reads trace))
+        [head-port & other-heads] (filter #(= (:slot-id (:collection edges)) (:slot-id %))
+                                          (bindings/collect-bindings (:htmx functions) graph))
+        unique-read? (fn [key native use-keys]
+                       (let [writer (edges key) [one & more] (by-writer (:id writer)) reader (:reader one)]
+                         (and reader (empty? more) (= :writer (get-in one [:origin :kind]))
+                              (= (:htmx functions) (get-in one [:origin :fn-id]))
+                              (empty? (:callbacks reader)) (= (mapv (comp :id edges) use-keys) (:uses reader))
+                              (= #{(:slot-id (edges native))} (set (routes/native-reader-slots graph reader))))))]
+    (when (and (:complete? trace) (private-use? :head :page-head) (private-use? :htmx :caller)
+               (every? (fn [[k p]] (= [(functions p)] (get-in graph [:fn-map (functions k) :parent-ids]))) parents)
+               (every? (fn [k]
+                         (= (set (filter #(= (functions k) (:fn-id %)) (vals edges)))
+                            (set (get-in graph [:bindings-by-fn (functions k)])))) [:htmx :wrapper :tag :attrs])
+               (every? #(detached-asset-input? graph (edges %)) [:head :url])
+               (unique-read? :url :value [:page-head :caller :item :element-attrs])
+               (empty? other-heads) (= :ref (:kind head-port)) (= (:initial functions) (:ref-id head-port))
+               (= (:head edges) (::bindings/origin (meta head-port))))
+      {:fns functions :edges edges})))
+
+
+(defn- asset-input-history?
+  [source target branch edges]
+  (let [rows (into {} (map (juxt :id identity)) (:input-binding target))
+        fields (into {} (map (juxt :id identity)) (:slot target))
+        versions (group-by :input-binding-id (:input-binding-version target))
+        shape [:fn-id :scope-path :target-path :expression-kind :value-present :value :ref-fn-id
+               :projection-path :projection-scope-path :required :description :type-override-fn-id :terminal]]
+    (every? (fn [[key writer]]
+              (let [id (:id writer) r (rows id) [v & more] (versions id)
+                    stamp (allocation-stamp source branch writer)]
+                (and stamp (= id (:id r)) (= (:fn-id writer) (:fn-id r)) (= [] (:scope-path r))
+                     (= [(:slot-id writer)] (:target-path r)) (empty? more) (= (:id v) (:id stamp))
+                     (= (mapv r shape) (mapv v shape))
+                     (= (mapv stamp [:branch-id :change-id :change-revision :created-at])
+                        (mapv v [:branch-id :change-id :change-revision :created-at]))
+                     (if (#{:collection :value} key)
+                       (and (= "projection" (:expression-kind r)) (= [] (:projection-scope-path r))
+                            (= (:slot-id writer) (get-in fields [(first (:projection-path r)) :source-slot-id])))
+                       (and (not-any? some? (map writer [:resolver-fn-id :type-override-fn-id :required :terminal]))
+                            (same-expression? writer r)))))) edges)))
+
+
+(defn- asset-instance
+  [source plan target branch {:keys [fns edges]}]
+  (let [stored (into {} (map (juxt :id identity)) (:fn target))
+        input (into {} (map (juxt :id identity)) (:input-binding target))
+        row (comp input :id edges)
+        private-id #(migration/derived-id :html-assets-instance (:htmx fns) (fns %))
+        copy-id #(migration/derived-id :html-assets-expression (:htmx fns) (:id (edges %)))
+        at (fn [r owner path] (assoc r :fn-id owner :scope-path [] :target-path path))
+        local-fn (fn [role parent input-from]
+                   (assoc (stored (fns role)) :id (private-id role) :name (str "_private-assets-" (name role))
+                          :parent-ids [(fns parent)] :input-type-fn-id (:input-type-fn-id (stored (fns input-from)))))
+        nodes [(local-fn :htmx :conj :conj) (local-fn :tag :hiccup :tag) (local-fn :attrs :assoc :assoc)]
+        copies (for [[key holder] [[:map :attrs] [:key :attrs] [:tag :tag] [:children :tag] [:element-attrs :tag] [:item :htmx]]
+                     :let [r (assoc (row key) :id (copy-id key) :fn-id (private-id holder))]]
+                 (case key :element-attrs (assoc r :ref-fn-id (private-id :attrs))
+                       :item (assoc r :ref-fn-id (private-id :tag)) r))
+        mirrors (map #(assoc (row %) :id (copy-id %)) [:head :url])
+        moved [(at (row :head) (private-id :htmx) [(:slot-id (edges :collection))])
+               (at (row :url) (private-id :attrs) [(:slot-id (edges :value))])
+               (assoc (row :caller) :ref-fn-id (private-id :htmx))]
+        new-rows (into (vec copies) mirrors)
+        changes (into {} (map (juxt :id identity)) moved)
+        stamp (allocation-stamp source branch (:url edges))
+        historic (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+        version (fn [r entity]
+                  (assoc (merge (dissoc r :parent-ids :org-id :namespace-id :kind) historic)
+                         entity (:id r) :id (migration/derived-id :html-assets-version (:id r) (:id stamp))))
+        fn-versions (group-by :fn-id (:fn-version target))
+        nv (mapv (fn [k n]
+                   (let [[v & more] (fn-versions (fns k))]
+                     (when (and v (empty? more) (nil? (:deleted-at v))
+                                (= (dissoc historic :created-at) (select-keys v (keys (dissoc historic :created-at)))))
+                       (assoc (merge v (select-keys n [:name :input-type-fn-id]))
+                              :id (migration/derived-id :html-assets-version (:id n) (:id v)) :fn-id (:id n)))))
+                 [:htmx :tag :attrs] nodes)
+        ev (mapv #(version % :input-binding-id) new-rows)
+        updated (fn [key rs]
+                  (mapv (fn [r]
+                          (if-let [change (changes (key r))]
+                            (merge r (select-keys change [:fn-id :scope-path :target-path :ref-fn-id])) r)) rs))
+        origins (get-in plan [:mapping :binding-origins])
+        old (map row [:head :url :caller])
+        occupied (set (mapcat #(map :id (% target)) [:fn :fn-version :input-binding :input-binding-version]))
+        ids (map :id (concat nodes new-rows nv ev))
+        additions (get-in plan [:additions :input-binding])]
+    (when (and (every? some? nv) (every? (fn [w] (= historic (select-keys (allocation-stamp source branch w) (keys historic)))) (vals edges))
+               (= (count ids) (count (set ids))) (not-any? occupied ids)
+               (every? (set (map :id additions)) (keys changes))
+               (every? (fn [r] (= (:id r) (origins (address r)))) old)
+               (not-any? #(contains? (apply dissoc origins (map address old)) (address %)) (concat moved new-rows))
+               (every? (fn [n] (not-any? #(= ((juxt :namespace-id :name) n) ((juxt :namespace-id :name) %)) (:fn target))) nodes))
+      (-> plan
+          (update-in [:additions :fn] into nodes)
+          (update-in [:additions :fn-version] into nv)
+          (update-in [:additions :input-binding] #(into (updated :id %) new-rows))
+          (update-in [:additions :input-binding-version] #(into (updated :input-binding-id %) ev))
+          (assoc-in [:mapping :binding-origins]
+                    (into (apply dissoc origins (map address old)) (map (juxt address :id)) (concat new-rows moved)))))))
+
+
+(defn editor-page
+  "Keep the original editor URL and head writers at the native fields which
+   consumed them in V1. Only the editor's head uses the new private functions."
+  [source plan history trusted]
+  (let [owner (ids/fn-id "app.editor" :page)
+        body (ids/slot-id (ids/fn-id "web.html" :_html-body-children-head) :body)
+        id (ids/binding-id owner body)
+        [branch & more] (:branch source)]
+    (or (when (and history branch (empty? more) (nil? (:base-branch-id branch)) (empty? (:branch-merge source))
+                   (some #(= [:cross-reference-input :binding id] ((juxt :code :entity :id) %)) (:exceptions plan)))
+          (try-proof
+            (fn []
+              (let [{:keys [graph latest cuts births]} history
+                    spec (asset-graph (graph latest))
+                    birth (births owner)
+                    target (migration/target-snapshot source plan)]
+                (when (and spec birth (every? #(= spec (asset-graph (graph %))) (subseq cuts >= birth < latest))
+                           (asset-input-history? source target (:id branch) (:edges spec)))
+                  (when-let [candidate (asset-instance source plan target (:id branch) spec)]
+                    (let [out (migration/target-snapshot source candidate)
+                          emitted (into {} (map (juxt :id identity)) (:input-binding out))
+                          lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                          paths (scoped/list-uses source emitted lists (:id branch))]
+                      (closed-page source candidate history trusted out paths (original-options history) owner id))))))))
+        plan)))

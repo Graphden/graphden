@@ -159,8 +159,9 @@
         typed (if (and packages original)
                 (with-schema
                   #(let [trusted (native-links/stored-native-roots packages)
-                         callbacks (html/replay source typed (:prepared field-domains) original trusted)]
-                     (html/closed-pages source callbacks original trusted)))
+                         callbacks (html/replay source typed (:prepared field-domains) original trusted)
+                         closed (html/closed-pages source callbacks original trusted)]
+                     (html/editor-page source closed original trusted)))
                 typed)]
     (inheritance-error/replay source typed with-schema original)))
 

@@ -29,7 +29,8 @@
         forms [{:name :foreign :args {:value {:type :text}} :return-type :text}
                {:name :consume :args {:value {:type :text}} :return-type :text}
                {:name :produce :return-type :text}
-               {:name :configured :parent :consume :args {:value :produce}}]
+               {:name :configured :parent :consume :args {:value :produce}}
+               {:name :inherited :parent :configured}]
         source (snapshot (mapv #(assoc % :namespace module) forms)
                          #(update % :binding (fn [rows]
                                                (mapv (fn [row]

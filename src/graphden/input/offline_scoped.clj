@@ -116,6 +116,25 @@
                    reads)))))
 
 
+(defn- relocate-bound-inputs
+  "Supply the inherited member at the child scope that originally bound it."
+  [candidates]
+  (let [claims (group-by :child
+                         (for [[parent {:keys [bound-inputs]}] candidates
+                               [child field] bound-inputs]
+                           {:parent parent :child child :field field}))
+        ambiguous (into #{} (mapcat #(when (next %) (map :parent %))) (vals claims))]
+    (reduce (fn [candidates [child [{:keys [parent field]}]]]
+              (if (and (contains? candidates parent) (contains? candidates child))
+                (update candidates child
+                        #(-> %
+                             (assoc :paths [[[] [field]]])
+                             (update :captures conj parent)
+                             (update :implicit (fnil conj #{}) field)))
+                candidates))
+            (apply dissoc candidates ambiguous) claims)))
+
+
 (defn- complete-captures
   [candidates cross-references]
   (letfn [(known?
@@ -125,8 +144,9 @@
                    (every? #(known? % (conj parents id)) (:captures candidate)))))]
     (loop [candidates (into {} (filter (fn [[id _]] (known? id #{}))) candidates)]
       (let [retained (into {}
-                           (filter (fn [[_ {:keys [paths captures]}]]
-                                     (and (every? #(contains? candidates %) captures)
+                           (filter (fn [[_ {:keys [paths captures bound-inputs]}]]
+                                     (and (every? #(contains? candidates %) (keys bound-inputs))
+                                          (every? #(contains? candidates %) captures)
                                           (every? #(or (not (cross-references %)) (contains? candidates %))
                                                   (mapcat first paths)))))
                            candidates)]
@@ -167,7 +187,8 @@
         source (:slot-id binding)
         lineage (lookups/inheritance-chain* owner graph)
         birth (writer-birth (:id binding))]
-    (and (= owner (:fn-id reader) (:fn-id binding)) (empty? (:callbacks reader)) (nil? (:item-id reader))
+    (and (= owner (:fn-id reader)) (some #{(:fn-id binding)} lineage)
+         (empty? (:callbacks reader)) (nil? (:item-id reader))
          (= fields #{field}) (not= field source)
          (= (get-in graph [:slot-map field :name]) (get-in graph [:slot-map source :name]))
          (some #(and (plain-reference? %) (= binding (::bindings/origin (meta %))))
@@ -196,7 +217,7 @@
                                   (when (or (seq uses)
                                             (and (= 1 (count readers))
                                                  (same-frame-reader? layout index binding reader fields)))
-                                    [uses [slot-id] fn-id fields]))))
+                                    [uses [slot-id] (if (seq uses) fn-id (:fn-id binding)) fields]))))
                             readers)]
         (when (and (seq addresses) (every? some? addresses))
           (set addresses))))))
@@ -567,7 +588,7 @@
   (let [{bindings :bindings-by-id :keys [versions]} context
         occupied (into #{} (map (juxt :fn-id (juxt :scope-path :target-path))) planned)
         stamps (memoize (fn [id] (into #{} (map #(select-keys % version-stamp-keys)) (versions id))))]
-    (loop [found (complete-captures candidates cross-references)]
+    (loop [found (complete-captures (relocate-bound-inputs candidates) cross-references)]
       ;; Recheck projected paths after pruning because a nested writer may have disappeared.
       (let [conflicts (into #{}
                             (mapcat (fn [claims]
@@ -580,6 +601,25 @@
         (if (seq conflicts)
           (recur (complete-captures (apply dissoc found conflicts) cross-references))
           found)))))
+
+
+(defn- descendant-input
+  "Identify the child's one writer supplying the same original optional reader."
+  [layout context scoped-rows child-index child public implicit needed]
+  (let [[field & more-fields] implicit
+        [{:keys [address] :as read} & other-reads] public
+        [id & other-writers] (:captures needed)
+        raw (get-in context [:bindings-by-id id])
+        lineage (set (lookups/inheritance-chain* child (:graph context)))]
+    (when (and field (empty? more-fields) read (empty? other-reads) id (empty? other-writers)
+               (= field (:source read) (:slot-id raw)) (= child (:fn-id raw))
+               (= #{address} (reader-addresses layout child-index raw))
+               (empty? (:public needed)) (empty? (:shared-public needed)) (empty? (:implicit needed))
+               (not-any? (fn [row]
+                           (and (not= id (:id row)) (lineage (:fn-id row))
+                                (= [] (:scope-path row)) (= [field] (:target-path row))))
+                         scoped-rows))
+      [id field])))
 
 
 (defn- value-addresses
@@ -680,37 +720,42 @@
                             (when-let [{:keys [dependencies captures public shared-public implicit]}
                                        (bindings-needed layout producer origin-index supplied-index fn-id binding)]
                               (when-let [addresses (reader-addresses layout origin-index binding)]
-                                (when (and (or (empty? implicit)
-                                               (let [birth (births id)
-                                                     frames (:original-frames (supplied-index fn-id true))]
-                                                 (and birth (= birth (function-birth fn-id)) (seq frames)
-                                                      (every? (fn [field]
-                                                                (if-let [proof (get-in domains [field ::public-bindings/receipt])]
-                                                                  (and (or (:physical proof) (some (comp empty? first) addresses))
-                                                                       (<= (:birth proof) birth))
-                                                                  true)) implicit)
-                                                      (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames))))
-                                           (every? #(stable-path? context binding % dependencies) addresses)
-                                           (every? (fn [{:keys [address wrapper]}]
-                                                     (and (stable-path? context binding address #{})
-                                                          (or (nil? wrapper)
-                                                              (and (<= (:revision wrapper) (births id))
-                                                                   (stable-path? context binding (:original-address wrapper) #{})))))
-                                                   (into public shared-public))
-                                           (every? (fn [child]
-                                                     (let [child-index (descendant-index child binding)
-                                                           needed (bindings-needed layout producer child-index supplied-index child binding)]
-                                                       (and (descendant-readers-match? layout child-index binding addresses)
-                                                            (= captures (:captures needed))
-                                                            (= public (:public needed))
-                                                            (= shared-public (:shared-public needed))
-                                                            (= implicit (:implicit needed)))))
-                                                   (remove #{fn-id} (descendants fn-id))))
-                                  [id {:paths (vec (sort (into #{} (map #(replay-address list-uses (subvec % 0 2))) addresses)))
-                                       :captures (into captures (filter cross-references) dependencies)
-                                       :implicit implicit
-                                       :public (into #{} (map #(update % :address (partial replay-address list-uses))) public)
-                                       :shared-public (into #{} (map #(update % :address (partial replay-address list-uses))) shared-public)}]))))
+                                (let [inheritors (for [child (remove #{fn-id} (descendants fn-id))
+                                                       :let [child-index (descendant-index child binding)
+                                                             needed (bindings-needed layout producer child-index supplied-index child binding)]]
+                                                   (when (descendant-readers-match? layout child-index binding addresses)
+                                                     (if (and (= captures (:captures needed))
+                                                              (= public (:public needed))
+                                                              (= shared-public (:shared-public needed))
+                                                              (= implicit (:implicit needed)))
+                                                       true
+                                                       (when (and (empty? captures) (empty? shared-public)
+                                                                  (every? #(get-in domains [% ::public-bindings/receipt :input-default]) implicit))
+                                                         (descendant-input layout context scoped-rows child-index child public implicit needed)))))]
+                                  (when (and (or (empty? implicit)
+                                                 (let [birth (births id)
+                                                       frames (:original-frames (supplied-index fn-id true))]
+                                                   (and birth (= birth (function-birth fn-id)) (seq frames)
+                                                        (every? (fn [field]
+                                                                  (if-let [proof (get-in domains [field ::public-bindings/receipt])]
+                                                                    (and (or (:physical proof) (some (comp empty? first) addresses))
+                                                                         (<= (:birth proof) birth))
+                                                                    true)) implicit)
+                                                        (every? #(<= (@history (first %) Long/MAX_VALUE) birth) frames))))
+                                             (every? #(stable-path? context binding % dependencies) addresses)
+                                             (every? (fn [{:keys [address wrapper]}]
+                                                       (and (stable-path? context binding address #{})
+                                                            (or (nil? wrapper)
+                                                                (and (<= (:revision wrapper) (births id))
+                                                                     (stable-path? context binding (:original-address wrapper) #{})))))
+                                                     (into public shared-public))
+                                             (every? some? inheritors))
+                                    [id {:paths (vec (sort (into #{} (map #(replay-address list-uses (subvec % 0 2))) addresses)))
+                                         :captures (into captures (filter cross-references) dependencies)
+                                         :implicit implicit
+                                         :bound-inputs (into {} (filter vector?) inheritors)
+                                         :public (into #{} (map #(update % :address (partial replay-address list-uses))) public)
+                                         :shared-public (into #{} (map #(update % :address (partial replay-address list-uses))) shared-public)}])))))
                           (catch clojure.lang.ExceptionInfo _ nil))))
                 writers)
           cross-references context scoped-rows)))))

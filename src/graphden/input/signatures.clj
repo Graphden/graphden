@@ -3,6 +3,7 @@
    argument paths are explicit ABI provenance, never inferred from field names."
   (:require
     [clojure.string :as str]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.checking :as checking]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
@@ -169,7 +170,7 @@
         reference (cond
                     (= :resolved-value mode) (assoc reference :actual-type (:return signature))
                     (and signature (= :ref (:kind expression)) (not (:capture-resolved? reference)))
-                    (reference/classify (or dispatch-type expected-type) signature)
+                    (callback-map/classify-reference (:host-selector? binding) (or dispatch-type expected-type) signature)
                     :else reference)
         mode (:mode reference)
         expected-callable (reference/expected-callable (or dispatch-type expected-type))

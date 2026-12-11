@@ -89,3 +89,31 @@
     (is (= both (select-input (assoc-in ctx [:bindings previous-id :required] true) both)))
     (let [occupied (conj both {:id extra :scope-path [] :target-path [field] :expression-kind "value"})]
       (is (= occupied (select-input ctx occupied))))))
+
+
+(deftest stored-callback-selector-evaluates-before-host-invocation
+  (let [[parent callback edge use field carrier envelope] (repeatedly 7 random-uuid)
+        selector (#'maps/ordered-lookup callback envelope [[use] [field]] [:storage-query field]
+                                        {:expression-kind "value" :value-present true :value nil})
+        id (:id (first selector))
+        fallback (:id (peek selector))
+        handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
+                 :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
+        ctx {:bindings (into {edge handler} (map (juxt :id identity)) selector)
+             :fns {callback {:constraint (callback-map/declaration edge parent carrier (set (map :id selector)) {})}}
+             :members {carrier [{:slot-id envelope}]}
+             :fields {envelope {:name "arg"}}}
+        reader (assoc (first selector) :origin-fn-id callback :origin-use-path [edge] :scope-path [])
+        scope [parent [edge use]]
+        expected [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
+        native {:return :any :effects #{}}
+        selected (callback-map/host-selector? ctx scope reader)]
+    (is (true? selected))
+    (is (= {:mode :callable-producer :actual-type :any}
+           (callback-map/classify-reference selected expected native)))
+    (is (= :graph-callable (:mode (callback-map/classify-reference false expected native))))
+    (is (= :graph-callable
+           (:mode (callback-map/classify-reference selected [:fn {:hsql :jsonb} :any #{} :unknown] native))))
+    (is (not (callback-map/host-selector? ctx [parent [use]] reader)))
+    (is (not (callback-map/host-selector? (assoc-in ctx [:bindings fallback :value] false) scope reader)))
+    (is (not (callback-map/host-selector? (update-in ctx [:bindings] dissoc id) scope reader)))))

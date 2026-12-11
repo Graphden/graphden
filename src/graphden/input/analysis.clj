@@ -23,8 +23,7 @@
     [graphden.input.type-values :as type-values]
     [graphden.input.variables :as variables]
     [graphden.types.check.literals :as literals]
-    [graphden.types.core :as types]
-    [graphden.types.reference :as reference]))
+    [graphden.types.core :as types]))
 
 
 (defn- expression-of
@@ -38,10 +37,11 @@
 
 
 (defn- reference-mode
-  [ctx [root use-path] binding-id target expected]
+  [ctx [root use-path] binding-id target expected & [host-selector?]]
   (if (contains? (:fns ctx) target)
-    (reference/classify expected (variables/signature-in-scope
-                                   [root (conj use-path binding-id)] (get-in ctx [:signatures target])))
+    (callback-map/classify-reference host-selector? expected
+                                     (variables/signature-in-scope
+                                       [root (conj use-path binding-id)] (get-in ctx [:signatures target])))
     {:mode :unresolved :reason :missing-ref-target}))
 
 
@@ -68,8 +68,9 @@
   (let [path (:target-path row)
         expected (:type (descriptor/node-at contract path))
         expression (expression-of ctx row scope)
+        host-selector? (callback-map/host-selector? ctx scope row)
         dispatch (case (:kind expression)
-                   :ref (reference-mode ctx scope (:id row) (:fn-id expression) expected)
+                   :ref (reference-mode ctx scope (:id row) (:fn-id expression) expected host-selector?)
                    :value (if-let [target (:resolver-fn-id row)]
                             (let [signature (variables/signature-in-scope
                                               [(first scope) (conj (second scope) (:id row))]
@@ -82,6 +83,7 @@
         owner (when (= :ref (:kind expression)) (lexical-value-owner ctx scope row))]
     (cond-> {:address [scope path] :binding-id (:id row) :origin-fn-id (:origin-fn-id row)
              :expression expression :dispatch-type expected :expected-type expected :reference dispatch}
+      host-selector? (assoc :host-selector? true)
       owner (assoc :lexical-value-owner owner))))
 
 

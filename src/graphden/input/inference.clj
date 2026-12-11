@@ -2,6 +2,7 @@
   "Signature ordering over canonical reference and projection dependencies.
    Rules run through the existing checker adapter, never through implementations."
   (:require
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.captures :as captures]
     [graphden.input.checking :as checking]
     [graphden.input.conditional-reads :as conditional-reads]
@@ -11,8 +12,7 @@
     [graphden.input.projections :as projections]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.signatures :as signatures]
-    [graphden.input.surface :as surface]
-    [graphden.types.reference :as reference]))
+    [graphden.input.surface :as surface]))
 
 
 (defn with-root-signatures
@@ -72,7 +72,9 @@
         _ (when-not target (context/reject! :reference-signature-required {:address from}))
         dispatch (if (= :resolved-value mode)
                    {:mode :resolved-value :actual-type (:return target)}
-                   (reference/classify (or (:dispatch-type entry) (:expected-type entry)) target))
+                   (callback-map/classify-reference (:host-selector? entry)
+                                                    (or (:dispatch-type entry) (:expected-type entry))
+                                                    target))
         mode (:mode dispatch)]
     (when-not (contains? #{:value :graph-callable :callable-producer :resolved-value} mode)
       (context/reject! :reference-mode-required {:address from :reason (:reason dispatch)}))

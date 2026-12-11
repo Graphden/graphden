@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.host-callable :as host]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
@@ -201,3 +202,53 @@
                                        carrier))))
                            (entries (get fns fn-id)))]
       (when (= 1 (count candidates)) (first candidates)))))
+
+
+(defn- selector-operand
+  [ctx locals selector port]
+  (let [id (migration/derived-id :callback-envelope-operand (:id selector) port)
+        row (some-> (get-in ctx [:bindings id]) rows/normalize)]
+    (when (and (locals id)
+               (= [id (:fn-id selector) (conj (:scope-path selector) (:id selector))
+                   [(ids/slot-id selector-id port)]]
+                  (mapv row [:id :fn-id :scope-path :target-path]))
+               (not-any? some? (map row [:org-id :type-override-fn-id :required :description
+                                         :terminal :public-name :resolver-fn-id :ref-fn-id])))
+      row)))
+
+
+(defn- selector-literal?
+  [row predicate]
+  (and (= "value" (:expression-kind row)) (true? (:value-present row))
+       (predicate (:value row))))
+
+
+(defn host-selector?
+  "Recognize a callback's exact stored read of a supplied JVM callable."
+  [ctx [_ path] row]
+  (when (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row)))
+    (when-let [{:keys [id fn-id scope-path target-path] :as selector} (covered-row ctx path row)]
+      (when (and (seq scope-path)
+                 (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path)))
+        (let [binding (peek (:origin-use-path row))
+              [claim & extra] (filter (fn [[edge _ _ locals]] (and (= binding edge) (locals id)))
+                                      (entries (get-in ctx [:fns fn-id])))
+              [_ owner carrier locals] claim
+              edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
+          (when (and claim (empty? extra)
+                     (= [binding owner "ref" fn-id handler-path]
+                        (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
+            (let [[envelope preferred secondary fallback]
+                  (map #(selector-operand ctx locals selector %) [:envelope :preferred :secondary :fallback])]
+              (and (forwarding-source envelope)
+                   (= carrier (private-source-record ctx envelope))
+                   (selector-literal? preferred #(or (simple-keyword? %) (uuid? %)))
+                   (selector-literal? secondary #(or (nil? %) (uuid? %)))
+                   (selector-literal? fallback nil?)))))))))
+
+
+(defn classify-reference
+  [host-selector? expected signature]
+  (if (and host-selector? (= :any (:return signature)) (host/read-type expected))
+    {:mode :callable-producer :actual-type :any}
+    (reference/classify expected signature)))

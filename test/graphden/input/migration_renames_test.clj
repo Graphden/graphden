@@ -43,6 +43,46 @@
            (select-keys version [:id :branch-id :change-revision :change-id :created-at])))))
 
 
+(deftest nominal-refinement-follows-the-original-rename-through-composed-parents
+  (let [namespace "fixture"
+        definitions [{:name :encode :args {:value :text} :return-type :text}
+                     {:name :body :parent :encode :args {:value {:as :body :type :text}}}
+                     {:name :header :args {:header :text} :return-type :text}
+                     {:name :response :parents [:body :header]}
+                     {:name :source-text :refine {:base :text}}
+                     {:name :stylesheet :parent :response :args {:body {:as :source :type :source-text}}}]
+        records (->> definitions (mapv #(assoc % :namespace namespace))
+                     (#(parse/prepare-module % {} {})) parse/parse-prepared-module (group-by :kind))
+        owner (ids/fn-id namespace :stylesheet)
+        type-id (ids/fn-id namespace :source-text)
+        public-slot (ids/slot-id owner :source)
+        body-slot (ids/slot-id (ids/fn-id namespace :body) :body)
+        binding-id (ids/binding-id owner body-slot)
+        branch (random-uuid)
+        stamps {:branch-id branch :change-id (random-uuid) :change-revision 3
+                :created-at #inst "2026-11-21T00:00:00"}
+        versions (fn [kind foreign-key]
+                   (mapv #(merge % stamps {:id (random-uuid) foreign-key (:id %)}) (records kind)))
+        source (assoc records :branch [{:id branch}]
+                      :fn-version (versions :fn :fn-id)
+                      :fn-slot-version (versions :fn-slot :fn-slot-id)
+                      :binding-version (versions :binding :binding-id))
+        output (fn [source]
+                 (let [plan (migration/plan source)]
+                   [(some #(when (= binding-id (:id %)) %) (get-in plan [:additions :input-binding]))
+                    (some #(when (= binding-id (:input-binding-id %)) %)
+                          (get-in plan [:additions :input-binding-version]))]))
+        [current historical] (output source)
+        projection (juxt :expression-kind :scope-path :target-path :projection-scope-path :projection-path
+                         :type-override-fn-id)]
+    (is (= ["projection" [] [body-slot] [] [public-slot] type-id]
+           (projection current) (projection historical)))
+    (is (= (:id historical) (some #(when (= binding-id (:binding-id %)) (:id %)) (:binding-version source))))
+    (is (nil? (:projection-path (first (output (update source :fn (fn [rows]
+                                                                    (mapv #(cond-> % (= type-id (:id %))
+                                                                                   (assoc :constraint [:eq "only"])) rows))))))))))
+
+
 (deftest projection-does-not-guess-on-ambiguous-history-or-a-value-expression
   (let [source (fixture)
         different-branch (assoc-in source [:binding-version 0 :branch-id] (random-uuid))

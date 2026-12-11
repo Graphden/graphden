@@ -170,10 +170,39 @@
             :callable-pin))))))
 
 
+(defn- inherited-refinement-predecessor
+  "Keep the checked alias chain through composition when the new nominal
+   type names the previous field's domain without imposing a constraint."
+  [{:keys [fns fields by-owner bindings binding-versions versions-by-slot fn-versions]} topology
+   owner origin destination operand type-id]
+  (let [ancestors (rest (lookups/inheritance-chain owner fns))
+        [declaring & other-members] (filter #(some (fn [member] (= destination (:slot-id member)))
+                                                   (by-owner %)) ancestors)
+        [prior & other-writers] (mapcat #(bindings [% operand]) ancestors)
+        [origin-version] (binding-versions (:id origin))
+        existed? (fn [id]
+                   (let [rows (fn-versions id)]
+                     (and (seq rows)
+                          (every? #(and (= (:branch-id origin-version) (:branch-id %))
+                                        (nil? (:deleted-at %)) (pos-int? (:change-revision %))) rows)
+                          (some #(<= (:change-revision %) (:change-revision origin-version)) rows))))]
+    (when (and declaring (empty? other-members) prior (empty? other-writers)
+               (= declaring (:fn-id prior)) (pos-int? (:change-revision origin-version))
+               (every? existed? (into [owner type-id] ancestors))
+               (not-any? (fn [ancestor]
+                           (or (seq (bindings [ancestor destination]))
+                               (seq (versions-by-slot [ancestor destination]))
+                               (some #(= destination (:source-slot-id (fields (:slot-id %))))
+                                     (by-owner ancestor)))) ancestors)
+               (= (vec (get binding-versions (:id prior)))
+                  (vec (mapcat #(versions-by-slot [% operand]) ancestors))))
+      (paired-chain-origin topology binding-versions prior origin))))
+
+
 (defn evidence
   "Certify expression-free renames with stable native-field history. A rename
-   can continue a checked alias, pin an erased field, or inherit one callable
-   pin through parents that share a native field."
+   can continue a checked alias or its nominal refinement, pin an erased
+   field, or inherit one callable pin through parents sharing a native field."
   [{:keys [slot binding fn-slot fn-version binding-version fn-slot-version branch branch-merge]}
    fns by-owner & [erased-aliases]]
   (let [fields (into {} (map (juxt :id identity)) slot)
@@ -203,12 +232,22 @@
                           callable-pin? (= :callable-pin inherited)
                           [prior & prior-tail] (get bindings [parent (:source-slot-id source)])
                           predecessor (when (and (not native-parent?) (:source-slot-id source) (empty? prior-tail))
-                                        (paired-chain-origin topology binding-versions prior origin))]
+                                        (paired-chain-origin topology binding-versions prior origin))
+                          operand (:source-slot-id source)
+                          refinement (fns type-id)
+                          refined-predecessor (when (and (uuid? operand) (uuid? (:id origin)) (empty? others)
+                                                         (= type-id (:type-override-fn-id origin))
+                                                         (uuid? (:type-fn-id source))
+                                                         (= (:base-fn-id refinement) (:type-fn-id source))
+                                                         (nil? (:constraint refinement)) (nominal-data type-id))
+                                                (inherited-refinement-predecessor lineage topology
+                                                                                  owner origin destination operand type-id))]
                       (when (and (uuid? destination) (string? name) (uuid? parent) (or (empty? others) inherited)
                                  (not= (:name source) name)
-                                 (or inherited (and native-parent? (nil? (:source-slot-id source))) (uuid? predecessor))
+                                 (or inherited (and native-parent? (nil? (:source-slot-id source))) predecessor refined-predecessor)
                                  (or callable-pin? (primitives type-id) (nominal-data type-id) (contains? erased-aliases alias-id))
                                  (or callable-pin? (= type-id (:type-fn-id source))
+                                     refined-predecessor
                                      (and (uuid? type-id) (= type-id (get-in erased-aliases [alias-id :callable-pin])))
                                      (and (= any-id (:type-fn-id source))
                                           (= type-id (:type-override-fn-id origin)))
@@ -220,8 +259,8 @@
                                  (false? (:required field)) (= alias-id (ids/slot-id owner name))
                                  (= member-id (ids/fn-slot-id owner alias-id))
                                  (= (:org-id owner-row) (:org-id origin) (:org-id membership) (:org-id field))
-                                 (or inherited (and (empty? (get bindings [parent destination]))
-                                                    (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))))
+                                 (or inherited refined-predecessor (and (empty? (get bindings [parent destination]))
+                                                                        (= 1 (count (filter #(= destination (:slot-id %)) (get by-owner parent))))))
                                  (= 1 (count (filter #(= destination (get-in fields [(:slot-id %) :source-slot-id]))
                                                      (get by-owner owner))))
                                  (uuid? (:id origin)) (empty? duplicate)
@@ -230,5 +269,5 @@
                          (if-let [code (history-issue type-id membership origin membership-versions binding-versions topology)]
                            {:exception {:code code :entity :binding :id (:id origin)}}
                            {:alias-id alias-id :membership-id member-id
-                            :predecessor (when predecessor [predecessor destination])})]))))
+                            :predecessor (when-let [prior (or refined-predecessor predecessor)] [prior destination])})]))))
             fn-slot))))

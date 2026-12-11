@@ -58,10 +58,9 @@
 
 
 (defn lookup-map-result
-  "Check a native update-vals result at the lookup that consumes its map."
+  "Check a materialized native map at the lookup that consumes it."
   [analysis expressions scopes [scope path :as address] expected]
   (let [lookup (ids/fn-id "core.collections" :get)
-        update-vals (ids/fn-id "core.collections" :update-vals)
         entry (get-in scopes [scope :root-entry])
         dictionary [:map :any :any]
         arms #{:null [:list :any] dictionary}
@@ -71,9 +70,11 @@
                (= {:argument :coll :path path} (lookup-abi/collection-argument entry 'a))
                (domain/native? analysis scopes scope lookup (:args entry) :any #{}))
       (when-let [producer (domain/value-scope analysis expressions address)]
-        (when (domain/native? analysis scopes producer update-vals
-                              '{:m [:union :null [:map a :any]]
-                                :f [:fn {:value v} w :any :unknown]} :any #{})
+        (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
+                                  '{:m [:union :null [:map a :any]]
+                                    :f [:fn {:value v} w :any :unknown]} :any #{})
+                  (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
+                                  {:entries [:list :any]} dictionary #{}))
           dictionary)))))
 
 

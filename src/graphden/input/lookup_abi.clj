@@ -601,7 +601,7 @@
                   value [child (:value argument-paths)]]
               (when (and (= expected (get-in analysis [:scopes (second child) :signature :return]))
                          (= keys (set (clojure.core/keys expected)))
-                         (domain/shallow-element-type? element)
+                         (or (= :any element) (domain/shallow-element-type? element))
                          (domain/vector-result-type analysis expressions scopes value value-type :any))
                 expected))))))))
 

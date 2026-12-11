@@ -65,10 +65,11 @@
                      (contains? sequence-classes (class value))
                      (realized-sequence? value admit-node! #(visit % (inc depth)))
                      (contains? eager-collection-classes (class value))
-                     (if (map? value)
-                       (every? (fn [[key child]]
-                                 (and (visit key (inc depth)) (visit child (inc depth)))) value)
-                       (every? #(visit % (inc depth)) value))
+                     (and (<= (count value) @remaining)
+                          (if (map? value)
+                            (every? (fn [[key child]]
+                                      (and (visit key (inc depth)) (visit child (inc depth)))) value)
+                            (every? #(visit % (inc depth)) value)))
                      :else (leaf? value))))]
       (boolean (visit value 0)))))
 

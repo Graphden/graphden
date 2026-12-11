@@ -1974,12 +1974,13 @@
                        original-unary? (and original-parameters
                                             (= original-parameters (get-in analysis [::scoped-references binding-id :original-parameters]))
                                             (original-unary-sites? analysis scope binding-id parameters call-sites))
+                       record-parameter? (declared-record-parameter? analysis scope parameters call-sites callable-type)
                        positional-unary? (or original-unary?
                                              (and (declared-unary? analysis scope parameters)
                                                   (captures/direct-unary-sites? parameters call-sites))
                                              (and (= 1 (count parameters)) (seq call-sites)
                                                   (or (every? #(= [] (:value-path %)) call-sites)
-                                                      (declared-record-parameter? analysis scope parameters call-sites callable-type))
+                                                      record-parameter?)
                                                   (lookup-abi/positional-collection-callback? analysis scopes address)))
                        recursive? (and recursive-parameters?
                                        (= recursion/parameters parameters)
@@ -2018,7 +2019,7 @@
                          detachable? (and detachable-frame?
                                           (or (empty? external-captures)
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
-                                                       (declared-record-parameter? analysis scope parameters call-sites callable-type))
+                                                       record-parameter?)
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
                                               (returned-route-handler? analysis expressions scopes address parameters external)))
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
@@ -2029,6 +2030,7 @@
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)
                                 (seq enclosing-inputs) (assoc :enclosing-inputs enclosing-inputs)
+                                record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-argument (assoc :opaque-argument opaque-argument)
                                 detachable? (assoc :detachable? true))]))))
@@ -2292,6 +2294,7 @@
              {:version 1 :root-scope root :snapshot-id snapshot-id
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
+              :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
               :opaque-walk-arguments (into #{} (keep :opaque-argument) (vals closures))
               ::callback-input/primary-reads (::callback-input/primary-reads analysis)
               :required-addresses (get-in layouts [root :required-addresses])

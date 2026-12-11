@@ -9,6 +9,7 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
+    [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes])
   (:import
     (java.io
@@ -145,6 +146,13 @@
                                           (variables/canonical-value-binders type)
                                           type)
                                  known]
+                                ;; Large typed callback inputs keep the key of their checked
+                                ;; invocation cell. Nested readers inherit that same cell.
+                                (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
+                                     (contains? supplied address) (get cells address)
+                                     (or (and (types/list-type? type) (vector? known))
+                                         (and (types/map-type? type) (map? known))))
+                                [:cell type (get cells address)]
                                 ;; Pure native walks can visit route values
                                 ;; containing callables or lazy collections.
                                 (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)

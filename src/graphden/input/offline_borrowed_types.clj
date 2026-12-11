@@ -3,6 +3,7 @@
    introduces that same field as an implicit input."
   (:require
     [graphden.input.migration :as migration]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]))
 
@@ -21,14 +22,24 @@
   [domains members input-id histories branch {:keys [field-id type-id membership-id position type]}]
   (let [{:keys [canonical? membership row] :as domain} (get domains field-id)
         copy (members membership-id)
-        owner (:fn-id membership)]
-    (when (and canonical? (= type (:type domain)) (= (ids/primitive-fn-id :any) type-id (:type-id domain))
+        owner (:fn-id membership)
+        revision (history/resolve-token type)
+        default (:input-default copy)
+        revised? (and revision (:restore-from-original? revision)
+                      (= field-id (:id revision) (history/revision-id row))
+                      (= (:before revision) (:type domain)) (= (:before-id revision) type-id)
+                      (false? (:required row))
+                      (= {:value nil} default) (:default-nil? revision)
+                      (nil? (:input-default membership)))
+        erased? (and (= type (:type domain)) (= (ids/primitive-fn-id :any) type-id) (nil? default))]
+    (when (and canonical? (= type-id (:type-id domain)) (or erased? revised?)
                (uuid? (:source-slot-id row)) (= field-id (:slot-id copy))
-               (= position (:position copy) (:position membership)) (nil? (:input-default copy))
+               (= position (:position copy) (:position membership))
                (= input-id (:id (migration/input-type-record {:id owner})))
                (= membership-id (migration/derived-id :membership owner (:id membership))))
       (when-let [birth (membership-birth membership (histories (:id membership)) branch)]
-        [field-id {:type type :birth birth}]))))
+        [field-id (cond-> {:type type :birth birth}
+                    revised? (assoc :physical type-id :input-default default))]))))
 
 
 (defn verified
@@ -60,8 +71,9 @@
       (let [records (update-vals entries
                                  (fn [rows]
                                    (mapv (fn [{:keys [id slot-id position]}]
-                                           [(str slot-id) (str (ids/primitive-fn-id :any)) (str id)
-                                            position (:type (proofs slot-id))])
+                                           (let [{:keys [physical type]} (proofs slot-id)]
+                                             [(str slot-id) (str (or physical (ids/primitive-fn-id :any))) (str id)
+                                              position type]))
                                          (sort-by :position rows))))
             revise (fn [id-key rows]
                      (mapv (fn [row]

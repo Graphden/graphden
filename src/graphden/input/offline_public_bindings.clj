@@ -35,17 +35,6 @@
           (group-by :ext-name routes))))
 
 
-(defn captured-fields
-  "Borrow a field only if every supplied reader is in this writer's scope."
-  [index writer fields captured]
-  (let [used (select-keys fields captured)]
-    (when (every? (fn [{:keys [origin reader]}]
-                    (or (not (and (= :supplied (:kind origin)) (used (:value origin))))
-                        (= writer (first (:uses reader)))))
-                  (:reads index))
-      used)))
-
-
 (defn capture-address
   "Route through a nested writer's implicit field if it alone supplies the
    complete remaining UUID path to the same physical reader."

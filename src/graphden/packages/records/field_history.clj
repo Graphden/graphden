@@ -38,6 +38,13 @@
 (def ^:private text-map (ids/fn-id "core.refinements" :text-map))
 
 
+(def ^:private nullable-ui-result
+  {:before :keyword-map :before-id (ids/fn-id "core.refinements" :keyword-map)
+   :after [:union :null [:map :keyword :any]]
+   :before-required false :source (field "core.collections" :get :coll)
+   :default-nil? true :restore-from-original? true})
+
+
 (def ^:private revisions
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
@@ -98,6 +105,8 @@
           :declared-input? true)
    (field "web.crud" :_query-param-string-key :request) query-request-reader
    (field "web.crud" :_query-param-keyword-key :request) query-request-reader
+   (field "app.ui-components" :_ui-failure-type :result) nullable-ui-result
+   (field "app.ui-components" :_anon-f889aaf4a9bb89ad :result) nullable-ui-result
    response-envelope
    {:before :nullable-keyword-map :before-id (ids/fn-id "core.refinements" :nullable-keyword-map)
     :after [:union :null :keyword-map] :before-required true :after-required false

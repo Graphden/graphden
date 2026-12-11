@@ -5,6 +5,7 @@
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-public-bindings :as public]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]))
 
@@ -36,6 +37,36 @@
     (is (empty? (borrowed/verified source (assoc-in plan [:additions :fn-version 0 :constraint] nil) domains)))))
 
 
+(deftest borrowed-published-nullable-domain-keeps-its-physical-type-and-default
+  (let [owner (ids/fn-id "app.ui-components" :_ui-failure-type)
+        field (ids/slot-id owner :result)
+        port (ids/slot-id (ids/fn-id "core.collections" :get) :coll)
+        physical (ids/fn-id "core.refinements" :keyword-map)
+        type [history/tag (str field)]
+        branch (random-uuid)
+        member {:id (ids/fn-slot-id owner field) :fn-id owner :slot-id field :position 0}
+        version (assoc member :id (random-uuid) :fn-slot-id (:id member)
+                       :branch-id branch :change-id (random-uuid) :change-revision 8)
+        source {:branch [{:id branch}] :fn-slot-version [version]}
+        domains {field {:row {:id field :source-slot-id port :required false}
+                        :membership member :type :keyword-map :type-id physical :canonical? true}}
+        copy (assoc (migration/input-membership-record {:id owner} member) :input-default {:value nil})
+        constraint [receipt/tag [[(str field) (str physical) (str (:id copy)) 0 type]]]
+        input {:id (:fn-id copy) :constraint constraint}
+        target (random-uuid)
+        plan {:additions {:fn [input {:id target}]
+                          :fn-version [(assoc input :fn-id (:id input)) {:fn-id target}]
+                          :fn-slot [copy]}}
+        proof (borrowed/verified source plan domains)
+        shadow (assoc copy :id (random-uuid) :fn-id target :position 2)
+        after (borrowed/attach plan [shadow] proof)]
+    (is (= {field {:type type :birth 8 :physical physical :input-default {:value nil}}} proof))
+    (is (= [{:field-id field :type-id physical :membership-id (:id shadow) :position 2 :type type}]
+           (receipt/entries (:constraint (second (get-in after [:additions :fn]))))))
+    (is (empty? (borrowed/verified source (update-in plan [:additions :fn-slot 0] dissoc :input-default) domains)))
+    (is (empty? (borrowed/verified source plan (assoc-in domains [field :row :source-slot-id] (random-uuid)))))))
+
+
 (deftest nested-capture-needs-the-complete-unique-uuid-suffix
   (let [outer (random-uuid) edge (random-uuid) inner (random-uuid)
         reader (random-uuid) source reader
@@ -51,3 +82,27 @@
                      (update-in found [inner :public] conj (assoc capture :address [[inner] [(random-uuid)]]))
                      (assoc-in found [inner :public] #{(assoc capture :address [[(random-uuid)] [reader]])})]]
       (is (= address (public/capture-address invalid address))))))
+
+
+(deftest shared-public-projections-keep-one-matching-reader-and-history
+  (let [first-writer (random-uuid) second-writer (random-uuid)
+        owner (random-uuid) field (random-uuid) reader (random-uuid)
+        address [[first-writer] [reader]]
+        original {:source field :address address}
+        first-claim {:public #{original}}
+        second-claim {:shared-public #{original}}
+        candidates {first-writer first-claim second-writer second-claim}
+        bindings {first-writer {:fn-id owner} second-writer {:fn-id owner}}
+        stamp {:branch-id (random-uuid) :change-id (random-uuid) :change-revision 8}
+        versions {first-writer [(assoc stamp :id (random-uuid))]
+                  second-writer [(assoc stamp :id (random-uuid))]}
+        context {:bindings-by-id bindings :versions versions}
+        prove (fn [context occupied candidates]
+                (#'scoped/complete-public-claims candidates (set (keys candidates)) context occupied))]
+    (is (= candidates (prove context [] candidates)))
+    (is (= {first-writer [original]} (#'scoped/emitted-public-reads bindings candidates)))
+    (doseq [[context occupied candidates]
+            [[context [{:fn-id owner :scope-path [first-writer] :target-path [reader]}] candidates]
+             [(update-in context [:versions second-writer 0 :change-revision] inc) [] candidates]
+             [context [] (assoc-in candidates [second-writer :shared-public] #{(assoc original :source (random-uuid))})]]]
+      (is (= {first-writer first-claim} (prove context occupied candidates))))))

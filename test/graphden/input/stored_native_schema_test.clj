@@ -87,6 +87,18 @@
            (code #(input/compile-stored (context/build-context (update rows :members dissoc schema-id)) owner trusted))))))
 
 
+(deftest an-erased-sequence-inside-a-native-record-retains-its-published-field
+  (let [record-id (random-uuid)
+        field-id (ids/slot-id record-id :items)
+        node {:type-id record-id :type {:items :sequence}
+              :fields [{:id field-id :name :items :type-id (ids/primitive-fn-id :sequence) :type :sequence}]}
+        compatible? #'implementations/matching-record-storage?]
+    (is (compatible? node {:items [:list :any]}))
+    (is (not (compatible? node {:items [:list :text]})))
+    (is (not (compatible? (assoc-in node [:fields 0 :id] (random-uuid)) {:items [:list :any]})))
+    (is (not (compatible? node {:items [:list :any] :other :bool})))))
+
+
 (deftest cold-generics-keep-nominal-identity-and-native-results
   (doseq [value [nil false 42]]
     (let [{:keys [source stored context rows]}

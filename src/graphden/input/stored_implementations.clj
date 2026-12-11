@@ -40,11 +40,24 @@
           (receipt/entries (get-in ctx [:fns input-type :constraint])))))
 
 
+(defn- matching-record-storage?
+  [{:keys [type-id fields] actual :type} expected]
+  (or (= expected actual)
+      (and (= [:list :any] expected) (= :sequence actual)
+           (= (ids/primitive-fn-id :sequence) type-id))
+      (and (types/record-type? expected) (types/record-type? actual)
+           (= (set (keys expected)) (set (map :name fields)))
+           (every? (fn [field]
+                     (and (= (:id field) (ids/slot-id type-id (:name field)))
+                          (matching-record-storage? field (get expected (:name field)))))
+                   fields))))
+
+
 (defn- compatible-abi-node?
   [ctx authenticated-physical? node rich]
   (or (native/compatible? ctx node rich)
       (and authenticated-physical?
-           (or (= rich (:type node))
+           (or (matching-record-storage? node rich)
                ;; Boot can retain the original physical FK of a union member,
                ;; for example :sequence for a nullable list. The receipt pins
                ;; that FK and the member still proves the stored body. Use the

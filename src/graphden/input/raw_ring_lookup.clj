@@ -1,5 +1,5 @@
 (ns graphden.input.raw-ring-lookup
-  "Recognize the raw map argument of a checked callback feeding a native Ring URI read."
+  "Recognize a checked callback's raw request at native Ring field readers."
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.packages.records.ids :as ids]))
@@ -8,7 +8,9 @@
 (def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private compact-selector (ids/fn-id "core.collections" :_callback-envelope-value))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
-(def ^:private uri-id (ids/fn-id "web.ring-adapter" :ring-uri))
+(def ^:private ring-reader-keys
+  {(ids/fn-id "web.ring-adapter" :ring-uri) :uri
+   (ids/fn-id "web.ring-adapter" :ring-query-string) :query-string})
 (def ^:private request-id (ids/fn-id "web.ring-adapter" :ring-request))
 (def ^:private request-field [(ids/slot-id request-id :request)])
 (def ^:private request-shape (ids/fn-id "web.ring-adapter" :ring-request-shape))
@@ -81,14 +83,14 @@
 
 
 (defn- ring-reader-chain
-  [analysis expressions scopes read-sites carriers uri-scope]
-  (let [uri-coll (argument scopes uri-scope :coll)
-        request (call analysis scopes (expressions uri-coll) request-id const-id)
+  [analysis expressions scopes read-sites carriers reader-scope field-key]
+  (let [coll (argument scopes reader-scope :coll)
+        request (call analysis scopes (expressions coll) request-id const-id)
         value (argument scopes request :value)]
-    (when (and request (native? analysis scopes uri-scope get-id)
-               (literal? (expressions (argument scopes uri-scope :key)) :uri)
-               (empty? (read-sites uri-coll)) (empty? (read-sites value)))
-      (loop [current value trail #{uri-coll} remaining 65]
+    (when (and request (native? analysis scopes reader-scope get-id)
+               (literal? (expressions (argument scopes reader-scope :key)) field-key)
+               (empty? (read-sites coll)) (empty? (read-sites value)))
+      (loop [current value trail #{coll} remaining 65]
         (when (and (pos? remaining) (not (trail current)))
           (let [{:keys [op source] :as expression} (expressions current)
                 trail (conj trail current)]
@@ -104,14 +106,15 @@
 
 (defn opaque-container-reads
   "Preserve the original value at sole consumers from a verified request
-   selector through the Ring request holder and into the native URI lookup."
+   selector through the Ring request holder and into a native field lookup."
   [analysis expressions scopes carriers]
   (when (seq carriers)
     (let [reads (reduce-kv (fn [out at {:keys [op source]}]
                              (if (= :read op) (update out source (fnil conj []) at) out))
                            {} expressions)]
       (into #{}
-            (comp (keep (fn [[scope node]]
-                          (when (= uri-id (:fn-id node)) [(:fn-id analysis) scope])))
-                  (mapcat (partial ring-reader-chain analysis expressions scopes reads carriers)))
+            (mapcat (fn [[scope node]]
+                      (when-let [field-key (ring-reader-keys (:fn-id node))]
+                        (ring-reader-chain analysis expressions scopes reads carriers
+                                           [(:fn-id analysis) scope] field-key))))
             (:scopes analysis)))))

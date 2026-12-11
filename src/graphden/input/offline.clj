@@ -9,6 +9,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-annotations :as annotations]
     [graphden.input.offline-borrowed-types :as borrowed]
+    [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-formatted-writes :as formatted-writes]
@@ -154,6 +155,7 @@
         formatted (formatted-writes/replay source typed packages with-schema)
         typed (callback-maps/replay-lexical-forwarding source typed formatted)
         original @reader-history
+        typed (branch-chain/replay source typed packages with-schema original)
         typed (if (and packages original)
                 (with-schema
                   #(let [trusted (native-links/stored-native-roots packages)

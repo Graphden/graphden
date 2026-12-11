@@ -283,7 +283,7 @@
 (def impls
   {:http-server http-server
    :http-stop http-stop
-   :realize-request-body {:impl realize-request-body :taint-propagate? true}
+   :realize-request-body {:impl realize-request-body :taint-propagate? true :materialized-result? true}
    :stringify-response-headers {:impl stringify-response-headers :taint-propagate? true}
    :_encoding-acceptable? {:impl encoding-acceptable-fn :taint-propagate? true}
    ;; Body-encoding chain — every step is a transform OF the body it is

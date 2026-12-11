@@ -253,24 +253,24 @@
 
 
 (defn- invoked-materialized-record-type
-  "Validate native materialized nullable records at invocation or a checked native read."
+  "Validate a materialized record at its authenticated native result read."
   [analysis expressions scopes [scope :as address] expected]
-  (when (types/union-type? expected)
-    (let [arms (set (types/union-members expected))
-          bound (get-in analysis [:scopes (second scope) :bindings address])
-          expression (get expressions address)]
-      (when (and (contains? arms :null) (every? types/record-type? (disj arms :null))
-                 (or (and (= :invoke (:op expression)) (= :value (get-in bound [:reference :mode])))
-                     (materialized-record-consumer? analysis scopes address expected)))
-        (let [producer (list-domain/value-scope analysis expressions address)
-              entry (get-in scopes [producer :root-entry])]
-          (when (and producer (true? (:materialized-result? entry))
-                     (list-domain/native? analysis scopes producer (:fn-id entry) (:args entry) (:return entry) (:effects entry))
-                     (= expected (:type expression) (:expected-type bound)
-                        (get-in bound [:reference :actual-type])
-                        (get-in analysis [:scopes (second producer) :signature :return]))
-                     (validatable-type? expected))
-            expected))))))
+  (let [arms (set (types/union-members expected))
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        expression (get expressions address)]
+    (when (and (or (obligations/materializable-record? expected)
+                   (and (contains? arms :null) (every? types/record-type? (disj arms :null))))
+               (or (and (= :invoke (:op expression)) (= :value (get-in bound [:reference :mode])))
+                   (materialized-record-consumer? analysis scopes address expected)))
+      (let [producer (list-domain/value-scope analysis expressions address)
+            entry (get-in scopes [producer :root-entry])]
+        (when (and producer (true? (:materialized-result? entry))
+                   (list-domain/native? analysis scopes producer (:fn-id entry) (:args entry) (:return entry) (:effects entry))
+                   (= expected (:type expression) (:expected-type bound)
+                      (get-in bound [:reference :actual-type])
+                      (get-in analysis [:scopes (second producer) :signature :return]))
+                   (validatable-type? expected))
+          expected)))))
 
 
 (defn- projected-null-test-type

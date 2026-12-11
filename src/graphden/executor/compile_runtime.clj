@@ -1083,6 +1083,18 @@
   (vec (sort (r/shadowed-env-bindings fn-id (lookups-for-ctx ctx)))))
 
 
+(defn- prepared-root
+  [ctx fn-id]
+  (let [[prepared-id closure] (::named-root ctx)]
+    (when (= fn-id prepared-id) closure)))
+
+
+(defn- named-input-arguments
+  [ctx fn-id]
+  (let [closure (or (prepared-root ctx fn-id) (some-> (:compiled-registry ctx) deref (get fn-id)))]
+    (::named-input-arguments (meta closure))))
+
+
 (defn free-arg-ext-names
   "Ordered vector of external names for fn-id's free args reachable
    through its ref-chain — propagates names through non-HOF refs and
@@ -1097,17 +1109,16 @@
    override them; HOF dispatch is shielded by the structural-name
    fast-path in `hof-lambda-params`."
   [ctx fn-id]
-  (:names (surface/surface-names fn-id (lookups-for-ctx ctx))))
+  (or (named-input-arguments ctx fn-id)
+      (:names (surface/surface-names fn-id (lookups-for-ctx ctx)))))
 
 
 (defn free-arg-accepted-names
-  "Every name a caller may use for fn-id's free args: the public
-   (renamed) surface PLUS the walker's raw names — raw stays accepted
-   for compatibility (`{:content v}` keeps working next to
-   `{:body v}`), both routing to the same slot in
-   `translate-named-args`."
+  "Every name accepted by the selected callable's input surface."
   [ctx fn-id]
-  (:accepted (surface/surface-names fn-id (lookups-for-ctx ctx))))
+  (if-let [names (named-input-arguments ctx fn-id)]
+    (set names)
+    (:accepted (surface/surface-names fn-id (lookups-for-ctx ctx)))))
 
 
 ;; =============================================================================
@@ -1569,9 +1580,11 @@
 
 (defn named-input-closure
   "Mark a compiled closure that routes the original named input itself.
-   The legacy compiler's closures use translate-named-args by default."
-  [closure]
-  (vary-meta closure assoc ::named-input? true))
+   The closure can publish its accepted argument names with the same ABI."
+  ([closure]
+   (vary-meta closure assoc ::named-input? true))
+  ([closure arguments]
+   (vary-meta closure assoc ::named-input? true ::named-input-arguments arguments)))
 
 
 (defn execute
@@ -1613,10 +1626,7 @@
             (if (= 1 (count args))
               (fn-id (first (vals args)))
               (fn-id args)))
-          (let [[prepared-id prepared] (::named-root ctx)
-                closure (if (and prepared (= fn-id prepared-id))
-                          prepared
-                          (or (get (registry ctx) fn-id) (throw-not-compiled! ctx fn-id)))
+          (let [closure (or (prepared-root ctx fn-id) (get (registry ctx) fn-id) (throw-not-compiled! ctx fn-id))
                 args (or named-args {})
                 ;; The checked structured closure owns its named surface.
                 ;; Legacy readers need the slot-ID companions as well.
@@ -1683,11 +1693,13 @@
   [ctx fn-id]
   (if (fn? fn-id)
     fn-id
-    (let [reg (registry ctx)
-          closure (or (get reg fn-id) (throw-not-compiled! ctx fn-id))
-          lookups (lookups-for-ctx ctx)
-          free-names (vec (r/deep-free-ext-names fn-id lookups))]
-      (ce/tagged-callable fn-id free-names
-                          (fn [args]
-                            (closure (translate-named-args fn-id (or args {}) lookups)
-                                     ctx))))))
+    (let [closure (or (prepared-root ctx fn-id) (get (registry ctx) fn-id) (throw-not-compiled! ctx fn-id))]
+      (if-let [arguments (::named-input-arguments (meta closure))]
+        (let [execution-context (assoc ctx ::named-root [fn-id closure])]
+          (ce/tagged-callable fn-id arguments (fn [args] (execute execution-context fn-id args))))
+        (let [lookups (lookups-for-ctx ctx)
+              free-names (vec (r/deep-free-ext-names fn-id lookups))]
+          (ce/tagged-callable fn-id free-names
+                              (fn [args]
+                                (closure (translate-named-args fn-id (or args {}) lookups)
+                                         ctx))))))))

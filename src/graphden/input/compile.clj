@@ -96,7 +96,8 @@
     (executor/named-input-closure
       (fn [supplied ctx]
         (let [[values sources] (arguments/route-sources surface (if (nil? supplied) {} supplied))]
-          (invoke values sources ctx))))))
+          (invoke values sources ctx)))
+      (mapv :name (get-in surface [:root :fields])))))
 
 
 (defn analyze-stored
@@ -117,3 +118,10 @@
   (let [{:keys [analysis implementations]} (analyze-stored ctx owner trusted)]
     {:analysis analysis
      :invoke (compile-named analysis {:context ctx :implementations implementations :detached-closures? true})}))
+
+
+(defn compile-boot-stored
+  "Compile a frozen graph with the native ABIs owned by this executor's boot."
+  [base-implementations frozen owner]
+  (let [trusted (stored/boot-native-roots base-implementations frozen)]
+    (assoc (compile-stored frozen owner trusted) :trusted trusted)))

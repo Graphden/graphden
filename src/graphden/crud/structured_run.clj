@@ -12,8 +12,8 @@
     [graphden.input.ir :as ir]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.stored-implementations :as implementations]
     [graphden.input.wire-values :as wire-values]
-    [graphden.packages.owned :as owned]
     [graphden.types.check.provenance :as provenance]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
@@ -21,16 +21,7 @@
 
 (defn- trusted-roots
   [ctx frozen]
-  (let [base-implementations (:base-fns ctx)
-        signatures (::owned/native-signatures (meta base-implementations))
-        builders (::owned/list-implementations (meta base-implementations))]
-    (into (into {} (filter (fn [[id _]] (and (get-in frozen [:fns id]) (owned/owned-fn-id? id)))) builders)
-          (keep (fn [[id {:keys [name]}]]
-                  (when-let [signature (get signatures id)]
-                    (let [impl (get base-implementations (keyword name))]
-                      (when (owned/owned-impl? id impl)
-                        [id {:impl impl :signature signature}])))))
-          (:fns frozen))))
+  (implementations/boot-native-roots (:base-fns ctx) frozen))
 
 
 (defn- authorize-dependencies!
@@ -105,12 +96,10 @@
 
 (defn- checked-input
   [ctx frozen root]
-  (let [trusted (trusted-roots ctx frozen)
-        {:keys [analysis invoke]} (compile/compile-stored frozen root trusted)
+  (let [{:keys [analysis] :as compiled} (compile/compile-boot-stored (:base-fns ctx) frozen root)
         targets (into #{} (map :target-fn-id) (:dependencies analysis))]
     (authorize-dependencies! ctx targets)
-    {:analysis (assoc analysis :compiled-input? true)
-     :invoke invoke :targets targets :trusted trusted}))
+    (assoc compiled :analysis (assoc analysis :compiled-input? true) :targets targets)))
 
 
 (defn- configured-data-return

@@ -5,6 +5,7 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.defbase :refer [defbase]]
+    [graphden.executor.interface :as interface]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.analysis :as analysis]
@@ -47,6 +48,23 @@
    :graph-cache (atom {:fns [{:id (fixture/id root) :name (name root) :parent-ids []}]
                        :slots [] :fn-slots [] :bindings [] :list-items []})
    :base-fns {}})
+
+
+(deftest ordinary-executor-uses-the-compiled-named-input
+  (let [definitions {:root {:input {:x :text} :return :text}}
+        {:keys [analysis context]} (fixture/model definitions :root)
+        closure (compile/compile-named analysis {:context context
+                                                 :implementations (fixture/implementations definitions {:root echo})})
+        ctx (execute-context :root closure)
+        root (fixture/id :root)
+        callable (executor/make-single-arg-callable ctx root)]
+    (is (= [:x] (executor/free-arg-ext-names ctx root)))
+    (is (= #{:x} (executor/free-arg-accepted-names ctx root)))
+    (is (= "named" (interface/execute-with-named-args ctx root {:x "named"})))
+    (is (= "positional" (callable "positional")))
+    (is (= :execution-error/unknown-arg-name
+           (try (interface/execute-with-named-args ctx root {:other "invalid"})
+                (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))
 
 
 (defn- compiled

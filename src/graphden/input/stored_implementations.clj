@@ -10,10 +10,25 @@
     [graphden.input.record-constructor :as constructor]
     [graphden.input.signatures :as signatures]
     [graphden.packages.native-abi :as native-abi]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]))
+
+
+(defn boot-native-roots
+  "Resolve the native implementations owned by this boot and visible in the frozen graph."
+  [base-implementations frozen]
+  (let [signatures (::owned/native-signatures (meta base-implementations))
+        builders (::owned/list-implementations (meta base-implementations))]
+    (into (into {} (filter (fn [[id _]] (and (get-in frozen [:fns id]) (owned/owned-fn-id? id)))) builders)
+          (keep (fn [[id {:keys [name]}]]
+                  (when-let [signature (get signatures id)]
+                    (let [impl (get base-implementations (keyword name))]
+                      (when (owned/owned-impl? id impl)
+                        [id {:impl impl :signature signature}])))))
+          (:fns frozen))))
 
 
 (defn- root-id

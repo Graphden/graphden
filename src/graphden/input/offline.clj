@@ -10,6 +10,7 @@
     [graphden.input.offline-annotations :as annotations]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-branch-chain :as branch-chain]
+    [graphden.input.offline-branch-rows :as branch-rows]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-formatted-writes :as formatted-writes]
@@ -164,8 +165,11 @@
                          editor (html/editor-page source closed original trusted)]
                      (html/public-page source editor original trusted
                                        (get-in packages [:base-fn-defs :concat-operand]))))
-                typed)]
-    (inheritance-error/replay source typed with-schema original)))
+                typed)
+        inherited (inheritance-error/replay source typed with-schema original)]
+    (if (and packages original)
+      (with-schema #(branch-rows/replay source inherited original (native-links/stored-native-roots packages)))
+      inherited)))
 
 
 (defn- source-plan

@@ -415,10 +415,14 @@
               []
               (when (= address (open-address context owner address))
                 [(copy-capture target [(subvec scope (count prefix)) [field]] [[] [port]])]))
-            (when (and (nil? (get-in graph [:fn-map target :lambda-params]))
-                       (nil? (:writer current))
-                       (= parameter ((renames/hof-lambda-slot-routes target [parameter] graph) (:slot-id reader))))
-              [])))))))
+            (let [parameters (get-in graph [:fn-map target :lambda-params])]
+              ;; An explicit unary callback also routes its sole value to
+              ;; the original nested ports before a root field is needed.
+              (when (and (or (nil? parameters)
+                             (and current (contains? #{[parameter] [(name parameter)]} parameters)))
+                         (nil? (:writer current))
+                         (= parameter ((renames/hof-lambda-slot-routes target [parameter] graph) (:slot-id reader))))
+                []))))))))
 
 
 (defn- isolated-item-copy?

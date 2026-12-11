@@ -86,6 +86,34 @@
           dictionary)))))
 
 
+(defn approval-id-read-type
+  "Check the coalesced approver list when the native merge policy consumes it."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [consumer (ids/fn-id "app.branches" :count-valid-approvals)
+        defaulting (ids/fn-id "core.logic" :coalesce)
+        lookup (ids/fn-id "core.collections" :get)
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        entry (get-in scopes [scope :root-entry])]
+    (when (and (= [:list :text] expected (:approver-ids (:args entry))
+                  (:expected-type bound) (get-in expressions [address :type]))
+               (= :any (get-in bound [:reference :actual-type]))
+               (= path [(ids/slot-id consumer :approver-ids)])
+               (domain/native? analysis scopes scope consumer (:args entry) :int #{}))
+      (when-let [producer (domain/value-scope analysis expressions address)]
+        (when (and (domain/native? analysis scopes producer defaulting
+                                  '{:value [:union :null a] :default b} '[:union a b] #{})
+                   (= {:op :literal :value []}
+                      (select-keys (get expressions [producer [(ids/slot-id defaulting :default)]]) [:op :value])))
+          (when-let [getter (domain/value-scope analysis expressions [producer [(ids/slot-id defaulting :value)]])]
+            (let [entry (get-in scopes [getter :root-entry])
+                  operand #(select-keys (get expressions [getter [(ids/slot-id lookup %)]]) [:op :value])]
+              (when (and (lookup-abi/collection-argument entry 'a)
+                         (domain/native? analysis scopes getter lookup (:args entry) :any #{})
+                         (= {:op :literal :value :approver-ids} (operand :key))
+                         (= {:op :literal :value nil} (operand :default)))
+                expected))))))))
+
+
 (defn- typed-default?
   [analysis expressions [scope path :as address]]
   (let [node (descriptor/find-node (get-in analysis [:scopes (second scope) :configured-contract]) path)

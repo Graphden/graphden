@@ -13,6 +13,7 @@
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-forward :as forward]
+    [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-native-links :as native-links]
@@ -151,8 +152,15 @@
         typed (callback-maps/replay-form-forwarding source replayed typed)
         typed (callback-maps/replay-shared-execute-validation source typed)
         formatted (formatted-writes/replay source typed packages with-schema)
-        typed (callback-maps/replay-lexical-forwarding source typed formatted)]
-    (inheritance-error/replay source typed with-schema @reader-history)))
+        typed (callback-maps/replay-lexical-forwarding source typed formatted)
+        original @reader-history
+        typed (if (and packages original)
+                (with-schema
+                  #(let [trusted (native-links/stored-native-roots packages)
+                         callbacks (html/replay source typed (:prepared field-domains) original trusted)]
+                     (html/closed-pages source callbacks original trusted)))
+                typed)]
+    (inheritance-error/replay source typed with-schema original)))
 
 
 (defn- source-plan

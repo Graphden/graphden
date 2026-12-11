@@ -4,16 +4,13 @@
     [clojure.set :as set]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
-    [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.native-abi :as abi]
-    [graphden.packages.records.ids :as ids]
-    [graphden.packages.records.parse :as parse]
-    [graphden.packages.sync :as sync]))
+    [graphden.packages.records.ids :as ids]))
 
 
 (def ^:private owners
@@ -153,18 +150,6 @@
             {} locals)))
 
 
-(defn- native-roots
-  [packages]
-  (let [natives (:base-fn-defs packages)
-        definitions (mapv (fn [[name body]] (assoc body :name name)) natives)
-        prepared (parse/prepare-module definitions (sync/compute-all-fn-name-ids packages) natives)
-        signatures (abi/with-physical-abis (:by-id @registry/*rich-types-override*)
-                                           (parse/parse-prepared-module prepared))]
-    (into {} (keep (fn [[id signature]]
-                     (when-let [impl (get-in natives [(:name signature) :impl])]
-                       [id {:signature signature :impl impl}])) signatures))))
-
-
 (defn- snapshots
   [source plan]
   (let [target (migration/target-snapshot source plan)
@@ -219,7 +204,7 @@
 
 (defn- checked-plan
   [source plan packages graph list-uses by-owner declarations]
-  (let [natives (native-roots packages)
+  (let [natives (native-links/stored-native-roots packages)
         input-members (group-by :fn-id (get-in plan [:additions :fn-slot]))
         initial (add-writers source plan (writer-claims graph input-members declarations {}))
         snapshot (snapshots source initial)

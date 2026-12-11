@@ -3,13 +3,30 @@
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.migration :as migration]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-context :as source]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.source-rename :as rename]
+    [graphden.packages.native-abi :as abi]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]
+    [graphden.packages.sync :as sync]
     [graphden.util.ns-path :as ns-path]))
+
+
+(defn stored-native-roots
+  "Resolve trusted stored implementations inside the original package schema."
+  [packages]
+  (let [natives (:base-fn-defs packages)
+        definitions (mapv (fn [[name body]] (assoc body :name name)) natives)
+        prepared (parse/prepare-module definitions (sync/compute-all-fn-name-ids packages) natives)
+        signatures (abi/with-physical-abis (:by-id @registry/*rich-types-override*)
+                                           (parse/parse-prepared-module prepared))]
+    (into {} (keep (fn [[id signature]]
+                     (when-let [impl (get-in natives [(:name signature) :impl])]
+                       [id {:signature signature :impl impl}])) signatures))))
 
 
 (defn- declared-links

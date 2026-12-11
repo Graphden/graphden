@@ -137,6 +137,25 @@
       (is (= {first-writer first-claim} (prove context occupied candidates))))))
 
 
+(deftest shared-writer-emits-one-projection-for-a-common-capture-port
+  (let [writer (random-uuid)
+        owner (random-uuid)
+        outer (random-uuid)
+        edge (random-uuid)
+        inner [(random-uuid) (random-uuid)]
+        field (random-uuid)
+        paths (mapv (fn [id] [[outer edge id] [field]]) inner)
+        found (into {} (map (fn [id] [id {:implicit #{field}
+                                         :public #{{:source field :address [[id] [field]]}}}])) inner)
+        stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid) :change-revision 8}
+        {:keys [additions]} (scoped/shared-writer found {} {:id writer :fn-id owner}
+                                                 {:paths paths} (ids/primitive-fn-id :uuid) 0 [stamp])
+        retained (migration/derived-id :lexical-read writer [outer edge (first inner)] [field])]
+    (is (= [[retained [outer edge] [field]]] (mapv (juxt :id :scope-path :target-path) (:input-binding additions))))
+    (is (= [[retained (:branch-id stamp) (:change-id stamp) (:change-revision stamp)]]
+           (mapv (juxt :input-binding-id :branch-id :change-id :change-revision) (:input-binding-version additions))))))
+
+
 (deftest query-request-stops-at-the-proved-wrapper-input
   (let [wrapper (random-uuid) wrapper-edge (random-uuid) query-edge (random-uuid)
         source (migration/derived-id :query-request-field wrapper)

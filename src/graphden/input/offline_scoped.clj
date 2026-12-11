@@ -859,6 +859,9 @@
         member {:id (migration/derived-id :lexical-member id) :fn-id input-id :slot-id field-id :position position}
         reads (into (mapv (partial projected-read found captures-at-reference fn-id id field-id) paths)
                     (projected-public-reads found captures-at-reference fn-id id public))
+        ;; Several original occurrences can reach one nested implicit port.
+        ;; Those projections carry the same writer and version history.
+        reads (->> reads (group-by #(dissoc % :id)) vals (map first) (sort-by :id))
         own (fn [row] (cond-> row org-id (assoc :org-id org-id)))]
     {:address [[] [field-id]] :writer id
      :additions {:slot [(own field)]

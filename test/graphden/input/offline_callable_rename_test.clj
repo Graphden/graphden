@@ -98,3 +98,23 @@
     (is (some #(= [:rename-projection-required owner] ((juxt :code :id) %))
               (:exceptions (package-plan changed-history packages))))
     (is (empty? (:fn (changes source (update packages :fn-defs pop)))))))
+
+
+(deftest named-callable-types-retain-nominal-dependencies-in-history
+  (let [module "offline-named-callable"
+        declarations [{:namespace module :name :nullable-sentence :union [:null :text]}
+                      {:namespace module :name :handler :fn-type [{:input :nullable-sentence} :nullable-sentence]}]
+        owner (ids/fn-id module :handler)
+        type-id (ids/fn-id module :nullable-sentence)
+        source (original declarations)
+        namespace-id (:namespace-id (some #(when (= owner (:id %)) %) (:fn source)))
+        source (assoc source :ns [{:id namespace-id :name module}])
+        domains (offline-types/package-fields {:base-fn-defs {} :fn-defs declarations} source)
+        changes (offline-types/canonical-nominals domains source)
+        current (some #(when (= owner (:id %)) %) (:fn changes))
+        version (some #(when (= owner (:fn-id %)) %) (:fn-version changes))
+        original-version (some #(when (= owner (:fn-id %)) %) (:fn-version source))
+        nominal [nominal/tag (str type-id)]]
+    (is (= [:fn {:input nominal} nominal :any] (:constraint current) (:constraint version)))
+    (is (= ((juxt :id :change-id :change-revision) original-version)
+           ((juxt :id :change-id :change-revision) version)))))

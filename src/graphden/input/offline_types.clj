@@ -93,7 +93,7 @@
                         (filter #(= (:namespace %) (paths (:namespace-id (fns (:fn-id %))))) declarations))]
     (concat
       (keep (fn [{:keys [namespace] :as declaration}]
-              (when (some declaration [:union :map :tuple :variant])
+              (when (some declaration [:union :map :tuple :variant :fn-type])
                 [(first (parse/parse-fn-def declaration names)) namespace]))
             (vals published))
       (mapcat (fn [{:keys [id type type-id canonical? module row membership]}]

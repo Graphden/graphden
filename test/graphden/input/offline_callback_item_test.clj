@@ -9,6 +9,29 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(deftest repeated-callback-reads-borrow-one-input-membership
+  (let [[owner input slot writer referent branch change first-use second-use] (repeatedly 9 random-uuid)
+        original {:id writer :fn-id owner :slot-id slot :ref-fn-id referent}
+        version (assoc original :branch-id branch :change-id change :change-revision 1
+                       :created-at java.time.Instant/EPOCH)
+        stored {:id writer :fn-id owner :scope-path [] :target-path [slot]
+                :expression-kind "ref" :ref-fn-id referent}
+        snapshot {:graph {:fn-map {owner {:parent-ids []}}}
+                  :functions {owner {:input-type-fn-id input} input {:id input}}
+                  :source-rows {writer original} :stored-fields {slot {:name "value"}}
+                  :branch branch :versions {writer [version]} :members {input [{:position 4}]}
+                  :rows {writer stored}}
+        reads (mapv (fn [use]
+                      {:reader {:item-id use}
+                       :fallback {:kind :writer :binding-id writer :fn-id owner :slot-id slot :uses [use]}})
+                    [first-use second-use])
+        {:keys [context borrowed]} (#'maps/restore-writer-slots snapshot writer owner reads)]
+    (is (= [{:origin writer
+             :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position 5}}]
+           borrowed))
+    (is (= #{slot} (get-in context [:fields input])))))
+
+
 (deftest only-an-isolated-empty-item-source-can-borrow-an-ancestor-writer
   (let [[owner target use writer source field inherited] (repeatedly 7 random-uuid)
         root {:id source :fn-id owner :scope-path [] :target-path [inherited]

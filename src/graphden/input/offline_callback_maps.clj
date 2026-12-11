@@ -624,7 +624,7 @@
                     (assoc :relocated relocated)
                     (index-rows (update-vals rows (partial rewrite-paths relocated :id))))
         borrowed (into [] (comp (map :fallback) (filter #(= :writer (:kind %)))
-                                (distinct) (keep (partial bind-lexical-field context))) reads)
+                                (keep (partial bind-lexical-field context)) (distinct)) reads)
         borrowed (into []
                        (mapcat (fn [[_ claims]]
                                  (let [ordered (sort-by (comp :slot-id :member) claims)

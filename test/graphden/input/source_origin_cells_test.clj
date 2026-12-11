@@ -247,7 +247,7 @@
       (is (= :sparse-callback-presence (sparse-reason (trace :outer-read)))))))
 
 
-(deftest sparse-callback-must-not-be-able-to-read-a-forwarded-reference
+(deftest sparse-callback-must-not-be-able-to-read-the-selected-origin
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             registry/*per-org-rich-override* (atom {})]
     (let [module "origin-forwarding-sparse"
@@ -260,7 +260,9 @@
                  {:name :other :parent :lookup :lambda-params [:org :name] :args {:payload {:value true}}}
                  {:name :capture :parent :lookup :lambda-params [:org :name] :args {:payload {:as :state}}}
                  {:name :no-capture :parent :host :args {:value :read :func :other :state :produce}}
-                 {:name :with-capture :parent :host :args {:value :read :func :capture :state :produce}}]
+                 {:name :with-capture :parent :host :args {:value :read :func :capture :state :produce}}
+                 {:name :no-literal-capture :parent :host :args {:value :read :func :other :state {:value false}}}
+                 {:name :with-literal-capture :parent :host :args {:value :read :func :capture :state {:value false}}}]
           prepared (parse/prepare-module (mapv #(assoc % :namespace module) forms) {} {})
           rows (group-by :kind (parse/parse-prepared-module prepared))
           graph (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
@@ -269,11 +271,18 @@
                     (let [owner (fid name)
                           state (some #(when (= :state (:env-name %)) (::bindings/origin (meta %)))
                                       (bindings/collect-env-bindings owner graph))]
-                      (routes/reference-reader-index graph owner state {})))
+                      (if (:value-present state)
+                        (routes/literal-reader-index graph owner state)
+                        (routes/reference-reader-index graph owner state {}))))
           no-capture (focused :no-capture)
-          capture (focused :with-capture)]
+          capture (focused :with-capture)
+          no-literal-capture (focused :no-literal-capture)
+          literal-capture (focused :with-literal-capture)]
       (is (:complete? no-capture))
       (is (= #{(fid :read)} (into #{} (map #(get-in % [:reader :fn-id])) (:reads no-capture))))
+      (is (:complete? no-literal-capture))
+      (is (= #{(fid :read)} (into #{} (map :fn-id) (mapcat val (:readers-by-origin no-literal-capture)))))
+      (is (false? (:complete? literal-capture)))
       (is (false? (:complete? capture)))
       (is (= :sparse-callback-presence (some-> capture :answers (get ::routes/origins) :error ex-data :reason))))))
 

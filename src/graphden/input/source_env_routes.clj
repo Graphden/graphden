@@ -273,7 +273,7 @@
          initializers (volatile! {})
          invocations (volatile! {})
          tokens (volatile! {})
-         unproved-callbacks (when (and forwarding? (= :ref (first focus))) (volatile! #{}))
+         unproved-callbacks (when (and forwarding? focus) (volatile! #{}))
          transfers (when focus (volatile! {}))]
      (letfn [(visit-path?
                [uses]
@@ -540,7 +540,7 @@
   [graph owner binding]
   (when (and (uuid? (:id binding)) (bindings/value-binding? binding)
              (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
-    (let [result (origin-index* graph owner {} {:mode :named} nil false [:value (:id binding)])]
+    (let [result (origin-index* graph owner {} {:mode :named} nil false [:value (:id binding)] true)]
       (select-keys result [:complete? :readers-by-origin]))))
 
 

@@ -1,5 +1,5 @@
 (ns graphden.input.offline-forward-paths
-  "Prove complete, branch-local scalar forwarding to nested native readers."
+  "Prove complete, branch-local forwarding to nested native readers."
   (:require
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.bindings :as bindings]
@@ -10,7 +10,8 @@
 
 (defn- observations
   [{:keys [graph nested-receiver]} owner alias source supplied marker entries]
-  (let [index (routes/origin-cell-index graph owner (surface/translate-arguments entries supplied))]
+  (let [read (if nested-receiver routes/forwarding-origin-index routes/origin-cell-index)
+        index (read graph owner (surface/translate-arguments entries supplied))]
     (when (:complete? index)
       (let [reads (filter (fn [{:keys [reader origin]}]
                             (or (#{source alias} (:slot-id reader))
@@ -42,21 +43,79 @@
       runs)))
 
 
-(defn- literal-observations
-  [ctx owner alias read accepted]
+(defn- bound-data-observations
+  [{:keys [graph nested-receiver bindings-by-id list-rows]} owner alias read accepted]
   (let [empty-input (read {}) full (read (zipmap accepted accepted))
         origin (:origin empty-input)
-        row (get-in ctx [:bindings-by-id (:binding-id origin)])]
+        row (bindings-by-id (:binding-id origin))]
     (when (and empty-input full (= (:readers empty-input) (:readers full)) (= origin (:origin full))
-               (= [:writer :value [] [] alias] (mapv origin [:kind :writer-kind :uses :callbacks :slot-id]))
-               row (:value-present row) (not-any? some? (map row [:ref-fn-id :resolver-fn-id :list-append :list-closed :terminal :type-override-fn-id]))
-               (= alias (:slot-id row)) (some #{(:fn-id row)} (lookups/inheritance-chain* owner (:graph ctx))))
-      [empty-input full])))
+               (= [:writer [] [] alias] (mapv origin [:kind :uses :callbacks :slot-id]))
+               row (= alias (:slot-id row)) (some #{(:fn-id row)} (lookups/inheritance-chain* owner graph)))
+      (case (:writer-kind origin)
+        :value
+        (when (and (:value-present row)
+                   (not-any? some? (map row [:ref-fn-id :resolver-fn-id :list-append :list-closed :terminal :type-override-fn-id])))
+          [empty-input full])
+
+        :seq
+        (when-let [emitted (and nested-receiver (bindings/list-binding? row) (list-rows (:id row)))]
+          (when (= [(:fn-id row) [] [alias] "ref"]
+                   (mapv emitted [:fn-id :scope-path :target-path :expression-kind]))
+            (let [pin {:id (:id emitted) :fn-id (:fn-id emitted) :field alias :target (:ref-fn-id emitted)
+                       :owners (set (lookups/inheritance-chain* owner graph))}]
+              (mapv #(assoc % :pin pin) [empty-input full]))))
+
+        nil))))
+
+
+(defn- physical-readers?
+  [graph readers source native]
+  (and (seq readers)
+       (every? #(and (= source (:slot-id %)) (seq (:uses %))
+                     (empty? (:callbacks %)) (nil? (:item-id %))
+                     (= #{native} (routes/native-reader-slots graph %))) readers)))
+
+
+(defn- focused-index
+  [{:keys [graph nested-receiver reader-history]} read]
+  (let [index (read graph)]
+    (if (and nested-receiver (not (:complete? index))
+             (= :owner (some-> index :answers ::routes/origins :error ex-data :reason)))
+      (if-let [retired (some-> reader-history deref :retired-graph deref)]
+        (some-> (read retired)
+                ;; Apply revision checks to live frames. The reader and
+                ;; every forwarding edge also get checked on the live graph.
+                (update :frame-fn-ids #(into #{} (filter (:fn-map graph)) %)))
+        index)
+      index)))
+
+
+(defn- focused-literal
+  [{:keys [graph nested-receiver] :as ctx} owner source row arguments]
+  (let [id (:id row)
+        index (focused-index ctx #(routes/literal-reader-index % owner row arguments))
+        [origin & others] (keys (:readers-by-origin index))
+        readers (get-in index [:readers-by-origin origin])]
+    (when (and (:complete? index) (empty? others) (= id (:binding-id origin))
+               (= [:writer :value [] [] (:slot-id row)] (mapv origin [:kind :writer-kind :uses :callbacks :slot-id]))
+               (physical-readers? graph readers source (:native nested-receiver)))
+      {:readers readers :frames (conj (:frame-fn-ids index) (:fn-id row))})))
+
+
+(defn- focused-literals
+  [{:keys [graph] :as ctx} owner alias source entries accepted]
+  (when-let [row (some #(get-in graph [:binding-by-fn-slot [% alias]]) (lookups/inheritance-chain* owner graph))]
+    (when (and (:value-present row)
+               (not-any? some? (map row [:ref-fn-id :resolver-fn-id :list-append :list-closed :terminal :type-override-fn-id])))
+      (let [observe #(focused-literal ctx owner source row (surface/translate-arguments entries %))
+            [empty-input full :as runs] (mapv observe [{} (zipmap accepted accepted)])]
+        (when (and empty-input full (= (:readers empty-input) (:readers full)))
+          runs)))))
 
 
 (defn- selected-reference
-  [{:keys [graph nested-receiver]} owner source row arguments]
-  (let [index (routes/reference-reader-index graph owner row arguments)
+  [{:keys [graph nested-receiver] :as ctx} owner source row arguments]
+  (let [index (focused-index ctx #(routes/reference-reader-index % owner row arguments))
         id (:id row)
         [origin & others] (filter #(and (= id (:binding-id %)) (= [] (:uses %))) (keys (:readers-by-origin index)))
         readers (get-in index [:readers-by-origin origin])
@@ -69,8 +128,7 @@
                (= {:fn-id owner :uses [] :callbacks []} (:declaration-frame decl))
                (= :captured-value (:evaluation invocation))
                (= {:fn-id (:ref-fn-id row) :uses [id] :callbacks []} (:frame invocation))
-               (every? #(and (= source (:slot-id %)) (seq (:uses %)) (empty? (:callbacks %)) (nil? (:item-id %))
-                             (= #{native} (routes/native-reader-slots graph %))) readers))
+               (physical-readers? graph readers source native))
       {:readers readers :frames (conj (:frame-fn-ids index) (:fn-id row) (:ref-fn-id row))
        :pin {:id id :fn-id (:fn-id row) :field (:slot-id row) :target (:ref-fn-id row)
              :owners (set (lookups/inheritance-chain* owner graph))}})))
@@ -116,23 +174,45 @@
               (mapv #(assoc-in % [:pin :input] input) runs))))))))
 
 
-(defn- frame-readers
-  [{:keys [graph last-birth fn-birth] :as ctx} owner alias source field birth declaring?]
+(defn- reader-observations
+  [{:keys [graph] :as ctx} owner alias source field declaring?]
   (let [accepted (:accepted (surface/surface-names owner graph))
         entries (surface/surface-entries owner graph)
         marker (Object.)
-        read #(observations ctx owner alias source % marker entries)
-        runs (if (accepted field)
-               (free-observations read accepted entries field marker)
-               (when-not declaring?
-                 (or (reference-observations ctx owner alias source entries accepted)
-                     (literal-observations ctx owner alias read accepted))))]
-    (when (and (seq runs) (fn-birth owner))
+        read #(observations ctx owner alias source % marker entries)]
+    (if (accepted field)
+      (free-observations read accepted entries field marker)
+      (when-not declaring?
+        (or (reference-observations ctx owner alias source entries accepted)
+            (bound-data-observations ctx owner alias read accepted)
+            (when (:nested-receiver ctx)
+              (focused-literals ctx owner alias source entries accepted)))))))
+
+
+(defn- same-readers-at-cutoffs?
+  [{:keys [reader-history] :as ctx} owner alias source field declaring? cutoff expected]
+  (when-let [{:keys [graph cuts latest]} (some-> reader-history deref)]
+    (let [past (subseq cuts >= cutoff < latest)]
+      (and (seq past)
+           (every? (fn [revision]
+                     (let [historical (assoc ctx :graph (graph revision) :reader-history nil)
+                           first-run (first (reader-observations historical owner alias source field declaring?))]
+                       (= expected (select-keys first-run [:readers :pin]))))
+                   past)))))
+
+
+(defn- frame-readers
+  [{:keys [graph nested-receiver last-birth fn-birth] :as ctx} owner alias source field birth declaring?]
+  (when-let [owner-birth (fn-birth owner)]
+    (when-let [runs (seq (reader-observations ctx owner alias source field declaring?))]
       (let [frames (into #{owner} (mapcat :frames) runs)
-            cutoff (max birth (fn-birth owner))]
-        (when (every? #(and (fn-birth %) (<= (last-birth % Long/MAX_VALUE) cutoff))
-                      (mapcat #(lookups/inheritance-chain* % graph) frames))
-          (select-keys (first runs) [:readers :pin]))))))
+            cutoff (max birth owner-birth)
+            evidence (select-keys (first runs) [:readers :pin])]
+        (when (or (every? #(and (fn-birth %) (<= (last-birth % Long/MAX_VALUE) cutoff))
+                          (mapcat #(lookups/inheritance-chain* % graph) frames))
+                  (and nested-receiver
+                       (same-readers-at-cutoffs? ctx owner alias source field declaring? cutoff evidence)))
+          evidence)))))
 
 
 (defn- ref-steps
@@ -200,7 +280,7 @@
         readers (:readers (frame-readers ctx owner alias source field birth true))
         inherited (when (seq readers) (mapv #(frame-readers ctx % alias source field birth false) children))]
     (when (and (seq readers) (= 1 (count (set (map :fn-id readers))))
-               (some #(next (:uses %)) readers)
+               (or (:nested-receiver ctx) (some #(next (:uses %)) readers))
                (every? #(= readers (:readers %)) inherited))
       (let [paths (mapv #(trail ctx owner % birth) readers)
             owners (into #{} (mapcat #(lookups/inheritance-chain* % graph)) (cons owner children))]

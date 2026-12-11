@@ -69,6 +69,16 @@
    {:before :keyword-or-text :before-id (ids/fn-id "core.refinements" :keyword-or-text)
     :after [:union :null :keyword :text] :before-required true :after-required false
     :source (field "app.common" :method-map :method) :default-nil? true}
+   (field "app.common" :route-with-middleware :method)
+   {:before :keyword-or-text :before-id (ids/fn-id "core.refinements" :keyword-or-text)
+    :after [:union :null :keyword :text] :before-required true :after-required false
+    :source (field "app.common" :method-map :method) :default-nil? true
+    :restore-from-original? true}
+   (field "app.common" :route-with-middleware :middleware)
+   {:before [:list :any] :before-id (ids/primitive-fn-id :sequence)
+    :after [:union :null [:list :any]] :before-required true :after-required false
+    :source (field "app.common" :_method-map-with-middleware :middleware) :default-nil? true
+    :restore-from-original? true}
    form-body
    {:before :nullable-text :before-id (ids/fn-id "core.refinements" :nullable-text)
     :after :nullable-text :before-required true :after-required false

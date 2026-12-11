@@ -7,6 +7,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as paths]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as field-history]
@@ -123,13 +124,18 @@
   (let [source (stored (:source-slot-id field))
         native (stored (:source-slot-id source))
         revision (field-history/revision field)
-        base (get-in fields [(:id native) :membership :fn-id])]
+        domain (get fields (:id field))
+        base (get-in fields [(:id native) :membership :fn-id])
+        restored? (and (:restore-from-original? revision)
+                       (:canonical? domain) (= (:before revision) (:type domain)))
+        erased? (and restored? (= (ids/primitive-fn-id :any) (:type-fn-id source) (:type-fn-id native)))]
     (when (and source native (= (:name field) (:name source))
                (= (:org-id field) (:org-id source) (:org-id native))
-               (= (:type-fn-id source) (:type-fn-id field) (:before-id revision))
+               (= (:type-fn-id field) (:before-id revision))
+               (or erased? (= (:type-fn-id source) (:type-fn-id field)))
                (true? (:required field)) (false? (:required source)) (false? (:after-required revision))
                (contains? native-ids base) (nil? (:source-slot-id native))
-               (get-in fields [(:id field) :prior?]) (get-in fields [(:id source) :canonical?]))
+               (or restored? (:prior? domain)) (get-in fields [(:id source) :canonical?]))
       {:source (:id source) :native (:id native)})))
 
 
@@ -307,15 +313,16 @@
                (not (binding-versions [owner alias])) (not (binding-versions [owner src]))
                (not (contains? (lookups/fn-owned-slot-ids owner graph) src))
                (nil? (:input-default member)))
-      (if (or list? (directly-references-field? graph owner src))
-        (single-forward ctx member alias src (:name field) versions birth list?)
-        (when (and (or receiver ((:scalars ctx) (:type-fn-id field)))
-                   (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner)))
-          (mapv (fn [{:keys [scope lineages] :as trail}]
-                  (cond-> (merge (projection member alias [scope [src]] scope src versions) trail)
-                    receiver (assoc :receiver (assoc receiver :owners (peek lineages)))))
-                (paths/prove (cond-> ctx receiver (assoc :nested-receiver receiver))
-                             owner alias src (keyword (:name field)) birth)))))))
+      (let [direct? (or list? (directly-references-field? graph owner src))]
+        (or (when direct?
+              (single-forward ctx member alias src (:name field) versions birth list?))
+            (when (and (or receiver (and (not direct?) ((:scalars ctx) (:type-fn-id field))))
+                       (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner)))
+              (mapv (fn [{:keys [scope lineages] :as trail}]
+                      (cond-> (merge (projection member alias [scope [src]] scope src versions) trail)
+                        receiver (assoc :receiver (assoc receiver :owners (peek lineages)))))
+                    (paths/prove (cond-> ctx receiver (assoc :nested-receiver receiver))
+                                 owner alias src (keyword (:name field)) birth))))))))
 
 
 (defn claims
@@ -346,6 +353,9 @@
             list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
             ctx {:graph graph :descendants descendants :list-fields list-fields :list-rows list-rows :scalars scalars
                  :nested-fields nested-fields
+                 :reader-history (delay
+                                   (let [namespaces (into #{} (map :namespace) (:declarations domains))]
+                                     (revisions/reader-history source namespaces)))
                  :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
                  :list-uses (if (seq list-rows) (scoped/list-uses source list-rows (:bindings lists) (:id root)) {})
                  :last-birth (history source (:id root))

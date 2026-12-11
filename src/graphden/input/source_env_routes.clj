@@ -537,11 +537,12 @@
 
 (defn literal-reader-index
   "Index one original root literal and replay every physical reader path."
-  [graph owner binding]
-  (when (and (uuid? (:id binding)) (bindings/value-binding? binding)
-             (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
-    (let [result (origin-index* graph owner {} {:mode :named} nil false [:value (:id binding)] true)]
-      (select-keys result [:complete? :readers-by-origin]))))
+  ([graph owner binding] (literal-reader-index graph owner binding {}))
+  ([graph owner binding supplied]
+   (when (and (uuid? (:id binding)) (bindings/value-binding? binding)
+              (= binding (get-in graph [:binding-by-fn-slot [(:fn-id binding) (:slot-id binding)]])))
+     (let [result (origin-index* graph owner supplied {:mode :named} nil false [:value (:id binding)] true)]
+       (select-keys result [:complete? :readers-by-origin :frame-fn-ids :answers])))))
 
 
 (defn- propagate-origin

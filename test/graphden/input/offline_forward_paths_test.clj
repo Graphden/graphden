@@ -10,6 +10,7 @@
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
+    [graphden.input.offline-forward-paths :as paths]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
@@ -19,6 +20,24 @@
 
 
 (use-fixtures :once (setup/create-container-fixture))
+
+
+(deftest historical-forwarding-checks-every-visible-reader
+  (let [[owner alias source alternate] (repeatedly 4 random-uuid)
+        reader {:fn-id owner :slot-id source :uses [(random-uuid)] :callbacks []}
+        current {:readers #{reader}}
+        changed {:readers #{(assoc reader :slot-id alternate)}}
+        proof (fn [middle]
+                {:reader-history (delay {:cuts (sorted-set 10 20 30)
+                                         :latest 30
+                                         :graph {10 current 20 middle}})})
+        witness (fn [ctx & _] [(:graph ctx)])
+        proven? (fn [history cutoff]
+                  (with-redefs-fn {#'paths/reader-observations witness}
+                    #(boolean (#'paths/same-readers-at-cutoffs? history owner alias source :method true cutoff current))))]
+    (is (proven? (proof current) 10))
+    (is (false? (proven? (proof changed) 10)))
+    (is (false? (proven? (proof current) 30)))))
 
 
 (deftest one-computed-input-feeds-both-typed-readers

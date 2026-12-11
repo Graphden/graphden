@@ -806,10 +806,10 @@
       plan)))
 
 
-(defn- late-form-fallback
+(defn- late-physical-fallback
   [rows {:keys [id target-path] :as row}]
   (if (callback-map/original-capture? row)
-    row
+    (rows id)
     (let [[preferred secondary fallback]
           (map #(rows (migration/derived-id :callback-envelope-operand id %)) [:preferred :secondary :fallback])]
       (when (and (= "value" (:expression-kind preferred) (:expression-kind secondary))
@@ -834,7 +834,7 @@
         [[prefix projection] & extra] (remove #(= id (:id (second %))) (local-writers context fn-id address))]
     (when (and (empty? extra) (form-ids (:id projection))
                (< (count prefix) (count scope-path)))
-      (let [fallback (late-form-fallback rows row)
+      (let [fallback (late-physical-fallback rows row)
             original (when (= "projection" (:expression-kind fallback))
                        (existing-origin context fn-id [(:projection-scope-path fallback) (:projection-path fallback)]))
             source [prefix (:projection-path projection)]
@@ -842,6 +842,20 @@
         (when (and (contains? source-rows (:writer original))
                    (or (= original projected) (open-form-origin? context fn-id source projected)))
           [id (:id projection)])))))
+
+
+(defn- install-forwarding-claims
+  [plan claims]
+  (let [pairs (update-vals (group-by first claims) #(into {} (map second) %))
+        revise (fn [id-key rows]
+                 (mapv (fn [row]
+                         (if-let [forwarding (pairs (id-key row))]
+                           (callback-map/with-forwarding-claims row forwarding)
+                           row))
+                       rows))]
+    (cond-> plan
+      (seq pairs) (update-in [:changes :fn] (partial revise :id))
+      (seq pairs) (update-in [:changes :fn-version] (partial revise :fn-id)))))
 
 
 (defn replay-form-forwarding
@@ -858,18 +872,87 @@
                         (filter #(and (targets (:target-path %))
                                       (or (= selector (:ref-fn-id %)) (callback-map/original-capture? %))))
                         (keep #(when-let [claim (late-form-selection context form-ids %)]
-                                 [(:fn-id %) claim]))
-                        (group-by first))
-            pairs (update-vals claims #(into {} (map second) %))
-            revise (fn [id-key rows]
-                     (mapv (fn [row]
-                             (if-let [forwarding (pairs (id-key row))]
-                               (callback-map/with-forwarding-claims row forwarding)
-                               row))
-                           rows))]
+                                 [(:fn-id %) claim])))]
+        (install-forwarding-claims plan claims))
+      plan)))
+
+
+(defn- relocated-lexical-writers
+  [original before after]
+  (into {}
+        (keep (fn [{:keys [id scope-path target-path] :as row}]
+                (let [old (before id)]
+                  (when (and (original id) old (= [] scope-path)
+                             (= [(:slot-id (original id))] (:target-path old))
+                             (= [(migration/derived-id :lexical-field id)] target-path)
+                             (#{"ref" "value"} (:expression-kind row))
+                             (= old (assoc row :target-path (:target-path old))))
+                    [id target-path]))))
+        after))
+
+
+(defn- relocated-fallback
+  [context owner moved versions fallback]
+  (when (= "projection" (:expression-kind fallback))
+    (let [address [(:projection-scope-path fallback) (:projection-path fallback)]
+          [[prefix writer] & extra] (local-writers context owner address)
+          field (moved (:id writer))
+          [stamp & other] (versions (:id writer))
+          history (versions (:id fallback))]
+      (when (and field (empty? extra) (= prefix (first address))
+                 (pos-int? (:change-revision stamp)) (empty? other) (seq history)
+                 (every? (fn [past]
+                           (and (= (:branch-id stamp) (:branch-id past))
+                                (pos-int? (:change-revision past))
+                                (<= (:change-revision stamp) (:change-revision past))
+                                (= address [(:projection-scope-path past) (:projection-path past)])))
+                         history))
+        [(:id fallback) field]))))
+
+
+(defn- late-lexical-selection
+  [{:keys [rows] :as context} lexical-ids {:keys [fn-id id scope-path target-path] :as row}]
+  (let [address [scope-path target-path]
+        [[prefix projection] & extra] (remove #(= id (:id (second %))) (local-writers context fn-id address))]
+    (when (and (empty? extra) (lexical-ids (:id projection)) (< (count prefix) (count scope-path)))
+      (let [fallback (late-physical-fallback rows row)
+            original (when (= "projection" (:expression-kind fallback))
+                       (existing-origin context fn-id [(:projection-scope-path fallback) (:projection-path fallback)]))
+            projected (existing-origin context fn-id [prefix (:projection-path projection)])]
+        (when (and original (= original projected))
+          [fn-id [id (:id projection)]])))))
+
+
+(defn replay-lexical-forwarding
+  "Keep the callback lookup and its exact original fallback after writer relocation."
+  [source before plan]
+  (let [prior (get-in before [:additions :input-binding])
+        current (get-in plan [:additions :input-binding])
+        original (into {} (map (juxt :id identity)) (:binding source))
+        prior-by-id (into {} (map (juxt :id identity)) prior)
+        moved (relocated-lexical-writers original prior-by-id current)]
+    (if (seq moved)
+      (let [context (source-context source (migration/target-snapshot source plan))
+            old (source-context source (migration/target-snapshot source before))
+            versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+            proof {:bindings (:rows context) :fields (:stored-fields context)}
+            lexical (filter #(and (not (prior-by-id (:id %))) (callback-map/lexical-reader? proof %)) current)
+            lexical-ids (into #{} (map :id) lexical)
+            targets (into #{} (map :target-path) lexical)
+            callbacks (filter #(or (= selector (:ref-fn-id %)) (callback-map/original-capture? %)) prior)
+            moves (into {} (keep (fn [{:keys [fn-id] :as row}]
+                                   (some->> (late-physical-fallback (:rows old) row)
+                                            (relocated-fallback old fn-id moved versions)))) callbacks)
+            retarget (fn [id-key row]
+                       (if-let [field (moves (id-key row))]
+                         (assoc row :projection-path field)
+                         row))
+            context (index-rows context (update-vals (:rows context) (partial retarget :id)))
+            claims (keep #(late-lexical-selection context lexical-ids %) (filter (comp targets :target-path) callbacks))]
         (-> plan
-            (update-in [:changes :fn] (partial revise :id))
-            (update-in [:changes :fn-version] (partial revise :fn-id))))
+            (update-in [:additions :input-binding] #(mapv (partial retarget :id) %))
+            (update-in [:additions :input-binding-version] #(mapv (partial retarget :input-binding-id) %))
+            (install-forwarding-claims claims)))
       plan)))
 
 

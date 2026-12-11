@@ -172,6 +172,34 @@
         (is (= plan (maps/replay-form-forwarding {} plan plan)))))))
 
 
+(deftest a-fixed-callback-capture-covers-its-authenticated-lexical-relay
+  (let [[parent callback edge step writer owner field carrier] (repeatedly 8 random-uuid)
+        hidden (migration/derived-id :lexical-field writer)
+        old (migration/derived-id :lexical-read writer [step] [field])
+        id (migration/derived-id :callback-envelope-original-read callback [writer step] [field])
+        value {:id writer :fn-id owner :scope-path [] :target-path [hidden]
+               :expression-kind "value" :value-present true :value false}
+        projection {:id old :fn-id owner :scope-path [step] :target-path [field]
+                    :value-present false :expression-kind "projection"
+                    :projection-scope-path [] :projection-path [hidden]}
+        capture (assoc projection :id id :fn-id callback :scope-path [writer step]
+                       :projection-scope-path [writer])
+        handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
+                 :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
+        ctx {:bindings {edge handler old projection id capture writer value}
+             :fields {hidden {:name (str "$lexical-" writer)}}
+             :fns {callback {:constraint (callback-map/declaration edge parent carrier #{id} {id old})}}}
+        overlay (fn [row uses] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path uses))
+        replacement (overlay capture [edge])
+        both [(overlay projection [edge writer]) replacement]
+        select-input #(callback-map/with-forwarding % [parent [edge writer step]] both)]
+    (is (= [replacement] (select-input ctx)))
+    (is (= capture (#'maps/late-physical-fallback (:bindings ctx) (assoc capture :projection-path [field]))))
+    (is (= both (select-input (update ctx :bindings dissoc writer))))
+    (is (= both (select-input (assoc-in ctx [:bindings writer :target-path] [field]))))
+    (is (= both (select-input (assoc-in ctx [:bindings old :required] true))))))
+
+
 (deftest a-late-form-reader-can-follow-one-proven-relay-to-an-open-port
   (let [[owner outer inner field writer] (repeatedly 5 random-uuid)
         parser (ids/fn-id "web.crud" :parse-service-create-from-form)

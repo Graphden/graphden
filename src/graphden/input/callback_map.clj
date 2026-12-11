@@ -168,6 +168,23 @@
        (= id (migration/derived-id :form-data-reader fn-id scope-path (first target-path)))))
 
 
+(defn lexical-reader?
+  "Recognize a projection emitted for a relocated root writer or its public input."
+  [{:keys [bindings fields]} {:keys [id fn-id scope-path target-path] :as row}]
+  (when-let [[source] (forwarding-source row)]
+    (let [name (get-in fields [source :name])
+          lexical-writer (when (and (string? name) (.startsWith ^String name "$lexical-"))
+                           (canonical-id (subs name (count "$lexical-"))))
+          writer-id (or lexical-writer (first scope-path))
+          writer (when writer-id (some-> (get bindings writer-id) rows/normalize))
+          hidden-field (when writer-id (migration/derived-id :lexical-field writer-id))]
+      (and writer (= fn-id (:fn-id writer)) (= [] (:scope-path writer))
+           (= [hidden-field] (:target-path writer))
+           (#{"ref" "value"} (:expression-kind writer))
+           (or (nil? lexical-writer) (= source hidden-field))
+           (= id (migration/derived-id :lexical-read writer-id scope-path target-path))))))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
@@ -238,11 +255,12 @@
                           (keep (fn [{:keys [id target-path origin-use-path origin-fn-id] :as replacement}]
                                   (when-let [projection (claims id)]
                                     (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
-                                          stored (when (= projection (:id old)) (covered-row ctx path old))]
+                                          stored (when (= projection (:id old)) (covered-row ctx path old))
+                                          lexical? (lexical-reader? ctx stored)]
                                       (when (and (= projection (:id old)) (empty? extra)
                                                  (vector? (:origin-use-path old))
-                                                 (generated-forwarding? stored)
-                                                 (or (selector? replacement) (form-data-reader? stored))
+                                                 (or lexical? (generated-forwarding? stored))
+                                                 (or lexical? (selector? replacement) (form-data-reader? stored))
                                                  (or (< (count origin-use-path) (count (:origin-use-path old)))
                                                      (and (= origin-use-path (:origin-use-path old))
                                                           (action-result-reader? stored)

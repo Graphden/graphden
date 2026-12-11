@@ -150,7 +150,8 @@
         typed (annotations/replay-form-inputs source replayed field-domains form-aliases with-schema history)
         typed (callback-maps/replay-form-forwarding source replayed typed)
         typed (callback-maps/replay-shared-execute-validation source typed)
-        typed (formatted-writes/replay source typed packages with-schema)]
+        formatted (formatted-writes/replay source typed packages with-schema)
+        typed (callback-maps/replay-lexical-forwarding source typed formatted)]
     (inheritance-error/replay source typed with-schema @reader-history)))
 
 

@@ -530,7 +530,10 @@ async function initGraph({progressive = false, preserveSelection = false} = {}) 
         return selectFnByName('fn:' + selectionId, false).then(() => {
           if (!current() || selectedFnId !== selectionId || window.location.hash !== selectionHash) return;
           const fn = lookups?.fnMap?.get(selectionId);
-          if (fn) window.history.replaceState(null, '', '#' + getQualifiedFnName(fn));
+          if (fn) {
+            const name = getQualifiedFnName(fn);
+            window.history.replaceState({graphdenFn: {id: selectionId, name}}, '', '#' + name);
+          }
         });
       }
       if (hash) return selectFnByName(decodeURIComponent(hash), false);

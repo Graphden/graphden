@@ -100,7 +100,8 @@ function selectFn(fnId, updateHistory = true) {
   if (item) item.scrollIntoView({ block: 'nearest' });
 
   if (fn && updateHistory) {
-    window.history.pushState(null, '', '#' + getQualifiedFnName(fn));
+    const name = getQualifiedFnName(fn);
+    window.history.pushState({graphdenFn: {id: fnId, name}}, '', '#' + name);
   }
 
   // Selecting a fn rebuilds the canvas AND the inspector without moving
@@ -174,15 +175,25 @@ function selectFnByName(name, updateHistory = true) {
 async function resolveFnSelection(name, updateHistory, epoch) {
   const current = () => epoch === _navigationEpoch;
   if (!graphData) return;
-  // Identity bookmarks retain ordinary navigation across renamed functions.
-  // An exact subtree read supplies the authoritative row in this branch.
-  if (/^fn:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name)) {
-    const id = name.slice(3).toLowerCase();
-    if (await ensureSubtreeFor(id) && current() && graphData?.fns.some(fn => fn.id === id)) {
+  // Identity bookmarks and a tab's own selection can reopen the exact subtree.
+  // For a name, confirm it still belongs to that row in the current branch.
+  const identityBookmark = /^fn:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name);
+  const previous = window.history.state?.graphdenFn;
+  const previousId = previous?.name === name ? previous?.id : null;
+  const id = identityBookmark ? name.slice(3).toLowerCase() : previousId;
+  if (id) {
+    const loaded = await ensureSubtreeFor(id).catch(error => {
+      if (identityBookmark) throw error;
+      return false;
+    });
+    if (!current()) return;
+    const row = loaded ? graphData?.fns.find(fn => fn.id === id) : null;
+    if (row && (identityBookmark || getQualifiedFnName(row) === name)) {
       if (typeof gdShellSurface === 'function') gdShellSurface('build');
       await selectFn(id, updateHistory);
+      return;
     }
-    return;
+    if (identityBookmark) return;
   }
   // Fast path: already-loaded fn (simple or qualified name).
   let fn = (graphData.fns || []).find(f => f.name === name);

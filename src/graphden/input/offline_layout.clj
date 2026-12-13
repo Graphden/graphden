@@ -542,8 +542,10 @@
                      typed (checked-plan guarded #(layout-domains/replay source guarded current current-index trusted prepared all-targets?))
                      restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))
                      methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))
-                     pages (checked-plan methods #(rendered-page/replay source methods history trusted))]
-                 (form-captures/replay-reference-group source pages history trusted
+                     pages (checked-plan methods #(rendered-page/replay source methods history trusted))
+                     preview (form-captures/replay-reference-group source pages history trusted
+                                                                   (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})]
+                 (form-captures/replay-reference-group source preview history trusted
                                                        (ids/fn-id "app.execution" :_partial-service-popover-body)
                                                        #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
                guarded)))

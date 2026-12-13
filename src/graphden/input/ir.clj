@@ -826,13 +826,15 @@
               nil)))))))
 
 
-(defn- projected-form-registry-read
+(defn- projected-registry-read
   [analysis expressions scopes address expected]
   (when (= [:list [:list :any]] expected)
     (when-let [source (checked-projection-source analysis expressions address expected #{})]
       (when-let [producer (list-domain/value-scope analysis expressions source)]
-        (when (list-domain/native? analysis scopes producer (ids/fn-id "app.forms" :_form-registry)
-                                   {} [:list :any] #{:db})
+        (when (or (list-domain/native? analysis scopes producer (ids/fn-id "app.forms" :_form-registry)
+                                       {} [:list :any] #{:db})
+                  (list-domain/native? analysis scopes producer (ids/fn-id "app.reprs" :_repr-registry)
+                                       {} [:list :any] #{}))
           expected)))))
 
 
@@ -999,7 +1001,7 @@
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (projected-form-registry-read analysis expressions scopes address expected-type))
+                        (projected-registry-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (lookup-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)

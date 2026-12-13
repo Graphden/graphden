@@ -222,6 +222,27 @@
            false))))
 
 
+(defn- nullable-keyword-dictionary-source?
+  [graph {:keys [scope node collection]}]
+  (let [domain [:union :null [:map :keyword :any]]
+        alias (get-in collection [:reference :source])
+        forwarded (get-in node [:bindings alias])
+        [source-scope source-path :as source] (get-in forwarded [:reference :source])
+        source-node (get-in graph [:scopes (second source-scope)])
+        bound (get-in source-node [:bindings source])]
+    (and (= scope (first alias)) (= 1 (count (second alias)) (count source-path))
+         (= (first scope) (first source-scope))
+         (empty? (:metadata-proofs node)) (empty? (:metadata-proofs source-node))
+         (= {:kind :projection :scope scope :path (second alias)} (:expression collection))
+         (= {:mode :projection :source alias :actual-type :any :nil-when-absent? true}
+            (:reference collection))
+         (= {:kind :projection :scope source-scope :path source-path} (:expression forwarded))
+         (= {:mode :projection :source source :actual-type domain} (:reference forwarded))
+         (= :value (get-in bound [:reference :mode]))
+         (= domain (:type (descriptor/find-node (:configured-contract source-node) source-path))
+            (:expected-type bound) (get-in bound [:reference :actual-type])))))
+
+
 (defn keyword-map-field?
   "Find a checked native lookup from a keyword dictionary, or from a dynamic
    dictionary field obtained through the same native lookup."
@@ -231,8 +252,10 @@
          (or (keyword-dictionary-source? graph lookup)
              (and (empty? (:metadata-proofs node))
                   (when-let [inner (field-lookup graph collection :any)]
-                    (and (literal-default? (:default inner) {} :empty-map)
-                         (keyword-dictionary-source? graph inner))))))))
+                    (or (and (literal-default? (:default inner) {} :empty-map)
+                             (keyword-dictionary-source? graph inner))
+                        (and (literal-default? (:default inner) nil :null)
+                             (nullable-keyword-dictionary-source? graph inner)))))))))
 
 
 (def ^:private const-id (ids/fn-id "core.logic" :const))

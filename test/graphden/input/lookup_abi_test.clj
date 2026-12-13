@@ -58,6 +58,45 @@
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 
+(deftest nested-lookups-keep-the-nil-default-of-a-forwarded-keyword-dictionary
+  (let [[owner outer-id inner-id field alias-field] (repeatedly 5 random-uuid)
+        root [owner []]
+        outer [owner [outer-id]]
+        inner [owner [outer-id inner-id]]
+        source [root [field]]
+        alias [inner [alias-field]]
+        dict [:union :null [:map :keyword :any]]
+        reader (native-source "core.collections" :get
+                              '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        address (fn [scope name] [scope (get-in reader [:argument-paths name])])
+        literal (fn [t value] {:reference {:mode :literal :actual-type t} :expression {:kind :value :value value}})
+        reference (fn [at id target]
+                    {:address at :binding-id id :reference {:mode :value :actual-type :any}
+                     :expression {:kind :ref :fn-id target}})
+        projection (fn [[scope path :as source] t]
+                     {:binding-id (random-uuid)
+                      :reference {:mode :projection :source source :actual-type t}
+                      :expression {:kind :projection :scope scope :path path}})
+        inner-coll (update (projection alias :any) :reference assoc :nil-when-absent? true)
+        getter (fn [scope id coll key]
+                 {:fn-id id :signature-source reader :signature {:return :any}
+                  :bindings {(address scope :coll) coll
+                             (address scope :key) (literal :keyword key)
+                             (address scope :default) (literal :null nil)}})
+        outer-ref (reference [root [(random-uuid)]] outer-id outer-id)
+        graph {:scopes {[] {:configured-contract {:fields [{:id field :type dict}]}
+                            :bindings {source {:expected-type dict :reference {:mode :value :actual-type dict}}}}
+                        [outer-id] (getter outer outer-id (reference (address outer :coll) inner-id inner-id) :reason)
+                        [outer-id inner-id] (assoc-in (getter inner inner-id inner-coll :error-data)
+                                                      [:bindings alias] (projection source dict))}}
+        reads? #(lookup/keyword-map-field? % outer-ref)]
+    (is (reads? graph))
+    (is (not (reads? (assoc-in graph [:scopes [] :bindings source :reference :actual-type] :any))))
+    (is (not (reads? (assoc-in graph [:scopes [outer-id inner-id] :bindings alias :reference :source] alias))))
+    (is (not (reads? (assoc-in graph [:scopes [outer-id inner-id] :bindings (address inner :default)]
+                               (literal :bool false)))))))
+
+
 (deftest native-lookup-checks-the-materialized-dictionary-domain
   (let [scope [(random-uuid) []]
         binding-id (random-uuid)

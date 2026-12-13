@@ -49,11 +49,14 @@
                  (= path (get-in scopes [scope :argument-paths :coll]))
                  (native-reader? analysis scopes scope :map))
         (let [producer (domain/value-scope analysis expressions address)
-              bound (get-in analysis [:scopes (second scope) :bindings address])]
+              bound (get-in analysis [:scopes (second scope) :bindings address])
+              result (get-in analysis [:scopes (second producer) :signature :return])]
           (when (and producer (native-reader? analysis scopes producer :take)
                      (= expected (:type (get expressions address)) (:expected-type bound))
-                     (= [:list :any] (get-in bound [:reference :actual-type])
-                        (get-in analysis [:scopes (second producer) :signature :return])))
+                     (= result (get-in bound [:reference :actual-type]))
+                     (or (= [:list :any] result)
+                         (and (= [:list :jsonb] list-type) (types/list-type? result)
+                              (types/type-var? (types/list-elem result)))))
             list-type))))))
 
 

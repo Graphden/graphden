@@ -1056,11 +1056,7 @@
         fields (:fields origin)
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
-        supplied-boundary? (and (or (= source address)
-                                    (= source (record-projection analysis expressions address expected-type))
-                                    (and identity-input
-                                         (not (:nil-when-absent? expression))
-                                         (= source (exact-record-projection-origin analysis expressions identity-input expected-type))))
+        supplied-boundary? (and (= source (exact-record-projection-origin analysis expressions address expected-type))
                                 (empty? additional-types)
                                 (supplied-record? expressions source expected-type)
                                 (validatable-record? expected-type)

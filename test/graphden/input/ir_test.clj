@@ -154,6 +154,8 @@
                 (#'ir/container-validator graph cells {scope abi} #{}
                                          {:address address :expected-type type :trigger :container-materialization}))]
     (is (= {:source source :required [:value] :key-type :any} (proof analysis expressions)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (proof (assoc-in analysis [:scopes [writer] :bindings relayed :reference :actual-type] :any) expressions)))
     (is (thrown? clojure.lang.ExceptionInfo (proof analysis (assoc-in expressions [relayed :nil-when-absent?] true))))
     (is (thrown? clojure.lang.ExceptionInfo (proof analysis (assoc-in expressions [leaf :type] :any))))))
 

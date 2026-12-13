@@ -140,32 +140,34 @@
 
 (defn- ring-callable-for-ctx
   "Returns a `(fn [request])` callable that delegates to the compiled
-   closure for `handler-fn-id` in `branch-ctx`. The registry is
-   re-read on every invocation so the latest delta-recompile result
-   is visible without rebuilding the callable.
+   handler for `handler-fn-id` in `branch-ctx`.
 
    Debug «catch next request» (crud.debug-capture): when a trap is
    armed for the request's org + this branch and the request matches,
    the invocation runs through `run-captured!` — path-trace bound,
    outcome persisted as a `:fn-execution` row — and returns the same
    response. Unarmed cost: one atom deref + `empty?`."
-  [branch-ctx handler-fn-id]
-  (let [branch-id (vs/current-branch-id (:storage branch-ctx))]
-    (fn [request]
-      (let [reg (cr/registry branch-ctx)
-            closure (get reg handler-fn-id)]
-        (when-not closure
-          (throw (ex-info "Branch handler closure missing"
-                          {:type :execution-error/fn-not-found
-                           :fn-id handler-fn-id
-                           :branch-id branch-id})))
-        ;; compile-eager closure signature: `(fn [free-args ctx])`.
-        (if-some [trap (when (debug-capture/any-traps?)
-                         (debug-capture/consume-trap! branch-id request))]
-          (debug-capture/run-captured! trap branch-id branch-ctx handler-fn-id
-                                       request
-                                       #(closure {:request request} branch-ctx))
-          (closure {:request request} branch-ctx))))))
+  [branch-ctx handler-fn-id prepare-ring]
+  (let [branch-id (vs/current-branch-id (:storage branch-ctx))
+        prepared (when prepare-ring (prepare-ring branch-ctx handler-fn-id))]
+    (when (and prepare-ring (not (fn? prepared)))
+      (throw (ex-info "Branch handler is not callable"
+                      {:type :branch-router/invalid-handler :fn-id handler-fn-id :branch-id branch-id})))
+    (with-meta
+      (fn [request]
+        (let [invoke (if prepared
+                       #(prepared request)
+                       (if-let [closure (get (cr/registry branch-ctx) handler-fn-id)]
+                         #(closure {:request request} branch-ctx)
+                         (throw (ex-info "Branch handler closure missing"
+                                         {:type :execution-error/fn-not-found
+                                          :fn-id handler-fn-id
+                                          :branch-id branch-id}))))]
+          (if-some [trap (when (debug-capture/any-traps?)
+                           (debug-capture/consume-trap! branch-id request))]
+            (debug-capture/run-captured! trap branch-id branch-ctx handler-fn-id request invoke)
+            (invoke))))
+      (meta prepared))))
 
 
 (defn- optional-ring-callable-for-ctx
@@ -192,14 +194,16 @@
    `_app-ring-response` handler. This serves the optional packages' routes
    through the SAME per-branch, invalidation-fresh, request-threaded
    machinery as the main router — the requirement the seam could not meet."
-  [branch-ctx handler-fn-id optional-handler-fn-ids]
-  (let [main (ring-callable-for-ctx branch-ctx handler-fn-id)
+  [branch-ctx {:keys [handler-fn-id optional-handler-fn-ids prepare-ring]}]
+  (let [main (ring-callable-for-ctx branch-ctx handler-fn-id prepare-ring)
         opts (mapv #(optional-ring-callable-for-ctx branch-ctx %)
                    optional-handler-fn-ids)]
     (if (seq opts)
-      (fn [request]
-        (or (some (fn [h] (h request)) opts)
-            (main request)))
+      (with-meta
+        (fn [request]
+          (or (some (fn [h] (h request)) opts)
+              (main request)))
+        (meta main))
       main)))
 
 
@@ -335,7 +339,7 @@
    Slow path: full `rebuild!` for the branch.
 
    No atom writes; caller installs the result."
-  [{:keys [base-ctx default-branch-id handler-fn-id optional-handler-fn-ids]} branch-id]
+  [{:keys [base-ctx default-branch-id] :as router} branch-id]
   (let [branch-ctx (assoc (build-branch-ctx base-ctx branch-id)
                           ;; Private rich-types slice, forked from the base's
                           ;; view: the compile below (and every later request
@@ -405,7 +409,7 @@
         ;; into THIS branch's slice.
         (recheck/schedule-user-fn-recheck! branch-ctx branch-id)))
     {:ctx branch-ctx
-     :handler (compose-branch-handler branch-ctx handler-fn-id optional-handler-fn-ids)
+     :handler (compose-branch-handler branch-ctx router)
      :built-at (java.time.Instant/now)
      :last-used (now-ms)}))
 
@@ -700,10 +704,13 @@
    Options:
      :max-size  — soft cap on the cached per-branch ctx count, default
                   `default-max-cached-branches` (16). LRU evicts the
-                  oldest non-default entry on overflow."
+                  oldest non-default entry on overflow.
+     :prepare-ring — optional (fn [ctx handler-id] ring) for the branch's
+                     application handler. The returned Ring callable owns
+                     refresh after graph changes."
   ([base-ctx handler-fn-name]
    (create-router base-ctx handler-fn-name nil))
-  ([base-ctx handler-fn-name {:keys [max-size optional-handler-fn-names]}]
+  ([base-ctx handler-fn-name {:keys [max-size optional-handler-fn-names prepare-ring]}]
    (let [;; Tag the base ctx with the rich-types atom it was built under
          ;; (the global in production, the thread's isolation override in
          ;; tests). The default branch keeps READING AND WRITING this very
@@ -733,6 +740,7 @@
                                 :optional-handler-fn-ids optional-handler-fn-ids
                                 :build-monitors (java.util.concurrent.ConcurrentHashMap.)
                                 :idle-sweep (atom (now-ms)))
+                    prepare-ring (assoc :prepare-ring prepare-ring)
                     max-size (assoc :max-size max-size))]
        ;; Eager seed for the default branch: reuse the base-ctx (which
        ;; already has its compiled-registry primed by
@@ -741,8 +749,7 @@
        (swap! (:handlers router)
               assoc default-branch-id
               {:ctx base-ctx
-               :handler (compose-branch-handler base-ctx handler-fn-id
-                                                optional-handler-fn-ids)
+               :handler (compose-branch-handler base-ctx router)
                :built-at (java.time.Instant/now)
                :last-used (now-ms)})
        ;; The default ctx was just built from the CURRENT graph — seed

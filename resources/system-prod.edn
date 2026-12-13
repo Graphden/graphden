@@ -158,7 +158,7 @@
  ;; `GRAPHDEN_SKIP_URL_DRIFT_CHECK=1` for emergency overrides.
  :exec/api-url-drift-check
  {:context #ig/ref :exec/context
-  :_compiled-registry #ig/ref :exec/compiled-registry
+  :branch-router #ig/ref :exec/branch-router
   :skip? #or [#env GRAPHDEN_SKIP_URL_DRIFT_CHECK ""]}
 
  ;; Boot-time-cached `window.API = {…}` JS module. Computed once
@@ -168,7 +168,7 @@
  ;; duplicating path literals.
  :exec/api-routes-js-cache
  {:context #ig/ref :exec/context
-  :_compiled-registry #ig/ref :exec/compiled-registry}
+  :branch-router #ig/ref :exec/branch-router}
 
  ;; PUBLIC deployment settings — the values the editor's own partials /
  ;; APIs need at request time, snapshotted ONCE at boot by

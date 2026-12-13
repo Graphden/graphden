@@ -282,7 +282,7 @@
 ;; runs inside compiled closures that already closed over a fixed
 ;; ctx.
 
-(defmethod ig/init-key :exec/branch-router [_ {:keys [context]}]
+(defmethod ig/init-key :exec/branch-router [_ {:keys [context prepare-ring]}]
   (log/info "Initialising branch router...")
   ;; The OPTIONAL first-party packages (`registry`, `mcp`) contribute their
   ;; routes through the branch-router's optional-handler slot — served
@@ -298,6 +298,7 @@
                  context "_app-ring-response"
                  (cond-> {:optional-handler-fn-names ["_registry-ring-response"
                                                       "_mcp-ring-response"]}
+                   prepare-ring (assoc :prepare-ring prepare-ring)
                    max-size (assoc :max-size max-size)))]
     (br/set-active-router! router)
     (assoc router :http-host-lifecycle (http-host/start! router))))
@@ -340,8 +341,15 @@
   ["registry-router" "mcp-router"])
 
 
+(defn- application-router
+  [context branch-router]
+  (if (:prepare-ring branch-router)
+    (br/handler-for branch-router nil)
+    (exec/execute-by-name context "_router" {})))
+
+
 (defmethod ig/init-key :exec/api-url-drift-check
-  [_ {:keys [context skip?]}]
+  [_ {:keys [context branch-router skip?]}]
   ;; `skip?` reuses `env-truthy?` — unset env collapses to `""`,
   ;; which must NOT count as truthy. Empty string / false / nil →
   ;; run the check; "1" / "true" / "yes" / "on" → skip.
@@ -350,7 +358,7 @@
                   "— set GRAPHDEN_SKIP_URL_DRIFT_CHECK= to re-enable")
         :skipped)
     (do (log/info "Checking editor JS for /api/* + /partials/* URL drift...")
-        (let [router (exec/execute-by-name context "_router" {})
+        (let [router (application-router context branch-router)
               ;; The OPTIONAL first-party routers, when loaded — their
               ;; partials are served per-branch but their paths are static.
               optional (into {}
@@ -377,14 +385,14 @@
 ;; editor module.
 
 (defmethod ig/init-key :exec/api-routes-js-cache
-  [_ {:keys [context]}]
+  [_ {:keys [context branch-router]}]
   (log/info "Building cached api-routes JS module...")
   ;; window.API is the union of the main `:_router` paths PLUS the OPTIONAL
   ;; first-party routers' paths (`registry-router` / `mcp-router`) when loaded
   ;; — so editor JS can probe `window.API.api_packages_installed` to decide
   ;; whether the registry package is present. Route PATHS are static; the
   ;; routes themselves are served per-branch by the branch-router.
-  (let [routers (into [(exec/execute-by-name context "_router" {})]
+  (let [routers (into [(application-router context branch-router)]
                       (keep #(optional-router-if-present context %))
                       optional-router-names)]
     (api-routes-js/install-base-routers! routers)

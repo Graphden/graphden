@@ -80,13 +80,13 @@
  ;; Backend↔frontend URL drift check — see system-prod.edn block.
  :exec/api-url-drift-check
  {:context #ig/ref :exec/context
-  :_compiled-registry #ig/ref :exec/compiled-registry
+  :branch-router #ig/ref :exec/branch-router
   :skip? #or [#env GRAPHDEN_SKIP_URL_DRIFT_CHECK ""]}
 
  ;; Boot-time-cached `window.API` JS module — see system-prod.edn.
  :exec/api-routes-js-cache
  {:context #ig/ref :exec/context
-  :_compiled-registry #ig/ref :exec/compiled-registry}
+  :branch-router #ig/ref :exec/branch-router}
 
  ;; Public deployment settings snapshot — see system-prod.edn.
  :exec/deploy-config

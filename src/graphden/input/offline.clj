@@ -219,8 +219,9 @@
                queries (callback-maps/replay-query source positional with-schema
                                                    (get-in packages [:base-fn-defs :_callback-envelope-value]))
                instances (ordinary-captures/replay-service-instances source queries original trusted)
-               usages (ordinary-captures/replay-type-usages source instances original trusted)]
-           (picker/replay source usages original)))
+               usages (ordinary-captures/replay-type-usages source instances original trusted)
+               validation (ordinary-captures/replay-request-validation source usages original trusted)]
+           (picker/replay source validation original)))
       inherited)))
 
 

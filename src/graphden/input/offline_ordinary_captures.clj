@@ -502,6 +502,33 @@
       plan)))
 
 
+(defn replay-request-validation
+  "Restore the local parse and validation writers of the two archived request
+   pipelines. The ordinary verifier retains any independent missing field."
+  [source plan history trusted]
+  (let [fields (into {} (map (juxt :id :name)) (:slot source))
+        by-owner (group-by :fn-id (:binding source))
+        validation (ids/slot-id (ids/fn-id "web.crud" :rejected?) :validation)]
+    (reduce
+      (fn [current [module owner validator parser]]
+        (let [owner (ids/fn-id module owner)
+              stages {(ids/fn-id module validator) "validation"
+                      (ids/fn-id module parser) "parsed"}
+              writers (filterv (fn [{:keys [ref-fn-id slot-id]}]
+                                 (and (contains? stages ref-fn-id) (= (stages ref-fn-id) (fields slot-id))
+                                      (or (= "parsed" (fields slot-id)) (= validation slot-id))))
+                               (by-owner owner))]
+          (if (and (:graph history) (= 2 (count writers)) (= (set (keys stages)) (set (map :ref-fn-id writers))))
+            (let [target (index-target source current)
+                  claims (when (= [(ids/fn-id "core.logic" :if)] (get-in target [:fns owner :parent-ids]))
+                           (inherited-value-claims source target history writers))]
+              (or (install-group source current claims (partial verifies-inherited-values? target claims trusted)) current))
+            current)))
+      plan
+      [["app.forms" :value-form :_value-form-validation :_value-form-parsed]
+       ["web.crud" :types-compatible :_types-compatible-validation :_types-compatible-parsed]])))
+
+
 (defn- map-callback-reader?
   [callback parameter graph {:keys [callbacks]}]
   (let [[[owner field target id] & others] callbacks

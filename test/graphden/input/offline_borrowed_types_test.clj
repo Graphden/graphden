@@ -195,6 +195,9 @@
         generated {:writer id :additions {:fn-slot [{:fn-id descriptor :slot-id hidden}]
                                           :input-binding [{:fn-id owner :expression-kind "projection" :scope-path [edge] :target-path [slot]
                                                            :projection-scope-path [] :projection-path [hidden]}]}}
+        argument {:id (migration/derived-id :lexical-read id [id] [slot]) :fn-id owner
+                  :scope-path [id] :target-path [slot] :expression-kind "projection"
+                  :projection-path [slot] :projection-scope-path [] :value-present false}
         stamp {:branch-id branch :change-id (random-uuid) :change-revision 7}
         versions #(vector (merge % stamp))
         context {:branch branch :functions functions :fn-versions (update-vals functions versions)
@@ -209,6 +212,13 @@
         domains {slot {:type [:list :any] :canonical? true :membership member :row field}}
         check #(#'borrowed/nullable-list-proof %1 %2 {id writer} generated)]
     (is (= {:physical (ids/primitive-fn-id :any) :type [:union :null [:list :any]]} (check context domains)))
+    (let [with-rows #(#'borrowed/nullable-list-proof context domains {id writer}
+                      (assoc-in generated [:additions :input-binding] %))
+          consumers (get-in generated [:additions :input-binding])]
+      (is (= (check context domains) (with-rows (conj consumers argument))))
+      (is (nil? (with-rows [argument])))
+      (is (nil? (with-rows (conj consumers (assoc argument :projection-path [hidden])))))
+      (is (nil? (with-rows (conj consumers (assoc argument :scope-path [edge]))))))
     (is (nil? (check (update-in context [:binding-versions alias-id] conj (assoc stamp :change-revision 9)) domains)))
     (is (nil? (check (assoc-in context [:emitted edge :ref-fn-id] (random-uuid)) domains)))
     (is (nil? (check context (assoc-in domains [slot :row :required] true))))

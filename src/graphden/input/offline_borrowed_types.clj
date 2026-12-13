@@ -93,6 +93,10 @@
         [native-member & extra-native] (memberships identity-fn)
         parent (functions owner)
         [hidden] (:fn-slot additions)
+        ;; The initializer can read the original argument before the shared
+        ;; value exists. Its own scoped port stays distinct from consumers.
+        argument-id (migration/derived-id :lexical-read writer [writer] [slot])
+        {arguments true consumers false} (group-by #(= argument-id (:id %)) (:input-binding additions))
         stamp (when-let [version (first (binding-versions writer))]
                 (mapv version [:branch-id :change-id :change-revision]))
         call (emitted writer)
@@ -124,11 +128,18 @@
                   (mapv port [:fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path :type-override-fn-id]))
                (= (migration/derived-id :lexical-field writer) (:slot-id hidden))
                (= (:id (migration/input-type-record {:id owner})) (:fn-id hidden))
-               (seq (:input-binding additions))
+               (or (empty? arguments)
+                   (and (= 1 (count arguments))
+                        (= {:id argument-id :fn-id owner :scope-path [writer] :target-path [slot]
+                            :expression-kind "projection" :projection-scope-path [] :projection-path [slot]
+                            :value-present false}
+                           (dissoc (first arguments) :org-id))
+                        (= (:org-id source) (:org-id (first arguments)))))
+               (seq consumers)
                (every? #(and (= [owner "projection" [slot] [] [(:slot-id hidden)]]
                                 (mapv % [:fn-id :expression-kind :target-path :projection-scope-path :projection-path]))
                              (= callee (:ref-fn-id (emitted (peek (:scope-path %))))))
-                       (:input-binding additions))
+                       consumers)
                (= branch (first stamp)) (uuid? (second stamp)) (pos-int? (last stamp))
                (same-birth? stamp (binding-versions writer) source columns)
                (same-birth? stamp (binding-versions (:id alias)) alias columns)

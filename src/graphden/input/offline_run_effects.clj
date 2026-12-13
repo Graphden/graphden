@@ -75,7 +75,8 @@
         origins (get-in plan [:mapping :binding-origins])
         rows (into (mapv (partial rewrite :id) (get-in plan [:additions :input-binding])) (vals children))
         versions (into (mapv (partial rewrite :input-binding-id) (get-in plan [:additions :input-binding-version]))
-                       (map (fn [{:keys [stamp child]}] (ordinary/projection-version stamp child))) claims)
+                       (map (fn [{:keys [stamp child]}]
+                              (ordinary/projection-version stamp (dissoc child :org-id :kind)))) claims)
         added (map :id (vals children))
         existing (set (map :id (:input-binding source)))
         type-row {:id effects-type :parent-ids [] :element-fn-id (ids/primitive-fn-id :keyword)}

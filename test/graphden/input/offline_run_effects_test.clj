@@ -16,7 +16,7 @@
         value (ids/slot-id adapter :value)
         row {:id operand :fn-id owner :scope-path [] :target-path [coll]
              :expression-kind "ref" :ref-fn-id getter}
-        child (assoc row :id (random-uuid) :scope-path [operand] :target-path [value])
+        child (assoc row :id (random-uuid) :scope-path [operand] :target-path [value] :org-id nil)
         reader {:id (random-uuid) :fn-id owner :scope-path [operand] :target-path [getter-input]
                 :expression-kind "projection" :projection-scope-path [operand] :projection-path [request]}
         stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid) :change-revision 96}
@@ -38,6 +38,7 @@
     (is (= (mapv :id (get-in plan [:additions :input-binding-version])) (mapv :id [old-version prior-reader])))
     (is (= [adapter deeper deeper] [(:ref-fn-id old-version) (:scope-path prior-reader) (:projection-scope-path prior-reader)]))
     (is (= [96 (:id child) getter] ((juxt :change-revision :input-binding-id :ref-fn-id) new-version)))
+    (is (not (contains? new-version :org-id)))
     (is (= {[[owner []] [coll]] operand [[owner [operand]] [value]] (:id child)
             [[owner deeper] [getter-input]] (:id reader)}
            (get-in after [:mapping :binding-origins])))

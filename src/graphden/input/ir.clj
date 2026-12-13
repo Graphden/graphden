@@ -26,6 +26,7 @@
     [graphden.input.obligations :as obligations]
     [graphden.input.parsed-record-proof :as parsed-record]
     [graphden.input.raw-ring-lookup :as raw-ring]
+    [graphden.input.record-write :as record-write]
     [graphden.input.recursion-abi :as recursion]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
@@ -877,23 +878,9 @@
 
 (defn- materialized-assoc-record?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
-  (when (and (= :container-materialization trigger) (empty? additional-types)
-             (validatable-record? expected-type)
-             ;; Check the assembled record without demanding lazy collections
-             ;; or traversing payloads admitted by the JSONB validator.
-             (not (types/type-any? #(or (types/list-type? %) (#{:sequence :jsonb} %)) expected-type)))
-    (when-let [producer (list-domain/value-scope analysis expressions address)]
-      (let [assoc-id (ids/fn-id "core.collections" :assoc)
-            [scope] address
-            bound (get-in analysis [:scopes (second scope) :bindings address])
-            actual (get-in bound [:reference :actual-type])
-            key-expression (get expressions [producer [(ids/slot-id assoc-id :key)]])]
-        (and (= expected-type (:expected-type bound) (:type (get expressions address)))
-             (types/record-type? actual) (types/subtype? actual expected-type)
-             (= actual (get-in analysis [:scopes (second producer) :signature :return]))
-             (= :literal (:op key-expression)) (contains? expected-type (:value key-expression))
-             (list-domain/native? analysis scopes producer assoc-id
-                                  '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{}))))))
+  (and (= :container-materialization trigger) (empty? additional-types)
+       (validatable-record? expected-type)
+       (record-write/materialized? analysis expressions scopes address expected-type)))
 
 
 (defn- record-projection

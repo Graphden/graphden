@@ -62,6 +62,8 @@
                      (map #(writer :encode-response :options % {:value-present true :value "setting"}))
                      [:brotli-quality :min-encode-size :compressible-pattern])
         source (-> grouped (update :binding into (into writes (:writes extra)))
+                   (update :slot into (:slots extra))
+                   (update :fn-slot into (:members extra))
                    (update :fn conj {:id (ids/primitive-fn-id :text) :name "text"}) stamp)
         trusted (into {} (for [[name names] natives]
                            [(id name) {:signature {:fn-id (id name) :name name :args (zipmap names (repeat :text))
@@ -175,7 +177,7 @@
 
 
 (defn- store-fixture
-  []
+  [& [extra]]
   (let [ports [:uri :method :encoding :query]
         owner (id :_fresh-with-maybe-store)
         when-row (writer :_fresh-with-maybe-store :_response-cache-maybe-store :when? {:ref-fn-id (id :_fresh-immutable?)})
@@ -186,7 +188,7 @@
                         {:name :_fresh-with-maybe-store :parent :store
                          :args {:key :_response-cache-key :value :_fresh-response :steps :_response-cache-maybe-store}}]
                 :writes [when-row]}
-        {:keys [source history trusted plan]} (fixture extras)
+        {:keys [source history trusted plan]} (fixture (merge-with into extras extra))
         baseline (transport/replay source plan history trusted)
         key-row (some #(when (= (id :_response-cache-key) (:ref-fn-id %)) %) (:binding source))
         stamp (some #(when (= (:id key-row) (:binding-id %)) %) (:binding-version source))
@@ -224,3 +226,41 @@
       (let [conflict (update-in plan [:additions :input-binding-version] conj
                                 (last (get-in plan [:additions :input-binding-version])))]
         (is (= conflict (transport/replay source conflict history trusted)))))))
+
+
+(deftest cache-wrapper-preserves-one-request-and-the-two-handler-calls
+  (let [outer (id :response-cache-wrap)
+        handler (ids/slot-id outer :base-handler)
+        call (ids/slot-id (id :_call-base-handler) :base-handler)
+        request (writer :response-cache-wrap :extract :request {:type-override-fn-id (ids/primitive-fn-id :text)})
+        {:keys [source history trusted plan]}
+        (store-fixture {:natives {:choose [:test :then :else]}
+                        :forms [{:name :response-cache-wrap :parent :choose
+                                 :args {:test :_response-cache-key :then :_response-cache-key
+                                        :else :_fresh-with-maybe-store}}]
+                        :slots [{:id handler :name "base-handler" :source-slot-id call
+                                 :required true :type-fn-id (ids/primitive-fn-id :text)}]
+                        :members [{:id (ids/fn-slot-id outer handler) :fn-id outer :slot-id handler :position 0}]
+                        :writes [request]})
+        after (transport/replay source plan history trusted)
+        added (filter #(and (= outer (:fn-id %)) (= "projection" (:expression-kind %)))
+                      (get-in after [:additions :input-binding]))
+        paths (group-by :projection-path added)
+        hooks (paths [handler])]
+    (is (empty? (:exceptions after)))
+    (is (= 9 (count (paths [(:slot-id request)]))))
+    (is (= 2 (count hooks)))
+    (is (= #{[call]} (set (map :target-path hooks))))
+    (is (= [3 4] (sort (map (comp count :scope-path) hooks))))
+    (is (= after (transport/replay source after history trusted)))
+    (let [rejected (fn [candidate]
+                     (let [result (transport/replay source candidate history trusted)]
+                       (is (= #{[:rename-projection-required outer] [:cross-reference-input (:id request)]}
+                              (set (map (juxt :code :id) (:exceptions result)))))
+                       (is (= (filter #(= outer (:fn-id %)) (get-in candidate [:additions :input-binding]))
+                              (filter #(= outer (:fn-id %)) (get-in result [:additions :input-binding]))))))]
+      (testing "A conflicting handler projection preserves both wrapper diagnostics"
+        (rejected (update-in plan [:additions :input-binding] conj (assoc (first hooks) :id (random-uuid)))))
+      (testing "A stale membership cannot authorize the handler alias"
+        (rejected (update-in plan [:additions :fn-slot-version]
+                             #(filterv (fn [row] (not= handler (:slot-id row))) %)))))))

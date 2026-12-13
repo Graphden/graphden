@@ -1,6 +1,7 @@
 (ns graphden.input.offline-transport
   "Recover archived lexical values in the response encoder and cache predicate."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
@@ -33,6 +34,18 @@
   {immutable {:response [:_fresh-response 1]}})
 
 
+(def ^:private store (ids/fn-id "web.http" :_fresh-with-maybe-store))
+(def ^:private maybe-store (ids/fn-id "web.http" :_response-cache-maybe-store))
+(def ^:private cache-key (ids/fn-id "web.http" :_response-cache-key))
+(def ^:private store-request (ids/slot-id (ids/fn-id "web.http" :_call-base-handler) :request))
+(def ^:private store-declarations {store {:when? [:_fresh-immutable? 1]}})
+
+
+(def ^:private cache-wrap (ids/fn-id "web.http" :response-cache-wrap))
+(def ^:private handler-slot (ids/slot-id cache-wrap :base-handler))
+(def ^:private wrap-declarations {cache-wrap {:request [:supplied 24]}})
+
+
 (defn- observations
   [graph owner writers]
   (let [entries (surface/surface-entries owner graph)
@@ -43,14 +56,14 @@
         supplied (trace markers)
         selected (fn [index {:keys [id field]}]
                    (into #{} (keep (fn [{:keys [origin reader]}]
-                                     (when (if (= :request field)
+                                     (when (if (#{:request :base-handler} field)
                                              (and (= :supplied (:kind origin))
-                                                  (identical? (:request markers) (:value origin)))
+                                                  (identical? (markers field) (:value origin)))
                                              (and (= id (:binding-id origin)) (empty? (:uses origin))))
                                        reader))) (:reads index)))
         reads (fn [{:keys [field] :as writer}]
                 (let [sites (selected supplied writer)
-                      before (if (= :request field)
+                      before (if (#{:request :base-handler} field)
                                (into #{} (keep #(when (and (= :absent (get-in % [:origin :kind]))
                                                            (sites (:reader %))) (:reader %))) (:reads omitted))
                                (selected omitted writer))]
@@ -97,8 +110,14 @@
   [{:keys [members fields] :as context} {:keys [id fn-id slot-id field stamp]} readers]
   (let [input (migration/derived-id :input-type fn-id)
         current (members input)
-        paths (set (map (partial destination context) readers))]
+        paths (set (for [reader readers
+                         :let [[scope :as direct] (destination context reader)]]
+                     (if (and (= cache-wrap fn-id)
+                              (= store (get-in context [:emitted (first scope) :ref-fn-id])))
+                       [[(first scope)] [store-request]]
+                       direct)))]
     (when (and (seq paths) (not (contains? paths nil))
+               (or (not= cache-wrap fn-id) (= 9 (count paths)))
                (not-any? #(= (name field) (:name (fields (:slot-id %)))) current))
       {:owner fn-id :writer id :stamp stamp :name (name field)
        :position (inc (reduce max -1 (keep :position current)))
@@ -130,22 +149,14 @@
           (update :exceptions #(filterv (fn [issue] (not= [:cross-reference-input id] ((juxt :code :id) issue))) %))))))
 
 
-(def ^:private store (ids/fn-id "web.http" :_fresh-with-maybe-store))
-(def ^:private maybe-store (ids/fn-id "web.http" :_response-cache-maybe-store))
-(def ^:private cache-key (ids/fn-id "web.http" :_response-cache-key))
-(def ^:private store-request (ids/slot-id (ids/fn-id "web.http" :_call-base-handler) :request))
-(def ^:private store-declarations {store {:when? [:_fresh-immutable? 1]}})
-
-
-(defn- request-reads
-  "The implicit request has no binding of its own. Prove the same supplied
-   and omitted reads on each cut of the store, including the key branch."
-  [{:keys [graph latest cuts births]} uses]
-  (let [read-at (fn [cut]
-                  (:request (observations (graph cut) store [{:field :request :id :request}])))
+(defn- supplied-reads
+  "An implicit input has no binding of its own. Prove the same supplied
+   and omitted reads on each archived cut of its owner."
+  [{:keys [graph latest cuts births]} uses owner field expected]
+  (let [read-at (fn [cut] (field (observations (graph cut) owner [{:field field :id field}])))
         readers (read-at latest)]
-    (when (and (births store) (= 16 (count readers))
-               (every? #(= readers (read-at %)) (subseq cuts >= (births store) < latest)))
+    (when (and (births owner) (= expected (count readers))
+               (every? #(= readers (read-at %)) (subseq cuts >= (births owner) < latest)))
       (into #{} (map #(scoped/replay-address uses [(:uses %) [(:slot-id %)]])) readers))))
 
 
@@ -180,7 +191,7 @@
         value (one store fresh)
         response (one immutable fresh)
         scopes [[(:id value)] [(:id writer) (:id response)]]
-        paths (request-reads history (:uses context))
+        paths (supplied-reads history (:uses context) store :request 16)
         inherited (filter #(and (= "projection" (:expression-kind %))
                                 (= [] (:projection-scope-path %))
                                 (= "request" (get-in context [:fields (first (:projection-path %)) :name])))
@@ -203,6 +214,53 @@
                        :fn-id store :scope-path scope :target-path request :expression-kind "projection"
                        :projection-scope-path [] :projection-path [store-request] :value-present false}) scopes)
        :verified {:field :request :slot-id store-request :readers paths}})))
+
+
+(defn- handler-member?
+  "The rename diagnostic covers the whole inheritance chain. Discharge
+   it only for the sole inherited alias with the original membership stamp."
+  [{:keys [graph fields members member-versions]} plan stamp]
+  (let [origin (ids/fn-slot-id cache-wrap handler-slot)
+        input (migration/derived-id :input-type cache-wrap)
+        copy (migration/derived-id :membership cache-wrap origin)
+        aliases (filter #(some? (:source-slot-id (fields (:slot-id %))))
+                        (mapcat #(get-in graph [:fn-slots-by-fn %]) (lookups/inheritance-chain* cache-wrap graph)))
+        [version & later] (filter #(= origin (:fn-slot-id %)) member-versions)
+        generation (juxt :branch-id :change-id :change-revision)]
+    (and (= [[cache-wrap handler-slot origin]] (mapv (juxt :fn-id :slot-id :id) aliases))
+         (= {:id origin :fn-id cache-wrap} (get-in plan [:mapping :memberships copy]))
+         (= [copy] (mapv :id (filter #(= handler-slot (:slot-id %)) (members input))))
+         version (empty? later) (nil? (:deleted-at version))
+         (= [cache-wrap handler-slot] ((juxt :fn-id :slot-id) version))
+         (= (generation version) (generation stamp))
+         (= [(assoc version :fn-id input :fn-slot-id copy
+                    :id (migration/derived-id :membership-version cache-wrap (:id version)))]
+            (filterv #(= copy (:fn-slot-id %)) (get-in plan [:additions :fn-slot-version]))))))
+
+
+(defn- relay-handler
+  "The wrapper already owns its handler input. Route its two original
+   call sites without opening another handler on either miss path."
+  [{:keys [uses fields emitted] :as context} plan history writer]
+  (let [paths (supplied-reads history uses cache-wrap :base-handler 2)
+        receiver (ids/fn-id "web.http" :_call-base-handler)
+        slot (ids/slot-id receiver :base-handler)
+        declared (fields handler-slot)
+        issue {:code :rename-projection-required :entity :fn :id cache-wrap}]
+    (when (and (= 2 (count paths)) (some #{issue} (:exceptions plan))
+               (handler-member? context plan (:stamp writer))
+               (= slot (:source-slot-id declared))
+               (= (:type-fn-id declared) (:type-fn-id (fields slot)))
+               (every? (fn [[scope path]]
+                         (and (= [slot] path)
+                              (= store (:ref-fn-id (emitted (first scope))))
+                              (= receiver (:ref-fn-id (emitted (peek scope)))))) paths))
+      {:plan (update plan :exceptions #(filterv (complement #{issue}) %))
+       :reads (mapv (fn [[scope path]]
+                      {:id (migration/derived-id :archived-transport-reader (:id writer) scope path)
+                       :fn-id cache-wrap :scope-path scope :target-path path :expression-kind "projection"
+                       :projection-scope-path [] :projection-path [handler-slot] :value-present false}) (sort paths))
+       :verified {:field :base-handler :slot-id handler-slot :readers paths}})))
 
 
 (defn- checked-response?
@@ -229,10 +287,13 @@
             public (set (map :address (vals routes)))]
         (and (= :checked (:status analysis))
              (or (not= immutable owner) (checked-response? analysis target))
+             (or (not= cache-wrap owner)
+                 (= #{[:request] [:base-handler]}
+                    (set (filter #(#{:request :base-handler} (peek %)) (keys routes)))))
              (every? (fn [{:keys [slot-id field readers]}]
                        (let [root [[owner []] [slot-id]]]
-                         (and (if (= :request field)
-                                (= [:input-field true root] ((juxt :kind :whole-bindable? :address) (routes [:request])))
+                         (and (if (#{:request :base-handler} field)
+                                (= [:input-field true root] ((juxt :kind :whole-bindable? :address) (routes [field])))
                                 (not (public root)))
                               (every? (fn [[scope path]]
                                         (loop [at [[owner scope] path] seen #{}]
@@ -240,7 +301,7 @@
                                               (and (projections at) (not (seen at))
                                                    (recur (projections at) (conj seen at)))))) readers))))
                      (groups owner)))))
-    (cond (groups immutable) [immutable] (groups store) [store] :else [encoder process-response wrapper fresh])))
+    (if (groups encoder) [encoder process-response wrapper fresh] (keys groups))))
 
 
 (defn- prepare-writer
@@ -273,6 +334,10 @@
                  (= #{value-slot} (routes/native-reader-slots graph reader)))
         (move-result plan result))
 
+      (= cache-wrap (:fn-id writer))
+      (when (= (:type-override-fn-id writer) (get-in graph [:slot-map (:slot-id writer) :type-fn-id]))
+        plan)
+
       (and (= store (:fn-id writer)) (= maybe-store (:fn-id reader))
            (= (ids/slot-id maybe-store :when?) (:slot-id writer) (:slot-id reader)))
       plan
@@ -289,7 +354,7 @@
         rows (get-in plan [:additions :input-binding])
         emitted (into {} (map (juxt :id identity)) rows)
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-        context {:graph graph :declarations declarations
+        context {:graph graph :declarations declarations :member-versions (:fn-slot-version source)
                  :stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                           :functions (group-by :fn-id (:fn-version source))}
                  :fields (:slot-map graph) :emitted emitted :by-owner (group-by :fn-id rows)
@@ -309,12 +374,13 @@
                                             (assoc writer :readers
                                                    (mapv #(scoped/replay-address (:uses context) [(:uses %) [(:slot-id %)]])
                                                          (sites (:id writer))))) others))]
-              (if (groups store)
-                (when-let [relay (relay-request context moved history (first writers))]
+              (if-let [relay-fn (cond (groups store) relay-request (groups cache-wrap) relay-handler)]
+                (when-let [relay (relay-fn context moved history (first writers))]
                   (when (first claims)
                     (ordinary/install-group source (:plan relay)
                                             (update-in claims [0 :reads] into (:reads relay))
-                                            (partial checked? trusted (update verified store conj (:verified relay))))))
+                                            (partial checked? trusted (update verified (:fn-id (first writers))
+                                                                              conj (:verified relay))))))
                 (ordinary/install-group source moved claims (partial checked? trusted verified))))))))))
 
 
@@ -335,6 +401,5 @@
   "Recover the encoder before the cache predicate that consumes its output.
    Verify each group independently, preserving unrelated diagnostics."
   [source plan history trusted]
-  (let [encoded (replay-group source plan history trusted encoder-declarations)]
-    (replay-group source (replay-group source encoded history trusted cache-declarations)
-                  history trusted store-declarations)))
+  (reduce (fn [candidate declarations] (replay-group source candidate history trusted declarations))
+          plan [encoder-declarations cache-declarations store-declarations wrap-declarations]))

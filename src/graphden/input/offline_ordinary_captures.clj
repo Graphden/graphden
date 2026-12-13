@@ -461,6 +461,13 @@
                  (= 1 (count (renames/hof-lambda-params target field edge owner graph)))))))))
 
 
+(defn unary-hof-claim
+  "Recover an archived writer whose readers are ordinary reads or inside a
+   single verified unary map/filter callback."
+  [target history original stamps uses occupied writer]
+  (recovered target history original stamps uses occupied (partial readers unary-hof-reader?) writer))
+
+
 (defn replay-type-usages
   "Restore the captures of the shared usages handler and verify both stored mounts."
   [source plan history trusted]
@@ -481,7 +488,7 @@
               lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
               list-uses (scoped/list-uses source (:by-id target) lists (:branch provenance))
               occupied (into #{} (map address) (vals (:by-id target)))
-              claim (partial recovered target history original provenance list-uses occupied (partial readers unary-hof-reader?))
+              claim (partial unary-hof-claim target history original provenance list-uses occupied)
               claims (into [] (keep claim) writers)
               closed? (fn [candidate root]
                         (let [compiled (compile/compile-stored (view/collect-frozen root candidate) root trusted)]

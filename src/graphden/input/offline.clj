@@ -27,6 +27,7 @@
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
+    [graphden.input.offline-picker :as picker]
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-query :as query]
@@ -217,8 +218,9 @@
                                                              (ids/fn-id "app.ui-components" :api-editor-configuration-plan)))
                queries (callback-maps/replay-query source positional with-schema
                                                    (get-in packages [:base-fn-defs :_callback-envelope-value]))
-               instances (ordinary-captures/replay-service-instances source queries original trusted)]
-           (ordinary-captures/replay-type-usages source instances original trusted)))
+               instances (ordinary-captures/replay-service-instances source queries original trusted)
+               usages (ordinary-captures/replay-type-usages source instances original trusted)]
+           (picker/replay source usages original)))
       inherited)))
 
 

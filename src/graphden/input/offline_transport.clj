@@ -5,6 +5,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-header-paths :as headers]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -434,5 +435,6 @@
   "Recover the encoder before the cache predicate that consumes its output.
    Verify each group independently, preserving unrelated diagnostics."
   [source plan history trusted]
-  (reduce (fn [candidate declarations] (replay-group source candidate history trusted declarations))
-          plan [encoder-declarations cache-declarations store-declarations wrap-declarations]))
+  (let [moved (reduce (fn [candidate declarations] (replay-group source candidate history trusted declarations))
+                      plan [encoder-declarations cache-declarations store-declarations wrap-declarations])]
+    (headers/replay source moved history trusted)))

@@ -130,6 +130,35 @@
       (is (= declared (read-type changed))))))
 
 
+(deftest an-occupied-dictionary-forward-preserves-the-exact-producer-type
+  (let [[owner target slot forwarded producer-id scope-id alias-id] (repeatedly 7 random-uuid)
+        dictionary [:map :keyword :any]
+        nullable [:union :null dictionary]
+        upstream [[owner []] [slot]]
+        source [[owner [scope-id]] [forwarded]]
+        producer [producer-id]
+        value-entry {:address upstream :binding-id producer-id :expression {:kind :ref :fn-id target}
+                     :reference {:mode :value :actual-type dictionary}}
+        relay {:address source :binding-id alias-id
+               :expression {:kind :projection :scope (first upstream) :path [slot]}
+               :reference {:mode :projection :source upstream :actual-type dictionary}}
+        graph {:fn-id owner
+               :dependencies [{:from upstream :to [owner producer] :mode :value :target-fn-id target}]
+               :scopes {[] {:bindings {upstream value-entry}}
+                        [scope-id] {:bindings {source relay}}
+                        producer {:fn-id target :signature {:return dictionary}}}}
+        check (fn [model] (#'projections/source-read-type model source nullable))]
+    (is (= dictionary (check graph)))
+    (doseq [changed [(update-in graph [:scopes [] :bindings] dissoc upstream)
+                     (assoc-in graph [:scopes [] :bindings upstream :reference :actual-type] nullable)
+                     (assoc-in graph [:scopes producer :signature :return] nullable)
+                     (assoc-in graph [:scopes [scope-id] :bindings source :reference :nil-when-absent?] true)
+                     (assoc-in graph [:scopes [scope-id] :bindings source :reference :presence-source] source)
+                     (assoc-in graph [:scopes [scope-id] :bindings source :expression :path] [forwarded])
+                     (assoc-in graph [:dependencies 0 :mode] :graph-callable)]]
+      (is (= nullable (check changed))))))
+
+
 (deftest only-an-outer-unary-callables-free-cell-lends-its-variable-to-a-branch-reader
   (let [[owner callback call-id branch-id port slot reader] (repeatedly 7 random-uuid)
         call [[owner []] [port]]

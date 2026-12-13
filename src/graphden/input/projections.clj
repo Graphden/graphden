@@ -122,6 +122,36 @@
         {:presence-source origin :actual-type (:type input)}))))
 
 
+(defn- bound-dictionary-read-type
+  "An ordinary projection of an occupied dictionary cell retains the value
+   producer's type through a nullable forwarding field."
+  [graph source declared {:keys [address binding-id expression reference]}]
+  (let [{:keys [actual-type mode] upstream :source} reference]
+    (when (and (= source address) (uuid? binding-id)
+               (= :projection mode (:kind expression))
+               (types/map-type? actual-type) (types/union-type? declared)
+               (not (types/type-any? types/type-var? actual-type))
+               (= #{:null actual-type} (set (types/union-members declared)))
+               (= upstream ((juxt :scope :path) expression))
+               (not-any? some? (map reference [:presence-source :nil-when-absent? :callback-only?])))
+      (let [[[root parent] fields] upstream
+            [[owner scope] local] source
+            bound (get-in graph [:scopes parent :bindings upstream])
+            child (conj parent (:binding-id bound))
+            target (get-in bound [:expression :fn-id])
+            producer (get-in graph [:scopes child])]
+        (when (and (= root owner (:fn-id graph))
+                   (= 1 (count fields) (count local)) (prefix? parent scope)
+                   (= upstream (:address bound)) (uuid? (:binding-id bound)) (uuid? target)
+                   (= :ref (get-in bound [:expression :kind]))
+                   (= :value (get-in bound [:reference :mode]))
+                   (= target (:fn-id producer))
+                   (= actual-type (get-in bound [:reference :actual-type]) (get-in producer [:signature :return]))
+                   (some #(= [upstream [root child] :value target]
+                             (mapv % [:from :to :mode :target-fn-id])) (:dependencies graph)))
+          actual-type)))))
+
+
 (defn- source-read-type
   [graph [scope :as source] declared]
   (let [node (get-in graph [:scopes (second scope)])
@@ -134,7 +164,7 @@
              (= :checked (get-in node [:proofs source :status]))
              actual (types/subtype? actual declared))
       actual
-      declared)))
+      (or (bound-dictionary-read-type graph source declared entry) declared))))
 
 
 (defn- outer-parameter-read

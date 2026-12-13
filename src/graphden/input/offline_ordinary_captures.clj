@@ -490,6 +490,27 @@
   (recovered target history original stamps uses occupied (partial readers unary-hof-reader?) writer))
 
 
+(defn inherited-unary-capture-claims
+  "Recover original unary callback captures with distinct positional readers."
+  [source target history writers]
+  (let [positional (memoize
+                     (fn [graph [owner field]]
+                       (let [row (get-in graph [:binding-by-fn-slot [owner field]])
+                             entry (some #(when (= row (::bindings/origin (meta %))) %)
+                                         (bindings/collect-bindings owner graph))]
+                         (routes/unary-positional-readers graph owner entry))))
+        approved? (fn [graph {:keys [callbacks slot-id] :as reader}]
+                    (and (unary-hof-reader? graph reader)
+                         (or (empty? callbacks)
+                             (when-let [{:keys [readers]} (positional graph (first callbacks))]
+                               (not-any? #(= slot-id (:slot-id %)) readers)))))
+        trace (memoize
+                (fn [graph owner writer]
+                  (let [found (readers approved? graph owner writer)]
+                    (when (some (comp seq :callbacks) found) found))))]
+    (inherited-capture-claims source target history trace writers)))
+
+
 (defn replay-type-usages
   "Restore the captures of the shared usages handler and verify both stored mounts."
   [source plan history trusted]

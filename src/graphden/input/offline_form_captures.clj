@@ -75,9 +75,7 @@
         :else plan))))
 
 
-(defn replay
-  "Restore the independently proven capture sites in the mounted value form.
-   A site which accepts a supplied value keeps its original deferred default."
+(defn- replay-pass
   [source plan {:keys [graph] :as history} trusted]
   (if graph
     (let [target (ordinary/index-target source plan)
@@ -94,7 +92,23 @@
                                  (contains? reachable (:fn-id %))) (:binding source))]
       (if (and (uuid? form-namespace) (seq writers))
         (let [trace (memoize (partial capture-sites target))
-              claims (filterv some? (ordinary/inherited-capture-claims source target history trace writers))]
-          (install-verified source plan target trusted claims))
+              claims (filterv some? (ordinary/inherited-capture-claims source target history trace writers))
+              list-plan (install-verified source plan target trusted claims)
+              list-target (ordinary/index-target source list-plan)
+              remaining (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions list-plan))
+              callback-claims (filterv some? (ordinary/inherited-unary-capture-claims
+                                               source list-target history (filterv (comp remaining :id) writers)))]
+          (install-verified source list-plan list-target trusted callback-claims))
         plan))
     plan))
+
+
+(defn replay
+  "Restore proven list and unary callback captures in the mounted value form.
+   A site that accepts a supplied value keeps its original deferred default.
+   Each productive pass clears unresolved writers and can expose the next
+   independent group to the usual type checker."
+  [source plan history trusted]
+  (loop [current plan]
+    (let [candidate (replay-pass source current history trusted)]
+      (if (= current candidate) current (recur candidate)))))

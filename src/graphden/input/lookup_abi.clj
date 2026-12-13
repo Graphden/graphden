@@ -147,6 +147,48 @@
     (and (empty? (:metadata-proofs node)) (literal-default? default nil :null))))
 
 
+(defn- nil-default-lookup?
+  [analysis expressions scopes reader kind]
+  (let [{:keys [root-entry argument-paths]} (get scopes reader)
+        fallback [reader (:default argument-paths)]
+        node (get-in analysis [:scopes (second reader)])]
+    (and reader (= kind (:name root-entry)) (collection-argument root-entry 'a)
+         (domain/native? analysis scopes reader (:fn-id root-entry) (:args root-entry) :any #{})
+         (= :any (get-in node [:signature :return]))
+         (= :literal (get-in expressions [fallback :op])) (nil? (get-in expressions [fallback :value]))
+         (literal-default? (get-in node [:bindings fallback]) nil :null))))
+
+
+(defn coalesced-lookup?
+  "Both native lookup arms can miss, and the final text fallback can
+   return nil. The peer literal of equal? cannot type this whole result."
+  [analysis expressions scopes [scope path :as address] row]
+  (let [node (get-in analysis [:scopes (second scope)])
+        input (get-in node [:bindings address])
+        child (fn [s k] (domain/value-scope analysis expressions [s (get-in scopes [s :argument-paths k])]))
+        lookup-arm? (fn [s kind]
+                      (let [choice (get-in analysis [:scopes (second s)])]
+                        (and s (empty? (:metadata-proofs choice)) (= :any (get-in choice [:signature :return]))
+                             (domain/native? analysis scopes s (ids/fn-id "core.logic" :coalesce)
+                                             '{:value [:union :null a] :default b} '[:union a b] #{})
+                             (nil-default-lookup? analysis expressions scopes (child s :value) kind))))
+        first-choice (domain/value-scope analysis expressions address)]
+    (and (= :text (:expected-type input) (:type (get expressions address)))
+         (= 'a (:type (descriptor/find-node (:declared-contract node) path)))
+         (= :any (get-in input [:reference :actual-type]))
+         (= (:id row) (:binding-id input)) (= (:fn-id row) (:origin-fn-id input))
+         (= path (:target-path row)) (= "ref" (:expression-kind row))
+         (= (:ref-fn-id row) (get-in input [:expression :fn-id])) (nil? (:type-override-fn-id row))
+         (lookup-arm? first-choice :get-in)
+         (let [second-choice (child first-choice :default)]
+           (and (lookup-arm? second-choice :get)
+                (when-let [fallback (child second-choice :default)]
+                  (let [entry (get-in scopes [fallback :root-entry])]
+                    (and (= [:union :null :text] (get-in analysis [:scopes (second fallback) :signature :return]))
+                         (domain/native? analysis scopes fallback (:fn-id entry) (:args entry)
+                                         [:union :null :text] #{})))))))))
+
+
 (defn json-field?
   "A native get of a literal key from a checked JSON producer falls back
    to null. Its caller can validate the selected value at the JSON boundary."

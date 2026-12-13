@@ -692,7 +692,10 @@
                    (and (not (coll? value)) (= expected (literals/classify-literal value))
                         (if (= :keyword expected)
                           (lookup-abi/keyword-map-field? analysis input)
-                          (lookup-abi/optional-field-lookup? analysis input)))))
+                          (or (lookup-abi/optional-field-lookup? analysis input)
+                              (and (= :text expected)
+                                   (lookup-abi/coalesced-lookup? analysis expressions scopes address
+                                                                 (get (::input-bindings analysis) (:binding-id input)))))))))
         ;; The literal constrains the comparison's shared variable. Its other
         ;; operand is the value of the authenticated dynamic lookup, including nil.
         (get-in node [:bindings address :reference :actual-type])))))

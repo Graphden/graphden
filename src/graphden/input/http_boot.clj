@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.host-callable :as host]
@@ -70,12 +71,24 @@
                              (assoc-in inputs handler-path handler)))}))
 
 
+(defn- ring-with-type-registry
+  [handler rich-types per-org-rich]
+  (with-meta
+    (fn [request]
+      (binding [registry/*rich-types-override* (or registry/*rich-types-override* rich-types)
+                registry/*per-org-rich-override* (or registry/*per-org-rich-override* per-org-rich)]
+        (handler request)))
+    (meta handler)))
+
+
 (defn prepare-listener
   "Return a service starter that follows stored Ring handler refs to the
    separately prepared application router. prepare-application receives the
    same authorized branch snapshot and returns a builder for the Ring callable."
   [ctx listener application prepare-application]
-  (let [[segments build-ring]
+  (let [rich-types (or (:rich-types-atom ctx) (registry/active-rich-types-atom))
+        per-org-rich (or (:per-org-rich-atom ctx) (registry/active-per-org-rich-atom))
+        [segments build-ring]
         (source/with-snapshot
           (:storage ctx)
           (fn [storage authorize!]
@@ -99,4 +112,4 @@
                                 (when-not (fn? callable) (reject! owner))
                                 (vary-meta callable assoc :graphden.executor/fn-id owner)))
                             ring (rseq (vec wrappers)))]
-        (start handler inputs)))))
+        (start (ring-with-type-registry handler rich-types per-org-rich) inputs)))))

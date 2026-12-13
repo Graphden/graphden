@@ -200,7 +200,7 @@
                row-lookups (ordinary-captures/replay-function-row-lookups source relayed original trusted)
                filters (filter-predicates/replay source row-lookups original)
                effects (run-effects/replay source filters original trusted)
-               layout-plan (layout/replay source effects original)
+               layout-plan (layout/replay source effects original trusted)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]
                lexical (lexical-callbacks/replay source layout-plan original trusted graph-routes)]
            (positional-callbacks/replay source lexical original trusted

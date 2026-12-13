@@ -3,6 +3,8 @@
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as projections]
@@ -288,6 +290,155 @@
                                           (= 1 (count (filter #(= (:slot-id writer) (:id %)) fields)))))))))))))
 
 
+(defn- selector-caller-paths
+  [graph root]
+  (let [rows (mapcat val (:bindings-by-fn graph))
+        edges (concat
+                (for [row rows :when (:ref-fn-id row)]
+                  [(:ref-fn-id row) (:fn-id row) (:id row)])
+                (for [row rows, item (get-in graph [:items-by-binding (:id row)]) :when (:ref-fn-id item)]
+                  [(:ref-fn-id item) (:fn-id row) (:id item)])
+                (for [[owner f] (:fn-map graph), parent (:parent-ids f)] [parent owner nil]))
+        callers (group-by first edges)]
+    ;; The receipt records one path per owner. Branching and recursive callers
+    ;; need a separate presence proof for each occurrence.
+    (loop [pending [[root []]] seen {}]
+      (if-let [[owner path] (first pending)]
+        (when-not (contains? seen owner)
+          (recur (into (vec (rest pending))
+                       (map (fn [[_ parent edge]] [parent (if edge (into [edge] path) path)]))
+                       (get callers owner))
+                 (assoc seen owner path)))
+        seen))))
+
+
+(defn- selector-readers
+  [graph owner writer]
+  (let [index (routes/reference-reader-index graph owner writer {})
+        sites (into #{} (comp (filter #(= (:id writer) (:binding-id (key %)))) (mapcat val))
+                    (:readers-by-origin index))
+        receiver (set (map :slot-id sites))
+        inputs (:names (surface/surface-names owner graph))]
+    (when (and (:complete? index) (= 3 (count sites)) (= 1 (count receiver))
+               (= [:dispatch] inputs (mapv keyword (get-in graph [:fn-map owner :lambda-params])))
+               (every? #(= #{(ids/slot-id (ids/fn-id "core.logic" :const) :value)}
+                           (routes/native-reader-slots graph %)) sites))
+      (when-let [callers (selector-caller-paths graph owner)]
+        (when (every?
+                (fn [[caller prefix]]
+                  (let [entries (surface/surface-entries caller graph)
+                        names (:accepted (surface/surface-names caller graph))
+                        samples (distinct [{} (zipmap names (repeat nil)) (zipmap names (repeat ::present))])]
+                    (every?
+                      (fn [[sample site]]
+                        (routes/archived-reference-read? graph caller (surface/translate-arguments entries sample)
+                                                        prefix writer site))
+                      (for [sample samples site sites] [sample site]))))
+                callers)
+          (set (map #(select-keys % [:fn-id :slot-id :uses]) sites)))))))
+
+
+(defn- receiver-path
+  [analysis routes [root :as scope] field]
+  (loop [at [scope [field]] path []]
+    (let [[[owner uses] field-path] at
+          node (get-in analysis [:scopes uses])
+          binding (get-in node [:bindings at])
+          ref (:reference binding)
+          via (get routes at)
+          from (if binding (:source ref) (:source (first via)))
+          [[from-root prefix] source-field] from]
+      (if from
+        (when (and (= root owner from-root) (= field-path source-field)
+                   (< (count prefix) (count uses)) (= prefix (subvec uses 0 (count prefix)))
+                   (if binding
+                     (and (= {:kind :projection :scope (first from) :path source-field} (:expression binding))
+                          (= :projection (:mode ref)) (empty? via)
+                          (not-any? ref [:presence-source :nil-when-absent?]))
+                     (and (= 1 (count via)) (= :dependency-input (:role (first via))))))
+          (recur from (conj path at)))
+        (let [member (descriptor/find-node (:configured-contract node) field-path)]
+          (when (and member (seq uses) (nil? binding) (empty? via)
+                     (not (contains? member :default)) (nil? (:default-source member))
+                     (not (some #{field-path} (vals (get-in node [:signature-source :argument-paths])))))
+            (conj path at)))))))
+
+
+(defn- dispatch-claim
+  [index owner writer sites uses-index trusted]
+  (let [field (:slot-id writer)
+        source (get-in index [:by-id (:id writer)])
+        input (get-in index [:fns owner :input-type-fn-id])
+        members (get-in index [:members input])
+        member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field}
+        position (inc (reduce max -1 (map :position members)))
+        context (view/collect-frozen owner index)
+        declaration (inheritance/declared-view context owner)]
+    (when (and (uuid? input)
+               (= [owner [] [field] "ref" (:ref-fn-id writer)]
+                  (mapv source [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (not-any? source [:type-override-fn-id :resolver-fn-id :terminal :value-present :org-id])
+               (= [[(:id writer) owner]] (into [] (comp (filter #(= [[] [field]] [(:scope-path %) (:target-path %)]))
+                                                        (map (juxt :id :origin-fn-id))) (:bindings declaration)))
+               (not-any? #(or (= field (:id %)) (= :type-expr (:name %))) (get-in declaration [:contract :fields])))
+      (let [pinned (update-in index [:members input] conj (assoc member :position position))
+            analyzed (:analysis (compile/analyze-stored (view/collect-frozen owner pinned) owner trusted))
+            routes (group-by :from (:input-routes analyzed))
+            chains (mapv (fn [{:keys [uses slot-id]}]
+                           (let [[scope path] (scoped/replay-address uses-index [uses [slot-id]])]
+                             (when (= [slot-id] path)
+                               (receiver-path analyzed routes [owner scope] slot-id)))) sites)
+            starts (set (map first chains))
+            vertices (set (mapcat identity chains))
+            ends (set (map peek chains))
+            public (get-in analyzed [:public-input :routes])
+            exposed (into #{} (keep (fn [[k r]]
+                                      (when (and (not= :dispatch (first k)) (= :input-field (:kind r))) (:address r)))) public)
+            branches (concat (:input-routes analyzed) (:projections analyzed))]
+        (when (and (every? seq chains) (= (count chains) (count ends)) (= exposed ends)
+                   (= :input-field (get-in public [[:dispatch] :kind]))
+                   (not-any? (fn [edge]
+                               (let [from (:source edge)]
+                                 (and (vertices from) (not (starts from)) (not (vertices (or (:from edge) (:address edge)))))))
+                             branches))
+          {:owner owner :writer (:id writer) :name (get-in index [:fields field :name])
+           :member member :position position :inputs #{:dispatch}
+           :public-field (first (filter #(= :dispatch (:name %))
+                                       (get-in analyzed [:public-input :root :fields])))
+           :reads (mapv (fn [[[root scope] path]]
+                          {:id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) scope path)
+                           :fn-id root :scope-path scope :target-path path :expression-kind "projection"
+                           :projection-scope-path [] :projection-path [field] :value-present false}) (sort-by pr-str ends))})))))
+
+
+(defn- selector-plan
+  [source plan history target indexed trusted]
+  (let [owner (ids/fn-id "app.forms" :form-registry-selector)
+        graph ((:graph history) (:latest history))
+        [writer & others] (filter #(= "type-expr" (get-in graph [:slot-map (:slot-id %) :name]))
+                                  (get-in graph [:bindings-by-fn owner]))
+        branch (get-in source [:branch 0 :id])
+        stamp (when writer
+                (ordinary/archived-writer-stamp {:branch branch :writers (group-by :binding-id (:binding-version source))
+                                                :functions (group-by :fn-id (:fn-version source))} writer))]
+    (when (and trusted stamp (empty? others) (uuid? (:ref-fn-id writer))
+               (not-any? writer [:org-id :resolver-fn-id :type-override-fn-id :required :terminal :list-append :list-closed])
+               (some #(= [:cross-reference-input :binding (:id writer)] ((juxt :code :entity :id) %)) (:exceptions plan)))
+      (when-let [sites (selector-readers graph owner writer)]
+        (when (revisions/same-readers? history owner writer sites selector-readers)
+          (let [items (into #{} (comp (filter :list-append) (map :id)) (:binding source))
+                uses (scoped/list-uses source (:by-id indexed) items branch)
+                build #(dispatch-claim % owner writer sites uses trusted)
+                claim (build indexed)]
+            (when (and claim (all-targets? owner target indexed stamp #(= claim (build %))))
+              (ordinary/install-group
+                source plan [(assoc claim :stamp stamp)]
+                (fn [after]
+                  (= [(:public-field claim)]
+                     (get-in (compile/compile-stored (view/collect-frozen owner after) owner trusted)
+                             [:analysis :public-input :root :fields])))))))))))
+
+
 (defn- checked-plan
   [current build-plan]
   (try (or (build-plan) current)
@@ -297,16 +448,18 @@
 
 
 (defn replay
-  "Replay stable layout snapshot reads and the two untyped selectors of the parsed request."
-  [source plan history]
-  (if (contains? (:births history) handler)
-    (let [kinds [:fn :fn-version :fn-slot :fn-slot-version :slot :input-binding :input-binding-version]
-          target (migration/target-snapshot (select-keys source kinds)
-                                            (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
-          indexed (target-index target)
-          snapshot-plan (checked-plan plan
-                          #(let [{:keys [rows stamp] :as proof} (graph-projections source history indexed)]
-                             (when (and (seq rows) (historical-targets? target indexed proof))
-                               (projections/install-projections plan target rows [stamp]))))]
-      (checked-plan snapshot-plan #(parser-plan source snapshot-plan history target indexed)))
-    plan))
+  "Recover archived layout reads, including the selector's closed type-expression paths."
+  ([source plan history] (replay source plan history nil))
+  ([source plan history trusted]
+   (if (contains? (:births history) handler)
+     (let [kinds [:fn :fn-version :fn-slot :fn-slot-version :slot :input-binding :input-binding-version]
+           target (migration/target-snapshot (select-keys source kinds)
+                                             (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
+           indexed (target-index target)
+           snapshot-plan (checked-plan plan
+                           #(let [{:keys [rows stamp] :as proof} (graph-projections source history indexed)]
+                              (when (and (seq rows) (historical-targets? target indexed proof))
+                                (projections/install-projections plan target rows [stamp]))))
+           parsed (checked-plan snapshot-plan #(parser-plan source snapshot-plan history target indexed))]
+       (if trusted (checked-plan parsed #(selector-plan source parsed history target indexed trusted)) parsed))
+     plan)))

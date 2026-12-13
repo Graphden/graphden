@@ -507,6 +507,22 @@
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
 
 
+(defn archived-reference-read?
+  "Check every observation at one physical use of an archived deferred writer,
+   preserving the allocation frame when a path runs in multiple callbacks."
+  [graph root supplied prefix writer reader]
+  (let [path (into prefix (:uses reader))
+        trace (origin-index* graph root supplied {:mode :named} path false)
+        observations (filter #(= [path (:slot-id reader)] ((juxt :uses :slot-id) (:reader %))) (:reads trace))]
+    (and (:complete? trace) (seq observations)
+         (every? (fn [{:keys [origin] site :reader}]
+                   (and (= [:writer :ref :deferred (:fn-id writer) (:id writer) (:slot-id writer) prefix]
+                           (mapv origin [:kind :writer-kind :transport :fn-id :binding-id :slot-id :uses]))
+                        (contains? (:original-frames trace) [(:fn-id writer) prefix (:callbacks origin)])
+                        (= site (assoc reader :uses path :callbacks (into (:callbacks origin) (:callbacks reader))))))
+                 observations))))
+
+
 (defn callback-map-origin-index
   "Trace one exact map-style callback under a particular envelope sample."
   [graph owner writer abi sample]

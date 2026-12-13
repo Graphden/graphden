@@ -18,6 +18,7 @@
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
+    [graphden.input.offline-layout :as layout]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
     [graphden.input.offline-list-returns :as list-returns]
@@ -194,8 +195,9 @@
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                row-lookups (ordinary-captures/replay-function-row-lookups source named original trusted)
                filters (filter-predicates/replay source row-lookups original)
+               layout-plan (layout/replay source filters original)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]
-               lexical (lexical-callbacks/replay source filters original trusted graph-routes)]
+               lexical (lexical-callbacks/replay source layout-plan original trusted graph-routes)]
            (positional-callbacks/replay source lexical original trusted
                                         (conj graph-routes (ids/fn-id "web.crud" :api-rich-types)))))
       inherited)))

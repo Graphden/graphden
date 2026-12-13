@@ -22,6 +22,10 @@
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
 (def ^:private method-handler-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+;; Execution-list and history callbacks declare :fn-id but read the
+;; logical ID from the request's query string.
+(def ^:private method-envelope-parameters
+  #{#{:request :storage-query} #{:request :storage-query :fn-id}})
 (def ^:dynamic ^:private *application-request* nil)
 
 
@@ -128,8 +132,8 @@
     (let [[handler & others]
           (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters]}]]
                   (when (and (= owner fn-id) (= [method-handler-port] field)
-                             (= 2 (count raw-envelope-parameters))
-                             (= #{:request :storage-query} (set raw-envelope-parameters)))
+                             (method-envelope-parameters (set raw-envelope-parameters))
+                             (apply distinct? raw-envelope-parameters))
                     (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
                           target (:fn-id expression)]
                       (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target))

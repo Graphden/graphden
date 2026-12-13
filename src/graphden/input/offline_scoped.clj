@@ -948,11 +948,16 @@
                                            (sort-by key entries))))
                           (sort-by key shared))
         shared-rows (apply merge-with into (map :additions generated))
+        nullable (borrowed/nullable-shared-lists source plan domains bindings versions generated)
+        shared-rows (cond-> shared-rows (seq nullable)
+                      (update :slot #(mapv (fn [row] (if-let [proof (nullable (:id row))]
+                                                       (assoc row :type-fn-id (:physical proof)) row)) %)))
+        typed-members (filterv #(contains? nullable (:slot-id %)) (:fn-slot shared-rows))
         implicit (implicit-members bindings (group-by :fn-id (:fn-version source))
                                    (merge-with into members (group-by :fn-id (:fn-slot shared-rows))) found proofs)]
     {:addresses (into (into {} (keep (fn [[id {:keys [paths]} :as entry]]
                                        (when-not (shared? entry) [id (public-bindings/capture-address found (first paths) captures-at-reference)]))) found)
                       (map (juxt :writer :address)) generated)
-     :borrowed-types (select-keys proofs (map :slot-id (:fn-slot implicit)))
-     :implicit-members (:fn-slot implicit)
+     :borrowed-types (merge (select-keys proofs (map :slot-id (:fn-slot implicit))) nullable)
+     :implicit-members (into (:fn-slot implicit) typed-members)
      :additions (merge-with into shared-rows implicit)}))

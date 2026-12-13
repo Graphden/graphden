@@ -176,3 +176,40 @@
            (resolve-wrapper plan)))
     (is (nil? (resolve-wrapper (update-in plan [:additions :fn-slot 0] dissoc :input-default))))
     (is (nil? (resolve-wrapper (assoc-in plan [:additions :input-binding-version 0 :scope-path] [(random-uuid)]))))))
+
+
+(deftest nullable-identity-list-history
+  (let [owner (random-uuid) callee (random-uuid) branch (random-uuid)
+        constant (ids/fn-id "core.logic" :const) value (ids/slot-id constant :value)
+        alias-id (ids/binding-id callee value)
+        sequence-id (ids/primitive-fn-id :sequence) slot (ids/slot-id callee :item)
+        id (ids/binding-id owner slot) edge (random-uuid)
+        field {:id slot :name "item" :type-fn-id sequence-id :required false :source-slot-id value}
+        member {:id (ids/fn-slot-id callee slot) :fn-id callee :slot-id slot :position 0}
+        writer {:id id :fn-id owner :slot-id slot :ref-fn-id callee}
+        alias {:id alias-id :fn-id callee :slot-id value :type-override-fn-id sequence-id}
+        native-member {:id (ids/fn-slot-id constant value) :fn-id constant :slot-id value :position 0}
+        functions {owner {:id owner :lambda-params ["item"]} callee {:id callee :parent-ids [constant]}
+                   constant {:id constant :name "const" :return-type-fn-id (ids/primitive-fn-id :any)}}
+        hidden (migration/derived-id :lexical-field id) descriptor (:id (migration/input-type-record {:id owner}))
+        generated {:writer id :additions {:fn-slot [{:fn-id descriptor :slot-id hidden}]
+                                          :input-binding [{:fn-id owner :expression-kind "projection" :scope-path [edge] :target-path [slot]
+                                                           :projection-scope-path [] :projection-path [hidden]}]}}
+        stamp {:branch-id branch :change-id (random-uuid) :change-revision 7}
+        versions #(vector (merge % stamp))
+        context {:branch branch :functions functions :fn-versions (update-vals functions versions)
+                 :bindings-by-owner {callee [alias]} :binding-versions {id (versions writer) alias-id (versions alias)}
+                 :memberships {callee [member] constant [native-member]}
+                 :member-versions {(:id member) (versions member) (:id native-member) (versions native-member)}
+                 :descriptor-versions {descriptor [stamp]}
+                 :emitted {edge {:ref-fn-id callee}
+                           id {:fn-id owner :scope-path [] :target-path [slot] :expression-kind "ref" :ref-fn-id callee}
+                           alias-id {:fn-id callee :scope-path [] :target-path [value] :expression-kind "projection"
+                                     :projection-path [slot] :projection-scope-path [] :type-override-fn-id sequence-id}}}
+        domains {slot {:type [:list :any] :canonical? true :membership member :row field}}
+        check #(#'borrowed/nullable-list-proof %1 %2 {id writer} generated)]
+    (is (= {:physical (ids/primitive-fn-id :any) :type [:union :null [:list :any]]} (check context domains)))
+    (is (nil? (check (update-in context [:binding-versions alias-id] conj (assoc stamp :change-revision 9)) domains)))
+    (is (nil? (check (assoc-in context [:emitted edge :ref-fn-id] (random-uuid)) domains)))
+    (is (nil? (check context (assoc-in domains [slot :row :required] true))))
+    (is (nil? (check context (assoc-in domains [slot :canonical?] false))))))

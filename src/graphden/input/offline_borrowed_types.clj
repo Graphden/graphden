@@ -62,6 +62,111 @@
               (get-in plan [:additions :fn]))))))
 
 
+(def ^:private identity-fn (ids/fn-id "core.logic" :const))
+(def ^:private identity-port (ids/slot-id identity-fn :value))
+(def ^:private sequence-id (ids/primitive-fn-id :sequence))
+(def ^:private erased-id (ids/primitive-fn-id :any))
+
+
+(defn- same-birth?
+  [stamp versions row columns]
+  (let [[version & later] versions]
+    (and version (empty? later) (nil? (:deleted-at version))
+         (not-any? version [:merge-edge-id :merge-source-version-id :merge-selected-version-id])
+         (= stamp (mapv version [:branch-id :change-id :change-revision]))
+         (migration/same-edn? (mapv row columns) (mapv version columns)))))
+
+
+(defn- nullable-list-proof
+  "A unary binding copies its optional list parameter through a direct const
+   alias. Its shared cell can contain nil before the nested consumer reads it."
+  [{:keys [branch functions fn-versions bindings-by-owner binding-versions memberships
+           member-versions descriptor-versions emitted]} domains bindings {:keys [writer additions]}]
+  (let [{owner :fn-id callee :ref-fn-id slot :slot-id :as source} (bindings writer)
+        {:keys [canonical? type row membership]} (domains slot)
+        [alias & extra] (bindings-by-owner callee)
+        [member & others] (memberships callee)
+        original (functions callee)
+        native (functions identity-fn)
+        native-history (fn-versions identity-fn)
+        native-stamp (when-let [event (first native-history)] (mapv event [:branch-id :change-id :change-revision]))
+        [native-member & extra-native] (memberships identity-fn)
+        parent (functions owner)
+        [hidden] (:fn-slot additions)
+        stamp (when-let [version (first (binding-versions writer))]
+                (mapv version [:branch-id :change-id :change-revision]))
+        call (emitted writer)
+        port (emitted (:id alias))
+        columns [:fn-id :slot-id :ref-fn-id :value-present :value :type-override-fn-id
+                 :resolver-fn-id :required :terminal :list-append :list-closed]
+        fn-columns [:lambda-params :return-type-fn-id :base-fn-id :element-fn-id :constraint :expects-effects]]
+    (when (and canonical? (string? (:name row)) (= [:list :any] type) (= identity-port (:source-slot-id row))
+               (= sequence-id (:type-fn-id row)) (false? (:required row))
+               (= slot (:id row) (ids/slot-id callee (:name row)))
+               (contains? #{[(keyword (:name row))] [(:name row)]} (:lambda-params parent))
+               (= [identity-fn] (:parent-ids original)) (nil? (:lambda-params original))
+               (not-any? original [:return-type-fn-id :base-fn-id :element-fn-id :constraint])
+               (or (nil? (:expects-effects original)) (= [] (:expects-effects original)))
+               (apply = (map :org-id [source row original parent alias member]))
+               (not-any? source [:type-override-fn-id :resolver-fn-id :value-present :value :required :terminal :list-append :list-closed])
+               (= writer (ids/binding-id owner slot)) (empty? extra) (empty? others) (= membership member)
+               member alias
+               (= [callee slot nil] (mapv member [:fn-id :slot-id :input-default]))
+               (= (:id member) (ids/fn-slot-id callee slot))
+               (= (:id alias) (ids/binding-id callee identity-port))
+               (= [callee identity-port sequence-id] (mapv alias [:fn-id :slot-id :type-override-fn-id]))
+               (not-any? alias [:ref-fn-id :resolver-fn-id :value-present :value :required :terminal :list-append :list-closed])
+               call port
+               (not-any? call [:type-override-fn-id :resolver-fn-id :terminal :value-present])
+               (not-any? port [:resolver-fn-id :terminal :value-present])
+               (= [owner [] [slot] "ref" callee] (mapv call [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+               (= [callee [] [identity-port] "projection" [] [slot] sequence-id]
+                  (mapv port [:fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path :type-override-fn-id]))
+               (= (migration/derived-id :lexical-field writer) (:slot-id hidden))
+               (= (:id (migration/input-type-record {:id owner})) (:fn-id hidden))
+               (seq (:input-binding additions))
+               (every? #(and (= [owner "projection" [slot] [] [(:slot-id hidden)]]
+                                (mapv % [:fn-id :expression-kind :target-path :projection-scope-path :projection-path]))
+                             (= callee (:ref-fn-id (emitted (peek (:scope-path %))))))
+                       (:input-binding additions))
+               (= branch (first stamp)) (uuid? (second stamp)) (pos-int? (last stamp))
+               (same-birth? stamp (binding-versions writer) source columns)
+               (same-birth? stamp (binding-versions (:id alias)) alias columns)
+               (same-birth? stamp (member-versions (:id member)) member [:fn-id :slot-id :position :input-default])
+               (same-birth? stamp (fn-versions callee) original fn-columns)
+               (same-birth? stamp (fn-versions owner) parent fn-columns)
+               (same-birth? stamp (descriptor-versions (:fn-id hidden)) {} [])
+               (= "const" (:name native)) (empty? (:parent-ids native)) (empty? (bindings-by-owner identity-fn))
+               (= erased-id (:return-type-fn-id native)) (nil? (:base-fn-id native)) (nil? (:lambda-params native))
+               (nil? (:expects-effects native)) (empty? extra-native) (= identity-port (:slot-id native-member))
+               (= (:id native-member) (ids/fn-slot-id identity-fn identity-port)) (nil? (:input-default native-member))
+               (= branch (first native-stamp)) (uuid? (second native-stamp)) (pos-int? (last native-stamp))
+               (<= (last native-stamp) (last stamp))
+               (same-birth? native-stamp native-history native fn-columns)
+               (same-birth? native-stamp (member-versions (:id native-member))
+                            native-member [:fn-id :slot-id :position :input-default]))
+      {:type [:union :null type] :physical erased-id})))
+
+
+(defn nullable-shared-lists
+  "Recover the nullable list domain of hidden cells backed by archived optional identity aliases."
+  [source plan domains bindings versions generated]
+  (let [candidate? #(let [slot (:slot-id (bindings (:writer %))) d (get domains slot)]
+                      (and (= [:list :any] (:type d)) (= identity-port (get-in d [:row :source-slot-id]))))
+        candidates (filter candidate? generated)
+        [branch & more] (:branch source)]
+    (when (and (seq candidates) branch (empty? more) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+      (let [context {:branch (:id branch) :functions (into {} (map (juxt :id identity)) (:fn source))
+                     :fn-versions (group-by :fn-id (:fn-version source))
+                     :bindings-by-owner (group-by :fn-id (:binding source)) :binding-versions versions
+                     :memberships (group-by :fn-id (:fn-slot source)) :member-versions (group-by :fn-slot-id (:fn-slot-version source))
+                     :descriptor-versions (group-by :fn-id (get-in plan [:additions :fn-version]))
+                     :emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))}]
+        (into {} (keep (fn [item]
+                         (when-let [proof (nullable-list-proof context domains bindings item)]
+                           [(get-in item [:additions :slot 0 :id]) proof]))) candidates)))))
+
+
 (defn attach
   "Stamp each borrowed input's exact membership, physical FK and copied type
    into the current input descriptor and its snapshots."

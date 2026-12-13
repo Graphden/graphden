@@ -817,6 +817,41 @@
           expected)))))
 
 
+(defn- lookup-with-empty-list-default?
+  [analysis expressions scopes address]
+  (when-let [producer (list-domain/value-scope analysis expressions address)]
+    (let [get-id (ids/fn-id "core.collections" :get)
+          args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+          fields (get-in scopes [producer :argument-paths])
+          fallback (get expressions [producer (:default fields)])]
+      (and (list-domain/native? analysis scopes producer get-id args :any #{})
+           (= :literal (get-in expressions [[producer (:key fields)] :op]))
+           (keyword? (get-in expressions [[producer (:key fields)] :value]))
+           fallback (= [:literal []] ((juxt :op :value) fallback))))))
+
+
+(defn- lookup-list-read
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [get-id (ids/fn-id "core.collections" :get)
+        element (when (types/list-type? expected) (types/list-elem expected))
+        coll [scope [(ids/slot-id get-id :coll)]]
+        coll-binding (get-in analysis [:scopes (second scope) :bindings coll])]
+    (cond
+      (and (= :sequence expected) (lookup-with-empty-list-default? analysis expressions scopes address))
+      [:union :null [:list :any]]
+
+      (and element (validator/shallow-type? element) (validatable-type? expected)
+           (or (= address coll)
+               (and (= [:read address] ((juxt :op :source) (expressions coll)))
+                    (= {:kind :projection :scope scope :path path} (:expression coll-binding))
+                    (= [:projection address] ((juxt :mode :source) (:reference coll-binding)))))
+           (list-domain/native? analysis scopes scope get-id
+                                '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{}))
+      (when-let [source (checked-projection-source analysis expressions address expected #{})]
+        (when (lookup-with-empty-list-default? analysis expressions scopes source)
+          (mapped-records/->ComputedElements element))))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -941,6 +976,8 @@
                         (projected-stored-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-form-registry-read analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (lookup-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type))
                       (generic/read-type analysis scopes address expected-type)

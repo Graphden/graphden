@@ -35,6 +35,7 @@
     [graphden.input.offline-picker :as picker]
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
+    [graphden.input.offline-preview-cards :as preview-cards]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-representation-dispatch :as representations]
@@ -217,8 +218,9 @@
                effects (run-effects/replay source filters original trusted)
                layout-plan (layout/replay source effects original trusted (:prepared field-domains))
                namespaces (namespace-path/replay source layout-plan original trusted)
+               gallery-request (preview-cards/replay-gallery-request source namespaces original trusted)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]
-               lexical (lexical-callbacks/replay source namespaces original trusted graph-routes)
+               lexical (lexical-callbacks/replay source gallery-request original trusted graph-routes)
                positional (positional-callbacks/replay source lexical original trusted
                                                        (conj graph-routes
                                                              (ids/fn-id "web.crud" :api-rich-types)

@@ -105,6 +105,93 @@
     (when (empty? others) row)))
 
 
+(def ^:private preview-handler (ids/fn-id "app.editor" :_pv-handler))
+(def ^:private cards-raw (ids/fn-id "app.editor" :_pvg-cards-raw))
+(def ^:private private-query (ids/fn-id "app.editor" :_anon-a795de1e5e32d955))
+
+
+(defn- gallery-request-readers
+  [graph by-id lists scope]
+  (let [entries (surface/surface-entries preview-handler graph)
+        token (Object.)
+        storage (Object.)
+        supplied #(surface/translate-arguments entries {:request % :storage-query storage})
+        readers (:readers (routes/supplied-reader-ownership graph preview-handler :request))
+        sites (filterv (fn [{:keys [uses]}]
+                         (let [targets (mapv #(:ref-fn-id (by-id %)) uses)
+                               query (.indexOf targets private-query)
+                               gallery (.indexOf targets cards-raw)]
+                           (and (< -1 gallery query)
+                                (= scope (first (scoped/replay-address lists [(subvec uses 0 (inc query)) []]))))))
+                       readers)]
+    (when (and (= 3 (count sites)) (= 3 (count (set (map :fn-id sites))))
+               (every? (fn [{:keys [name uses slot-id callbacks] :as site}]
+                         (and (= :request name) (= 2 (count callbacks))
+                              (routes/archived-supplied-read? graph preview-handler (supplied token) slot-id token uses site)
+                              (routes/archived-supplied-read? graph preview-handler (supplied nil) slot-id nil uses site)))
+                       sites))
+      (set sites))))
+
+
+(defn- gallery-request-capture
+  [analysis]
+  (only (for [[[scope _ :as address] closure] (:closures analysis)
+              :when (= cards-raw (get-in analysis [:scopes (second scope) :bindings address :expression :fn-id]))
+              {:keys [target]} (:external-captures closure)
+              :when (= private-query (get-in analysis [:scopes (-> target first second) :fn-id]))]
+          target)))
+
+
+(defn- install-gallery-request
+  [source plan index stamp analyze capture origin]
+  (let [[[_ scope] to] capture
+        [_ from] origin
+        id (migration/derived-id :archived-preview-gallery-request preview-handler scope to)
+        row {:id id :fn-id preview-handler :scope-path scope :target-path to
+             :expression-kind "projection" :value-present false
+             :projection-scope-path [] :projection-path from}
+        candidate (ordinary/append-archived-projection plan index stamp row)]
+    (if (identical? plan candidate)
+      plan
+      (let [checked (analyze (ordinary/index-target source candidate))
+            bound (get-in checked [:scopes scope :bindings capture])]
+        (if (= [id origin] [(:binding-id bound) (get-in bound [:reference :source])])
+          candidate plan)))))
+
+
+(defn replay-gallery-request
+  "Keep the original request inside the gallery's private-card filter."
+  [source plan {:keys [graph latest cuts births]} trusted]
+  (let [stamp (only (filter #(= preview-handler (:fn-id %)) (:fn-version source)))
+        birth (births preview-handler)]
+    (if (and birth (= birth (:change-revision stamp)) (nil? (:deleted-at stamp))
+             (= (:branch-id stamp) (get-in source [:branch 0 :id])))
+      (try
+        (let [index (ordinary/index-target source plan)
+              analyze #(:analysis (compile/analyze-stored (view/collect-frozen preview-handler %) preview-handler trusted))
+              analysis (analyze index)
+              [[_ scope] to :as capture] (gallery-request-capture analysis)
+              [[owner owner-path] from :as origin] (get-in analysis [:public-input :routes [:request] :address])
+              shape (ids/fn-id "web.ring-adapter" :ring-request-shape)
+              field-type (fn [path] (get-in index [:fields (first path) :type-fn-id]))]
+          (if (and capture (= preview-handler owner) (empty? owner-path)
+                   (= 1 (count from) (count to)) (= shape (field-type from) (field-type to)))
+            (let [by-id (into {} (map (juxt :id identity)) (:binding source))
+                  migrated-lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                  lists (scoped/list-uses source (:by-id index) migrated-lists (:branch-id stamp))
+                  readers #(gallery-request-readers (graph %) by-id lists scope)
+                  sites (readers latest)]
+              (if (and sites (every? #(= sites (readers %)) (subseq cuts >= birth < latest)))
+                (install-gallery-request source plan index stamp analyze capture origin)
+                plan))
+            plan))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error))))
+      plan)))
+
+
 (defn replay-outcome-return
   "Keep the declared fn row returned by the archived preview wrapper."
   [source plan trusted prepared]

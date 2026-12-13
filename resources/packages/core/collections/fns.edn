@@ -245,8 +245,8 @@
    :return-type [:map a :int]}
 
   {:name :sort
-   :description "Sort a sequence in natural order (Clojure's `sort`). For mixed types use a custom comparator via composition."
-   :args {:coll {:type [:list a] :description "List to sort."}}
+   :description "Sort a list or set in natural order (Clojure's `sort`). For mixed types use a custom comparator via composition."
+   :args {:coll {:type [:union [:list a] [:set a]] :description "List or set to sort."}}
    :return-type [:list a]}
 
   {:name :concat-operand

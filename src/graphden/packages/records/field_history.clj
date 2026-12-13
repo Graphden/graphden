@@ -73,6 +73,9 @@
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
    first-collection {:before '[:list a] :after '[:union :null [:list a]]}
+   (field "core.collections" :sort :coll)
+   {:before '[:list a] :after '[:union [:list a] [:set a]]
+    :descriptions ["List to sort." "List or set to sort."]}
    (field "app.common.tests" :_anon-a2bb56dac96e0ebf :route)
    {:before '[:list a] :before-id (ids/primitive-fn-id :sequence)
     :after [:union :null [:list :any]] :before-required false

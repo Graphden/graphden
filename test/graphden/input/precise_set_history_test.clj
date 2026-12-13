@@ -53,6 +53,21 @@
     (is (= [nullable-text] @calls))))
 
 
+(deftest sort-accepts-sets-without-changing-archived-list-bindings
+  (let [current (first (fixtures/declarations "packages/core/collections/fns.edn" #{:sort}))
+        previous (assoc-in current [:args :coll] {:type '[:list a] :description "List to sort."})
+        slot (ids/slot-id (ids/fn-id "core.collections" :sort) :coll)
+        child {:name :sort-values :namespace "fixture" :parent :sort :args {:coll [{:value 2} {:value 1}]}}
+        physical (fn [native]
+                   (filterv #(#{:slot :fn-slot :binding :binding-list-item} (:kind %))
+                            (parse/parse-module [native child] {})))
+        rows (physical current)
+        field (some #(when (= slot (:id %)) %) rows)]
+    (is (= (physical previous) rows))
+    (is (= 2 (count (filter #(= :binding-list-item (:kind %)) rows))))
+    (is (= '[:union [:list a] [:set a]] (:after (history/resolve-token (history/token field)))))))
+
+
 (deftest historical-input-membership-is-reconstructed-from-the-original-declaration
   (let [definition (first (fixtures/declarations "packages/core/collections/fns.edn" #{:contains?}))
         owner-id (ids/fn-id "core.collections" :contains?)

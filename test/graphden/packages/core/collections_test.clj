@@ -353,6 +353,7 @@
     (is (= [] (call :drop {:count 1 :coll nil}))))
   (is (= [2 1] (call :reverse {:coll [1 2]})))
   (is (= [1 2 3] (call :sort {:coll [3 1 2]})))
+  (is (= [:db :network] (call :sort {:coll #{:network :db}})))
   (is (= ["a" "b"] (call :sort {:coll ["b" "a"]}))))
 
 

@@ -11,7 +11,8 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
 
 
 (def ^:private stamps [:branch-id :change-id :change-revision :created-at :author-id :author-label])
@@ -323,6 +324,46 @@
                       (mapcat :reads claims))
         (let [candidate (install plan claims)]
           (when (verify (index-target source candidate)) candidate))))))
+
+
+(defn- checked-inherited-value?
+  [target trusted restored-ports {:keys [owner writer reads member name]} root]
+  (try
+    (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen root target) root trusted)
+          source [[root []] [(:slot-id member)]]
+          node (get-in analysis [:scopes [] :bindings source])]
+      (and (= :checked (:status analysis))
+           (= [owner writer :value] [(:origin-fn-id node) (:binding-id node) (get-in node [:reference :mode])])
+           (not-any? #(= [:input-field source] ((juxt :kind :address) %)) (vals (get-in analysis [:public-input :routes])))
+           (every? (fn [{:keys [id scope-path target-path]}]
+                     (let [bound (get-in analysis [:scopes scope-path :bindings [[root scope-path] target-path]])]
+                       (= [id source] [(:binding-id bound) (get-in bound [:reference :source])]))) reads)))
+    (catch clojure.lang.ExceptionInfo error
+      (let [{:keys [type code path]} (ex-data error)]
+        (if (= [:input/unresolved-contract :unknown-field] [type code])
+          (and (seq path) (every? (:fields target) path) (not-any? restored-ports path)
+               (not-any? #(= name (get-in target [:fields % :name])) path))
+          (if (contains? #{"input" "types" "compile"} (some-> type namespace))
+            false
+            (throw error)))))))
+
+
+(defn verifies-inherited-values?
+  "Check the stored declaration and its rebased readers wherever the owner
+   can be analyzed. An independent missing field retains its diagnostic."
+  [base claims trusted target]
+  (let [storage (assoc target :bindings (:by-id target))
+        restored-ports (into (into #{} (map (comp :slot-id :member)) claims)
+                             (comp (mapcat :reads) (mapcat :target-path)) claims)]
+    (try
+      (every? (fn [{:keys [owner writer reads heirs] :as claim}]
+                (let [original (get-in base [:by-id writer])]
+                  (and (= original (get-in target [:by-id writer]))
+                       (every? #(do (inputs/validate-row! storage %) true) (cons original reads))
+                       (every? (partial checked-inherited-value? target trusted restored-ports claim) (cons owner heirs)))))
+              claims)
+      (catch clojure.lang.ExceptionInfo error
+        (if (= :input/invalid-row (:type (ex-data error))) false (throw error))))))
 
 
 (defn- replay-writers

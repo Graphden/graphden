@@ -1,18 +1,18 @@
 (ns graphden.input.offline-ui-operation-results
   "Keep the archived UI operation value at its local declaration."
   (:require
-    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
-    [graphden.input.read-view :as view]
-    [graphden.packages.records.ids :as ids]
-    [graphden.versioning.storage.input :as inputs]))
+    [graphden.packages.records.ids :as ids]))
 
 
 (def ^:private renderer (ids/fn-id "app.ui-components" :_ui-operation-ok?))
 (def ^:private result-field (ids/slot-id renderer :result))
 (def ^:private result-type (ids/fn-id "core.refinements" :keyword-map))
 (def ^:private native-map-field (ids/slot-id (ids/fn-id "core.collections" :get) :coll))
+(def ^:private outcome-field (ids/slot-id (ids/fn-id "app.ui-components" :_configuration-failure-type) :outcome))
+(def ^:private outcome-type (ids/fn-id "app.ui-components" :_configuration-outcome))
+(def ^:private outcome-facts (ids/fn-id "app.ui-components" :_ui-failure-outcome))
 
 
 (def ^:private formatter-parents
@@ -69,43 +69,6 @@
       (assoc claim :reads (into (filterv #(not (replaced (:id %))) reads) (map :row) replacement)))))
 
 
-(defn- checked-result?
-  [target trusted result-ports {:keys [owner writer reads]} root]
-  (try
-    (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen root target) root trusted)
-          source [[root []] [result-field]]
-          writer-node (get-in analysis [:scopes [] :bindings source])]
-      (and (= :checked (:status analysis))
-           (= [owner writer :value] [(:origin-fn-id writer-node) (:binding-id writer-node) (get-in writer-node [:reference :mode])])
-           (not-any? #(= [:input-field source] ((juxt :kind :address) %)) (vals (get-in analysis [:public-input :routes])))
-           (every? (fn [{:keys [id scope-path target-path]}]
-                     (let [bound (get-in analysis [:scopes scope-path :bindings [[root scope-path] target-path]])]
-                       (= [id source] [(:binding-id bound) (get-in bound [:reference :source])]))) reads)))
-    (catch clojure.lang.ExceptionInfo error
-      (let [{:keys [type code path]} (ex-data error)]
-        (if (= [:input/unresolved-contract :unknown-field] [type code])
-          (and (seq path) (every? (:fields target) path) (not-any? result-ports path)
-               (not-any? #(= "result" (get-in target [:fields % :name])) path))
-          (if (contains? #{"input" "types" "compile"} (some-> type namespace))
-            false
-            (throw error)))))))
-
-
-(defn- verify
-  [base claims trusted target]
-  (let [storage (assoc target :bindings (:by-id target))
-        result-ports (into #{result-field} (comp (mapcat :reads) (mapcat :target-path)) claims)]
-    (try
-      (every? (fn [{:keys [owner writer reads heirs] :as claim}]
-                (let [original (get-in base [:by-id writer])]
-                  (and (= original (get-in target [:by-id writer]))
-                       (every? #(do (inputs/validate-row! storage %) true) (cons original reads))
-                       (every? (partial checked-result? target trusted result-ports claim) (cons owner heirs)))))
-              claims)
-      (catch clojure.lang.ExceptionInfo error
-        (if (= :input/invalid-row (:type (ex-data error))) false (throw error))))))
-
-
 (defn replay
   "Restore each archived formatter result and route through any existing exact
    projection group. Leave independent legacy fields for their own replay."
@@ -123,5 +86,22 @@
       (let [forwarded (forwarded-result-reads target)
             claims (mapv #(when % (upstream-projections target forwarded %))
                          (ordinary/inherited-value-claims source target history writers))]
-        (or (ordinary/install-group source plan claims (partial verify target claims trusted)) plan))
+        (or (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted)) plan))
+      plan)))
+
+
+(defn replay-outcomes
+  "Keep the remaining archived refusal outcomes with their exact readers.
+   Previously relocated writers retain their existing fields and projections."
+  [source plan history trusted]
+  (let [raw (filterv #(and (= outcome-field (:slot-id %)) (= outcome-facts (:ref-fn-id %))) (:binding source))]
+    (if (seq raw)
+      (let [target (ordinary/index-target source plan)
+            writers (filterv (fn [{:keys [id fn-id]}]
+                               (= [fn-id [] [outcome-field]]
+                                  ((juxt :fn-id :scope-path :target-path) (get-in target [:by-id id])))) raw)
+            field (get-in target [:fields outcome-field])
+            claims (when (= ["outcome" native-map-field outcome-type] (port-shape field))
+                     (ordinary/inherited-value-claims source target history writers))]
+        (or (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted)) plan))
       plan)))

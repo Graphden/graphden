@@ -325,6 +325,42 @@
     (is (nil? (proof bindings expressions (update-in scopes [producer :root-entry] dissoc :materialized-result?))))))
 
 
+(deftest pinned-identity-record-checks-the-selected-domain-at-materialization-and-read
+  (let [[owner writer field fk] (repeatedly 4 random-uuid)
+        native (ids/fn-id "core.logic" :const)
+        address [[owner []] [field]]
+        producer [owner [writer]]
+        expected {:id :uuid :attrs [:map :text :any]}
+        actual [:union expected {:error :text}]
+        abi {:base-fn-id native :argument-paths {:value [(ids/slot-id native :value)]}
+             :root-entry {:fn-id native :namespace "core.logic" :name :const :args '{:value a} :return 'a :effects #{}}}
+        expression {:op :invoke :type expected :binding-id writer :target-id native :scope producer}
+        binding {:address address :binding-id writer :origin-fn-id owner :expected-type expected
+                 :expression {:kind :ref :fn-id native} :reference {:mode :value :actual-type actual}}
+        proof {:address address :binding-id writer :status :checked :type-policy :accepted
+               :asserted-type expected :type-override-fn-id fk
+               :policy-row {:id writer :fn-id owner :origin-fn-id owner :scope-path [] :target-path [field] :type-override-fn-id fk}}
+        caller {:fn-id owner :bindings {address binding} :metadata-proofs {writer proof}
+                :configured-contract {:fields [{:id field :type-id fk :type expected}]}}
+        callee {:fn-id native :signature-source abi :signature {:return actual}}
+        receipt (fn [node impl]
+                  (materialized-record/proof {:scopes {[] node [writer] callee}} {address expression} {producer impl}
+                                             {:address address :trigger :container-materialization :expected-type expected}))
+        check (materialized-record/build-check (receipt caller abi))
+        missing (fn [f] (try (f) nil (catch clojure.lang.ExceptionInfo e (:errors (ex-data e)))))
+        id (random-uuid)
+        value (check {:id id :attrs {1 false} :other "kept"})]
+    (is (= id (:id value)))
+    (is (= "kept" (:other value)))
+    (is (= [:attrs] (take 1 (:path (first (missing #(:attrs value)))))))
+    (is (= #{[:id] [:attrs]} (set (map :path (missing #(check {:error "invalid"}))))))
+    (is (nil? (receipt (update-in caller [:metadata-proofs writer] dissoc :type-policy) abi)))
+    (is (nil? (receipt (assoc-in caller [:metadata-proofs writer :policy-row :fn-id] (random-uuid)) abi)))
+    (is (nil? (receipt (assoc-in caller [:metadata-proofs writer :policy-row :target-path] [(random-uuid)]) abi)))
+    (is (nil? (receipt (assoc-in caller [:configured-contract :fields 0 :type-id] (random-uuid)) abi)))
+    (is (nil? (receipt caller (assoc-in abi [:root-entry :effects] #{:io}))))))
+
+
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity
   (let [owner (random-uuid)
         native (ids/fn-id "fixture" :inspect)

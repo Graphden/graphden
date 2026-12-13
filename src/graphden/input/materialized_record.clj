@@ -3,7 +3,9 @@
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mapped-sequence :as mapped]
+    [graphden.input.metadata :as metadata]
     [graphden.input.runtime :as input]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
 
@@ -31,6 +33,30 @@
       address)))
 
 
+(defn- pinned-identity?
+  "The pin selects a narrower record for validation on this identity result."
+  [analysis expressions scopes address producer expected]
+  (let [node (get-in analysis [:scopes (second (first address))])
+        binding (get-in node [:bindings address])
+        actual (get-in binding [:reference :actual-type])
+        proof (get-in node [:metadata-proofs (:binding-id binding)])
+        row (:policy-row proof)
+        constant (ids/fn-id "core.logic" :const)]
+    (and (= constant (:target-id (expressions address)))
+         (domain/native? analysis scopes producer constant '{:value a} 'a #{})
+         (= address (:address binding) (:address proof))
+         (= (:binding-id binding) (:id row))
+         (= [] (:scope-path row)) (= (:fn-id node) (:fn-id row))
+         (= (second address) (:target-path row))
+         (uuid? (:origin-fn-id binding))
+         (= (:origin-fn-id binding) (:origin-fn-id row))
+         (= :accepted (:type-policy proof))
+         (= (:type-override-fn-id proof) (:type-override-fn-id row))
+         (types/union-type? actual) (every? types/record-type? (types/union-members actual))
+         (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+         (= expected (:type (expressions address)) (metadata/asserted-read-type node binding actual)))))
+
+
 (defn proof
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
@@ -42,10 +68,12 @@
     (when-let [invocation (invocation-address analysis expressions address expected-type)]
       (when-let [producer (domain/value-scope analysis expressions invocation)]
         (let [{:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
-          (when (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
-                     (exact-record-edge? analysis expressions invocation expected-type)
-                     (= expected-type (types/resolve-alias return)
-                        (get-in analysis [:scopes (second producer) :signature :return])))
+          (when (or (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
+                         (exact-record-edge? analysis expressions invocation expected-type)
+                         (= expected-type (types/resolve-alias return)
+                            (get-in analysis [:scopes (second producer) :signature :return])))
+                    (and (= invocation address)
+                         (pinned-identity? analysis expressions scopes address producer expected-type)))
             (try
               (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
               (catch clojure.lang.ExceptionInfo error

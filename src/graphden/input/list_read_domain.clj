@@ -60,19 +60,39 @@
                '[:list a] #{})))
 
 
+(defn- checked-list-result-scope
+  [analysis expressions [scope :as address] expected carrier]
+  (when (types/list-type? expected)
+    (when-let [child (value-scope analysis expressions address)]
+      (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
+        (when (and (= carrier (:type (get expressions address)) (:expected-type binding))
+                   (= expected (get-in binding [:reference :actual-type])
+                      (get-in analysis [:scopes (second child) :signature :return])))
+          child)))))
+
+
 (defn vector-result-type
   "Match an exact List result already realized by a verified native operation."
   ([analysis expressions scopes address expected]
    (vector-result-type analysis expressions scopes address expected expected))
-  ([analysis expressions scopes [scope :as address] expected carrier]
-   (when (types/list-type? expected)
-     (when-let [child (value-scope analysis expressions address)]
-       (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
-         (when (and (= carrier (:type (get expressions address)) (:expected-type binding))
-                    (= expected (get-in binding [:reference :actual-type])
-                       (get-in analysis [:scopes (second child) :signature :return]))
-                    (native-vector-result? analysis scopes child))
-           expected))))))
+  ([analysis expressions scopes address expected carrier]
+   (when-let [child (checked-list-result-scope analysis expressions address expected carrier)]
+     (when (native-vector-result? analysis scopes child) expected))))
+
+
+(defn nullable-realized-list-type
+  "Keep a shallow element check on a fully realized native result read as an optional list."
+  [analysis expressions scopes address expected]
+  (when (types/union-type? expected)
+    (let [result (types/strip-null expected)]
+      (when (and (types/list-type? result) (= #{:null result} (set (types/union-members expected)))
+                 (shallow-element-type? (types/list-elem result)))
+        (when-let [child (checked-list-result-scope analysis expressions address result expected)]
+          (when (or (native-vector-result? analysis scopes child)
+                    (native? analysis scopes child (ids/fn-id "core.hof" :filter)
+                             '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                             '[:list a] #{}))
+            expected))))))
 
 
 (defn retain-sequence-check

@@ -8,6 +8,7 @@
     [graphden.input.frame :as frame]
     [graphden.input.ir :as ir]
     [graphden.input.list-builder :as lists]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.runtime :as input]
@@ -199,6 +200,37 @@
     (is (nil? (read-type analysis (assoc expression :binding-id (random-uuid)))))
     (is (nil? (read-type (assoc-in analysis [:scopes [binding-id] :signature-source :root-entry :effects] #{:db})
                          expression)))))
+
+
+(deftest nullable-lists-from-eager-filters-check-element-shapes-without-reading-their-items
+  (let [[owner binding-id field] (repeatedly 3 random-uuid)
+        child [owner [binding-id]]
+        address [[owner []] [field]]
+        target (ids/fn-id "core.hof" :filter)
+        abi {:base-fn-id target
+             :root-entry {:fn-id target :namespace "core.hof" :name :filter :effects #{}
+                          :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                          :return '[:list a]}
+             :argument-paths {:pred [(ids/slot-id target :pred)] :coll [(ids/slot-id target :coll)]}}
+        result [:list [:list :any]]
+        expected [:union :null result]
+        expression {:op :invoke :type expected :scope child :target-id target :binding-id binding-id}
+        binding {:binding-id binding-id :expected-type expected :expression {:kind :ref :fn-id target}
+                 :reference {:mode :value :actual-type result}}
+        graph {:scopes {[] {:bindings {address binding}}
+                        [binding-id] {:fn-id target :signature-source abi :signature {:return result}}}}
+        proof (fn [analysis invocation native]
+                (list-domain/nullable-realized-list-type analysis {address invocation} {child native} address expected))
+        checked (proof graph expression abi)
+        inner (lazy-seq (throw (ex-info "Nested list was forced" {})))
+        rows [inner]]
+    (is (= expected checked))
+    (is (identical? rows (validator/validate! checked rows)))
+    (is (nil? (validator/validate! checked nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! checked [42])))
+    (is (nil? (proof graph (assoc expression :binding-id (random-uuid)) abi)))
+    (is (nil? (proof graph expression (assoc-in abi [:root-entry :effects] #{:io}))))
+    (is (nil? (proof (assoc-in graph [:scopes [binding-id] :signature :return] :any) expression abi)))))
 
 
 (deftest equality-preserves-the-value-domain-of-a-proven-dictionary-lookup

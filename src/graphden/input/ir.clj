@@ -782,6 +782,7 @@
                       (when (empty? additional-types)
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
+                            (list-domain/nullable-realized-list-type analysis expressions scopes address expected-type)
                             (when-let [type (list-domain/vector-result-type analysis expressions scopes address expected-type)]
                               (when (validatable-type? type) type))
                             (when-let [type (conditional/invoked-record-result-type analysis expressions scopes address expected-type)]

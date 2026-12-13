@@ -422,6 +422,16 @@
       plan)))
 
 
+(defn- complete-writer-claims
+  [candidates claims]
+  (let [by-owner (group-by :owner (keep identity claims))]
+    (into []
+          (mapcat (fn [[owner claims]]
+                    (when (= (set (map :writer claims)) (set (map :id (candidates owner))))
+                      claims)))
+          (sort-by key by-owner))))
+
+
 (defn replay-private-references
   "Restore complete private reference groups wherever the original reader
    and historical checks agree. A callable's writers move together."
@@ -438,14 +448,93 @@
     (if (seq candidates)
       (let [index (ordinary/index-target source plan)
             writers (sort-by :id (mapcat val candidates))
-            by-owner (group-by :owner (keep identity (unary-reference-claims source index history writers)))
-            complete (into []
-                           (mapcat (fn [[owner claims]]
-                                     (when (= (set (map :writer claims)) (set (map :id (candidates owner))))
-                                       claims)))
-                           (sort-by key by-owner))]
+            complete (complete-writer-claims candidates (unary-reference-claims source index history writers))]
         (install-verified source plan index trusted complete))
       plan)))
+
+
+(defn replay-remaining-private-values
+  "Keep a callable's remaining private literal and reference writers together
+   while retaining the original initializer and reader for each field."
+  [source plan history trusted]
+  (let [writers (pending-writers plan (filterv #(or (uuid? (:ref-fn-id %)) (true? (:value-present %))) (:binding source)))]
+    (if (seq writers)
+      (let [index (ordinary/index-target source plan)
+            destination (memoize (partial capture-destination index))
+            trace (memoize (partial literal-sites index (ordinary/unary-capture-reader) destination))
+            references (unary-reference-claims source index history (filterv :ref-fn-id writers))
+            literals (ordinary/inherited-capture-claims source index history trace (filterv :value-present writers))
+            complete (complete-writer-claims (group-by :fn-id writers) (concat references literals))]
+        (install-verified source plan index trusted complete))
+      plan)))
+
+
+(defn- refinement-value-readers
+  [graph owner]
+  (when (= #{:value} (:accepted (surface/surface-names owner graph)))
+    (let [entries (surface/surface-entries owner graph)
+          marker (Object.)
+          supplied #(surface/translate-arguments entries {:value %})
+          readers (set (:readers (routes/supplied-reader-ownership graph owner :value)))]
+      (when (and (seq readers)
+                 (every? (fn [{:keys [uses slot-id callbacks name] :as reader}]
+                           (and (= :value name) (empty? callbacks)
+                                (routes/archived-supplied-read? graph owner (supplied marker) slot-id marker uses reader)
+                                (routes/archived-supplied-read? graph owner (supplied nil) slot-id nil uses reader)))
+                         readers))
+        readers))))
+
+
+(defn- refinement-value-plan
+  [source plan trusted stamp index lists sites]
+  (let [owner (:fn-id stamp)
+        [root-reader & others] (filter #(empty? (:uses %)) sites)
+        from [(:slot-id root-reader)]
+        nested (filter (comp seq :uses) sites)]
+    (if (and (= owner (:fn-id root-reader)) (empty? others) (seq nested))
+      (let [rows (mapv (fn [{:keys [uses slot-id]}]
+                         (let [[scope to] (scoped/replay-address lists [uses [slot-id]])]
+                           {:id (migration/derived-id :archived-refinement-value owner scope to)
+                            :fn-id owner :scope-path scope :target-path to
+                            :expression-kind "projection" :value-present false
+                            :projection-scope-path [] :projection-path from}))
+                       (sort-by :uses nested))
+            candidate (reduce #(ordinary/append-archived-projection %1 index stamp %2) plan rows)]
+        (if (= (count rows) (- (count (get-in candidate [:additions :input-binding]))
+                               (count (get-in plan [:additions :input-binding]))))
+          (try
+            (let [target (ordinary/index-target source candidate)
+                  {:keys [analysis]} (compile/compile-stored (view/collect-frozen owner target) owner trusted)]
+              (if (= [:value] (mapv :name (get-in analysis [:public-input :root :fields]))) candidate plan))
+            (catch clojure.lang.ExceptionInfo error
+              (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                plan
+                (throw error))))
+          plan))
+      plan)))
+
+
+(defn replay-refinement-values
+  "Keep one original value for the refinement test, return and error data."
+  [source plan {:keys [graph latest cuts births]} trusted]
+  (let [parent (ids/fn-id "core.refinements" :_refinement-narrow)
+        owners (filter #(= [parent] (:parent-ids %)) (:fn source))
+        versions (group-by :fn-id (:fn-version source))
+        branch (get-in source [:branch 0 :id])
+        original-lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
+    (reduce (fn [current {owner :id}]
+              (let [[stamp & later] (versions owner)
+                    birth (births owner)]
+                (if (and birth stamp (empty? later) (nil? (:deleted-at stamp))
+                         (= branch (:branch-id stamp)) (= birth (:change-revision stamp)))
+                  (let [sites (refinement-value-readers (graph latest) owner)]
+                    (if (and sites (every? #(= sites (refinement-value-readers (graph %) owner)) (subseq cuts >= birth < latest)))
+                      (let [index (ordinary/index-target source current)
+                            lists (scoped/list-uses source (:by-id index) original-lists branch)]
+                        (refinement-value-plan source current trusted stamp index lists sites))
+                      current))
+                  current)))
+            plan owners)))
 
 
 (defn- renamed-list-readers

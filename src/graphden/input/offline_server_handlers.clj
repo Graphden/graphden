@@ -21,6 +21,12 @@
 (def ^:private dispatched (ids/fn-id "web.branch-router" :_branch-dispatched))
 (def ^:private fallback-call (ids/fn-id "web.branch-router" :_base-handler-fallback))
 (def ^:private fallback (ids/slot-id branch-wrap :base-handler))
+(def ^:private secure (ids/fn-id "web.ring-adapter" :secure-headers-wrap))
+(def ^:private secure-call (ids/fn-id "web.ring-adapter" :_secure-headers-handler-result))
+(def ^:private realize-body (ids/fn-id "web.http" :realize-body-wrap))
+(def ^:private realized (ids/fn-id "web.http" :_realized-request))
+(def ^:private ring-request (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
+(def ^:private ring-shape (ids/fn-id "web.ring-adapter" :ring-request-shape))
 (def ^:private call-slot (ids/slot-id (ids/fn-id "core.system" :call) :func))
 
 
@@ -48,12 +54,12 @@
       reader)))
 
 
-(defn- branch-ports
-  [graph]
-  (let [entries (surface/surface-entries branch-wrap graph)
-        accepted (:accepted (surface/surface-names branch-wrap graph))
+(defn- supplied-ports
+  [graph owner]
+  (let [entries (surface/surface-entries owner graph)
+        accepted (:accepted (surface/surface-names owner graph))
         markers {:request (Object.) :base-handler (Object.)}
-        trace #(routes/forwarding-origin-index graph branch-wrap (surface/translate-arguments entries %))
+        trace #(routes/forwarding-origin-index graph owner (surface/translate-arguments entries %))
         omitted (trace {})
         supplied (trace markers)]
     (when (and (= accepted (set (keys markers))) (:complete? omitted) (:complete? supplied))
@@ -64,50 +70,84 @@
                                            reader))) (:reads supplied)))
             requests (by-field :request)
             handlers (by-field :base-handler)
-            sites (into requests handlers)
-            absent (into #{} (keep #(when (= :absent (get-in % [:origin :kind])) (:reader %))) (:reads omitted))
-            source (:slot-id (some #(when (= dispatched (:fn-id %)) %) requests))]
-        (when (and (= 2 (count requests)) (= 1 (count handlers))
-                   (= #{dispatched fallback-call} (set (map :fn-id requests)))
-                   (= #{fallback-call} (set (map :fn-id handlers)))
-                   (= #{call-slot} (routes/native-reader-slots graph (first handlers)))
-                   (= (ids/fn-id "web.ring-adapter" :ring-request-shape) (get-in graph [:slot-map source :type-fn-id]))
-                   (every? #(and (absent %) (empty? (:callbacks %)) (nil? (:item-id %)) (= 1 (count (:uses %)))) sites))
-          {:request source :requests requests :handlers handlers})))))
+            absent (into #{} (keep #(when (= :absent (get-in % [:origin :kind])) (:reader %))) (:reads omitted))]
+        (when (every? #(and (absent %) (empty? (:callbacks %)) (nil? (:item-id %))) (into requests handlers))
+          {:requests requests :handlers handlers})))))
+
+
+(defn- branch-ports
+  [graph]
+  (let [{:keys [requests handlers] :as proof} (supplied-ports graph branch-wrap)
+        request (:slot-id (some #(when (= dispatched (:fn-id %)) %) requests))]
+    (when (and (= 2 (count requests)) (= 1 (count handlers))
+               (= #{dispatched fallback-call} (set (map :fn-id requests)))
+               (= #{fallback-call} (set (map :fn-id handlers)))
+               (= #{call-slot} (routes/native-reader-slots graph (first handlers)))
+               (= ring-shape (get-in graph [:slot-map request :type-fn-id]))
+               (every? #(= 1 (count (:uses %))) (into requests handlers)))
+      (assoc proof :request request :base-handler fallback))))
+
+
+(defn- wrapper-ports
+  [owner request-reader handler-reader graph]
+  (let [{:keys [requests handlers] :as proof} (supplied-ports graph owner)
+        [request & extra-requests] (seq requests)
+        [handler & extra-handlers] (seq handlers)
+        request-slot (if (= secure owner) ring-request (:slot-id request))]
+    (when (and request handler (empty? extra-requests) (empty? extra-handlers)
+               (= request-reader (:fn-id request)) (= 1 (count (:uses request)))
+               (= [handler-reader (if (= secure owner) 1 0)] [(:fn-id handler) (count (:uses handler))])
+               (= #{call-slot} (routes/native-reader-slots graph handler))
+               (= ring-shape (get-in graph [:slot-map request-slot :type-fn-id])))
+      (assoc proof :request request-slot :base-handler (:slot-id handler)))))
+
+
+(defn- recover-public-ports
+  [source plan {:keys [graph latest cuts births]} trusted owner trace]
+  (when-let [birth (births owner)]
+    (when-let [{:keys [request base-handler requests handlers] :as proof} (trace (graph latest))]
+      (let [[stamp & later] (filter #(= owner (:fn-id %)) (:fn-version source))
+            index (ordinary/index-target source plan)
+            input (get-in index [:fns owner :input-type-fn-id])
+            members (get-in index [:members input])]
+        (when (and (uuid? input) stamp (empty? later) (nil? (:deleted-at stamp))
+                   (= [birth (get-in source [:branch 0 :id])] (mapv stamp [:change-revision :branch-id]))
+                   (every? #(= proof (trace (graph %))) (subseq cuts >= birth)))
+          (let [id-kind (if (= branch-wrap owner) :archived-branch-middleware-port :archived-middleware-port)
+                row (fn [field {:keys [uses slot-id]}]
+                      {:id (migration/derived-id id-kind owner field uses slot-id)
+                       :fn-id owner :scope-path uses :target-path [slot-id] :expression-kind "projection"
+                       :projection-scope-path [] :projection-path [field] :value-present false})
+                rows (into (mapv (partial row request) (sort-by :uses requests))
+                           (comp (filter (comp seq :uses)) (map (partial row base-handler))) handlers)
+                sources {:request request :base-handler base-handler}
+                existing (set (map :slot-id members))
+                position (inc (reduce max -1 (keep :position members)))
+                claims (mapv (fn [[field slot]]
+                               {:owner owner :stamp stamp :name (name field)
+                                :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot}
+                                :position position :reads []})
+                             (remove (comp existing val) sources))]
+            (ordinary/install-group
+              source plan (when (seq claims) (assoc-in claims [0 :reads] rows))
+              (fn [target]
+                (let [{:keys [public-input projections]}
+                      (:analysis (compile/compile-stored (view/collect-frozen owner target) owner trusted))
+                      public (:routes public-input)
+                      links (into {} (map (juxt :from :source)) projections)]
+                  (and (= (set (keys sources)) (set (map :name (get-in public-input [:root :fields]))))
+                       (every? (fn [[field slot]]
+                                 (= [:input-field true [[owner []] [slot]]]
+                                    ((juxt :kind :whole-bindable? :address) (public [field]))))
+                               sources)
+                       (every? (fn [{:keys [scope-path target-path projection-path]}]
+                                 (= [[owner []] projection-path] (links [[owner scope-path] target-path])))
+                               rows)))))))))))
 
 
 (defn- recover-branch-ports
-  [source plan {:keys [graph latest cuts births]} trusted]
-  (when-let [birth (births branch-wrap)]
-    (when-let [{:keys [request requests handlers] :as proof} (branch-ports (graph latest))]
-      (let [[stamp & later] (filter #(= branch-wrap (:fn-id %)) (:fn-version source))
-            index (ordinary/index-target source plan)
-            input (get-in index [:fns branch-wrap :input-type-fn-id])]
-        (when (and (uuid? input) stamp (empty? later) (nil? (:deleted-at stamp))
-                   (= [birth (get-in source [:branch 0 :id])] (mapv stamp [:change-revision :branch-id]))
-                   (every? #(= proof (branch-ports (graph %))) (subseq cuts >= birth)))
-          (let [row (fn [field {:keys [uses slot-id]}]
-                      {:id (migration/derived-id :archived-branch-middleware-port branch-wrap field uses slot-id)
-                       :fn-id branch-wrap :scope-path uses :target-path [slot-id] :expression-kind "projection"
-                       :projection-scope-path [] :projection-path [field] :value-present false})
-                rows (into (mapv (partial row request) (sort-by :uses requests)) (map (partial row fallback)) handlers)]
-            (ordinary/install-group
-              source plan
-              [{:owner branch-wrap :stamp stamp :name "request"
-                :member {:id (ids/fn-slot-id input request) :fn-id input :slot-id request}
-                :position (inc (reduce max -1 (keep :position (get-in index [:members input]))))
-                :reads rows}]
-              (fn [target]
-                (let [checked (compile/compile-stored (view/collect-frozen branch-wrap target) branch-wrap trusted)
-                      public (get-in checked [:analysis :public-input :routes])
-                      links (into {} (map (juxt :from :source)) (get-in checked [:analysis :projections]))]
-                  (and (every? (fn [[field slot]]
-                                 (= [:input-field true [[branch-wrap []] [slot]]]
-                                    ((juxt :kind :whole-bindable? :address) (public [field]))))
-                               {:request request :base-handler fallback})
-                       (every? (fn [{:keys [scope-path target-path projection-path]}]
-                                 (= [[branch-wrap []] projection-path] (links [[branch-wrap scope-path] target-path])))
-                               rows)))))))))))
+  [source plan history trusted]
+  (recover-public-ports source plan history trusted branch-wrap branch-ports))
 
 
 (defn- detached-region
@@ -202,6 +242,10 @@
     (if (:graph history)
       (reduce (fn [current wrapper]
                 (attempt current #(recover source current history trusted wrapper)))
-              (attempt plan #(recover-branch-ports source plan history trusted))
+              (reduce (fn [current [owner trace]]
+                        (attempt current #(recover-public-ports source current history trusted owner trace)))
+                      (attempt plan #(recover-branch-ports source plan history trusted))
+                      [[secure (partial wrapper-ports secure secure-call secure-call)]
+                       [realize-body (partial wrapper-ports realize-body realized realize-body)]])
               middleware)
       plan)))

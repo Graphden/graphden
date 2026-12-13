@@ -1574,18 +1574,28 @@
              :root-entry {:fn-id association :namespace "core.collections" :name :assoc
                           :args '{:map [:union :null [:map a :any]] :key :any :value :any}
                           :return :any :effects #{}}}
-        analysis {:scopes {(second scope) {:fn-id handler :signature-source abi}}}
+        invocation [root (conj (second scope) (random-uuid))]
+        nested [root (conj (second invocation) (random-uuid))]
+        analysis {:scopes {(second scope) {:fn-id handler :signature-source abi}}
+                  ::ir/callback-scopes #{invocation nested}}
         scopes {scope abi}
         argument (fn [name] [scope (argument-paths name)])
         address [scope [(ids/slot-id handler :handler)]]
-        supplied [[root (conj (second scope) (random-uuid))] [(random-uuid)]]
+        supplied [invocation [(random-uuid)]]
+        local-default [invocation [(random-uuid)]]
+        nested-default [nested [(random-uuid)]]
         expressions {(argument :map) {:op :literal :value {}}
                      (argument :key) {:op :literal :value "handler"}
                      (argument :value) {:op :read :source address}
+                     address {:op :closure :scope invocation}
+                     local-default {:op :literal :value "local"}
+                     nested-default {:op :literal :value "nested"}
                      supplied {:op :supplied :type :text}}
         proved? (fn [model plan]
                   (#'ir/returned-route-handler? model plan scopes address [] #{supplied}))]
     (is (proved? analysis expressions))
+    (is (proved? analysis (assoc-in expressions [supplied :default-source] local-default)))
+    (is (not (proved? analysis (assoc-in expressions [supplied :default-source] nested-default))))
     (is (not (proved? analysis (assoc-in expressions [(argument :key) :value] "other"))))
     (is (not (proved? analysis (assoc-in expressions [supplied :default-source] (argument :map)))))
     (is (not (proved? (assoc-in analysis [:scopes (second scope) :fn-id] (random-uuid)) expressions)))))

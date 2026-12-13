@@ -2183,7 +2183,9 @@
   (let [handler (ids/fn-id "app.common" :assoc-handler)
         association (ids/fn-id "core.collections" :assoc)
         argument (fn [name] [scope [(ids/slot-id association name)]])
-        target (argument :value)]
+        target (argument :value)
+        invocation (:scope (expressions address))
+        frame (partial enclosing-callback (::callback-scopes analysis))]
     (and (<= (count parameters) 1) (seq external)
          (= handler (get-in analysis [:scopes (second scope) :fn-id]))
          (= [(ids/slot-id handler :handler)] path)
@@ -2195,7 +2197,11 @@
              (= {:op :read :source address} (select-keys (get expressions target) [:op :source])))
          (every? (fn [at]
                    (let [{:keys [op default-source]} (get expressions at)]
-                     (and (= :supplied op) (nil? default-source))))
+                     (and (= :supplied op)
+                          (or (nil? default-source)
+                              ;; The detached method allocates both cells per request.
+                              (and invocation (contains? expressions default-source)
+                                   (= invocation (frame (first at)) (frame (first default-source))))))))
                  external))))
 
 
@@ -2357,7 +2363,6 @@
                                                  frame (owner scope)
                                                  callback (callbacks frame)]
                                              (and (= :supplied op) (= 1 (count path)) callback
-                                                  (not (:detachable? callback))
                                                   (contains? (:external-addresses callback) address)
                                                   (= frame (get lexical-addresses default-source (owner (first default-source))))))))
                              external)

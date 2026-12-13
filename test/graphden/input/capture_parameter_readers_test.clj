@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
+    [graphden.input.recursion-abi :as recursion]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -52,3 +53,27 @@
           error (try (analysis/analyze-effective-input changed owner) nil
                      (catch clojure.lang.ExceptionInfo e (ex-data e)))]
       (is (= :invalid-lambda-params (:code error))))))
+
+
+(deftest recursive-state-can-store-the-continuation-under-its-original-key
+  (let [[owner state continuation] (repeatedly 3 random-uuid)
+        scope [owner []]
+        assoc-id (ids/fn-id "core.collections" :assoc)
+        paths (into {} (map #(vector % [(ids/slot-id assoc-id %)])) [:map :key :value])
+        map-type '[:union :null [:map a :any]]
+        signature {:fn-id assoc-id :namespace "core.collections" :name :assoc
+                   :args {:map map-type :key :any :value :any} :return :any :effects #{}}
+        project (fn [id]
+                  {:expression {:kind :projection :scope scope :path [id]}
+                   :reference {:mode :projection :source [scope [id]]}})
+        key-address [scope (:key paths)]
+        graph {:scopes {[] {:signature-source {:base-fn-id assoc-id :root-entry signature :argument-paths paths}
+                            :bindings {[scope (:map paths)] (project state)
+                                       [scope (:value paths)] (project continuation)
+                                       key-address {:expression {:kind :value :value :recur}
+                                                    :reference {:mode :literal}}}}}}
+        allowed (fn [g] (recursion/reader? g [scope [continuation]] :self recursion/self-type))]
+    (is (recursion/reader? graph [scope [state]] :input '[:union :null [:map a-fresh :any]]))
+    (is (allowed graph))
+    (is (not (allowed (assoc-in graph [:scopes [] :bindings key-address :expression :value] :replacement))))
+    (is (not (allowed (assoc-in graph [:scopes [] :bindings [scope (:value paths)]] (project state)))))))

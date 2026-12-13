@@ -230,7 +230,8 @@
         structural-nested (if (< 1 (count structural-names))
                             (delay (nested-parameter-fields fields #(= :value (:reference-mode %))))
                             nested)
-        recursive (when-not declared (recursive-readers ctx graph from direct structural-nested))
+        recursive (when (or (nil? declared) (= recursion/parameters declared))
+                    (recursive-readers ctx graph from direct (if declared nested structural-nested)))
         structural-readers (when-not declared
                              (or recursive
                                  (nested-structural-readers ctx graph (second to) direct structural-nested structural-names)))
@@ -244,6 +245,7 @@
                     :own-names (into #{} (comp (filter #(= :input-field (:kind %))) (map :name)) fields)}))
         selected (set params)
         parameter-fields (cond
+                           recursive (into [] (mapcat recursive) params)
                            declared (explicit-parameter-fields direct nested declared target-fn-id lookup-type)
                            :else (into (filterv #(contains? selected (:name %)) fields)
                                        (mapcat structural-readers) params))

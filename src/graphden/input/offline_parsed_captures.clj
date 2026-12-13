@@ -13,6 +13,45 @@
                       #(update % :namespace-id (fn [id] (get namespace-paths id id))))]
     (assoc named ::writers/incoming (delay (writers/incoming-uses named)))))
 
+(defn list-entry-readers
+  "Index a lexical owner's original reads only when all its named callers
+   preserve their origins through the same single list-value occurrence."
+  [prepared root owner caller latest]
+  (let [index (memoize entry-graph)
+        coverage #(entries/callable-entry-coverage prepared owner (index %))
+        original (coverage latest)
+        [site] (:contexts original)]
+    (when (and (:complete? original) (= 1 (count (:contexts original)))
+               (= [caller :value :native-list] ((juxt :owner :mode :entry-kind) site))
+               (uuid? (:list-item-id site)))
+      (memoize
+        (fn [source]
+          (when (= original (coverage source))
+            (let [graph (index source)
+                  frames (entries/named-value-frames prepared owner graph)
+                  trace (routes/forwarding-origin-index graph owner {})
+                  origins (group-by (comp :binding-id :origin) (:reads trace))]
+              (when (and (:complete? trace)
+                         (some (fn [[entry path]] (and (= root entry) (= (:list-item-id site) (peek path)))) frames))
+                (let [profiles (mapv #(routes/named-allocation-profiles graph owner [%]) frames)]
+                  (when (every? seq profiles)
+                    {:origins origins :profiles (into [] cat profiles)}))))))))))
+
+(defn stable-list-writer-readers
+  "Check the writer's exact reader identities in the owning frame and every
+   archived named caller profile."
+  [evidence graph owner binding]
+  (when-let [{:keys [origins profiles]} (evidence graph)]
+    (let [origin [:writer owner (:id binding) [] []]
+          actual #(= origin ((juxt :kind :fn-id :binding-id :uses :callbacks) %))
+          readers (into #{} (keep #(when (actual (:origin %)) (:reader %))) (get origins (:id binding)))]
+      (when (and (seq readers)
+                 (every? #(and (seq (:uses %)) (empty? (:callbacks %))) readers)
+                 (every? (fn [{:keys [origins]}]
+                           (= readers (into #{} (keep (fn [[reader source]] (when (actual source) reader))) origins)))
+                         profiles))
+        readers))))
+
 
 (defn- owned-readers
   [graph owner binding]

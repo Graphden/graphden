@@ -5,9 +5,12 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
+    [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as projections]
+    [graphden.input.offline-parsed-captures :as parsed-captures]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -127,10 +130,8 @@
           readers)))))
 
 
-(defn inherited-value-claims
-  "Keep one original value writer at its declaration. Every archived
-   descendant must see the identical writer and physical reader addresses."
-  [source target {:keys [graph latest] :as history} writers]
+(defn- inherited-claims
+  [source target {:keys [graph latest] :as history} trace writers]
   (when (and graph (seq writers))
     (let [original (graph latest)
           branch (get-in source [:branch 0 :id])
@@ -143,8 +144,7 @@
           heirs (reduce (fn [by-owner {:keys [id]}]
                           (reduce #(update %1 %2 (fnil conj #{}) id) by-owner
                                   (filter owners (rest (lookups/inheritance-chain* id original)))))
-                        {} (:fn source))
-          trace (partial readers (fn [_ reader] (empty? (:callbacks reader))))]
+                        {} (:fn source))]
       (mapv (fn [{:keys [fn-id slot-id] :as writer}]
               (when-let [claim (recovered target history original stamps list-uses occupied trace writer)]
                 (let [children (get heirs fn-id #{})
@@ -157,6 +157,12 @@
                                 children)
                     (assoc claim :heirs children)))))
             writers))))
+
+(defn inherited-value-claims
+  "Keep one original value writer at its declaration. Every archived
+   descendant must see the identical writer and physical reader addresses."
+  [source target history writers]
+  (inherited-claims source target history (partial readers (fn [_ reader] (empty? (:callbacks reader)))) writers))
 
 
 (defn- public-claim
@@ -527,6 +533,78 @@
       plan
       [["app.forms" :value-form :_value-form-validation :_value-form-parsed]
        ["web.crud" :types-compatible :_types-compatible-validation :_types-compatible-parsed]])))
+
+
+(defn exact-list-reader?
+  "Confirm that an archived list reader still projects its local field into
+   the original constructor position. Ordinary leaf readers need no relay."
+  [target graph {:keys [fn-id slot-id item-id item-owner item-position list-slot-id]}]
+  (if item-id
+    (let [[operand & others] (filter #(and (= :seq (:kind %)) (= list-slot-id (:slot-id %)))
+                                    (bindings/collect-bindings fn-id graph))
+          item (get (:items operand) item-position)
+          writer (get-in graph [:binding-by-fn-slot [item-owner list-slot-id]])
+          fragment (:id writer)
+          link (get-in target [:by-id fragment])
+          builder (:ref-fn-id link)
+          row (get-in target [:by-id item-id])
+          input (get-in target [:fns fn-id :input-type-fn-id])]
+      (and operand (empty? others) (= item-id (:id item))
+           (uuid? fragment) (uuid? builder) (nat-int? (:position item))
+           (= item-owner (or (:binder-fn-id operand) fn-id))
+           (some #{item} (get-in graph [:items-by-binding fragment]))
+           (= item-id (ids/binding-list-item-id fragment (:position item)))
+           (:list-append writer) (nil? (:ref-fn-id item)) (not (:literal item))
+           (= slot-id (or (:projection-slot-id item)
+                          (get-in graph [:slot-by-fn-name [item-owner (keyword (get-in item [:value :as]))] :id])))
+           (some #(= slot-id (:slot-id %)) (get-in target [:members input]))
+           (= [item-owner [] [list-slot-id] "ref" (:builder-id (lists/origin item-owner list-slot-id fragment))]
+              ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) link))
+           (= [item-owner [fragment] [(ids/slot-id builder (str "item-" (:position item)))] "projection" [] [slot-id] false]
+              ((juxt :fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path :value-present) row))))
+    true))
+
+
+(defn replay-compatibility-reason
+  "Recover both type mismatch values through their original list-value entry."
+  [source plan {:keys [graph latest] :as history} trusted prepared]
+  (let [route (ids/fn-id "app.routes" :api-types-compatible)
+        owner (ids/fn-id "web.crud" :_types-compatible-reason)
+        caller (ids/fn-id "web.crud" :_types-compatible-not-ok-shape)
+        producers (into #{} (map #(ids/fn-id "web.crud" %))
+                        [:_types-compatible-parsed-candidate :_types-compatible-parsed-expected])
+        unresolved (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filterv #(and (= owner (:fn-id %)) (producers (:ref-fn-id %)) (unresolved (:id %))) (:binding source))]
+    (if (and prepared graph (= 2 (count writers)) (= producers (set (map :ref-fn-id writers))))
+      (let [original (graph latest)
+            schema (assoc prepared :graphden.input.source-legacy-readers/frozen-roots
+                          (:by-id @registry/*rich-types-override*))
+            target (index-target source plan)
+            evidence (parsed-captures/list-entry-readers schema route owner caller original)]
+        (if evidence
+          (let [trace (fn [graph enclosing writer]
+                        (let [readers (parsed-captures/stable-list-writer-readers evidence graph enclosing writer)]
+                          (when (every? (partial exact-list-reader? target graph) readers)
+                            readers)))
+                claims (inherited-claims source target history trace writers)
+                expected (set (:names (surface/surface-names route original)))
+                verify (fn [candidate]
+                         (and (verifies-inherited-values? target claims trusted candidate)
+                              (try
+                                (let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen route candidate) route trusted)
+                                      public (:public-input analysis)]
+                                  (and (= :checked (:status analysis))
+                                       (= expected (into #{} (map :name) (get-in public [:root :fields])))
+                                       (= (into #{} (map vector) expected)
+                                          (into #{} (keep (fn [[path entry]]
+                                                           (when (= :input-field (:kind entry)) path))) (:routes public)))))
+                                (catch clojure.lang.ExceptionInfo error
+                                  (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                                    false
+                                    (throw error))))))]
+            (or (install-group source plan claims verify) plan))
+          plan))
+      plan)))
 
 
 (defn- map-callback-reader?

@@ -490,24 +490,30 @@
   (recovered target history original stamps uses occupied (partial readers unary-hof-reader?) writer))
 
 
-(defn inherited-unary-capture-claims
-  "Recover original unary callback captures with distinct positional readers."
-  [source target history writers]
+(defn unary-capture-reader
+  "Recognize archived unary captures distinct from the callback parameter."
+  []
   (let [positional (memoize
                      (fn [graph [owner field]]
                        (let [row (get-in graph [:binding-by-fn-slot [owner field]])
                              entry (some #(when (= row (::bindings/origin (meta %))) %)
                                          (bindings/collect-bindings owner graph))]
-                         (routes/unary-positional-readers graph owner entry))))
-        approved? (fn [graph {:keys [callbacks slot-id] :as reader}]
-                    (and (unary-hof-reader? graph reader)
-                         (or (empty? callbacks)
-                             (when-let [{:keys [readers]} (positional graph (first callbacks))]
-                               (not-any? #(= slot-id (:slot-id %)) readers)))))
-        trace (memoize
+                         (routes/unary-positional-readers graph owner entry))))]
+    (fn [graph {:keys [callbacks slot-id] :as reader}]
+      (and (unary-hof-reader? graph reader)
+           (or (empty? callbacks)
+               (when-let [{:keys [readers]} (positional graph (first callbacks))]
+                 (not-any? #(= slot-id (:slot-id %)) readers)))))))
+
+
+(defn inherited-unary-capture-claims
+  "Recover original unary callback captures through the verified destinations."
+  [source target history writers approved? destination]
+  (let [trace (memoize
                 (fn [graph owner writer]
                   (let [found (readers approved? graph owner writer)]
-                    (when (some (comp seq :callbacks) found) found))))]
+                    (when (some (comp seq :callbacks) found)
+                      (into #{} (map (partial destination graph)) found)))))]
     (inherited-capture-claims source target history trace writers)))
 
 

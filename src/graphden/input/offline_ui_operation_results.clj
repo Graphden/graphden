@@ -25,15 +25,41 @@
   ((juxt :name :source-slot-id :type-fn-id) field))
 
 
+(defn- forwarded-map-rename?
+  "Match the original inner dissoc input after the assoc map writer has
+   been moved into its local lexical slot."
+  [{:keys [fields fns by-id]} {:keys [fn-id scope-path target-path id]} field]
+  (let [[edge & other] scope-path
+        writer (by-id edge)
+        producer (:ref-fn-id writer)
+        dissoc (ids/fn-id "core.collections" :dissoc)
+        assoc (ids/fn-id "core.collections" :assoc)
+        operand (ids/slot-id dissoc :map)
+        rename (when (uuid? producer) (by-id (ids/binding-id producer operand)))]
+    (and edge (empty? other)
+         (= ["result" operand result-type] (port-shape (fields field)))
+         (= [assoc] (:parent-ids (fns fn-id)))
+         (= [fn-id [] "ref"] ((juxt :fn-id :scope-path :expression-kind) writer))
+         rename (= [dissoc] (:parent-ids (fns producer)))
+         (= field (ids/slot-id producer :result))
+         (= [producer [] [operand] "projection" [] [field] result-type]
+            (mapv rename [:fn-id :scope-path :target-path :expression-kind
+                          :projection-scope-path :projection-path :type-override-fn-id]))
+         (= target-path [field])
+         (= id (migration/derived-id :lexical-read edge scope-path target-path)))))
+
+
 (defn- forwarded-result-reads
-  [{:keys [fields members fns by-id]}]
+  [{:keys [fields members fns by-id] :as target}]
   (let [source (port-shape (fields result-field))]
     (group-by :fn-id
               (filter (fn [{:keys [fn-id expression-kind scope-path projection-scope-path projection-path] :as row}]
                         (let [[field & more] projection-path
                               input (get-in fns [fn-id :input-type-fn-id])]
                           (and (= "projection" expression-kind) (= [] projection-scope-path) (seq scope-path)
-                               field (empty? more) (= source (port-shape (fields field)))
+                               field (empty? more)
+                               (or (= source (port-shape (fields field)))
+                                   (forwarded-map-rename? target row field))
                                (some #(= field (:slot-id %)) (members input))
                                (not-any? some? (map row [:org-id :type-override-fn-id :required :description :terminal :public-name])))))
                       (vals by-id)))))

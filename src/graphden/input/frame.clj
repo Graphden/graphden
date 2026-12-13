@@ -173,7 +173,7 @@
                   (eager/invoke-compiled
                     {:target-id target-id :name name
                      :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
-                     :input-key (get-in frame [:input-keys scope])}
+                     :input-key (memo/invocation-input-key frame scope)}
                     #(invoke-scope frame scope %) ctx))))))
 
 

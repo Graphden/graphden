@@ -55,6 +55,7 @@
                                          :detached-closures? detached-closures?})
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
+        plan (memo/with-query-read-keys plan analysis)
         checks (merge-with into
                            (into {} (keep (fn [[address {:keys [op type optional-native-read? resolver-argument?]}]]
                                             (when (or resolver-argument? (and (= :supplied op) (not optional-native-read?)))

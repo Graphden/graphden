@@ -22,6 +22,7 @@
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.metadata :as metadata]
+    [graphden.input.migration :as migration]
     [graphden.input.native-cell :as cell]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
@@ -1922,7 +1923,7 @@
 (defn- enclosing-parameter?
   [callbacks parameter-owners initializers expressions [root path] {:keys [target]}]
   (let [[[owner reader-path] field] target
-        [outer & others] (get parameter-owners target)
+        [{outer :frame} & others] (get parameter-owners target)
         depth (count path)]
     (and (= root owner) outer (empty? others) (= 1 (count field))
          (= :supplied (get-in expressions [target :op]))
@@ -1941,7 +1942,7 @@
   (let [leaves (into {}
                      (keep (fn [{:keys [target]}]
                              (let [[[owner path :as reader] field] target
-                                   [outer & other] (get parameter-owners target)]
+                                   [{outer :frame} & other] (get parameter-owners target)]
                                (when (and (= root owner) (= 2 (count field)) outer (empty? other)
                                           (ancestor-scope? outer scope) (ancestor-scope? scope reader)
                                           (= :supplied (get-in expressions [target :op])))
@@ -1957,6 +1958,28 @@
                                  (= 1 (count owners)) (= (set (map second fields)) (set (map key children))))
                         (conj (vec children) [address outer])))))
           records)))
+
+
+(def ^:private query-request-type-id
+  (migration/derived-id :query-request-type (ids/fn-id "web.ring-adapter" :ring-request-shape)))
+
+
+(defn- enclosing-query-request
+  "Keep a whole query request in its one supplying ancestor invocation."
+  [analysis parameter-owners expressions by-address scope {:keys [target value-path]}]
+  (let [[reader fields] target
+        [{:keys [frame parameter] outer-path :value-path} & others] (get parameter-owners target)
+        {:keys [op type default default-source]} (expressions target)]
+    (when (and frame (empty? others) (= :request parameter) (= [] outer-path)
+               (= :request (peek value-path)) (= 1 (count fields))
+               (ancestor-scope? frame scope) (ancestor-scope? scope reader)
+               (= :supplied op) (nil? default) (nil? default-source) (empty? (by-address target)))
+      (let [field (descriptor/find-node (get-in analysis [:scopes (second reader) :configured-contract]) fields)
+            variants (when (types/union-type? type) (types/union-members type))]
+        (when (and (= fields [(:id field)]) (uuid? (:id field)) (= :request (:name field))
+                   (= query-request-type-id (:type-id field)) (= type (:type field))
+                   (= 2 (count variants)) (some #{:null} variants) (some types/record-type? variants))
+          [target frame])))))
 
 
 (defn- returned-route-handler?
@@ -2004,9 +2027,11 @@
                     (projection-lifetimes analysis expressions))
         root-dependent (when lifetimes (into (:dependent lifetimes) (enclosing-value-callbacks expressions)))
         parameter-owners (reduce-kv (fn [owners address {:keys [call-sites]}]
-                                      (reduce (fn [owners {:keys [target]}]
-                                                (update owners target (fnil conj []) (get-in expressions [address :scope])))
-                                              owners call-sites))
+                                      (let [frame (get-in expressions [address :scope])]
+                                        (reduce (fn [owners {:keys [target parameter value-path]}]
+                                                  (update owners target (fnil conj [])
+                                                          {:frame frame :parameter parameter :value-path value-path}))
+                                                owners call-sites)))
                                     {} plans)
         initializers (into {} (keep (fn [[_ {:keys [scope lexical-value-owner]}]]
                                       (when lexical-value-owner [scope lexical-value-owner]))) expressions)
@@ -2062,7 +2087,10 @@
                          ;; A caller-owned initializer can sit below this
                          ;; callback while consuming an enclosing parameter.
                          ;; Its exact reader already belongs to that frame.
-                         enclosing-inputs (enclosing-record-parameters parameter-owners expressions scope external-captures)
+                         enclosing-requests (into {} (keep (partial enclosing-query-request analysis parameter-owners
+                                                                    expressions by-address scope)) external-captures)
+                         enclosing-inputs (into (enclosing-record-parameters parameter-owners expressions scope external-captures)
+                                                enclosing-requests)
                          external (remove (fn [{:keys [target] :as capture}]
                                             (or (contains? enclosing-inputs target)
                                                 (enclosing-parameter? (::callback-scopes analysis)
@@ -2083,6 +2111,7 @@
                                 (seq captures) (assoc :capture-sources (into {} (map (juxt :from :source)) captures))
                                 (seq external) (assoc :external-addresses external)
                                 (seq enclosing-inputs) (assoc :enclosing-inputs enclosing-inputs)
+                                (seq enclosing-requests) (assoc :enclosing-requests enclosing-requests)
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-argument (assoc :opaque-argument opaque-argument)

@@ -9,6 +9,7 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes])
   (:import
@@ -50,6 +51,75 @@
                     (assoc result address (assoc closure :original-mapped-callback? true))
                     result)))
               closures closures))))
+
+
+(def ^:private entity-read (ids/fn-id "web.crud" :get-entity))
+
+
+(defn- request-anchors
+  [closures]
+  (let [proved (into {} (mapcat :enclosing-requests) (vals closures))
+        fields (reduce-kv (fn [by-frame [_ field] frame] (update by-frame frame (fnil conj #{}) field)) {} proved)]
+    (into {}
+          (mapcat (fn [{:keys [scope call-sites]}]
+                    (when-let [ports (fields scope)]
+                      (let [readers (sort (keep (fn [{:keys [name address]}]
+                                                  (when (and (= :request name) (ports (second address))) address))
+                                                call-sites))]
+                        (when-let [anchor (first readers)]
+                          (map #(vector % anchor) readers))))))
+          (vals closures))))
+
+
+(defn- query-input-anchors
+  [{:keys [expressions scopes]} anchors target]
+  (letfn [(arguments
+            [address depth]
+            (when (pos? depth)
+              (let [{:keys [op source scope resolver-call?]} (expressions address)
+                    native (get scopes scope)]
+                (case op
+                  :literal #{}
+                  :supplied (when-let [anchor (anchors address)] #{anchor})
+                  :read (arguments source (dec depth))
+                  :invoke (when (and (not resolver-call?) (= #{} (get-in native [:root-entry :effects]))
+                                     (not-any? native [:record-constructor? :delayed-list?]))
+                            (reduce (fn [input-anchors path]
+                                      (if-let [inputs (arguments [scope path] (dec depth))]
+                                        (into input-anchors inputs)
+                                        (reduced nil)))
+                                    #{} (vals (:argument-paths native))))
+                  nil))))]
+    (arguments target 128)))
+
+
+(defn with-query-read-keys
+  "Keep one checked entity read per ID in the supplying request frame."
+  [{:keys [closures expressions scopes] :as plan} analysis]
+  (let [anchors (request-anchors closures)]
+    (if (seq anchors)
+      (assoc plan :query-read-keys
+             (into {} (keep (fn [[scope {:keys [argument-paths]}]]
+                              (let [entity [scope (:entity-type argument-paths)]
+                                    id [scope (:id argument-paths)]]
+                                (when (and (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
+                                           (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
+                                                                [:union :null [:map :keyword :any]] #{:db}))
+                                  (let [[anchor & other] (query-input-anchors plan anchors id)]
+                                    (when (and anchor (empty? other))
+                                      [scope {:anchor anchor :id id}]))))))
+                   scopes))
+      plan)))
+
+
+(defn invocation-input-key
+  "Use the live enclosing request cell for an already demanded entity read."
+  [{:keys [ir cells input-keys]} scope]
+  (if-let [{:keys [anchor id]} (get-in ir [:query-read-keys scope])]
+    (if-let [request (cells anchor)]
+      [::query-read request @(cells id)]
+      (ir/reject! :callback-outside-invocation {:scope scope}))
+    (input-keys scope)))
 
 
 (defn scope-keys

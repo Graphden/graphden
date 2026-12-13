@@ -214,9 +214,10 @@
                positional (positional-callbacks/replay source lexical original trusted
                                                        (conj graph-routes
                                                              (ids/fn-id "web.crud" :api-rich-types)
-                                                             (ids/fn-id "app.ui-components" :api-editor-configuration-plan)))]
-           (callback-maps/replay-query source positional with-schema
-                                       (get-in packages [:base-fn-defs :_callback-envelope-value]))))
+                                                             (ids/fn-id "app.ui-components" :api-editor-configuration-plan)))
+               queries (callback-maps/replay-query source positional with-schema
+                                                   (get-in packages [:base-fn-defs :_callback-envelope-value]))]
+            (ordinary-captures/replay-service-instances source queries original trusted)))
       inherited)))
 
 

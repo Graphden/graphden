@@ -406,6 +406,38 @@
                   compile/compile-stored public-claim))
 
 
+(defn replay-service-instances
+  "Restore the service ID readers inside the original mounted request handler."
+  [source plan history trusted]
+  (let [value (ids/fn-id "app.execution" :_service-instances-request-id)
+        route (ids/fn-id "app.routes" :partial-service-instances)
+        [writer & others] (filter #(= value (:ref-fn-id %)) (:binding source))]
+    (if (and writer (empty? others) (:graph history)
+             (some #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan)))
+      (let [target (index-target source plan)
+            original ((:graph history) (:latest history))
+            branch (get-in source [:branch 0 :id])
+            provenance {:branch branch :writers (group-by :binding-id (:binding-version source))
+                        :functions (group-by :fn-id (:fn-version source))}
+            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+            uses (scoped/list-uses source (:by-id target) lists branch)
+            occupied (into #{} (map address) (vals (:by-id target)))
+            trace (partial readers (fn [_ reader] (empty? (:callbacks reader))))
+            claim (recovered target history original provenance uses occupied trace writer)
+            surface (surface/surface-names route original)
+            verify (fn [candidate]
+                     (try
+                       (let [prepared (compile/compile-stored (view/collect-frozen route candidate) route trusted)
+                             fields (get-in prepared [:analysis :public-input :root :fields])]
+                         (= (set (:names surface)) (into #{} (map :name) fields)))
+                       (catch clojure.lang.ExceptionInfo error
+                         (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                           false
+                           (throw error)))))]
+        (or (install-group source plan [claim] verify) plan))
+      plan)))
+
+
 (defn- map-callback-reader?
   [callback parameter graph {:keys [callbacks]}]
   (let [[[owner field target id] & others] callbacks

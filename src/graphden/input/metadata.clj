@@ -208,7 +208,7 @@
                        (when-not (or (nil? (get row flag)) (boolean? (get row flag)))
                          (context/reject! :invalid-field-policy {:binding-id (:id row) :policy flag})))
                      (let [path (:target-path row)
-                           node (descriptor/node-at contract path)
+                           node (descriptor/node-at contract path {:scope scope :binding-id (:id row)})
                            _ (when (and (:required node) (false? (:required row)))
                                (context/reject! :required-widening {:address [scope path]}))
                            {:keys [node proof]} (narrow-type ctx node row scope check-expression substitution)

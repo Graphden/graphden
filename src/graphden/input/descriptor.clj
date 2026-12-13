@@ -72,8 +72,9 @@
       (:element-fn-id row) [:list (resolve-type (:element-fn-id row))]
       (receipt/receipt? (:constraint row))
       (let [precise (field-contracts ctx type-id seen)]
-        (into {} (map (fn [field] [(keyword (:name field)) (or (get-in precise [(:id field) :type])
-                                                              (resolve-type (:type-fn-id field)))]))
+        (into {} (map (fn [field]
+                        [(keyword (:name field)) (or (get-in precise [(:id field) :type])
+                                                     (resolve-type (:type-fn-id field)))]))
               (field-rows ctx type-id)))
       (vector? (:constraint row)) (nominal/decode (:constraint row) resolve-type consume-node!)
       (empty-record-row? row)
@@ -257,8 +258,9 @@
 
 (defn node-at
   "Read a resolved descriptor node by stable field-ID path."
-  [descriptor path]
-  (or (find-node descriptor path) (context/reject! :unknown-field {:path path})))
+  ([descriptor path] (node-at descriptor path nil))
+  ([descriptor path details]
+   (or (find-node descriptor path) (context/reject! :unknown-field (assoc details :path path)))))
 
 
 (defn- record-body

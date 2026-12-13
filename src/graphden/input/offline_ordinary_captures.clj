@@ -346,7 +346,7 @@
 
 
 (defn- checked-inherited-value?
-  [target trusted restored-ports {:keys [owner writer reads member name initializer-field type-port?]} root]
+  [target trusted restored-ports restored-bindings {:keys [owner writer reads member name initializer-field type-port?]} root]
   (try
     (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen root target) root trusted)
           source [[root []] [(:slot-id member)]]
@@ -372,10 +372,13 @@
                          (let [bound (get-in scope [:bindings [[root scope-path] target-path]])]
                            (= [id source] [(:binding-id bound) (get-in bound [:reference :source])]))))) reads)))
     (catch clojure.lang.ExceptionInfo error
-      (let [{:keys [type code path]} (ex-data error)]
+      (let [{:keys [type code path binding-id]} (ex-data error)]
         (if (= [:input/unresolved-contract :unknown-field] [type code])
-          (and (seq path) (every? (:fields target) path) (not-any? restored-ports path)
-               (not-any? #(= name (get-in target [:fields % :name])) path))
+          (and (seq path) (every? (:fields target) path)
+               (if-let [row (get-in target [:by-id binding-id])]
+                 (and (= path (:target-path row)) (not (restored-bindings binding-id)))
+                 (and (not-any? restored-ports path)
+                      (not-any? #(= name (get-in target [:fields % :name])) path))))
           (if (contains? #{"input" "types" "compile"} (some-> type namespace))
             false
             (throw error)))))))
@@ -388,12 +391,14 @@
   (let [storage (assoc target :bindings (:by-id target))
         restored-ports (into (into #{} (map (comp :slot-id :member)) claims)
                              (comp (mapcat :reads) (mapcat :target-path)) claims)
+        restored-bindings (into (into #{} (map :writer) claims) (comp (mapcat :reads) (map :id)) claims)
         verified? (fn [{:keys [owner writer reads heirs] :as claim}]
                     (try
                       (let [original (get-in base [:by-id writer])]
                         (and (= original (get-in target [:by-id writer]))
                              (every? #(do (inputs/validate-row! storage %) true) (cons original reads))
-                             (every? (partial checked-inherited-value? target trusted restored-ports claim) (cons owner heirs))))
+                             (every? (partial checked-inherited-value? target trusted restored-ports restored-bindings claim)
+                                     (cons owner heirs))))
                       (catch clojure.lang.ExceptionInfo error
                         (if (= :input/invalid-row (:type (ex-data error))) false (throw error)))))]
     (into #{} (keep (fn [[owner group]] (when (every? verified? group) owner))) (group-by :owner claims))))

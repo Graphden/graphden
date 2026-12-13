@@ -165,7 +165,9 @@
                 (with-rows [bound narrowed]))
         error (try (analysis/analyze-input ctx child) (catch clojure.lang.ExceptionInfo e e))]
     (is (= :unknown-field (:code (ex-data error))))
-    (is (= [field old-child] (:path (ex-data error))))))
+    (is (= [field old-child] (:path (ex-data error))))
+    (is (= [child []] (:scope (ex-data error))))
+    (is (= (:id bound) (:binding-id (ex-data error))))))
 
 
 (deftest subtype-promotion-does-not-authorize-removing-an-inherited-marker-test

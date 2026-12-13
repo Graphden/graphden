@@ -66,7 +66,7 @@
 (defn- classify-entry
   [ctx scope contract row]
   (let [path (:target-path row)
-        expected (:type (descriptor/node-at contract path))
+        expected (:type (descriptor/node-at contract path {:scope scope :binding-id (:id row)}))
         expression (expression-of ctx row scope)
         selector (callback-map/selector-lookup ctx scope row)
         host-selector? (:host? selector)

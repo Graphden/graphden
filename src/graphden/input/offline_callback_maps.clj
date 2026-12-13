@@ -8,6 +8,7 @@
     [graphden.input.callback-map :as callback-map]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-query-key :as query-key]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -174,11 +175,13 @@
                   slot-id
                   (let [[one & more] (seq (routes/native-reader-slots graph reader))]
                     (when (empty? more) one)))]
-      (when (and (= fn-id (frame-at context owner scope)) (visible field))
-        (if item-id
-          (when (and (= field slot-id) (item-address context owner scope reader))
-            [scope [slot-id]])
-          [scope [field]])))))
+      (when (visible field)
+        (let [target (frame-at context owner scope)]
+          (cond
+            (not= fn-id target) (when-not item-id (query-key/moved-reader context scope fn-id target field))
+            item-id (when (and (= field slot-id) (item-address context owner scope reader))
+                      [scope [slot-id]])
+            :else [scope [field]]))))))
 
 
 (defn- original-writer-address
@@ -302,19 +305,30 @@
 
 
 (defn- split-forwarded-selection
-  [{:keys [rows]} owner envelope protected claims]
+  [{:keys [rows stored-fields query-label] :as context} owner envelope protected claims]
   (let [per-reader (group-by :physical claims)
         intermediates (into #{} (comp (mapcat #(rest (:steps %))) (map first)) claims)
+        parameter #(when query-label (callback-map/query-reader stored-fields (rows %)))
         parts (for [[address [claim & others]] per-reader]
-                (let [[[physical projection]] (:steps claim)]
-                  (when (and (= physical address) (= (second address) [(peek (:keys claim))])
+                (let [[[physical projection]] (:steps claim)
+                      query (parameter projection)]
+                  (when (and (= physical address)
+                             (or (= (second address) [(peek (:keys claim))])
+                                 (and (= :param-name query)
+                                      (query-key/ordered-label? query-label (second address) (:keys claim))))
                              (not (protected address)) (not (intermediates address))
-                             (callback-map/generated-forwarding? (rows projection))
+                             (or query (callback-map/generated-forwarding? (rows projection)))
                              (every? (partial matching-selection? claim) others))
                     (let [rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))]
                       {:rows rows :forwarded {(:id (first rows)) projection}}))))]
     (when (every? some? parts)
-      (apply merge-with into parts))))
+      (let [result (apply merge-with into parts)
+            requests (filter #(= :request (parameter (second (first (:steps %))))) claims)]
+        (if (seq requests)
+          (when (= (count claims) (count requests))
+            (when-let [unused (query-key/unused-request context owner protected claims)]
+              (update result :rows conj unused)))
+          result)))))
 
 
 (defn- forwarded-dictionary-projections
@@ -826,6 +840,52 @@
                          state))
                      [plan (delay base)]
                      (sort-by :id (filter (comp single :ref-fn-id) possible))))))
+      plan)))
+
+
+(defn- install-query-key
+  [plan {:keys [moves additions stamp]}]
+  (let [replace-row (fn [row] (get moves (:id row) row))
+        replace-version (fn [version]
+                          (if-let [row (moves (:input-binding-id version))]
+                            (if (= (:id row) (:input-binding-id version))
+                              (assoc version :ref-fn-id (:ref-fn-id row))
+                              (copy-version :input-binding :input-binding-id row version))
+                            version))]
+    (-> plan
+        (update-in [:additions :input-binding] #(mapv replace-row %))
+        (update-in [:additions :input-binding-version] #(mapv replace-version %))
+        (add-rows additions stamp))))
+
+
+(defn replay-query
+  "Only after branch defaults are present, recover complete route callbacks
+   that consume all three physical readers of a stored query template."
+  [source plan with-schema selector-declaration]
+  (let [branch (original-branch source)
+        possible (unresolved-handlers source plan)]
+    (if (and branch selector-declaration (seq possible))
+      (let [original (route-context source plan branch)]
+        (if-let [proof (query-key/prepare original plan stable-binding)]
+          (let [prepared (install-query-key plan proof)
+                single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target)))
+                             (group-by :ref-fn-id (:binding source)))
+                base (assoc original :selector-declaration selector-declaration :stable-targets single)
+                view #(query-key/adapt (merge base (planned-source-context source %)) proof)]
+            (with-schema
+              #(let [[after] (reduce
+                               (fn [[current context :as state] row]
+                                 (let [accepted (candidate @context row)]
+                                   (if (some (fn [r] (= (:id r) (migration/derived-id :closed-query (:fn-id r)
+                                                                                     (:scope-path r) (first (:target-path r)))))
+                                             (:rows accepted))
+                                     (let [updated (install current @context accepted)]
+                                       [updated (delay (view updated))])
+                                     state)))
+                               [prepared (delay (view prepared))]
+                               (sort-by :id (filter (comp single :ref-fn-id) possible)))]
+                 (if (identical? prepared after) plan after))))
+          plan))
       plan)))
 
 

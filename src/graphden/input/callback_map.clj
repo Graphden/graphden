@@ -185,6 +185,21 @@
            (= id (migration/derived-id :lexical-read writer-id scope-path target-path))))))
 
 
+(defn query-reader
+  "Recognize a projection of one named query parameter onto its stored reader."
+  [fields {:keys [fn-id id scope-path target-path] :as row}]
+  (let [query (ids/fn-id "web.crud" :query-param)]
+    (when (and (= query fn-id) (seq scope-path)
+               (= id (migration/derived-id :query-projection query scope-path target-path)))
+      (let [source (forwarding-source row)
+            target (get-in fields [(first target-path) :name])]
+        (cond
+          (and (= source [(ids/slot-id query :request)]) (= "request" target)) :request
+          (and (= source [(ids/slot-id query :param-name)])
+               (or (= "param-name" target)
+                   (= target-path [(ids/slot-id (ids/fn-id "core.strings" :str-to-keyword) :string)]))) :param-name)))))
+
+
 (defn generated-forwarding?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when-let [source (forwarding-source row)]
@@ -259,7 +274,8 @@
                                           lexical? (lexical-reader? ctx stored)]
                                       (when (and (= projection (:id old)) (empty? extra)
                                                  (vector? (:origin-use-path old))
-                                                 (or lexical? (generated-forwarding? stored))
+                                                 (or lexical? (generated-forwarding? stored)
+                                                     (query-reader (:fields ctx) stored))
                                                  (or lexical? (selector? replacement) (form-data-reader? stored))
                                                  (or (< (count origin-use-path) (count (:origin-use-path old)))
                                                      (and (= origin-use-path (:origin-use-path old))

@@ -8,7 +8,8 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
 
 
 (defn- supplied-profiles
@@ -237,6 +238,83 @@
     plan))
 
 
+(defn- binding-address
+  [{:keys [fn-id scope-path target-path]}]
+  [[fn-id scope-path] target-path])
+
+
+(defn- invocation-prefix
+  [bindings callee scope]
+  (some (fn [index]
+          (when (= callee (:ref-fn-id (bindings (nth scope index))))
+            (subvec scope 0 (inc index))))
+        (range (count scope))))
+
+
+(defn- typed-relay-groups
+  ;; The callee already forwards its input to every original reader. Only
+  ;; replace a caller's synthesized projections when they cover that same set.
+  [target origins versions writers stamps {:keys [owner member reads]}]
+  (let [field (:slot-id member)
+        bindings (:by-id target)
+        local (set (map (juxt :scope-path :target-path) reads))
+        groups (group-by (fn [row]
+                           [(:fn-id row) (invocation-prefix bindings owner (:scope-path row))])
+                         (filter #(= ["projection" [] [field]]
+                                     (mapv % [:expression-kind :projection-scope-path :projection-path]))
+                                 (vals bindings)))]
+    (keep (fn [[[outer scope] rows]]
+            (when (and (seq scope) (not= owner outer) (not (contains? origins [[outer scope] [field]])))
+              (when-let [writer (writers (ids/binding-id outer field))]
+                (when-let [stamp (ordinary/archived-writer-stamp stamps writer)]
+                  (let [ports (into #{} (map #(vector (subvec (:scope-path %) (count scope)) (:target-path %))) rows)
+                        derived? (fn [row]
+                                   (and (= (:id row) (origins (binding-address row))
+                                           (migration/derived-id :archived-ordinary-lexical-reader
+                                                                 (:id writer) (:scope-path row) (:target-path row)))
+                                        (= [(ordinary/projection-version stamp row)] (versions (:id row)))))]
+                    (when (and (= local ports) (= (count local) (count rows)) (every? derived? rows))
+                      (let [new (assoc (first rows)
+                                       :id (migration/derived-id :archived-typed-input-relay (:id writer) scope [field])
+                                       :scope-path scope :target-path [field])]
+                        {:removed rows :relay new :version (ordinary/projection-version stamp new)})))))))
+          groups)))
+
+
+(defn- relay-type-ports
+  [source plan stamps claims]
+  (let [target (ordinary/index-target source plan)
+        origins (get-in plan [:mapping :binding-origins])
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        writers (into {} (map (juxt :id identity)) (:binding source))
+        accepted (filter (fn [{:keys [reads]}]
+                           (every? #(= % (get-in target [:by-id (:id %)])) reads)) claims)
+        groups (sort-by (comp :id :relay)
+                        (mapcat (partial typed-relay-groups target origins versions writers stamps) accepted))
+        removed (vec (mapcat :removed groups))
+        removed-ids (set (map :id removed))
+        relays (mapv :relay groups)
+        addresses (set (map binding-address relays))]
+    (if (and (seq relays) (= (count removed) (count removed-ids)) (= (count addresses) (count relays))
+             (not-any? (comp addresses binding-address) (vals (:by-id target)))
+             (not-any? #(get-in target [:by-id (:id %)]) relays))
+      (let [candidate (-> plan
+                          (update-in [:additions :input-binding] #(into (filterv (complement (comp removed-ids :id)) %) relays))
+                          (update-in [:additions :input-binding-version]
+                                     #(into (filterv (complement (comp removed-ids :input-binding-id)) %) (map :version) groups))
+                          (update-in [:mapping :binding-origins]
+                                     #(into (apply dissoc % (map binding-address removed))
+                                            (map (juxt binding-address :id)) relays)))
+            index (ordinary/index-target source candidate)
+            storage (assoc index :bindings (:by-id index))]
+        (try
+          (doseq [row relays] (inputs/validate-row! storage row))
+          candidate
+          (catch clojure.lang.ExceptionInfo error
+            (if (= :input/invalid-row (:type (ex-data error))) plan (throw error)))))
+      plan)))
+
+
 (defn- replay-type-ports
   [source plan {:keys [graph latest] :as history} trusted approved? writers]
   (if (seq writers)
@@ -252,8 +330,9 @@
           trace (memoize (partial type-port-sites target approved? destination))
           claims (into [] (comp (remove (comp ancestors :fn-id))
                                 (keep (partial type-port-claim target history (graph latest) stamps uses occupied trace)))
-                       writers)]
-      (install-verified source plan target trusted claims))
+                       writers)
+          installed (install-verified source plan target trusted claims)]
+      (if (identical? installed plan) plan (relay-type-ports source installed stamps claims)))
     plan))
 
 

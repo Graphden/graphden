@@ -172,6 +172,8 @@
         typed (callback-maps/replay-lexical-forwarding source typed formatted)
         original @reader-history
         typed (branch-chain/replay source typed packages with-schema original)
+        typed (callback-maps/replay-query source typed with-schema
+                                          (get-in packages [:base-fn-defs :_callback-envelope-value]))
         typed (if (and packages original)
                 (with-schema
                   #(let [trusted (native-links/stored-native-roots packages)

@@ -29,7 +29,9 @@
       {:status :deferred :reason :capture-analysis-required :substitution substitution}
       (nil? check-expression)
       {:status :deferred :reason :type-checker-required :substitution substitution}
-      (and read-type (= expected-type read-type))
+      (and read-type
+           (or (= expected-type read-type)
+               (and (= selected-read-type read-type) (types/subtype? read-type expected-type))))
       (let [proof (check-expression {:address address :expected expected-type :actual read-type
                                      :expression expression :substitution substitution})]
         (assoc proof :status :deferred :reason :runtime-type-obligation))

@@ -6,7 +6,8 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (def ^:private nullable-text [:union :null :text])
@@ -102,14 +103,14 @@
                                              '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
                     dictionary)))
             (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
-                                  '{:m [:union :null [:map a :any]]
-                                    :f [:fn {:value v} w :any :unknown]} :any #{})
-                  (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
-                                  {:entries [:list :any]} dictionary #{})
-                  (and (domain/native? analysis scopes producer ensure-type {:type :any :value :any} :any #{})
-                       (= {:op :literal :value dictionary}
-                          (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
-                                       [:op :value]))))
+                                      '{:m [:union :null [:map a :any]]
+                                        :f [:fn {:value v} w :any :unknown]} :any #{})
+                      (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
+                                      {:entries [:list :any]} dictionary #{})
+                      (and (domain/native? analysis scopes producer ensure-type {:type :any :value :any} :any #{})
+                           (= {:op :literal :value dictionary}
+                              (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
+                                           [:op :value]))))
               dictionary))))))
 
 
@@ -128,7 +129,7 @@
                (domain/native? analysis scopes scope consumer (:args entry) :int #{}))
       (when-let [producer (domain/value-scope analysis expressions address)]
         (when (and (domain/native? analysis scopes producer defaulting
-                                  '{:value [:union :null a] :default b} '[:union a b] #{})
+                                   '{:value [:union :null a] :default b} '[:union a b] #{})
                    (= {:op :literal :value []}
                       (select-keys (get expressions [producer [(ids/slot-id defaulting :default)]]) [:op :value])))
           (when-let [getter (domain/value-scope analysis expressions [producer [(ids/slot-id defaulting :value)]])]
@@ -234,8 +235,31 @@
       expressions closures)))
 
 
+(defn- checked-uuid-groups?
+  ;; Native group-by materializes every bucket. Its keys were checked by
+  ;; ensure-type and the retained read still validates the entire dictionary.
+  [analysis expressions scopes closures address child expected bound]
+  (when (and child (= expected [:map :uuid [:list [:map :keyword :any]]]))
+    (let [group (ids/fn-id "core.hof" :group-by)
+          check (ids/fn-id "core.logic" :ensure-type)
+          callback (get closures [child [(ids/slot-id group :key-fn)]])
+          key-scope (:scope callback)
+          literal (get expressions [key-scope [(ids/slot-id check :type)]])]
+      (and (= expected (:expected-type bound) (get-in bound [:reference :actual-type])
+              (:type (get expressions address)) (get-in analysis [:scopes (second child) :signature :return])
+              (validator/checked-type expected))
+           (domain/native? analysis scopes child group
+                           '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
+                           '[:map b [:list a]] #{})
+           (= [:item] (:parameters callback))
+           (= [:fn {:item [:map :keyword :any]} :uuid #{} :unknown] (:type callback))
+           (= :uuid (get-in analysis [:scopes (second key-scope) :signature :return]))
+           (domain/native? analysis scopes key-scope check {:type :any :value :any} :any #{})
+           (= {:op :literal :value :uuid} (select-keys literal [:op :value]))))))
+
+
 (defn read-type
-  "Validate materialized text and sequence results at their original native reads."
+  "Validate materialized collection and text results at their original native reads."
   [analysis expressions scopes closures address expected generated-zipmap-value?]
   (let [[scope path] address
         {:keys [root-entry argument-paths]} (get scopes scope)
@@ -243,6 +267,8 @@
         bound (get-in analysis [:scopes (second scope) :bindings address])
         arms (set (types/union-members expected))]
     (cond
+      (checked-uuid-groups? analysis expressions scopes closures address child expected bound) expected
+
       (and (contains? arms :text) (contains? arms :null) (empty-reader? analysis scopes address))
       (or (get-in expressions [address ::element])
           (let [entry (get-in scopes [child :root-entry])]

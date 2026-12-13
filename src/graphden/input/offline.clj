@@ -36,6 +36,7 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-transport :as transport]
+    [graphden.input.offline-ui-operation-results :as ui-operation-results]
     [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
@@ -196,7 +197,8 @@
                cache-store (cache-value/replay source transport original trusted)
                server (server-handlers/replay source cache-store original trusted)
                ordinary (ordinary-captures/replay source server original trusted)
-               sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
+               ui-results (ui-operation-results/replay source ordinary original trusted)
+               sidebar (ordinary-captures/replay-sidebar-counts source ui-results original trusted)
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                relayed (ordinary-captures/replay-argument-relays source named original trusted)
                row-lookups (ordinary-captures/replay-function-row-lookups source relayed original trusted)

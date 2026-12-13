@@ -124,6 +124,38 @@
           readers)))))
 
 
+(defn inherited-value-claims
+  "Keep one original value writer at its declaration. Every archived
+   descendant must see the identical writer and physical reader addresses."
+  [source target {:keys [graph latest] :as history} writers]
+  (when (and graph (seq writers))
+    (let [original (graph latest)
+          branch (get-in source [:branch 0 :id])
+          stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                  :functions (group-by :fn-id (:fn-version source))}
+          lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+          occupied (into #{} (map address) (vals (:by-id target)))
+          list-uses (scoped/list-uses source (:by-id target) lists branch)
+          owners (into #{} (map :fn-id) writers)
+          heirs (reduce (fn [by-owner {:keys [id]}]
+                          (reduce #(update %1 %2 (fnil conj #{}) id) by-owner
+                                  (filter owners (rest (lookups/inheritance-chain* id original)))))
+                        {} (:fn source))
+          trace (partial readers (fn [_ reader] (empty? (:callbacks reader))))]
+      (mapv (fn [{:keys [fn-id slot-id] :as writer}]
+              (when-let [claim (recovered target history original stamps list-uses occupied trace writer)]
+                (let [children (get heirs fn-id #{})
+                      effective (lookups/closest-binding-for-slot fn-id slot-id original)
+                      original-readers (trace original fn-id effective)]
+                  (when (every? (fn [child]
+                                  (let [inherited (lookups/closest-binding-for-slot child slot-id original)]
+                                    (and (= inherited effective)
+                                         (revisions/same-readers? history child effective original-readers trace))))
+                                children)
+                    (assoc claim :heirs children)))))
+            writers))))
+
+
 (defn- public-claim
   "Restore a public input used inside a local writer's initializer when all
    of its physical reads remain identical from the owner's birth onwards."

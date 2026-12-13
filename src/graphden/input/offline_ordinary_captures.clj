@@ -7,6 +7,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as projections]
@@ -15,6 +16,7 @@
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.versioning.storage.input :as inputs]))
@@ -22,9 +24,11 @@
 
 (def ^:private stamps [:branch-id :change-id :change-revision :created-at :author-id :author-label])
 
+
 (def ^:private writer-columns
   [:fn-id :slot-id :value-present :value :ref-fn-id :type-override-fn-id :resolver-fn-id
    :required :terminal :list-append :list-closed])
+
 
 (def ^:private address (juxt :fn-id :scope-path :target-path))
 
@@ -97,17 +101,17 @@
       (when-let [stamp (archived-writer-stamp stamps-context writer)]
         (when-let [physical (trace-readers original fn-id effective)]
           (when (revisions/same-readers? history fn-id writer physical trace-readers)
-            (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id]}]
-                                        (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id))) physical)]
+            (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
+                                         (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical)]
               (when (every? (fn [[scope path reader]]
                               (and (= reader (:ref-fn-id (by-id (peek scope))))
                                    (not (occupied [fn-id scope path])))) ports)
                 {:owner fn-id :writer id :stamp stamp :name name :inputs (set (:names legacy))
                  :position (inc (reduce max -1 (map :position present)))
                  :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
-                 :reads (mapv (fn [[scope path _]]
+                 :reads (mapv (fn [[scope path _ default?]]
                                 {:id (migration/derived-id :archived-ordinary-lexical-reader id scope path)
-                                 :fn-id fn-id :scope-path scope :target-path path :expression-kind "projection"
+                                 :fn-id fn-id :scope-path scope :target-path path :expression-kind (when-not default? "projection")
                                  :projection-scope-path [] :projection-path [slot-id] :value-present false})
                               (sort ports))}))))))))
 
@@ -130,7 +134,8 @@
           readers)))))
 
 
-(defn- inherited-claims
+(defn inherited-capture-claims
+  "Prove the archived writer and custom reader modes throughout its inheritance."
   [source target {:keys [graph latest] :as history} trace writers]
   (when (and graph (seq writers))
     (let [original (graph latest)
@@ -158,11 +163,12 @@
                     (assoc claim :heirs children)))))
             writers))))
 
+
 (defn inherited-value-claims
   "Keep one original value writer at its declaration. Every archived
    descendant must see the identical writer and physical reader addresses."
   [source target history writers]
-  (inherited-claims source target history (partial readers (fn [_ reader] (empty? (:callbacks reader)))) writers))
+  (inherited-capture-claims source target history (partial readers (fn [_ reader] (empty? (:callbacks reader)))) writers))
 
 
 (defn- public-claim
@@ -343,9 +349,12 @@
       (and (= :checked (:status analysis))
            (= [owner writer :value] [(:origin-fn-id node) (:binding-id node) (get-in node [:reference :mode])])
            (not-any? #(= [:input-field source] ((juxt :kind :address) %)) (vals (get-in analysis [:public-input :routes])))
-           (every? (fn [{:keys [id scope-path target-path]}]
-                     (let [bound (get-in analysis [:scopes scope-path :bindings [[root scope-path] target-path]])]
-                       (= [id source] [(:binding-id bound) (get-in bound [:reference :source])]))) reads)))
+           (every? (fn [{:keys [id scope-path target-path] :as row}]
+                     (let [scope (get-in analysis [:scopes scope-path])]
+                       (if (rows/default-source? row)
+                         (= source (:default-source (descriptor/find-node (:configured-contract scope) target-path)))
+                         (let [bound (get-in scope [:bindings [[root scope-path] target-path]])]
+                           (= [id source] [(:binding-id bound) (get-in bound [:reference :source])]))))) reads)))
     (catch clojure.lang.ExceptionInfo error
       (let [{:keys [type code path]} (ex-data error)]
         (if (= [:input/unresolved-contract :unknown-field] [type code])
@@ -356,22 +365,29 @@
             (throw error)))))))
 
 
+(defn verified-inherited-value-owners
+  "Return the owners whose complete groups of archived claims pass the
+   declaration, storage and rebased reader checks."
+  [base claims trusted target]
+  (let [storage (assoc target :bindings (:by-id target))
+        restored-ports (into (into #{} (map (comp :slot-id :member)) claims)
+                             (comp (mapcat :reads) (mapcat :target-path)) claims)
+        verified? (fn [{:keys [owner writer reads heirs] :as claim}]
+                    (try
+                      (let [original (get-in base [:by-id writer])]
+                        (and (= original (get-in target [:by-id writer]))
+                             (every? #(do (inputs/validate-row! storage %) true) (cons original reads))
+                             (every? (partial checked-inherited-value? target trusted restored-ports claim) (cons owner heirs))))
+                      (catch clojure.lang.ExceptionInfo error
+                        (if (= :input/invalid-row (:type (ex-data error))) false (throw error)))))]
+    (into #{} (keep (fn [[owner group]] (when (every? verified? group) owner))) (group-by :owner claims))))
+
+
 (defn verifies-inherited-values?
   "Check the stored declaration and its rebased readers wherever the owner
    can be analyzed. An independent missing field retains its diagnostic."
   [base claims trusted target]
-  (let [storage (assoc target :bindings (:by-id target))
-        restored-ports (into (into #{} (map (comp :slot-id :member)) claims)
-                             (comp (mapcat :reads) (mapcat :target-path)) claims)]
-    (try
-      (every? (fn [{:keys [owner writer reads heirs] :as claim}]
-                (let [original (get-in base [:by-id writer])]
-                  (and (= original (get-in target [:by-id writer]))
-                       (every? #(do (inputs/validate-row! storage %) true) (cons original reads))
-                       (every? (partial checked-inherited-value? target trusted restored-ports claim) (cons owner heirs)))))
-              claims)
-      (catch clojure.lang.ExceptionInfo error
-        (if (= :input/invalid-row (:type (ex-data error))) false (throw error))))))
+  (= (into #{} (map :owner) claims) (verified-inherited-value-owners base claims trusted target)))
 
 
 (defn- replay-writers
@@ -541,7 +557,7 @@
   [target graph {:keys [fn-id slot-id item-id item-owner item-position list-slot-id]}]
   (if item-id
     (let [[operand & others] (filter #(and (= :seq (:kind %)) (= list-slot-id (:slot-id %)))
-                                    (bindings/collect-bindings fn-id graph))
+                                     (bindings/collect-bindings fn-id graph))
           item (get (:items operand) item-position)
           writer (get-in graph [:binding-by-fn-slot [item-owner list-slot-id]])
           fragment (:id writer)
@@ -586,7 +602,7 @@
                         (let [readers (parsed-captures/stable-list-writer-readers evidence graph enclosing writer)]
                           (when (every? (partial exact-list-reader? target graph) readers)
                             readers)))
-                claims (inherited-claims source target history trace writers)
+                claims (inherited-capture-claims source target history trace writers)
                 expected (set (:names (surface/surface-names route original)))
                 verify (fn [candidate]
                          (and (verifies-inherited-values? target claims trusted candidate)
@@ -597,7 +613,7 @@
                                        (= expected (into #{} (map :name) (get-in public [:root :fields])))
                                        (= (into #{} (map vector) expected)
                                           (into #{} (keep (fn [[path entry]]
-                                                           (when (= :input-field (:kind entry)) path))) (:routes public)))))
+                                                            (when (= :input-field (:kind entry)) path))) (:routes public)))))
                                 (catch clojure.lang.ExceptionInfo error
                                   (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                                     false

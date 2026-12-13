@@ -14,13 +14,14 @@
     [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
-    [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-filter-predicates :as filter-predicates]
+    [graphden.input.offline-form-captures :as form-captures]
+    [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
-    [graphden.input.offline-layout :as layout]
     [graphden.input.offline-json-readers :as json-readers]
+    [graphden.input.offline-layout :as layout]
     [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
     [graphden.input.offline-list-returns :as list-returns]
     [graphden.input.offline-lists :as lists]
@@ -37,9 +38,9 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-transport :as transport]
+    [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
-    [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
@@ -221,7 +222,8 @@
                instances (ordinary-captures/replay-service-instances source queries original trusted)
                usages (ordinary-captures/replay-type-usages source instances original trusted)
                validation (ordinary-captures/replay-request-validation source usages original trusted)
-               compatibility (ordinary-captures/replay-compatibility-reason source validation original trusted (:prepared field-domains))]
+               forms (form-captures/replay source validation original trusted)
+               compatibility (ordinary-captures/replay-compatibility-reason source forms original trusted (:prepared field-domains))]
            (picker/replay source compatibility original)))
       inherited)))
 

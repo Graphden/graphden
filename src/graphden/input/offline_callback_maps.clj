@@ -46,28 +46,32 @@
 
 (defn- map-reads
   [graph owner writer abi absent]
-  (let [sample #(observed graph owner writer abi %)
-        readers (keys absent)
+  (let [sample (memoize #(observed graph owner writer abi %))
+        readers (set (keys absent))
         named (into (set (:parameters abi)) (keep :name) readers)
         physical (into (set (keys (:positional abi))) (map :slot-id) readers)
         keys (into named physical)
-        samples (into {} (map #(vector % (sample #{%}))) keys)
-        all (sample keys)
-        same-readers? #(and (map? %) (= (set readers) (set (clojure.core/keys %))))]
-    (when (and (seq absent) (every? same-readers? (into [all (sample named) (sample physical)] (vals samples))))
-      (let [domains (key-domains absent samples)
-            reads (into []
-                        (map (fn [[reader origins]]
-                               (let [candidates (domains reader)
-                                     selected (into #{} (keep :envelope-key) (get all reader))]
-                                 (when (and (= 1 (count origins)) (<= (count candidates) 2)
-                                            (set/subset? selected candidates)
-                                            (= (if (seq candidates) 1 0) (count selected)))
-                                   {:reader reader :fallback (first origins)
-                                    :keys (when (seq selected)
-                                            (into [(first selected)] (sort-by str (set/difference candidates selected))))}))))
-                        (sort-by (comp (juxt :uses :slot-id :fn-id) key) absent))]
-        (when (every? some? reads) reads)))))
+        same-readers? #(and (map? %) (= readers (set (clojure.core/keys %))))]
+    (when (and (seq readers) (every? #(same-readers? (sample %)) [keys named physical]))
+      (when-let [samples (reduce (fn [proven key]
+                                   (let [events (sample #{key})]
+                                     (if (same-readers? events)
+                                       (assoc proven key events)
+                                       (reduced nil)))) {} keys)]
+        (let [all (sample keys)
+              domains (key-domains absent samples)
+              reads (into []
+                          (map (fn [[reader origins]]
+                                 (let [candidates (domains reader)
+                                       selected (into #{} (keep :envelope-key) (get all reader))]
+                                   (when (and (= 1 (count origins)) (<= (count candidates) 2)
+                                              (set/subset? selected candidates)
+                                              (= (if (seq candidates) 1 0) (count selected)))
+                                     {:reader reader :fallback (first origins)
+                                      :keys (when (seq selected)
+                                              (into [(first selected)] (sort-by str (set/difference candidates selected))))}))))
+                          (sort-by (comp (juxt :uses :slot-id :fn-id) key) absent))]
+          (when (every? some? reads) reads))))))
 
 
 (defn- ordered-lookup

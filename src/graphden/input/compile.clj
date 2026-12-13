@@ -64,6 +64,8 @@
                                             (when (or resolver-argument? (and (= :supplied op) (not optional-native-read?)))
                                               [address [(or (get-in plan [:host-input-domains address])
                                                             (callback-input/read-type (::callback-input/primary-reads plan) address type)
+                                                            (type-expression/optional-read-type analysis (:expressions plan)
+                                                                                                (:scopes plan) address type)
                                                             type)]])))
                                  (:expressions plan))
                            (:value-obligations plan))

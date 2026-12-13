@@ -3,7 +3,8 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (deftest native-type-decoder-preserves-its-wire-values-at-a-proved-reader
@@ -77,3 +78,32 @@
                          expressions scopes declared)))
         (is (nil? (build (assoc-in analysis [:scopes [] :metadata-proofs projection :asserted-type] :keyword)
                          expressions scopes declared)))))))
+
+
+(deftest archived-optional-type-input-preserves-nil-at-projections
+  (let [owner (random-uuid)
+        scope [owner []]
+        slot (random-uuid)
+        source [scope [slot]]
+        reader [scope [(random-uuid)]]
+        declared [:union :keyword :text [:list :any] [:map :keyword :any]]
+        annotation (ids/fn-id "core.refinements" :type-expression)
+        binding (ids/binding-id owner slot)
+        proof {:binding-id binding :address source :type-policy :accepted :asserted-type declared
+               :type-override-fn-id annotation
+               :policy-row {:id binding :fn-id owner :scope-path [] :target-path [slot] :type-override-fn-id annotation}}
+        frame {:fn-id owner
+               :configured-contract {:fields [{:id slot :type declared :required false}]}
+               :metadata-proofs {binding proof}
+               :bindings {reader {:expression {:kind :projection :scope scope :path [slot]}
+                                  :reference {:mode :projection :source source}}}}
+        expressions {source {:op :supplied :type declared}
+                     reader {:op :read :source source :type declared}}
+        check #(type-expression/optional-read-type {:scopes {[] %1}} expressions {} %2 declared)
+        expected (types/make-union [:null declared])]
+    (is (= expected (check frame source) (check frame reader)))
+    (is (nil? ((validator/build (check frame reader)) nil)))
+    (is (thrown? clojure.lang.ExceptionInfo ((validator/build (check frame reader)) 7)))
+    (is (nil? (check (assoc-in frame [:configured-contract :fields 0 :required] true) reader)))
+    (is (nil? (check (assoc-in frame [:metadata-proofs binding :policy-row :fn-id] (random-uuid)) reader)))
+    (is (nil? (check (assoc-in frame [:bindings reader :reference :source] reader) reader)))))

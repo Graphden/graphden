@@ -1,6 +1,7 @@
 (ns graphden.input.type-expression-abi
   "Provenance and validators for values returned by the native JSON type decoder."
   (:require
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -17,6 +18,7 @@
 
 
 (def ^:private decode-id (ids/fn-id "web.crud" :json-to-type))
+(def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
 (def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
@@ -155,6 +157,43 @@
          (domain/native? analysis scopes scope (ids/fn-id namespace name) args return #{}))))
 
 
+(defn optional-read-type
+  "An optional archived type-expression argument may carry nil through identity reads."
+  [analysis expressions scopes address expected]
+  (when (types/union-type? expected)
+    (loop [[scope path :as at] address seen #{}]
+      (when-not (seen at)
+        (let [{:keys [op source]} (expressions at)
+              frame (get-in analysis [:scopes (second scope)])
+              binding (get-in frame [:bindings at])
+              visited (conj seen at)]
+          (case op
+            :read
+            (when (and (= :projection (get-in binding [:reference :mode]))
+                       (= source (get-in binding [:reference :source]))
+                       (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
+                       (not (get-in binding [:reference :presence-source])))
+              (recur source visited))
+
+            :invoke
+            (when-let [producer (domain/value-scope analysis expressions at)]
+              (when (domain/native? analysis scopes producer const-id '{:value a} 'a #{})
+                (recur [producer (get-in scopes [producer :argument-paths :value])] visited)))
+
+            :supplied
+            (let [field (descriptor/find-node (:configured-contract frame) path)]
+              (when (and (nil? binding) (= 1 (count path)) (false? (:required field)) (= expected (:type field))
+                         (some (fn [{:keys [binding-id policy-row] :as proof}]
+                                 (and (= binding-id (ids/binding-id (:fn-id frame) (first path)))
+                                      (= [at :accepted expected type-expression-id]
+                                         (mapv proof [:address :type-policy :asserted-type :type-override-fn-id]))
+                                      (= [binding-id (:fn-id frame) [] path type-expression-id nil]
+                                         (mapv policy-row [:id :fn-id :scope-path :target-path :type-override-fn-id :expression-kind]))))
+                               (vals (:metadata-proofs frame))))
+                (types/make-union [:null expected])))
+            nil))))))
+
+
 (defn read-check
   "Retain the decoder's actual wire domain along a verified closed-record
    operand, an unchanged projection, or a native type inspection."
@@ -176,11 +215,12 @@
           (when (some #{decoded} checks) (->DecodedOperands checks))))
 
       (= declared expected)
-      (when (and (or (and (#{:read :invoke} op) (not-any? #{path} (vals (get-in scopes [scope :argument-paths]))))
-                     (decoder-consumer? analysis scopes address)
-                     (decoded-position? analysis expressions scopes address declared))
-                 (decoded? analysis expressions scopes address declared))
-        (->DecodedType))
+      (or (when (and (or (and (#{:read :invoke} op) (not-any? #{path} (vals (get-in scopes [scope :argument-paths]))))
+                         (decoder-consumer? analysis scopes address)
+                         (decoded-position? analysis expressions scopes address declared))
+                     (decoded? analysis expressions scopes address declared))
+            (->DecodedType))
+          (optional-read-type analysis expressions scopes address expected))
 
       (and (types/union-type? declared) (= expected (types/make-union [:null declared])))
       (when (decoder-consumer? analysis scopes address)

@@ -41,20 +41,35 @@
       :default)))
 
 
-(defn- relay-entry
-  [target graph {:keys [fn-id slot-id uses item-id]} depth]
-  (let [prefix (subvec uses 0 depth)
-        suffix (subvec uses depth)
-        callee (get-in target [:by-id (peek prefix) :ref-fn-id])
-        input-type (get-in target [:fns callee :input-type-fn-id])
+(defn- relay-path
+  [target callee slot-id]
+  (let [input-type (get-in target [:fns callee :input-type-fn-id])
         [member & duplicate] (filter #(= slot-id (:slot-id %)) (get-in target [:members input-type]))
         [relay & others] (filter #(= ["projection" [] [slot-id]]
                                      ((juxt :expression-kind :projection-scope-path :projection-path) %))
-                                 (get-in target [:bindings callee]))
-        field (some-> (get-in target [:fields slot-id :name]) keyword)]
-    (when (and member (empty? duplicate) (nil? (:input-default member)) relay (empty? others) field
-               (= [suffix [slot-id] false] (mapv relay [:scope-path :target-path :value-present]))
+                                 (get-in target [:bindings callee]))]
+    (when (and member (empty? duplicate) (nil? (:input-default member)) relay (empty? others)
+               (= [[slot-id] false] (mapv relay [:target-path :value-present]))
                (not-any? some? (map relay [:type-override-fn-id :resolver-fn-id :required :terminal])))
+      (not-empty (:scope-path relay)))))
+
+
+(defn- relay-chain?
+  [target start slot-id uses]
+  (loop [callee start remaining uses]
+    (when-let [path (relay-path target callee slot-id)]
+      (when (and (<= (count path) (count remaining)) (= path (subvec remaining 0 (count path))))
+        (or (= path remaining)
+            (recur (get-in target [:by-id (peek path) :ref-fn-id]) (subvec remaining (count path))))))))
+
+
+(defn- relay-entry
+  [target graph {:keys [fn-id slot-id uses item-id]} chain? depth]
+  (let [prefix (subvec uses 0 depth)
+        suffix (subvec uses depth)
+        callee (get-in target [:by-id (peek prefix) :ref-fn-id])
+        field (some-> (get-in target [:fields slot-id :name]) keyword)]
+    (when (and field (if chain? (relay-chain? target callee slot-id suffix) (= suffix (relay-path target callee slot-id))))
       (let [{:keys [accepted]} (surface/surface-names callee graph)
             entries (surface/surface-entries callee graph)
             observed (when (disjoint-names? entries accepted)
@@ -64,10 +79,17 @@
           [callee prefix])))))
 
 
+(defn- type-port-destination
+  [target graph {:keys [uses] :as reader}]
+  (if-let [[callee prefix] (some (partial relay-entry target graph reader true) (range 1 (count uses)))]
+    (assoc reader :fn-id callee :uses prefix)
+    reader))
+
+
 (defn- capture-destination
   [target graph {:keys [uses] :as reader}]
   (if-let [[callee prefix] (when-not (::ordinary/default-source? reader)
-                             (some (partial relay-entry target graph reader) (reverse (range 1 (count uses)))))]
+                             (some (partial relay-entry target graph reader false) (reverse (range 1 (count uses)))))]
     (assoc reader :fn-id callee :uses prefix)
     reader))
 
@@ -169,9 +191,10 @@
 
 
 (defn- type-port-sites
-  [target approved? destination graph owner {:keys [slot-id]}]
+  [target approved? destination graph owner {:keys [slot-id type-override-fn-id]}]
   (let [field (some-> (get-in target [:fields slot-id :name]) keyword)]
-    (when (and field (get-in graph [:slot-map slot-id :required])
+    (when (and field (or (get-in graph [:slot-map slot-id :required])
+                         (= type-override-fn-id (ids/fn-id "core.refinements" :type-expression)))
                (contains? (:accepted (surface/surface-names owner graph)) field))
       (when-let [{:keys [entries markers profiles]} (public-arguments graph owner)]
         (let [selected (set (:readers (routes/supplied-reader-ownership graph owner field)))
@@ -251,29 +274,38 @@
         (range (count scope))))
 
 
+(defn- projected-site
+  [target scope [slot-id :as path]]
+  (loop [scope scope]
+    (when (<= (count scope) 64)
+      (if-let [relay (when (= 1 (count path)) (relay-path target (get-in target [:by-id (peek scope) :ref-fn-id]) slot-id))]
+        (recur (into scope relay))
+        [scope path]))))
+
+
 (defn- typed-relay-groups
   ;; The callee already forwards its input to every original reader. Only
   ;; replace a caller's synthesized projections when they cover that same set.
   [target origins versions writers stamps {:keys [owner member reads]}]
   (let [field (:slot-id member)
         bindings (:by-id target)
-        local (set (map (juxt :scope-path :target-path) reads))
+        local (into #{} (map #(projected-site target (:scope-path %) (:target-path %))) reads)
         groups (group-by (fn [row]
-                           [(:fn-id row) (invocation-prefix bindings owner (:scope-path row))])
-                         (filter #(= ["projection" [] [field]]
-                                     (mapv % [:expression-kind :projection-scope-path :projection-path]))
+                           [(:fn-id row) (invocation-prefix bindings owner (:scope-path row)) (first (:projection-path row))])
+                         (filter #(and (= ["projection" []] (mapv % [:expression-kind :projection-scope-path]))
+                                       (= 1 (count (:projection-path %))))
                                  (vals bindings)))]
-    (keep (fn [[[outer scope] rows]]
+    (keep (fn [[[outer scope source-field] rows]]
             (when (and (seq scope) (not= owner outer) (not (contains? origins [[outer scope] [field]])))
-              (when-let [writer (writers (ids/binding-id outer field))]
+              (when-let [writer (writers (ids/binding-id outer source-field))]
                 (when-let [stamp (ordinary/archived-writer-stamp stamps writer)]
-                  (let [ports (into #{} (map #(vector (subvec (:scope-path %) (count scope)) (:target-path %))) rows)
+                  (let [ports (into #{} (map #(projected-site target (subvec (:scope-path %) (count scope)) (:target-path %))) rows)
                         derived? (fn [row]
                                    (and (= (:id row) (origins (binding-address row))
                                            (migration/derived-id :archived-ordinary-lexical-reader
                                                                  (:id writer) (:scope-path row) (:target-path row)))
                                         (= [(ordinary/projection-version stamp row)] (versions (:id row)))))]
-                    (when (and (= local ports) (= (count local) (count rows)) (every? derived? rows))
+                    (when (and (not (contains? local nil)) (= local ports) (= (count local) (count rows)) (every? derived? rows))
                       (let [new (assoc (first rows)
                                        :id (migration/derived-id :archived-typed-input-relay (:id writer) scope [field])
                                        :scope-path scope :target-path [field])]
@@ -326,7 +358,7 @@
           uses (scoped/list-uses source (:by-id target) lists branch)
           occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals (:by-id target)))
           ancestors (into #{} (mapcat :parent-ids) (:fn source))
-          destination (memoize (partial capture-destination target))
+          destination (memoize (partial type-port-destination target))
           trace (memoize (partial type-port-sites target approved? destination))
           claims (into [] (comp (remove (comp ancestors :fn-id))
                                 (keep (partial type-port-claim target history (graph latest) stamps uses occupied trace)))
@@ -348,9 +380,11 @@
 
 
 (defn- replay-pass
-  [source plan {:keys [graph] :as history} trusted type-ports?]
+  [source plan {:keys [graph] :as history} trusted phase]
   (if graph
     (let [target (ordinary/index-target source plan)
+          type-ports? (not= :values phase)
+          required? (= :required-types phase)
           route (ids/fn-id "app.routes" :api-value-form)
           reachable (when (get-in target [:fns route])
                       (try
@@ -361,7 +395,8 @@
           form-namespace (get-in target [:fns (ids/fn-id "app.forms" :value-form) :namespace-id])
           writers (filterv #(and (unresolved (:id %))
                                  (if type-ports?
-                                   (and (nil? (:ref-fn-id %)) (false? (:value-present %)) (uuid? (:type-override-fn-id %)))
+                                   (and (nil? (:ref-fn-id %)) (false? (:value-present %)) (uuid? (:type-override-fn-id %))
+                                        (= required? (get-in target [:fields (:slot-id %) :required])))
                                    (or (uuid? (:ref-fn-id %)) (true? (:value-present %))))
                                  (= form-namespace (get-in reachable [(:fn-id %) :namespace-id]))
                                  (contains? reachable (:fn-id %))) (:binding source))]
@@ -396,8 +431,9 @@
    independent group to the usual type checker."
   [source plan history trusted]
   (loop [current plan]
-    (let [values (replay-pass source current history trusted false)]
-      (if (= current values)
-        (let [typed (replay-pass source values history trusted true)]
-          (if (= values typed) typed (recur typed)))
-        (recur values)))))
+    (let [candidate (or (some (fn [phase]
+                                (let [updated (replay-pass source current history trusted phase)]
+                                  (when-not (= current updated) updated)))
+                              [:values :required-types :optional-types])
+                        current)]
+      (if (identical? current candidate) current (recur candidate)))))

@@ -134,6 +134,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             anchorEl,
             excludeIds: [fnId],
             expectedType: pickerType,
+            waitForCompatibility: false, // Preview checks the chosen ref in the edited scope.
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;
               reopen({text: literal, ref: picked, nullValue: previousNull, scalarDraft: previousScalar, format: previousFormat});

@@ -126,8 +126,7 @@ function openFnPicker(opts) {
   // so for a callable slot it called `str-upper` (→ text) incompatible with
   // `(item:a) → b`, and a reader who typed the name and clicked in that
   // first second got the mismatch explainer for a perfectly good pick
-  // (lesson 18 walk). Pending rows render neutral; a click on
-  // one waits for the verdict, then picks or explains.
+  // (lesson 18 walk). Pending rows render neutral until the verdict arrives.
   let serverFailed = false;
   let loadPromise = null;
 
@@ -324,10 +323,8 @@ function openFnPicker(opts) {
   // -------- Pick / explainer wiring --------
 
   // The reader chose a row: pick it, or — for a row the checker rejects —
-  // open the explainer. While the server verdict is still in flight the
-  // choice WAITS for it (the row is neutral on screen; the candidate is
-  // re-read afterwards, since the list was rebuilt), so a fast reader can
-  // never be told a good fn is a mismatch.
+  // open the explainer. Callers can check a picked ref in their own preview.
+  // Other callers wait for an in-flight verdict before explaining a mismatch.
   async function choose(c, rowEl) {
     if (fnPickerEl !== el) return;
     let cur = c;
@@ -335,7 +332,7 @@ function openFnPicker(opts) {
       status.textContent = c.reason || 'This ancestor is unavailable.';
       return;
     }
-    if (expected && !serverLoaded && !serverFailed && loadPromise) {
+    if (opts.waitForCompatibility !== false && expected && !serverLoaded && !serverFailed && loadPromise) {
       await loadPromise;
       if (fnPickerEl !== el) return;
       cur = candidates.find((x) => x.qualified === c.qualified) || c;
@@ -704,7 +701,7 @@ function openFnPicker(opts) {
   render();
   if (fnPickerEl !== el) return;
   // Augment the loaded candidates with the whole-graph type-compatible set
-  // (no-op unless an expected type was supplied); `choose` awaits it.
+  // (no-op unless an expected type was supplied).
   loadPromise = loadTypedCandidates();
 
   // Filter loaded candidates immediately; debounce whole-graph search and

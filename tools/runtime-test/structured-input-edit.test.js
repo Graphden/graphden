@@ -10,14 +10,29 @@ const source = fs.readFileSync(path.join(__dirname,
 
 async function run() {
   const requests = [];
+  const buttons = new Map();
+  let picker;
   let popover;
+  let previewError = false;
+  const element = () => ({
+    setAttribute() {},
+    addEventListener(event, callback) {
+      if (event === 'click') buttons.set(this.textContent, callback);
+    },
+  });
   const ctx = vm.createContext({
     API: {api_structured_input_preview: '/preview', api_structured_input_apply: '/apply'},
     dereferenceType: type => type,
     structuredRunValueKind: type => type,
+    document: {createElement: element},
+    closeInlineEdit() {},
+    openFnPicker: config => { picker = config; },
     openInlineEditPopover: config => { popover = config; },
     authFetch: async (url, {body}) => {
       requests.push([url, JSON.parse(body)]);
+      if (url === '/preview' && previewError) {
+        return {ok: false, json: async () => ({ok: false, error: 'Reference is incompatible'})};
+      }
       return {ok: true, json: async () => ({ok: true, 'expected-state': 'preview', 'expected-version': 'version'})};
     },
   });
@@ -37,10 +52,26 @@ async function run() {
   ctx.openStructuredInputPopover({}, target, 'edit', field);
   await popover.doSave(null, {isConnected: true});
   const edit = {action: 'edit', 'fn-id': 'owner', 'binding-id': 'binding', 'ref-fn-id': 'reference'};
-  assert.deepEqual(requests, [
+  assert.deepEqual(requests.splice(0), [
     ['/preview', edit],
     ['/apply', {...edit, 'expected-state': 'preview', 'expected-version': 'version'}],
   ]);
+
+  ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', {path: field.path, type: field.type});
+  const host = {appendChild() {}};
+  popover.makeControl(host);
+  buttons.get('Choose function')();
+  assert.equal(picker.expectedType, 'text');
+  assert.equal(picker.waitForCompatibility, false);
+  picker.onPick({id: 'picked', name: 'picked'});
+  const control = popover.makeControl(host);
+  const bind = {action: 'bind', 'fn-id': 'owner', path: ['profile', 'name'], 'ref-fn-id': 'picked'};
+  previewError = true;
+  await assert.rejects(() => popover.doSave(control, {isConnected: true}), /Reference is incompatible/);
+  assert.deepEqual(requests.splice(0), [['/preview', bind]]);
+  previewError = false;
+  await popover.doSave(control, {isConnected: true});
+  assert.deepEqual(requests, [['/preview', bind], ['/apply', {...bind, 'expected-state': 'preview'}]]);
 }
 
 run().catch(error => {

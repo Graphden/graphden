@@ -15,6 +15,7 @@
     [graphden.input.offline-layout-domains :as layout-domains]
     [graphden.input.offline-layout-elements :as elements]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -539,8 +540,9 @@
                      current-index (target-index current)
                      typed (checked-plan guarded #(layout-domains/replay source guarded current current-index trusted prepared all-targets?))
                      restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))
-                     methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))]
-                 (form-captures/replay-reference-group source methods history trusted
+                     methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))
+                     pages (checked-plan methods #(rendered-page/replay source methods history trusted))]
+                 (form-captures/replay-reference-group source pages history trusted
                                                        (ids/fn-id "app.execution" :_partial-service-popover-body)
                                                        #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
                guarded)))

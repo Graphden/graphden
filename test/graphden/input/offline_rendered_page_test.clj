@@ -1,0 +1,53 @@
+(ns graphden.input.offline-rendered-page-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-rendered-page :as rendered]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest html-child-relays-retain-their-writer-and-version
+  (let [inner (random-uuid)
+        preview (ids/fn-id "app.editor" :_pv-page-html)
+        page (ids/fn-id "app.page" :html-page-rendered)
+        root (random-uuid)
+        nested (random-uuid)
+        stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid) :change-revision 1}
+        order [:title :head :body :scripts]
+        options (zipmap order (repeatedly #(hash-map :field (random-uuid))))
+        slot #(get-in options [% :field])
+        transferred #(migration/derived-id :public-html-field (slot %))
+        members (mapv (fn [key] {:id (random-uuid) :slot-id (slot key) :fn-id nested}) [:title :head :scripts])
+        rows (vec (for [owner [inner preview] key order]
+                    (cond-> {:id (ids/binding-id owner (slot key)) :fn-id owner :scope-path [] :target-path [(slot key)]}
+                      (= inner owner) (assoc :type-override-fn-id (ids/primitive-fn-id :sequence))
+                      (and (= preview owner) (#{:head :scripts} key)) (assoc :expression-kind "ref" :ref-fn-id (random-uuid)))))
+        version (fn [fk row] (assoc (merge stamp row) :id (random-uuid) fk (:id row)))
+        data {:fn-slot members :fn-slot-version (mapv (partial version :fn-slot-id) members)
+              :input-binding rows :input-binding-version (mapv (partial version :input-binding-id) rows)}
+        target {:fns {page {:input-type-fn-id root} inner {:input-type-fn-id nested}}
+                :members {root [{:position 0}] nested members} :bindings (group-by :fn-id rows)}
+        issues (into [{:code :rename-projection-required :entity :fn :id preview}
+                      {:code :rename-projection-required :entity :fn :id inner}]
+                     (for [{:keys [fn-id target-path id]} rows :when (or (= preview fn-id) (= [(slot :body)] target-path))]
+                       {:code :cross-reference-input :entity :binding :id id}))
+        plan {:exceptions issues :additions data
+              :mapping {:binding-origins (into {} (map (juxt (juxt (juxt :fn-id :scope-path) :target-path) :id)) rows)}}
+        replay #(#'rendered/amend % target options {:direct #{preview} :inner inner :stamp stamp :order order})
+        result (replay plan)
+        stored (into {} (map (juxt :id identity)) (get-in result [:additions :input-binding]))
+        versions (into {} (map (juxt :input-binding-id identity)) (get-in result [:additions :input-binding-version]))]
+    (is (empty? (:exceptions result)))
+    (is (= (mapv transferred order)
+           (mapv :slot-id (filter #(= root (:fn-id %)) (get-in result [:additions :fn-slot])))))
+    (doseq [{:keys [id input-binding-id]} (:input-binding-version data)]
+      (is (= id (:id (versions input-binding-id))))
+      (is (= (dissoc (stored input-binding-id) :id)
+             (select-keys (versions input-binding-id) (keys (dissoc (stored input-binding-id) :id))))))
+    (doseq [[key alias] [[:title :pv-title] [:body :pv-body]]]
+      (let [id (ids/binding-id preview (slot key))]
+        (is (= id (get-in result [:mapping :binding-origins [[preview []] [(transferred key)]]])))
+        (is (= [(ids/slot-id preview alias)] (:projection-path (stored id))))))
+    (is (nil? (replay (assoc-in plan [:additions :fn-slot-version 0 :change-revision] 2))))
+    (is (nil? (replay (assoc-in plan [:mapping :binding-origins [[preview []] [(transferred :title)]]] (random-uuid)))))
+    (is (nil? (replay (update plan :exceptions pop))))))

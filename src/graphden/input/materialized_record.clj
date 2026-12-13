@@ -91,31 +91,51 @@
          (= expected (:type (expressions address)) (metadata/asserted-read-type node binding actual)))))
 
 
+(defn- plain-field?
+  [type]
+  (not (types/type-any? types/element-collection?
+                        (if (types/list-type? type) (types/list-elem type) type))))
+
+
+(defn- shallow-zipmap-field?
+  [type]
+  (cond
+    (types/union-type? type) (every? shallow-zipmap-field? (types/union-members type))
+    (types/list-type? type) (= :any (types/list-elem type))
+    (types/set-type? type) (let [element (second type)]
+                             (every? #{:keyword :null} (or (types/union-members element) [element])))
+    (types/map-type? type) (= [:map :keyword :any] type)
+    (types/refine-type? type) (types/primitive? (types/refine-base type))
+    :else (types/primitive? type)))
+
+
+(defn- checked-result?
+  [analysis expressions scopes invocation producer expected-type]
+  (and (exact-record-edge? analysis expressions invocation expected-type)
+       (= expected-type (get-in analysis [:scopes (second producer) :signature :return]))
+       (let [plain? (every? plain-field? (vals expected-type))
+             {:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
+         (or (and plain?
+                  (or (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
+                           (= expected-type (types/resolve-alias return)))
+                      (checked-call-result? analysis expressions scopes producer expected-type)))
+             (and (or plain? (every? shallow-zipmap-field? (vals expected-type)))
+                  (zipmap/closed-record-result? analysis expressions scopes producer expected-type))))))
+
+
 (defn proof
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
-             (types/record-type? expected-type)
-             (every? (fn [type]
-                       (not (types/type-any? types/element-collection?
-                                             (if (types/list-type? type) (types/list-elem type) type))))
-                     (vals expected-type)))
+             (types/record-type? expected-type))
     (when-let [invocation (invocation-address analysis expressions address expected-type)]
       (when-let [producer (domain/value-scope analysis expressions invocation)]
-        (let [{:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
-          (when (or (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
-                         (exact-record-edge? analysis expressions invocation expected-type)
-                         (= expected-type (types/resolve-alias return)
-                            (get-in analysis [:scopes (second producer) :signature :return])))
-                    (and (= invocation address)
-                         (pinned-identity? analysis expressions scopes address producer expected-type))
-                    (and (exact-record-edge? analysis expressions invocation expected-type)
-                         (= expected-type (get-in analysis [:scopes (second producer) :signature :return]))
-                         (or (checked-call-result? analysis expressions scopes producer expected-type)
-                             (zipmap/closed-record-result? analysis expressions scopes producer expected-type))))
-            (try
-              (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
-              (catch clojure.lang.ExceptionInfo error
-                (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error))))))))))
+        (when (or (checked-result? analysis expressions scopes invocation producer expected-type)
+                  (and (= invocation address) (every? plain-field? (vals expected-type))
+                       (pinned-identity? analysis expressions scopes address producer expected-type)))
+          (try
+            (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
+            (catch clojure.lang.ExceptionInfo error
+              (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error)))))))))
 
 
 (defn- field-check

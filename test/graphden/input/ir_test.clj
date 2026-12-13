@@ -783,6 +783,40 @@
     (is (nil? (proof analysis (assoc-in expressions [address :binding-id] (random-uuid)))))))
 
 
+(deftest a-closed-zipmap-checks-shallow-collection-unions-on-demand
+  (let [domain [:union :text [:list :any]]
+        expected {:name :text :payload domain}
+        {:keys [analysis scopes expressions owner tail]} (zipmap-list-fixture :vals 'v [:list domain])
+        writer (random-uuid)
+        invocation [[owner []] [(random-uuid)]]
+        scope (fn [[root path]] [root (into [writer] path)])
+        address (fn [[use path]] [(scope use) path])
+        producer (scope [owner []])
+        checked-binding {:binding-id writer :expected-type expected
+                         :expression {:kind :ref :fn-id owner}
+                         :reference {:mode :value :actual-type expected}}
+        source (assoc-in analysis [:scopes [] :signature :return] expected)
+        nodes (into {[] {:bindings {invocation checked-binding}}}
+                    (map (fn [[path node]]
+                           [(into [writer] path)
+                            (update node :bindings #(into {} (map (fn [[at entry]] [(address at) entry])) %))]))
+                    (:scopes source))
+        lowered (into {invocation {:op :invoke :type expected :binding-id writer :target-id owner :scope producer}}
+                      (map (fn [[at expression]]
+                             [(address at) (cond-> expression (:scope expression) (update :scope scope))]))
+                      expressions)
+        natives (into {} (map (fn [[use abi]] [(scope use) abi])) scopes)
+        obligation {:address invocation :expected-type expected :trigger :container-materialization}
+        proof #(materialized-record/proof {:scopes nodes} % natives obligation)
+        receipt (proof lowered)
+        check (materialized-record/build-check receipt)
+        payload (lazy-seq (throw (ex-info "Unexpected realization" {})))]
+    (is (= expected (:type receipt)))
+    (is (identical? payload (:payload (check {:name "example" :payload payload}))))
+    (is (thrown? clojure.lang.ExceptionInfo (:payload (check {:name "example" :payload false}))))
+    (is (nil? (proof (assoc lowered (address tail) {:op :supplied :type [:list domain]}))))))
+
+
 (deftest prefixed-zipmap-keys-check-text-at-the-original-supplied-tail
   (let [expected [:list [:union :keyword :text]]
         {:keys [analysis scopes expressions address tail items]} (zipmap-list-fixture :keys 'k expected)

@@ -20,6 +20,7 @@
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.mapped-sequence :as mapped-records]
+    [graphden.input.materialized-choice :as materialized-choice]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
@@ -800,7 +801,8 @@
                   (or (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
                       (when (and (empty? additional-types)
                                  (or (try-result/read-type analysis expressions scopes closures address expected-type)
-                                     (conditional/shallow-record-result-type analysis expressions scopes address expected-type))
+                                     (conditional/shallow-record-result-type analysis expressions scopes address expected-type)
+                                     (materialized-choice/result-type analysis expressions scopes address expected-type))
                                  (validatable-type? expected-type))
                         expected-type)
                       (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
@@ -1361,6 +1363,12 @@
                 (assoc-in plan [:value-obligations address] [expected-type])
                 (and (= :container-type kind) (contains? native-records address))
                 (assoc-in plan [:value-obligations address] [(native-records address)])
+                (and (= :container-type kind) (= :container-materialization trigger)
+                     (= [[:union :null [:map :keyword :any]]] additional-types)
+                     (native-argument? analysis address "core.collections" :assoc :map)
+                     (when-let [source (record-projection analysis expressions address expected-type)]
+                       (= expected-type (get-in expressions [source :type]) (:type (native-records source)))))
+                (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
                 (and (= :container-type kind) (= :container-materialization trigger) (empty? additional-types)
                      (= expected-type (:type (get expressions address)))
                      (when-let [source (materialized-record-source analysis expressions address expected-type)]

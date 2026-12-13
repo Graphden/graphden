@@ -234,3 +234,74 @@
                    (every? (fn [i] (allowed? row (subvec scope-path (inc i))))
                            (keep-indexed (fn [i id] (when (calls id) i)) scope-path)))
                  rows))))
+
+
+(defn- original-value
+  [analysis address]
+  (loop [at address seen #{}]
+    (when (and at (not (seen at)))
+      (let [binding (get-in analysis [:scopes (second (first at)) :bindings at])
+            source (get-in binding [:reference :source])]
+        (if (and source (same-read? analysis at source))
+          (recur source (conj seen at))
+          at)))))
+
+
+(defn- failure-tag-input
+  [analysis root path]
+  (let [test (child analysis path (port analysis root path :test) :value)
+        get (child analysis test (port analysis root test :a) :value)]
+    (when (and (= (ids/fn-id "core.logic" :if) (native analysis path))
+               (= (ids/fn-id "core.logic" :equal?) (native analysis test))
+               (= (ids/fn-id "core.collections" :get) (native analysis get))
+               (checked-literal? (port analysis root test :b) false)
+               (checked-literal? (port analysis root get :key) :ok)
+               (checked-literal? (port analysis root get :default) nil))
+      (original-value analysis (:address (port analysis root get :coll))))))
+
+
+(defn- preserved-map-input
+  [analysis root path]
+  (let [source (original-value analysis (:address (port analysis root path :map)))
+        [scope] source
+        binding (get-in analysis [:scopes (second scope) :bindings source])
+        identity (child analysis (second scope) binding :value)]
+    (if (= (ids/fn-id "core.logic" :const) (native analysis identity))
+      (original-value analysis (:address (port analysis root identity :value)))
+      source)))
+
+
+(defn successful-build-reads?
+  "Every stage passes through its input when the failure tag is false and
+   replaces only :nodes on success. Follow that input to the original build."
+  [analysis root supply native-build success typed-paths]
+  (let [selected (fn [path] (child analysis path (port analysis root path :else) :value))
+        outer (second (first supply))
+        used (selected outer)
+        choose (fn [path]
+                 (let [early (original-value analysis (:address (port analysis root path :then)))]
+                   (when (and early (= early (failure-tag-input analysis root path))) early)))]
+    (when (and (= supply (choose outer)) (seq used) (seq typed-paths)
+               (every? #(and (<= (count used) (count %)) (= used (subvec % 0 (count used)))) typed-paths))
+      (loop [at supply seen #{}]
+        (when-not (seen at)
+          (let [scope (second (first at))
+                condition (child analysis scope (get-in analysis [:scopes scope :bindings at]) :value)
+                prior (choose condition)
+                outcome (selected condition)
+                producer (native analysis outcome)]
+            (when prior
+              (cond
+                (= producer (ids/fn-id "core.system" :try))
+                (let [body (child analysis outcome (port analysis root outcome :body) :graph-callable)
+                      error (child analysis outcome (port analysis root outcome :on-throw) :graph-callable)]
+                  (and (= native-build (native analysis body))
+                       (true? (get-in analysis [:scopes body :signature-source :root-entry :materialized-result?]))
+                       (= success (get-in analysis [:scopes body :signature :return]))
+                       (checked-error? analysis root error)))
+                (= producer (ids/fn-id "core.collections" :assoc))
+                (when (and (checked-literal? (port analysis root outcome :key) :nodes)
+                           (= (ids/fn-id "core.collections" :vec)
+                              (native analysis (child analysis outcome (port analysis root outcome :value) :value)))
+                           (= prior (preserved-map-input analysis root outcome)))
+                  (recur prior (conj seen at)))))))))))

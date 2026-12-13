@@ -159,7 +159,7 @@
    :_layout-parse-expansions {:impl _layout-parse-expansions :taint-propagate? true}
    :_layout-parse-uuid {:impl _layout-parse-uuid :taint-propagate? true}
    :_layout-value-class {:impl _layout-value-class :taint-propagate? true}
-   :_layout-build-apply {:impl _layout-build-apply :taint-propagate? true}
+   :_layout-build-apply {:impl _layout-build-apply :taint-propagate? true :materialized-result? true}
    :_layout-literal-previews {:impl _layout-literal-previews :taint-propagate? true}
    :_layout-place-apply {:impl _layout-place-apply :taint-propagate? true}
    :_layout-safe-strip-facts {:impl _layout-safe-strip-facts :taint-propagate? true :materialized-result? true}})

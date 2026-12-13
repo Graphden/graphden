@@ -199,6 +199,18 @@
       (paired-chain-origin topology binding-versions prior origin))))
 
 
+(defn- erased-native-map-rename?
+  [parent source type-id origin nominal-data]
+  ;; The stored JSONB field represents the shipped dissoc signature's
+  ;; polymorphic [:map a :any] operand.
+  (let [dissoc (ids/fn-id "core.collections" :dissoc)]
+    (and (= dissoc parent)
+         (= (:id source) (ids/slot-id dissoc :map))
+         (= (:type-fn-id source) (ids/primitive-fn-id :jsonb))
+         (= type-id (:type-override-fn-id origin))
+         (= [:map :keyword :any] (nominal-data type-id)))))
+
+
 (defn evidence
   "Certify expression-free renames with stable native-field history. A rename
    can continue a checked alias or its nominal refinement, pin an erased
@@ -251,6 +263,8 @@
                                      (and (uuid? type-id) (= type-id (get-in erased-aliases [alias-id :callable-pin])))
                                      (and (= any-id (:type-fn-id source))
                                           (= type-id (:type-override-fn-id origin)))
+                                     (and native-parent?
+                                          (erased-native-map-rename? parent source type-id origin nominal-data))
                                      (and native-parent? (= type-id (:type-override-fn-id origin))
                                           (let [domain (or (primitives type-id) (nominal-data type-id))
                                                 native (nominal-data (:type-fn-id source))]

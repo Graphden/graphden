@@ -43,6 +43,41 @@
            (select-keys version [:id :branch-id :change-revision :change-id :created-at])))))
 
 
+(deftest archived-dissoc-map-rename-retains-the-nominal-map-projection
+  (let [native (ids/fn-id "core.collections" :dissoc)
+        input (ids/slot-id native :map)
+        owner (ids/fn-id "fixture" :scrub)
+        alias (ids/slot-id owner :result)
+        type-id (ids/fn-id "core.refinements" :keyword-map)
+        native-member {:id (ids/fn-slot-id native input) :fn-id native :slot-id input :position 0}
+        member {:id (ids/fn-slot-id owner alias) :fn-id owner :slot-id alias :position 0}
+        binding {:id (ids/binding-id owner input) :fn-id owner :slot-id input
+                 :value-present false :type-override-fn-id type-id}
+        branch (random-uuid)
+        stamp {:branch-id branch :change-id (random-uuid) :change-revision 3
+               :created-at #inst "2026-11-21T00:00:00"}
+        history (merge stamp binding {:id (random-uuid) :binding-id (:id binding)})
+        source {:branch [{:id branch}]
+                :fn [{:id native :parent-ids [] :return-type-fn-id (ids/primitive-fn-id :jsonb)}
+                     {:id owner :parent-ids [native]}
+                     {:id type-id :parent-ids [] :constraint [:map :keyword :any]}]
+                :slot [{:id input :name "map" :required true :type-fn-id (ids/primitive-fn-id :jsonb)}
+                       {:id alias :name "result" :required false :type-fn-id type-id :source-slot-id input}]
+                :fn-slot [native-member member]
+                :fn-slot-version [(merge stamp member {:id (random-uuid) :fn-slot-id (:id member)})]
+                :binding [binding] :binding-version [history]}
+        projection (juxt :expression-kind :scope-path :target-path :projection-scope-path :projection-path
+                         :type-override-fn-id)
+        {:keys [exceptions additions]} (migration/plan source)
+        [current] (:input-binding additions)
+        [version] (:input-binding-version additions)]
+    (is (empty? exceptions))
+    (is (= ["projection" [] [input] [] [alias] type-id] (projection current) (projection version)))
+    (is (= [(:id binding) (:id history)] [(:id current) (:id version)]))
+    (let [other-domain (assoc-in source [:fn 2 :constraint] [:map :text :int])]
+      (is (nil? (get-in (migration/plan other-domain) [:additions :input-binding 0 :projection-path]))))))
+
+
 (deftest nominal-refinement-follows-the-original-rename-through-composed-parents
   (let [namespace "fixture"
         definitions [{:name :encode :args {:value :text} :return-type :text}

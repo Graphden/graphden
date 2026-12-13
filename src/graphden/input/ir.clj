@@ -35,6 +35,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.surface :as surface]
     [graphden.input.try-result :as try-result]
+    [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -799,6 +800,13 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
+                      (when (empty? additional-types)
+                        (or (type-expression/read-check analysis expressions scopes address expected-type)
+                            (when (types/record-type? expected-type)
+                              (let [record (materialized-record/proof analysis expressions scopes
+                                                                     {:address address :expected-type expected-type
+                                                                      :trigger :container-materialization})]
+                                (when (seq (:decoded-fields record)) record)))))
                       (when (and (empty? additional-types)
                                  (or (try-result/read-type analysis expressions scopes closures address expected-type)
                                      (conditional/shallow-record-result-type analysis expressions scopes address expected-type)
@@ -1347,6 +1355,9 @@
                 (-> plan
                     (assoc-in [:value-obligations address] [expected-type])
                     (update :stored-record-literals (fnil conj #{}) address))
+
+                (and (= :container-type kind) (seq (:decoded-fields (native-records address))))
+                (assoc-in plan [:value-obligations address] [(native-records address)])
 
                 (and (= :container-type kind)
                      (or (materialized-assoc-record? analysis expressions scopes entry)

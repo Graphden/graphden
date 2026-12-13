@@ -6,6 +6,7 @@
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.metadata :as metadata]
     [graphden.input.runtime :as input]
+    [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -56,15 +57,18 @@
 
 (defn- invocation-address
   [analysis expressions address expected-type]
-  (let [{:keys [op source]} (expressions address)]
-    (if (= :read op)
-      (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
-        (when (and (= :projection (get-in binding [:reference :mode]))
-                   (= source (get-in binding [:reference :source]))
-                   (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
-                   (exact-record-edge? analysis expressions address expected-type))
-          source))
-      address)))
+  (loop [at address seen #{}]
+    (when (and at (not (seen at)))
+      (let [{:keys [op source nil-when-absent?]} (expressions at)]
+        (if (= :read op)
+          (let [binding (get-in analysis [:scopes (second (first at)) :bindings at])]
+            (when (and (not nil-when-absent?)
+                       (= :projection (get-in binding [:reference :mode]))
+                       (= source (get-in binding [:reference :source]))
+                       (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
+                       (exact-record-edge? analysis expressions at expected-type))
+              (recur source (conj seen at))))
+          at)))))
 
 
 (defn- pinned-identity?
@@ -133,7 +137,9 @@
                   (and (= invocation address) (every? plain-field? (vals expected-type))
                        (pinned-identity? analysis expressions scopes address producer expected-type)))
           (try
-            (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
+            (when (= expected-type (validator/checked-type expected-type))
+              (let [decoded (type-expression/decoded-fields analysis expressions scopes producer expected-type)]
+                (cond-> (->Fields expected-type) (seq decoded) (assoc :decoded-fields decoded))))
             (catch clojure.lang.ExceptionInfo error
               (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error)))))))))
 
@@ -161,7 +167,8 @@
 (defn build-check
   [receipt]
   (when (instance? Fields receipt)
-    (let [checks (update-vals (:type receipt) field-check)]
+    (let [checks (merge (update-vals (:type receipt) field-check)
+                        (zipmap (:decoded-fields receipt) (repeat type-expression/validate!)))]
       (fn [value]
         (let [errors (if (map? value)
                        (into [] (comp (remove #(contains? value %)) (map #(hash-map :path [%] :code :missing-field)))

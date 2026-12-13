@@ -109,8 +109,8 @@
         [:list :any]))))
 
 
-(defn closed-record-operands
-  "Return the exact value address for each key of a native zipmap record."
+(defn closed-record-fields
+  "Return the fixed keys and their value addresses in native zipmap order."
   [analysis expressions scopes scope type]
   (let [node (get-in analysis [:scopes (second scope)])
         values [scope [(ids/slot-id zipper :vals)]]]
@@ -119,7 +119,14 @@
       (when-let [{fields :keys :keys [child operands item-paths]}
                  (closed-values analysis expressions scopes values (get-in expressions [values :type]))]
         (when (= (set (keys type)) (set fields))
-          (zipmap fields (map #(vector child (item-paths %)) operands)))))))
+          (mapv (fn [field operand] [field [child (item-paths operand)]]) fields operands))))))
+
+
+(defn closed-record-operands
+  "Return the exact value address for each key of a native zipmap record."
+  [analysis expressions scopes scope type]
+  (when-let [fields (closed-record-fields analysis expressions scopes scope type)]
+    (into {} fields)))
 
 
 (defn closed-record-result?

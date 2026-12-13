@@ -15,6 +15,7 @@
     [graphden.input.offline-layout-domains :as layout-domains]
     [graphden.input.offline-layout-elements :as elements]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-preview-request :as preview-request]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -544,8 +545,9 @@
                      methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))
                      pages (checked-plan methods #(rendered-page/replay source methods history trusted))
                      preview (form-captures/replay-reference-group source pages history trusted
-                                                                   (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})]
-                 (form-captures/replay-reference-group source preview history trusted
+                                                                   (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})
+                     confirmed (checked-plan preview #(preview-request/replay source preview history trusted))]
+                 (form-captures/replay-reference-group source confirmed history trusted
                                                        (ids/fn-id "app.execution" :_partial-service-popover-body)
                                                        #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
                guarded)))

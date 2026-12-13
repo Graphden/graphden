@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-form-aliases :as form-aliases]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -138,6 +139,15 @@
       (when-let [{:keys [profiles]} (public-arguments graph owner)]
         (when (every? #(= missing (selected (second %))) profiles)
           (into #{} (map (partial destination graph)) missing))))))
+
+
+(defn- restored-alias-sites
+  [target approved? _destination graph owner writer]
+  (let [field (get-in target [:fields (:slot-id writer)])]
+    (when (and (uuid? (:source-slot-id field)) (false? (:required field))
+               (= (ids/primitive-fn-id :any) (:type-fn-id field)))
+      (when-let [readers (reference-sites (constantly true) target approved? (fn [_ reader] reader) graph owner writer)]
+        (form-aliases/relay-reader target graph owner writer readers)))))
 
 
 (defn- initializer-profile
@@ -368,6 +378,14 @@
     plan))
 
 
+(defn- replay-value-aliases
+  [source plan history trusted approved? writers]
+  (let [stamps {:branch (get-in source [:branch 0 :id])
+                :writers (group-by :binding-id (:binding-version source))
+                :functions (group-by :fn-id (:fn-version source))}]
+    (form-aliases/replay source plan history trusted stamps approved? type-port-destination writers)))
+
+
 (defn- pending-writers
   [plan writers]
   (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
@@ -396,24 +414,29 @@
           writers (filterv #(and (unresolved (:id %))
                                  (if type-ports?
                                    (and (nil? (:ref-fn-id %)) (false? (:value-present %)) (uuid? (:type-override-fn-id %))
-                                        (= required? (get-in target [:fields (:slot-id %) :required])))
+                                        (if (= :aliases phase)
+                                          (= (ids/primitive-fn-id :any) (:type-override-fn-id %))
+                                          (= required? (get-in target [:fields (:slot-id %) :required]))))
                                    (or (uuid? (:ref-fn-id %)) (true? (:value-present %))))
                                  (= form-namespace (get-in reachable [(:fn-id %) :namespace-id]))
                                  (contains? reachable (:fn-id %))) (:binding source))]
       (if (and (uuid? form-namespace) (seq writers))
         (let [approved? (ordinary/unary-capture-reader)]
-          (if type-ports?
-            (replay-type-ports source plan history trusted approved? writers)
+          (case phase
+            :aliases (replay-value-aliases source plan history trusted approved? writers)
+            (:required-types :optional-types) (replay-type-ports source plan history trusted approved? writers)
             (let [references (filterv (comp uuid? :ref-fn-id) writers)
                   destination (memoize (partial capture-destination target))
                   trace (memoize (partial reference-sites (partial some :item-id) target approved? destination))
                   claims (filterv some? (ordinary/inherited-capture-claims source target history trace references))
                   list-plan (install-verified source plan target trusted claims)
-                  list-target (ordinary/index-target source list-plan)
+                  alias-plan (replay-claims source list-plan history trusted approved? restored-alias-sites
+                                            (pending-writers list-plan references))
+                  alias-target (ordinary/index-target source alias-plan)
                   callback-claims (filterv some? (ordinary/inherited-unary-capture-claims
-                                                   source list-target history (pending-writers list-plan references)
-                                                   approved? (memoize (partial capture-destination list-target))))
-                  callback-plan (install-verified source list-plan list-target trusted callback-claims)
+                                                   source alias-target history (pending-writers alias-plan references)
+                                                   approved? (memoize (partial capture-destination alias-target))))
+                  callback-plan (install-verified source alias-plan alias-target trusted callback-claims)
                   literals (replay-claims source callback-plan history trusted approved? literal-sites
                                           (filterv (comp true? :value-present) writers))
                   initialized (replay-claims source literals history trusted approved? initializer-sites
@@ -434,6 +457,6 @@
     (let [candidate (or (some (fn [phase]
                                 (let [updated (replay-pass source current history trusted phase)]
                                   (when-not (= current updated) updated)))
-                              [:values :required-types :optional-types])
+                              [:values :required-types :optional-types :aliases])
                         current)]
       (if (identical? current candidate) current (recur candidate)))))

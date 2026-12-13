@@ -487,7 +487,7 @@
   (into {} (map (fn [[name field]]
                   (let [id (ids/fn-id "core.hof" name)]
                     [id (ids/slot-id id field)])))
-        [[:map :func] [:filter :pred]]))
+        [[:map :func] [:filter :pred] [:find-first :pred]]))
 
 
 (defn- unary-hof-reader?

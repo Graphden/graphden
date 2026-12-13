@@ -969,6 +969,41 @@
     (is (nil? (domain (assoc-in node [:bindings address :reference :mode] :callable) :invoke)))))
 
 
+(deftest native-get-checks-a-nullable-dictionary-projected-through-an-untyped-alias
+  (let [[owner edge dictionary-id alias-id] (repeatedly 4 random-uuid)
+        scope [owner [edge]]
+        parent [owner []]
+        id (ids/fn-id "core.collections" :get)
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+        reader [scope (:coll paths)]
+        alias [scope [alias-id]]
+        source [parent [dictionary-id]]
+        dictionary [:union :null [:map :any :any]]
+        expected [:union :null [:list :any] [:map :any :any] [:set :any]]
+        abi {:base-fn-id id :root-entry {:fn-id id :name :get :namespace "core.collections"
+                                        :args args :return :any :effects #{}}
+             :argument-paths paths}
+        projection (fn [[source-scope source-path :as at] type]
+                     {:expected-type :any :reference {:mode :projection :source at :actual-type type}
+                      :expression {:kind :projection :scope source-scope :path source-path}})
+        analysis {:scopes {[] {:configured-contract {:fields [{:id dictionary-id :type dictionary}]}}
+                           [edge] {:signature-source abi
+                                   :bindings {reader (projection alias :any)
+                                              alias (projection source dictionary)}}}}
+        expressions {reader {:op :read :type :any :source alias}
+                     alias {:op :read :type :any :source source}
+                     source {:op :supplied :type dictionary}}
+        contract (fn [model expr implementation type]
+                   (lookup/projected-nullable-dictionary-read-type model expr {scope implementation} reader type))]
+    (is (= dictionary (contract analysis expressions abi expected)))
+    (is (nil? (contract analysis expressions abi [:union :null [:map :text :int]])))
+    (is (nil? (contract analysis (assoc-in expressions [alias :source] alias) abi expected)))
+    (is (nil? (contract analysis expressions (assoc-in abi [:root-entry :effects] #{:network}) expected)))
+    (is (nil? (contract (assoc-in analysis [:scopes [] :configured-contract :fields 0 :type] :any)
+                        expressions abi expected)))))
+
+
 (deftest computed-assoc-input-keeps-a-proved-text-key-a-text-key
   (let [native (ids/fn-id "core.collections" :assoc)
         [root target binding] (repeatedly 3 random-uuid)

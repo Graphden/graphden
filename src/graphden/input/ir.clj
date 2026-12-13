@@ -793,6 +793,8 @@
                         (lookup-abi/materialized-dictionary-input analysis expressions scopes address expected-type))
                       (lookup-abi/projected-read-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)
+                        (lookup-abi/projected-nullable-dictionary-read-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)

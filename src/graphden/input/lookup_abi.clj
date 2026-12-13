@@ -502,6 +502,42 @@
       (:type supplied))))
 
 
+(defn projected-nullable-dictionary-read-type
+  "Validate a native lookup's dictionary at the read through an untyped local alias."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [{:keys [root-entry argument-paths]} (get scopes scope)
+        {:keys [fn-id args]} root-entry
+        {argument :argument native-path :path} (collection-argument root-entry 'a)
+        dictionary [:union :null [:map :any :any]]
+        project (fn [at actual]
+                  (let [{:keys [op source type]} (expressions at)
+                        {:keys [expression expected-type reference]}
+                        (get-in analysis [:scopes (second (first at)) :bindings at])]
+                    (when (and (= :read op) (= type expected-type :any)
+                               (= :projection (:mode reference))
+                               (= actual (:actual-type reference))
+                               (= source (:source reference))
+                               (= {:kind :projection :scope (first source) :path (second source)} expression)
+                               (= 1 (count (second source))))
+                      source)))]
+    (when (and (= fn-id (ids/fn-id "core.collections" :get))
+               (= :coll argument) (= path native-path (:coll argument-paths))
+               (types/union-type? expected)
+               (= (set (types/union-members expected))
+                  (set (types/union-members (types/resolve {'a :any} (:coll args)))))
+               (domain/native? analysis scopes scope fn-id args :any #{}))
+      (when-let [[local :as alias] (project address :any)]
+        (when (and (= local scope) (not= alias address))
+          (when-let [[[root source-scope] source-path :as source] (project alias dictionary)]
+            (let [[owner at] scope
+                  contract (get-in analysis [:scopes source-scope :configured-contract])]
+              (when (and (= root owner) (< (count source-scope) (count at))
+                         (= source-scope (subvec at 0 (count source-scope)))
+                         (= dictionary (:type (descriptor/find-node contract source-path))
+                            (:type (get expressions source))))
+                dictionary))))))))
+
+
 (def ^:private collection-returns
   {:first '[:union :null a] :reverse '[:list a] :sort-by '[:list a] :vec '[:list a]
    :group-by '[:map b [:list a]] :filter '[:list a] :map '[:list b]})

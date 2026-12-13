@@ -33,6 +33,7 @@
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
     [graphden.input.surface :as surface]
+    [graphden.input.try-result :as try-result]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -748,6 +749,10 @@
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
                   (or (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
+                      (when (and (empty? additional-types)
+                                 (try-result/read-type analysis expressions scopes closures address expected-type)
+                                 (validatable-type? expected-type))
+                        expected-type)
                       (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
                                  (validatable-type? expected-type))
                         expected-type)

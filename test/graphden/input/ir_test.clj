@@ -159,6 +159,35 @@
                                [:union :text dict]) expressions)))))
 
 
+(deftest native-containment-checks-the-map-materialized-by-zipmap
+  (let [[owner writer] (repeatedly 2 random-uuid)
+        root [owner []]
+        producer [owner [writer]]
+        native (ids/fn-id "core.collections" :contains?)
+        zipper (ids/fn-id "core.collections" :zipmap)
+        host-abi (fn [id name args result]
+                   {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+                    :root-entry {:fn-id id :namespace "core.collections" :name name
+                                 :args args :return result :effects #{}}})
+        reader (host-abi native :contains? '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool)
+        zip (host-abi zipper :zipmap '{:keys [:list k] :vals [:list v]} '[:map k v])
+        address [root (get-in reader [:argument-paths :coll])]
+        dict [:map :any :any]
+        expected [:union :null [:list :any] dict [:set :any]]
+        bound {:binding-id writer :expression {:kind :ref :fn-id zipper} :expected-type expected
+               :reference {:mode :value :actual-type dict}}
+        analysis {:scopes {[] {:signature-source reader :bindings {address bound}}
+                           [writer] {:fn-id zipper :signature-source zip :signature {:return dict}}}}
+        expressions {address {:op :invoke :type expected :scope producer :target-id zipper :binding-id writer}}
+        check #(collection-results/lookup-map-result %1 expressions %2 address expected)
+        scopes {root reader producer zip}]
+    (is (= dict (check analysis scopes)))
+    (is (= {"editor.js" "editor.js"} (validator/validate! dict {"editor.js" "editor.js"})))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! dict #{"editor.js"})))
+    (is (nil? (check (assoc-in analysis [:scopes [writer] :signature :return] :any) scopes)))
+    (is (nil? (check analysis (assoc-in scopes [producer :root-entry :effects] #{:db}))))))
+
+
 (deftest native-identity-consumes-an-exact-forwarded-public-record
   (let [[owner parent writer field member] (repeatedly 5 random-uuid)
         native (ids/fn-id "core.logic" :const)

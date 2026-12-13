@@ -377,13 +377,10 @@
 
 
 (defn- constant-record-operand-type
-  "Retain the record validator on a stored constant with empty list fields."
+  "Retain the record validator on the exact literal stored at a native const."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [value (get-in expressions [address :value])
-        empty-vector? #(and (vector? %) (empty? %))]
-    (when (and (map? value) (not (record? value)) (every? keyword? (keys value))
-               (some empty-vector? (vals value))
-               (every? #(or (empty-vector? %) (and (not (coll? %)) (literals/classify-literal %))) (vals value))
+  (let [value (get-in expressions [address :value])]
+    (when (and (map? value) (not (record? value))
                (validatable-record? expected))
       (let [{:keys [binding-id origin-fn-id expected-type]} (get-in analysis [:scopes (second scope) :bindings address])
             row (get (::input-bindings analysis) binding-id)]

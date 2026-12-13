@@ -93,7 +93,11 @@
                (domain/native? analysis scopes scope lookup (:args entry) returned #{}))
       (when-let [producer (domain/value-scope analysis expressions address)]
         (or (when (= dictionary (get-in bound [:reference :actual-type]))
-              (lookup-record-dictionary analysis expressions scopes producer dictionary))
+              (or (lookup-record-dictionary analysis expressions scopes producer dictionary)
+                  (when (and (= dictionary (get-in analysis [:scopes (second producer) :signature :return]))
+                             (domain/native? analysis scopes producer (ids/fn-id "core.collections" :zipmap)
+                                             '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+                    dictionary)))
             (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
                                   '{:m [:union :null [:map a :any]]
                                     :f [:fn {:value v} w :any :unknown]} :any #{})

@@ -167,6 +167,7 @@
           relayed (reduce (fn [current [owner argument caller]]
                             (replay-argument source current history uses owner argument caller))
                           plan [[(ids/fn-id "app.execution" :_er-body) :exec nil]
+                                [(ids/fn-id "app.execution" :get-execution) :id nil]
                                 [repr :fn-id caller]
                                 [repr :value caller]])]
       (replay-record source relayed history uses trusted))

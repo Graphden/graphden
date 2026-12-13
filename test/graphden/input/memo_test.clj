@@ -4,7 +4,8 @@
     [graphden.input.capture :as capture]
     [graphden.input.frame :as frames]
     [graphden.input.memo :as memo]
-    [graphden.input.runtime :as input])
+    [graphden.input.runtime :as input]
+    [graphden.packages.records.ids :as ids])
   (:import
     (java.io
       ByteArrayInputStream)))
@@ -19,6 +20,21 @@
    ;; Memo construction must never dereference even one of these sentinels.
    :cells (into {} (map (fn [address] [address (delay (throw (Exception. "forced")))]))
                 (keys expressions))})
+
+
+(deftest stored-execution-query-keys-use-the-whole-mounted-request
+  (let [handler [[:root []] [:handler]]
+        first-read [[:root [:method :left]] [:request]]
+        other-read [[:root [:method :right]] [:request]]
+        method (ids/fn-id "app.editor" :_partial-execute-result-handler)
+        plan {:expressions {handler {:target-id method}}
+              :closures {handler {:returned-route-method? true :parameters [:request]
+                                  :call-sites [{:address other-read :name :request} {:address first-read :name :request}]}}}
+        anchors #'memo/execution-request-anchors]
+    (is (= {first-read first-read other-read first-read} (anchors plan)))
+    (is (empty? (anchors (assoc-in plan [:closures handler :returned-route-method?] false))))
+    (is (empty? (anchors (assoc-in plan [:expressions handler :target-id] (random-uuid)))))
+    (is (empty? (anchors (assoc-in plan [:closures handler :call-sites 0 :value-path] [:query-params]))))))
 
 
 (deftest authored-local-computations-share-across-named-use-scopes

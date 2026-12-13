@@ -94,3 +94,32 @@
                                (projection [[root []] [(random-uuid)]] :text)))))
     (is (nil? (proof (assoc-in graph [:scopes [binding-id] :bindings tail :reference :mode] :unresolved))))
     (is (nil? (proof (assoc-in graph [:scopes path :bindings input :reference :nil-when-absent?] true))))))
+
+
+(deftest a-type-guard-can-reread-the-same-captured-database-cell
+  (let [[root use-id call-id source-field argument-field] (repeatedly 5 random-uuid)
+        const-id (ids/fn-id "core.logic" :const)
+        outer [root []]
+        inner [root [use-id]]
+        source [outer [source-field]]
+        input [inner [(ids/slot-id const-id :value)]]
+        address [outer [argument-field]]
+        binding {:address address :binding-id use-id
+                 :expression {:kind :ref :fn-id call-id} :reference {:mode :value}}
+        signature {:base-fn-id const-id :root-entry {:fn-id const-id :effects #{}}
+                   :argument-paths {:value (second input)}}
+        graph {:fn-id root
+               :dependencies [{:from address :to inner :binding-id use-id :target-fn-id call-id :mode :value}]
+               :scopes {[use-id] {:fn-id call-id
+                                  :signature-source signature :signature {:effects #{:db}}
+                                  :bindings {input {:expression {:kind :projection :scope outer :path (second source)}
+                                                    :reference {:mode :projection :actual-type :text :source source}}}}}}
+        proof #(#'conditional/pure-read %1 %2 {} [] binding)]
+    (is (some? (proof #{:db} graph)))
+    (is (nil? (proof #{} graph)))
+    (is (nil? (proof #{:db} (assoc-in graph [:scopes [use-id] :signature-source :root-entry :effects] #{:db}))))
+    (is (nil? (proof #{:db} (assoc-in graph [:scopes [use-id] :signature :effects] #{:db :io}))))
+    (is (not= (proof #{:db} graph)
+              (proof #{:db} (-> graph
+                                (assoc-in [:scopes [use-id] :bindings input :expression :path] [argument-field])
+                                (assoc-in [:scopes [use-id] :bindings input :reference :source] address)))))))

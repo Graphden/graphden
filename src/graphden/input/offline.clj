@@ -229,7 +229,9 @@
                results (execution-inputs/replay source forms original trusted)
                grouped (execution-items/replay source results original)
                dispatched (representations/replay source grouped original trusted)
-               compatibility (ordinary-captures/replay-compatibility-reason source dispatched original trusted (:prepared field-domains))]
+               dictionaries (execution-items/replay-dictionaries source dispatched original trusted)
+               child-rows (execution-items/replay-code-attrs source dictionaries original)
+               compatibility (ordinary-captures/replay-compatibility-reason source child-rows original trusted (:prepared field-domains))]
            (picker/replay source compatibility original)))
       inherited)))
 

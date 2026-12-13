@@ -276,7 +276,7 @@
 
 
 (defn- pure-read
-  [graph implementations path binding]
+  [captured-effects graph implementations path binding]
   (when-let [entry (selector-child graph path binding)]
     (let [remaining (volatile! 256)]
       (letfn [(at
@@ -303,8 +303,12 @@
                 (let [node (get-in graph [:scopes use])
                       {:keys [argument-paths root-entry base-fn-id]} (or (get implementations (:fn-id node)) (:signature-source node))
                       scope [(:fn-id graph) use]
-                      bound (set (keys (:bindings node)))]
-                  (when (and (= #{} (:effects root-entry) (get-in node [:signature :effects]))
+                      bound (set (keys (:bindings node)))
+                      effects (get-in node [:signature :effects])]
+                  ;; A nonempty allowed effect can only come from a captured
+                  ;; cell. Every invoked native operation below is still pure.
+                  (when (and (= #{} (:effects root-entry))
+                             (or (= #{} effects) (= captured-effects effects))
                              (= base-fn-id (:fn-id root-entry))
                              (every? #(bound [scope %]) (vals argument-paths)))
                     (let [facts (mapv (fn [address] [(second address) (at address seen)]) (sort bound))]
@@ -352,7 +356,7 @@
 (defn non-null-read?
   "The repeated pure read is dominated by native some? on the same value."
   [graph implementations path binding]
-  (depends-on-guard? graph implementations path binding :some? pure-read (constantly true)))
+  (depends-on-guard? graph implementations path binding :some? (partial pure-read #{}) (constantly true)))
 
 
 (defn- guarded-vector-type
@@ -394,7 +398,7 @@
   [graph implementations path {:keys [expected-type reference] :as binding}]
   (when (and (= :value (:mode reference))
              (type-expression/nullable-type-expression? expected-type (:actual-type reference))
-             (non-null-read? graph implementations path binding))
+             (depends-on-guard? graph implementations path binding :some? (partial pure-read #{:db}) (constantly true)))
     expected-type))
 
 

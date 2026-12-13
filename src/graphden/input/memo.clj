@@ -68,6 +68,18 @@
 
 
 (def ^:private entity-read (ids/fn-id "web.crud" :get-entity))
+(def ^:private execution-read (ids/fn-id "app.execution" :_execution-read-facts))
+(def ^:private execution-method (ids/fn-id "app.editor" :_partial-execute-result-handler))
+
+
+(def ^:private execution-result
+  [:union :null
+   {:row [:map :keyword :any]
+    :arg-rows [:list [:map :keyword :any]]
+    :arg-item-rows [:list [:map :keyword :any]]
+    :child-rows [:list [:map :keyword :any]]
+    :fn-id-by-version [:map :uuid [:union :null :uuid]]
+    :fn-name-by-id [:map :uuid [:union :null :text]]}])
 
 
 (defn- request-anchors
@@ -83,6 +95,19 @@
                         (when-let [anchor (first readers)]
                           (map #(vector % anchor) readers))))))
           (vals closures))))
+
+
+(defn- execution-request-anchors
+  [{:keys [closures expressions]}]
+  (into {}
+        (mapcat (fn [[address {:keys [call-sites parameters returned-route-method?]}]]
+                  (when (and returned-route-method? (= [:request] parameters)
+                             (= execution-method (:target-id (expressions address)))
+                             (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites))
+                    (let [readers (sort (map :address call-sites))]
+                      (when-let [anchor (first readers)]
+                        (map #(vector % anchor) readers))))))
+        closures))
 
 
 (defn- query-input-anchors
@@ -108,17 +133,27 @@
 
 
 (defn with-query-read-keys
-  "Keep one checked entity read per ID in the supplying request frame."
+  "Keep one checked query per ID in the supplying request frame."
   [{:keys [closures expressions scopes] :as plan} analysis]
-  (let [anchors (request-anchors closures)]
-    (if (seq anchors)
+  (let [entity-anchors (request-anchors closures)
+        execution-anchors (execution-request-anchors plan)]
+    (if (or (seq entity-anchors) (seq execution-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
                               (let [entity [scope (:entity-type argument-paths)]
-                                    id [scope (:id argument-paths)]]
-                                (when (and (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
-                                           (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
-                                                                [:union :null [:map :keyword :any]] #{:db}))
+                                    id [scope (:id argument-paths)]
+                                    anchors (cond
+                                              (and (seq entity-anchors)
+                                                   (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
+                                                   (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
+                                                                        [:union :null [:map :keyword :any]] #{:db}))
+                                              entity-anchors
+
+                                              (and (seq execution-anchors)
+                                                   (list-domain/native? analysis scopes scope execution-read {:id [:union :null :uuid]}
+                                                                        execution-result #{:db}))
+                                              execution-anchors)]
+                                (when anchors
                                   (let [[anchor & other] (query-input-anchors plan anchors id)]
                                     (when (and anchor (empty? other))
                                       [scope {:anchor anchor :id id}]))))))

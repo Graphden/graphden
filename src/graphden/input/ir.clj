@@ -2346,12 +2346,14 @@
                                                                       parameter-owners initializers expressions scope capture)))
                                           external-captures)
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)
+                         returned-method? (and detachable-frame?
+                                               (returned-route-handler? analysis expressions scopes address parameters external))
                          detachable? (and detachable-frame?
                                           (or (empty? external-captures)
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
                                                        record-parameter?)
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
-                                              (returned-route-handler? analysis expressions scopes address parameters external)))
+                                              returned-method?))
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
                          opaque-argument (opaque-walk-argument analysis scopes address callable-type parameters call-sites)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
@@ -2364,6 +2366,7 @@
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-argument (assoc :opaque-argument opaque-argument)
+                                returned-method? (assoc :returned-route-method? true)
                                 detachable? (assoc :detachable? true))]))))
           plans)))
 

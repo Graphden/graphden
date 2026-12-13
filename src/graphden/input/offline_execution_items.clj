@@ -1,10 +1,13 @@
 (ns graphden.input.offline-execution-items
   "Recover the archived argument-item capture and check each grouping key before use."
   (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as offline-types]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -63,33 +66,51 @@
       stamp)))
 
 
-(defn- capture
-  [index history]
+(defn- captures
+  [source index history {:keys [container producer callback argument type readers]}]
   (let [{:keys [by-id bindings fns fields]} index
-        owner (:ref-fn-id (by-id (ids/binding-id (execution :_execution-args)
+        owner (:ref-fn-id (by-id (ids/binding-id (execution container)
                                                  (ids/slot-id (ids/fn-id "core.collections" :vec) :coll))))
-        writer (only (filter #(= group-id (:ref-fn-id %)) (bindings owner)))
+        writer (only (filter #(= (execution producer) (:ref-fn-id %)) (bindings owner)))
         [field :as path] (:target-path writer)
-        old (only (filter #(and (= "projection" (:expression-kind %))
-                                (= path (:target-path %) (:projection-path %)))
-                          (bindings (execution :get-execution-handler))))
-        prefix (:projection-scope-path old)
-        uses (vec (drop (count prefix) (:scope-path old)))
-        reader (:ref-fn-id (by-id (peek uses)))
-        expected {:uses uses :name :items-by-arg :fn-id reader :slot-id field
-                  :callbacks [[owner (ids/slot-id (ids/fn-id "core.hof" :map) :func) (execution :_execution-arg) (first uses)]]}]
-    (when (and old reader (= [field] path) (= owner (:ref-fn-id (by-id (peek prefix))))
-               (= (:scope-path old) (into prefix uses)) (= 3 (count uses))
-               (= ["items-by-arg" (ids/primitive-fn-id :jsonb) (ids/slot-id get-id :coll)]
+        old (filterv #(and (= "projection" (:expression-kind %))
+                           (= path (:target-path %) (:projection-path %)))
+                     (bindings (execution :get-execution-handler)))
+        graph (when writer ((:graph history) (:latest history)))
+        raw (get-in graph [:binding-by-fn-slot [owner field]])
+        archived (when raw (original-readers graph owner raw))
+        list-uses (when (seq archived)
+                    (scoped/list-uses source by-id (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                      (get-in source [:branch 0 :id])))
+        expected (into {}
+                       (map (fn [{:keys [uses slot-id] :as reader}]
+                              [(scoped/replay-address list-uses [uses [slot-id]]) reader]))
+                       archived)
+        relocate (fn [row]
+                   (let [prefix (:projection-scope-path row)
+                         uses (vec (drop (count prefix) (:scope-path row)))
+                         reader (:ref-fn-id (by-id (peek uses)))
+                         original (expected [uses path])]
+                     (when (and owner reader (= owner (:ref-fn-id (by-id (peek prefix))))
+                                (= (:scope-path row) (into prefix uses))
+                                (= reader (:fn-id original)) (= argument (:name original))
+                                (= [[owner (ids/slot-id (ids/fn-id "core.hof" :map) :func)
+                                     (execution callback) (first (:uses original))]] (:callbacks original))
+                                (not-any? #(= [uses path] ((juxt :scope-path :target-path) %)) (bindings owner))
+                                (= type (:type (descriptor/find-node (descriptor/resolve-contract (view/collect-frozen reader index) reader)
+                                                                     path))))
+                       {:old row
+                        :moved (assoc row :fn-id owner :scope-path uses :projection-scope-path [])
+                        :reader original})))
+        moved (mapv relocate old)]
+    (when (and writer (= readers (count old)) (every? some? moved) (= [field] path)
+               (= [(name argument) (ids/primitive-fn-id :jsonb) (ids/slot-id get-id :coll)]
                   ((juxt :name :type-fn-id :source-slot-id) (fields field)))
-               (not-any? #(= [uses path] ((juxt :scope-path :target-path) %)) (bindings owner))
-               (= groups (:type (descriptor/find-node (descriptor/resolve-contract (view/collect-frozen reader index) reader) path)))
-               (let [graph ((:graph history) (:latest history))
-                     raw (get-in graph [:binding-by-fn-slot [owner field]])]
-                 (and (= (:id writer) (:id raw))
-                      (revisions/same-readers? history owner raw #{expected} original-readers))))
-      {:old old :moved (assoc old :fn-id owner :scope-path uses :projection-scope-path [])
-       :writer writer :field field :record (:input-type-fn-id (fns owner))})))
+               (= (:id writer) (:id raw))
+               (= readers (count archived) (count expected))
+               (= archived (set (map :reader moved)))
+               (revisions/same-readers? history owner raw archived original-readers))
+      {:rows moved :writer writer :field field :type type :record (:input-type-fn-id (fns owner))})))
 
 
 (defn- checked-key
@@ -158,7 +179,125 @@
   [source plan history]
   (let [index (ordinary/index-target source plan)]
     (or (when (and (get-in index [:by-id key-id]) (not (get-in index [:fns callback])))
-          (when-let [claim (capture index history)]
+          (when-let [claim (captures source index history {:container :_execution-args :producer :_execution-items-by-arg
+                                                           :callback :_execution-arg :argument :items-by-arg :type groups :readers 1})]
             (when-let [stamp (grouping-stamp source index (:writer claim))]
-              (install plan index stamp claim))))
+              (install plan index stamp (merge claim (first (:rows claim)))))))
         plan)))
+
+
+(defn- install-dictionaries
+  [plan index stamp claims]
+  (let [rows (mapcat :rows claims)
+        moved (into {} (map (comp (juxt :id identity) :moved)) rows)
+        origins (get-in plan [:mapping :binding-origins])
+        record (:record (first claims))
+        update-row (fn [id row] (merge row (select-keys (moved (id row)) [:fn-id :scope-path :projection-scope-path])))
+        originals (set (map (comp address :old) rows))
+        versions (filter #(contains? moved (:input-binding-id %)) (get-in plan [:additions :input-binding-version]))
+        generation (juxt :branch-id :change-id :change-revision)]
+    (when (and (uuid? record) (every? #(= record (:record %)) claims)
+               (= (count rows) (count moved) (count versions))
+               (every? (fn [{:keys [old moved]}]
+                         (and (= (:id old) (origins (address old))) (nil? (origins (address moved)))))
+                       rows)
+               (every? (fn [version]
+                         (let [row (dissoc (get-in index [:by-id (:input-binding-id version)]) :org-id :id)]
+                           (and (= (generation stamp) (generation version))
+                                (= row (select-keys version (keys row)))))) versions))
+      (-> plan
+          (offline-types/attach-aliases (into {} (map (fn [{:keys [field type]}]
+                                                        [field {:type type :physical (ids/primitive-fn-id :jsonb)
+                                                                :declared-input? true}])) claims)
+                                        {:fields-only? true :field-member? #(= record (:fn-id %))})
+          (update-in [:additions :input-binding] #(mapv (partial update-row :id) %))
+          (update-in [:additions :input-binding-version] #(mapv (partial update-row :input-binding-id) %))
+          (assoc-in [:mapping :binding-origins]
+                    (into (apply dissoc origins originals) (map (juxt address :id)) (vals moved)))))))
+
+
+(defn replay-dictionaries
+  "Retain the typed UUID dictionaries and their original local readers in stored child execution summaries."
+  [source plan history trusted]
+  (let [index (ordinary/index-target source plan)
+        shape (fn [producer argument value readers]
+                {:container :_execution-children :callback :_execution-child
+                 :producer producer :argument argument :type [:map :uuid [:union :null value]] :readers readers})
+        claims (mapv #(captures source index history %)
+                     [(shape :_execution-fn-ids :fn-ids :uuid 2)
+                      (shape :_execution-fn-names :fn-names :text 1)])
+        provenance {:branch (:id (only (:branch source))) :writers (group-by :binding-id (:binding-version source))
+                    :functions (group-by :fn-id (:fn-version source))}
+        stamps (mapv (fn [{:keys [writer]}]
+                       (when-let [raw (some #(when (= (:id writer) (:id %)) %) (:binding source))]
+                         (ordinary/archived-writer-stamp provenance raw)))
+                     claims)]
+    (try
+      (if-let [candidate (when (and (every? some? claims) (every? some? stamps)
+                                    (apply = (map (juxt :branch-id :change-id :change-revision) stamps)))
+                           (install-dictionaries plan index (first stamps) claims))]
+        (let [target (ordinary/index-target source candidate)
+              stored (assoc target :bindings (:by-id target))
+              root (ids/fn-id "app.routes" :partial-execute-result)]
+          (doseq [row (map :moved (mapcat :rows claims))]
+            (inputs/validate-row! stored row))
+          (let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen root target) root trusted)]
+            (if (= [:items] (mapv :name (get-in analysis [:public-input :root :fields]))) candidate plan)))
+        plan)
+      (catch clojure.lang.ExceptionInfo error
+        (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+          plan
+          (throw error))))))
+
+
+(defn- omitted-code-attrs
+  [graph owner writer]
+  (let [hiccup (ids/fn-id "web.html" :hiccup)
+        tag (ids/slot-id hiccup :tag)
+        attrs (ids/slot-id hiccup :attrs)
+        item (first (sort-by :position (get-in graph [:items-by-binding (:id writer)])))
+        child (:ref-fn-id item)
+        entries (surface/surface-entries owner graph)
+        marker (Object.)
+        child-tag (get-in graph [:binding-by-fn-slot [child tag]])
+        read? (fn [sample]
+                (let [args (surface/translate-arguments entries sample)
+                      trace (routes/forwarding-origin-index graph owner args)
+                      [read & other] (filter #(= [child attrs] ((juxt :fn-id :slot-id) (:reader %))) (:reads trace))]
+                  (and (:complete? trace) (empty? other)
+                       (= [(:id item)] (get-in read [:reader :uses]))
+                       (= :absent (get-in read [:origin :kind]))
+                       (= #{attrs} (routes/native-reader-slots graph (:reader read))))))]
+    (when (and (= [hiccup] (get-in graph [:fn-map child :parent-ids]))
+               (= [true "code"] ((juxt :value-present :value) child-tag))
+               (nil? (get-in graph [:binding-by-fn-slot [child attrs]]))
+               (= #{:item} (:accepted (surface/surface-names owner graph)))
+               (= 0 (:position item)) (uuid? (:id item))
+               (every? read? [{} {:item nil} {:item false} {:item marker}]))
+      {:child child :item (:id item) :attrs attrs})))
+
+
+(defn replay-code-attrs
+  "Keep the original omission of attributes on a downstream child's code element."
+  [source plan history]
+  (if-let [graph (when (:graph history) ((:graph history) (:latest history)))]
+    (let [owner (execution :_er-child-row)
+          field (ids/slot-id (ids/fn-id "web.html" :hiccup) :children)
+          writer (get-in graph [:binding-by-fn-slot [owner field]])
+          provenance {:branch (:id (only (:branch source))) :writers (group-by :binding-id (:binding-version source))
+                      :functions (group-by :fn-id (:fn-version source))}
+          stamp (when writer (ordinary/archived-writer-stamp provenance writer))
+          proof (when (and stamp (:list-append writer)) (omitted-code-attrs graph owner writer))]
+      (if (and proof (revisions/same-readers? history owner writer proof omitted-code-attrs))
+        (let [{:keys [child item attrs]} proof
+              index (ordinary/index-target source plan)
+              uses (scoped/list-uses source (:by-id index) #{(:id writer)} (:branch provenance))
+              [scope path] (scoped/replay-address uses [[item] [attrs]])]
+          (if (= child (get-in index [:by-id (peek scope) :ref-fn-id]))
+            (ordinary/append-archived-projection plan index stamp
+                                                 {:id (migration/derived-id :archived-child-code-attrs item)
+                                                  :fn-id owner :scope-path scope :target-path path
+                                                  :expression-kind "value" :value-present true :value nil})
+            plan))
+        plan))
+    plan))

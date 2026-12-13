@@ -1,7 +1,9 @@
 (ns graphden.input.offline-ordinary-captures
   "Restore ordinary lexical readers whose original writer and addresses are stable."
   (:require
+    [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
+    [graphden.executor.compile.renames :as renames]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
@@ -435,6 +437,61 @@
                            false
                            (throw error)))))]
         (or (install-group source plan [claim] verify) plan))
+      plan)))
+
+
+(def ^:private unary-hof-fields
+  (into {} (map (fn [[name field]]
+                  (let [id (ids/fn-id "core.hof" name)]
+                    [id (ids/slot-id id field)])))
+        [[:map :func] [:filter :pred]]))
+
+
+(defn- unary-hof-reader?
+  [graph {:keys [callbacks]}]
+  (or (empty? callbacks)
+      (let [[[owner field target id] & rest] callbacks
+            root (:id (lookups/root-fn owner (:fn-map graph) graph))
+            row (get-in graph [:binding-by-fn-slot [owner field]])]
+        (when (and (empty? rest) (= field (unary-hof-fields root))
+                   (= id (:id row) (ids/binding-id owner field)) (= target (:ref-fn-id row)))
+          (let [[edge & others] (filter #(= row (::bindings/origin (meta %)))
+                                        (bindings/collect-bindings owner graph))]
+            (and edge (empty? others) (:is-fn edge) (not (:produces-callable? edge))
+                 (= 1 (count (renames/hof-lambda-params target field edge owner graph)))))))))
+
+
+(defn replay-type-usages
+  "Restore the captures of the shared usages handler and verify both stored mounts."
+  [source plan history trusted]
+  (let [roots (mapv (partial ids/fn-id "app.routes") [:api-types-usages :api-fn-usages])
+        issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (if (and (:graph history) (seq issues))
+      (try
+        (let [target (index-target source plan)
+              original ((:graph history) (:latest history))
+              reachable (into #{} (mapcat #(keys (:fns (view/collect-frozen % target)))) roots)
+              children (into #{} (mapcat :parent-ids) (:fn source))
+              writers (filter (fn [{:keys [id fn-id]}]
+                                (and (issues id) (reachable fn-id) (not (children fn-id))))
+                              (:binding source))
+              provenance {:branch (get-in source [:branch 0 :id])
+                          :writers (group-by :binding-id (:binding-version source))
+                          :functions (group-by :fn-id (:fn-version source))}
+              lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+              list-uses (scoped/list-uses source (:by-id target) lists (:branch provenance))
+              occupied (into #{} (map address) (vals (:by-id target)))
+              claim (partial recovered target history original provenance list-uses occupied (partial readers unary-hof-reader?))
+              claims (into [] (keep claim) writers)
+              closed? (fn [candidate root]
+                        (let [compiled (compile/compile-stored (view/collect-frozen root candidate) root trusted)]
+                          (and (empty? (:names (surface/surface-names root original)))
+                               (empty? (get-in compiled [:analysis :public-input :root :fields])))))]
+          (or (install-group source plan claims (fn [candidate] (every? #(closed? candidate %) roots))) plan))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error))))
       plan)))
 
 

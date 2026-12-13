@@ -92,8 +92,8 @@
 
 (defn shared-value-domain
   "Find one domain for multiple scalar readers of a positional argument.
-   Independent generic readers can vary in the identities of their value
-   binders. Recheck after inference so concrete, incompatible types fail."
+   Independent generic readers can share a concrete scalar domain. Recheck
+   after inference so concrete, incompatible types fail."
   [types]
   (let [specific (remove #{:any} types)
         domain (first specific)]
@@ -101,7 +101,13 @@
       (if domain
         (if (or (apply = specific) (apply = (map canonical-value-binders specific)))
           domain
-          (shared-list-domain specific))
+          (or (shared-list-domain specific)
+              (let [concrete (remove types/type-var? specific)
+                    scalar (first concrete)
+                    arms (if (types/union-type? scalar) (types/union-members scalar) [scalar])
+                    scalars #{:null :uuid :text :int :bool :numeric :timestamptz :bytes :float :keyword :decimal :fn-ref}]
+                (when (and scalar (apply = concrete) (every? scalars arms))
+                  scalar))))
         :any))))
 
 

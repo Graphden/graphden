@@ -24,6 +24,14 @@
     (is (nil? (variables/shared-value-domain [[:map :keyword :any] [:map :text :any]])))))
 
 
+(deftest generic-positional-readers-share-the-concrete-scalar-domain
+  (let [domain [:union :keyword :text]]
+    (is (= domain (variables/shared-value-domain ['a :any domain 'local])))
+    (is (nil? (variables/shared-value-domain ['a domain :uuid])))
+    (is (nil? (variables/shared-value-domain ['a :fn])))
+    (is (nil? (variables/shared-value-domain ['a [:map :keyword :any]])))))
+
+
 (deftest nullable-and-required-list-readers-share-the-existing-required-domain
   (let [required '[:list b]
         nullable '[:union :null [:list a]]

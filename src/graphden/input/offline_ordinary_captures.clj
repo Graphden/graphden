@@ -103,26 +103,27 @@
                               (sort ports))}))))))))
 
 
-(defn- supplied-reader
+(defn- supplied-readers
   [graph owner field]
   (let [entries (surface/surface-entries owner graph)
         slots (into #{} (keep #(when (= field (:ext-name %)) (:slot-id %))) entries)]
     (when (and (= #{field} (:accepted (surface/surface-names owner graph))) (= 1 (count slots)))
       (let [marker (Object.)
             trace (routes/origin-cell-index graph owner (surface/translate-arguments entries {field marker}))
-            [reader & others] (into #{} (keep #(when (identical? marker (get-in % [:origin :value])) (:reader %)))
-                                    (:reads trace))]
-        (when (and (:complete? trace) reader (empty? others) (seq (:uses reader))
-                   (empty? (:callbacks reader)) (nil? (:item-id reader))
-                   (= field (:name reader))
-                   (= (first slots) (:slot-id reader) (ids/slot-id (:fn-id reader) field)))
-          reader)))))
+            readers (into #{} (keep #(when (identical? marker (get-in % [:origin :value])) (:reader %)))
+                          (:reads trace))]
+        (when (and (:complete? trace) (seq readers)
+                   (every? (fn [reader]
+                             (and (seq (:uses reader)) (empty? (:callbacks reader)) (nil? (:item-id reader))
+                                  (= field (:name reader))
+                                  (= (first slots) (:slot-id reader) (ids/slot-id (:fn-id reader) field))))
+                           readers))
+          readers)))))
 
 
 (defn- public-claim
-  "A local writer may coexist with a single unbound native reader deeper
-   in that writer's initializer. Restore its original named entry only when its
-   complete physical route is identical from the owner's birth onwards."
+  "Restore a public input used inside a local writer's initializer when all
+   of its physical reads remain identical from the owner's birth onwards."
   [{:keys [fields members by-id]} history provenance uses occupied trusted
    [owner [{:keys [inputs member position writer]} & others]]]
   (when (and (empty? others) (= 1 (count inputs)))
@@ -130,22 +131,30 @@
           input (:fn-id member)
           stamp (first (get-in provenance [:functions owner]))
           birth (get-in history [:births owner])
-          read-at #(supplied-reader ((:graph history) %) owner field)
-          reader (read-at (:latest history))
-          slot (:slot-id reader)
-          [scope path] (scoped/replay-address uses [(:uses reader) [slot]])]
-      (when (and reader (= writer (first scope)) (contains? trusted (:fn-id reader))
-                 (= (:fn-id reader) (:ref-fn-id (by-id (peek scope))))
-                 (not (occupied [owner scope path])) (not (occupied [owner [] [slot]]))
+          read-at #(supplied-readers ((:graph history) %) owner field)
+          readers (read-at (:latest history))
+          slot (:slot-id (first readers))
+          ports (mapv (fn [{:keys [slot-id fn-id] :as reader}]
+                        (conj (scoped/replay-address uses [(:uses reader) [slot-id]]) fn-id))
+                      (sort-by :uses readers))]
+      (when (and (seq readers) (some #(= writer (ffirst %)) ports)
+                 (every? (fn [[scope path reader]]
+                           (and (contains? trusted reader)
+                                (= reader (:ref-fn-id (by-id (peek scope))))
+                                (not (occupied [owner scope path]))))
+                         ports)
+                 (not (occupied [owner [] [slot]]))
                  (= (name field) (:name (fields slot)))
                  (not-any? #(= (name field) (:name (fields (:slot-id %)))) (members input))
                  (= birth (:change-revision stamp))
-                 (every? #(= reader (read-at %)) (subseq (:cuts history) >= birth < (:latest history))))
+                 (every? #(= readers (read-at %)) (subseq (:cuts history) >= birth < (:latest history))))
         {:owner owner :public field :inputs inputs :stamp stamp :name (name field) :position position
          :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot}
-         :reads [{:id (migration/derived-id :archived-ordinary-public-reader owner scope path)
-                  :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
-                  :projection-scope-path [] :projection-path [slot] :value-present false}]}))))
+         :reads (mapv (fn [[scope path]]
+                        {:id (migration/derived-id :archived-ordinary-public-reader owner scope path)
+                         :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+                         :projection-scope-path [] :projection-path [slot] :value-present false})
+                      ports)}))))
 
 
 (defn- version-id
@@ -273,22 +282,32 @@
                   compile/compile-stored))
 
 
-(defn- sidebar-count-reader?
-  [graph {:keys [callbacks]}]
+(defn- map-callback-reader?
+  [callback parameter graph {:keys [callbacks]}]
   (let [[[owner field target id] & others] callbacks
         map-id (ids/fn-id "core.hof" :map)
         row (get-in graph [:binding-by-fn-slot [owner field]])]
     (and owner (empty? others)
          (= map-id (:id (lookups/root-fn owner (:fn-map graph) graph)))
          (= field (ids/slot-id map-id :func))
-         (= target (ids/fn-id "web.crud" :_graph-tree-count-row) (:ref-fn-id row))
+         (= target callback (:ref-fn-id row))
          (= id (:id row) (ids/binding-id owner field))
-         (= ["namespace-id"] (get-in graph [:fn-map target :lambda-params])))))
+         (= [parameter] (get-in graph [:fn-map target :lambda-params])))))
 
 
 (defn replay-sidebar-counts
   "Restore the one computed sidebar snapshot shared through the original unary count callback."
   [source plan history trusted]
-  (let [facts (ids/fn-id "web.crud" :_graph-tree-facts)]
-    (replay-writers source plan history trusted #(= facts (:ref-fn-id %)) sidebar-count-reader?
-                    compile/analyze-stored)))
+  (let [facts (ids/fn-id "web.crud" :_graph-tree-facts)
+        callback (ids/fn-id "web.crud" :_graph-tree-count-row)]
+    (replay-writers source plan history trusted #(= facts (:ref-fn-id %))
+                    (partial map-callback-reader? callback "namespace-id") compile/analyze-stored)))
+
+
+(defn replay-free-argument-names
+  "Rebind the shared capture-target names and the original function argument of their initializer."
+  [source plan history trusted]
+  (let [names (ids/fn-id "web.crud" :_free-arg-via-names)
+        callback (ids/fn-id "web.crud" :_free-arg-display-row)]
+    (replay-writers source plan history trusted #(= names (:ref-fn-id %))
+                    (partial map-callback-reader? callback "entry") compile/compile-stored)))

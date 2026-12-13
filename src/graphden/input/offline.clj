@@ -188,8 +188,9 @@
                application (route-assembly/replay-application-backend source shell original)
                ordinary (ordinary-captures/replay source application original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
+               named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]
-               lexical (lexical-callbacks/replay source sidebar original trusted graph-routes)]
+               lexical (lexical-callbacks/replay source named original trusted graph-routes)]
            (positional-callbacks/replay source lexical original trusted
                                         (conj graph-routes (ids/fn-id "web.crud" :api-rich-types)))))
       inherited)))

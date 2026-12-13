@@ -7,68 +7,6 @@
 // editor-main.js after fetching /api/types). Loaded into the
 // concatenated bundle BEFORE editor-tooltips.js.
 
-function structuredScalarControl(host, input, modes, caption, allowMissing = false) {
-  const selector = document.createElement('select');
-  selector.className = 'arg-value-edit-input';
-  selector.setAttribute('aria-label', 'Value type for ' + caption);
-  const choices = {text: 'Text', keyword: 'Keyword', null: 'Null'};
-  for (const mode of allowMissing ? ['', ...modes] : modes) {
-    const option = document.createElement('option');
-    option.value = mode;
-    option.textContent = choices[mode] || 'Omit';
-    selector.appendChild(option);
-  }
-  host.insertBefore(selector, input.parentElement === host ? input : input.parentElement);
-  const sync = () => {
-    input.hidden = selector.value === '' || selector.value === 'null';
-    input.removeAttribute('aria-invalid');
-    selector.removeAttribute('aria-invalid');
-  };
-  selector.addEventListener('change', sync);
-  sync();
-
-  const encodeKeyword = raw => {
-    const text = raw.startsWith(':') ? raw.slice(1) : raw;
-    const slash = text.indexOf('/');
-    const namespace = slash > 0 ? text.slice(0, slash) : null;
-    const name = slash > 0 ? text.slice(slash + 1) : text;
-    return name ? ['keyword', namespace, name] : null;
-  };
-  return {
-    selector,
-    supplied: () => selector.value !== '',
-    draft: () => ({mode: selector.value, text: input.value}),
-    restoreDraft({mode, text}) {
-      selector.value = mode;
-      input.value = text;
-      sync();
-    },
-    fill(present, value) {
-      const keyword = Array.isArray(value) && value.length === 3 && value[0] === 'keyword'
-        && (value[1] === null || typeof value[1] === 'string') && typeof value[2] === 'string';
-      const mode = !present ? '' : keyword ? 'keyword' : value === null ? 'null' : 'text';
-      if (present && (!modes.includes(mode) || (mode === 'text' && typeof value !== 'string'))) return null;
-      return () => {
-        selector.value = mode || (allowMissing ? '' : modes[0]);
-        input.value = keyword ? ':' + (value[1] === null ? '' : value[1] + '/') + value[2]
-          : mode === 'text' ? value : '';
-        sync();
-      };
-    },
-    read() {
-      switch (selector.value) {
-        case 'text': return {value: input.value};
-        case 'null': return {value: null};
-        case 'keyword': {
-          const value = encodeKeyword(input.value);
-          return value ? {value} : {error: 'Enter a keyword.'};
-        }
-        default: return {};
-      }
-    },
-  };
-}
-
 // === Compatible-type options loader ==========================================
 //
 // One `GET /partials/compatible-type-options` returns the full

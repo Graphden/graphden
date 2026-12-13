@@ -128,7 +128,8 @@
          fk (:id row) :id (migration/derived-id :archived-form-value-precedence-version fk (:id row) (:id stamp))))
 
 
-(defn- install
+(defn install
+  "Move the existing policy and version to a proved alias and append its readers."
   [plan target original field stamp additions]
   (let [{:keys [fn-slot input-binding slot]} additions
         functions (:fn additions)

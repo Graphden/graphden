@@ -33,7 +33,7 @@
   (let [[edge & others] (filter #(= writer (::bindings/origin (meta %))) (bindings/collect-bindings owner graph))]
     (when (and edge (empty? others) (= :ref (:kind edge)) (:is-fn edge) (not (:produces-callable? edge)))
       (when-let [{:keys [parameter readers positional]} (routes/callback-parameter-readers graph owner edge)]
-        (when (and (every? #(= parameter (:name %)) readers)
+        (when (and (every? #(or (= parameter (:name %)) (= parameter (positional (:slot-id %)))) readers)
                    (every? #(and (nil? (:item-id %)) (vector? (:uses %)) (vector? (:callbacks %))) readers))
           {:parameter parameter
            :readers (into #{} (map (fn [{:keys [slot-id] :as reader}]
@@ -45,7 +45,7 @@
 
 
 (defn- scoped-reader
-  [analysis edges list-uses [root prefix] {:keys [reader ports]}]
+  [analysis edges list-uses [root prefix] {:keys [reader ports]} fields]
   (let [{:keys [fn-id uses callbacks]} reader
         [relative] (scoped/replay-address list-uses [uses []])
         path (into prefix relative)]
@@ -60,7 +60,9 @@
                             node (get-in analysis [:scopes path :bindings address])
                             [[source-root source-scope] source-path :as source] (get-in node [:reference :source])]
                         (if (and (= :projection (get-in node [:expression :kind]))
-                                 (= root source-root) (= [port] source-path)
+                                 (= root source-root) (= 1 (count source-path))
+                                 (or (= [port] source-path)
+                                     (= port (get-in fields [(first source-path) :source-slot-id])))
                                  (<= (count prefix) (count source-scope) (dec (count path)))
                                  (= source-scope (subvec path 0 (count source-scope))))
                           [address source]
@@ -113,7 +115,7 @@
 
 
 (defn- proved-projections
-  [{:keys [raw rows history original stamps list-uses occupied]} analysis edges
+  [{:keys [raw rows fields history original stamps list-uses occupied]} analysis edges
    {:keys [from to mode binding-id target-fn-id]}]
   (let [{:keys [fn-id slot-id] :as writer} (raw binding-id)
         stored (rows binding-id)
@@ -125,7 +127,7 @@
                   (mapv stored [:id :fn-id :scope-path :target-path :ref-fn-id :expression-kind])))
       (let [effective (get-in original [:binding-by-fn-slot [fn-id slot-id]])
             {:keys [parameter readers] :as evidence} (original-ports original fn-id effective)
-            transport (partial scoped-reader analysis edges list-uses to)
+            transport #(scoped-reader analysis edges list-uses to % fields)
             witnessed (mapv transport readers)
             primary-readers (filter (fn [[{:keys [primary?]} addresses]]
                                       (and primary? (contains? addresses primary)))
@@ -188,7 +190,8 @@
         rows (index-rows (:input-binding target))
         branch (get-in source [:branch 0 :id])
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-        environment {:raw (index-rows (:binding source)) :rows rows :history history :original original
+        environment {:raw (index-rows (:binding source)) :rows rows :fields (index-rows (:slot target))
+                     :history history :original original
                      :stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
                               :functions (group-by :fn-id (:fn-version source))}
                      :occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals rows))

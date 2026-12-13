@@ -519,12 +519,14 @@
                        (let [row (get-in graph [:binding-by-fn-slot [owner field]])
                              entry (some #(when (= row (::bindings/origin (meta %))) %)
                                          (bindings/collect-bindings owner graph))]
-                         (routes/unary-positional-readers graph owner entry))))]
-    (fn [graph {:keys [callbacks slot-id] :as reader}]
+                         (routes/callback-parameter-readers graph owner entry))))]
+    (fn [graph {:keys [callbacks slot-id name] :as reader}]
       (and (unary-hof-reader? graph reader)
            (or (empty? callbacks)
-               (when-let [{:keys [readers]} (positional graph (first callbacks))]
-                 (not-any? #(= slot-id (:slot-id %)) readers)))))))
+               (when-let [{:keys [parameter readers] ports :positional} (positional graph (first callbacks))]
+                 (and (or (not= parameter name)
+                          (every? #(= parameter (:name %) (ports (:slot-id %))) readers))
+                      (not-any? #(= slot-id (:slot-id %)) readers))))))))
 
 
 (defn inherited-unary-capture-claims

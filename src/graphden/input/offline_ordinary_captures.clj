@@ -5,6 +5,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -360,6 +361,95 @@
         callback (ids/fn-id "web.crud" :_free-arg-display-row)]
     (replay-writers source plan history trusted #(and (= names (:ref-fn-id %)) (nil? (:type-override-fn-id %)))
                     (partial map-callback-reader? callback "entry") compile/compile-stored public-claim)))
+
+
+(defn- argument-readers
+  [graph owner writer]
+  (when (= #{:fn-id} (:accepted (surface/surface-names owner graph)))
+    (let [marker (Object.)
+          entries (surface/surface-entries owner graph)
+          trace (routes/reference-initializer-index graph owner writer
+                                                    (surface/translate-arguments entries {:fn-id marker}))
+          readers (into #{} (keep (fn [{:keys [reader origin]}]
+                                    (when (identical? marker (:value origin)) reader))) (:reads trace))
+          facts (ids/fn-id "web.crud" :_free-arg-facts)
+          field (ids/slot-id facts :fn-id)]
+      (when (and (:complete? trace) (= 2 (count readers))
+                 (every? #(= [facts field []] ((juxt :fn-id :slot-id :callbacks) %)) readers))
+        readers))))
+
+
+(defn- relay-argument
+  [source plan history trusted owner original provenance]
+  (let [parent (ids/fn-id "core.collections" :vec)
+        coll (ids/slot-id parent :coll)
+        field (ids/slot-id owner :fn-id)
+        output (ids/slot-id (ids/fn-id "web.crud" :_free-arg-facts) :fn-id)
+        writer (get-in original [:binding-by-fn-slot [owner coll]])
+        stamp (archived-writer-stamp provenance writer)
+        readers (argument-readers original owner writer)
+        index (index-target source plan)
+        child (:ref-fn-id writer)
+        child-input (get-in index [:fns child :input-type-fn-id])
+        slot (get-in index [:fields field])
+        destination (get-in index [:fields output])
+        scope [(:id writer)]
+        path [output]]
+    (if (and stamp (= parent (:id (lookups/root-fn owner (:fn-map original) original)))
+             (= field (:id slot)) (= output (:source-slot-id slot) (:id destination))
+             (= (:type-fn-id slot) (:type-fn-id destination))
+             (some #(= output (:slot-id %)) (get-in index [:members child-input]))
+             (not-any? #(= [scope path] ((juxt :scope-path :target-path) %)) (get-in index [:bindings owner]))
+             (= [owner [] [coll] "ref" child]
+                (mapv (get-in index [:by-id (:id writer)]) [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+             readers (revisions/same-readers? history owner writer readers argument-readers))
+      (let [id (migration/derived-id :archived-argument-name-relay (:id writer))
+            binding {:id id :fn-id owner :scope-path scope :target-path path
+                     :expression-kind "projection" :value-present false
+                     :projection-scope-path [] :projection-path [field]}
+            updated (projections/install-projections plan (migration/target-snapshot source plan) [binding] [stamp])
+            region (compile/compile-stored (view/collect-frozen owner (index-target source updated)) owner trusted)]
+        (if (= [:fn-id] (mapv :name (get-in region [:analysis :public-input :root :fields]))) updated plan))
+      plan)))
+
+
+(defn replay-argument-relays
+  "Connect the original function argument to the migrated display-row map,
+   and retain the Ring request of its query-bound descendants."
+  [source plan history trusted]
+  (if-let [original (when (:graph history) ((:graph history) (:latest history)))]
+    (let [owner (ids/fn-id "web.crud" :free-arg-entries)
+          field (ids/slot-id owner :fn-id)
+          query-fn (ids/fn-id "app.lookups" :fn-id-param)
+          provenance {:branch (get-in source [:branch 0 :id])
+                      :writers (group-by :binding-id (:binding-version source))
+                      :functions (group-by :fn-id (:fn-version source))}
+          related? (fn [id] (some #{owner} (lookups/inheritance-chain* id original)))]
+      (try
+        (let [forwarded (relay-argument source plan history trusted owner original provenance)
+              index (index-target source forwarded)
+              occupied (into #{} (map address) (vals (:by-id index)))
+              claims (into []
+                           (keep (fn [{:keys [id fn-id slot-id ref-fn-id] :as writer}]
+                                   (when (and (= field slot-id) (= query-fn ref-fn-id) (related? fn-id))
+                                     (when-let [stamp (archived-writer-stamp provenance writer)]
+                                       (let [input (get-in index [:fns fn-id :input-type-fn-id])
+                                             position (inc (reduce max -1 (keep :position (get-in index [:members input]))))]
+                                         (query-request-claim index history provenance nil occupied trusted
+                                                              [fn-id [{:inputs #{:request} :member {:fn-id input :slot-id field}
+                                                                       :position position :writer id :stamp stamp}]]))))))
+                           (:binding source))
+              verify (fn [candidate]
+                       (every? (fn [{:keys [owner]}]
+                                 (let [prepared (compile/compile-stored (view/collect-frozen owner candidate) owner trusted)]
+                                   (= [:request] (mapv :name (get-in prepared [:analysis :public-input :root :fields])))))
+                               claims))]
+          (or (install-group source forwarded claims verify) forwarded))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error)))))
+    plan))
 
 
 (defn replay-function-row-lookups

@@ -193,7 +193,8 @@
                ordinary (ordinary-captures/replay source transport original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
-               row-lookups (ordinary-captures/replay-function-row-lookups source named original trusted)
+               relayed (ordinary-captures/replay-argument-relays source named original trusted)
+               row-lookups (ordinary-captures/replay-function-row-lookups source relayed original trusted)
                filters (filter-predicates/replay source row-lookups original)
                layout-plan (layout/replay source filters original)
                graph-routes [(ids/fn-id "app.routes" :api-entities)]

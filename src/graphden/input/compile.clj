@@ -15,6 +15,7 @@
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.memo :as memo]
+    [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
     [graphden.types.check :as check]
@@ -50,6 +51,7 @@
                                          :original-projections (merge (native-inputs/projection-links context analysis) (:source-original-projections context))
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations
+                                         :compile-cells? true
                                          :detached-closures? detached-closures?})
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
@@ -64,7 +66,8 @@
         validators (context/call-with-types
                      context
                      #(into (update-vals (:container-obligations plan) check-record-keys)
-                            (into {} (map (fn [[address types]] [address (field-validator analysis (:scopes plan) address types)])) checks)))]
+                            (into {} (map (fn [[address types]] [address (field-validator analysis (:scopes plan) address types)])) checks)))
+        plan (cell/bake plan)]
     {:whole-record-inputs (:whole-record-inputs plan)
      :invoke (fn [supplied sources ctx]
                (let [ctx (eager/invocation-context ctx)

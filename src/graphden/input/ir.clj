@@ -22,6 +22,7 @@
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.metadata :as metadata]
+    [graphden.input.native-cell :as cell]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
     [graphden.input.parsed-record-proof :as parsed-record]
@@ -1435,20 +1436,24 @@
 
 
 (defn- implementation!
-  [expressions scope {:keys [base-fn-id impl argument-paths root-entry] :as implementation}]
+  [analysis expressions scope {:keys [base-fn-id impl argument-paths root-entry] :as implementation} compile-cells?]
   (when-not (and (uuid? base-fn-id) (fn? impl) (map? argument-paths)
                  (every? keyword? (keys argument-paths))
                  (map? root-entry) (map? (:args root-entry)) (contains? root-entry :return))
     (reject! :resolved-implementation-required {:scope scope}))
   (when-not (= (set (keys argument-paths)) (set (keys (:args root-entry))))
     (reject! :implementation-abi-mismatch {:scope scope}))
-  (when (:compile-time-value? root-entry)
-    (reject! :compile-time-value-compilation-required {:scope scope}))
   (doseq [[_ path] argument-paths]
     (when-not (and (vector? path) (contains? expressions [scope path]))
       (reject! :implementation-path-missing {:scope scope :path path})))
-  (select-keys implementation [:base-fn-id :impl :argument-paths :root-entry :optional-native-readers
-                               :generated-list :compile-delayed-list :record-constructor?]))
+  (let [native (select-keys implementation [:base-fn-id :impl :argument-paths :root-entry :optional-native-readers
+                                            :generated-list :compile-delayed-list :record-constructor?])]
+    (if (cell/required? native)
+      (if-let [row (when compile-cells?
+                     (cell/declaration analysis (::declarations analysis) (::input-bindings analysis) expressions scope native))]
+        (assoc native ::cell/declaration row)
+        (reject! :compile-time-value-compilation-required {:scope scope}))
+      native)))
 
 
 (defn- native-list-delivery
@@ -2232,8 +2237,10 @@
    :argument-paths {ABI-name UUID-path}}. Special base ABIs fail closed.
    Context checking does not discover a composed function's base output.
    Public and callback-local leaves have separate frames. Unsupported
-   closures and obligations fail closed."
-  [analysis {:keys [snapshot-id implementations target-names declarations detached-closures? original-projections scoped-references input-bindings]}]
+   closures and obligations fail closed. Only the JVM compiler opts into
+   cell lowering and allocates the checked cells after preparing validators."
+  [analysis {:keys [snapshot-id implementations target-names declarations detached-closures?
+                    original-projections scoped-references input-bindings compile-cells?]}]
   (checked-plan! analysis snapshot-id)
   (let [input-bindings (update-vals input-bindings rows/normalize)
         analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
@@ -2261,8 +2268,8 @@
                                   (:scopes analysis)))
         scopes (into {} (map (fn [[use-path node]]
                                (let [scope [(first root) use-path]]
-                                 [scope (assoc (implementation! expressions scope
-                                                                (get implementations (:fn-id node)))
+                                 [scope (assoc (implementation! analysis expressions scope
+                                                                (get implementations (:fn-id node)) compile-cells?)
                                                :target-id (:fn-id node)
                                                :name (get target-names (:fn-id node)))]))) (:scopes analysis))]
     (when-not (and (= root [(:fn-id analysis) []]) (contains? scopes root))

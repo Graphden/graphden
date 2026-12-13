@@ -1076,11 +1076,87 @@
                 (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))
 
 
-(deftest prepared-web-state-requires-a-compile-time-value-lowering
+(deftest prepared-cache-cell-lives-for-exactly-one-compilation
+  (let [cell (ids/fn-id "core.concurrency" :cell)
+        owner (ids/fn-id "fixture" :exercise-cache)
+        value {:status 200 :headers {} :body "original"}
+        cache {["asset"] value}
+        source (into (declarations "packages/core/concurrency/fns.edn" #{:cell :deref :reset})
+                     (concat (declarations "packages/core/logic/fns.edn" #{:if})
+                             (declarations "packages/core/collections/fns.edn" #{:get})
+                             (declarations "packages/core/refinements/fns.edn" #{:positive-int :non-negative-int :http-status :text-map})
+                             (declarations "packages/core/system/fns.edn" #{:ring-response-shape})
+                             (declarations "packages/web/http/fns.edn" #{:response-cache-cell :_response-cache-current :response-cache-get})
+                             [{:namespace "fixture" :name :store :parent :reset
+                               :args {:a :response-cache-cell :v {:value cache}}}
+                              {:namespace "fixture" :name :lookup-cache :parent :response-cache-get
+                               :args {:key {:value ["asset"]}}}
+                              {:namespace "fixture" :name :exercise-cache :parent :if
+                               :args {:then :store :else :lookup-cache}}]))
+        instances (atom [])
+        observe (fn [package root roots implementations]
+                  (let [allocate (implementations cell)
+                        allocate! (fn [args ctx]
+                                    (let [instance (allocate args ctx)]
+                                      (swap! instances conj instance)
+                                      instance))]
+                    (execution/compile-package package root roots (assoc implementations cell allocate!))))
+        {:keys [canonical legacy]} (runtimes source owner observe)]
+    (is (= 1 (count @instances)))
+    (doseq [[test expected] [[false nil] [true cache] [false value]]]
+      (is (= expected (legacy {:test test}) (canonical {:test test}))))
+    (is (= 1 (count @instances)))
+    (let [another (:canonical (runtimes source owner observe))]
+      (is (= 2 (count @instances)))
+      (is (not (identical? (first @instances) (second @instances))))
+      (is (nil? (another {:test false})))
+      (is (= value (canonical {:test false}))))))
+
+
+(deftest a-cell-retains-immutable-numeric-literals
+  (let [owner (ids/fn-id "fixture" :numeric-cell)
+        seed {:samples [0 0.125 1.5M 2/3]}
+        source (conj (declarations "packages/core/concurrency/fns.edn" #{:cell})
+                     {:name :numeric-cell :namespace "fixture" :parent :cell
+                      :args {:initial-value {:value seed}}})
+        {:keys [legacy canonical]} (runtimes source owner)]
+    (is (= seed @(legacy {}) @(canonical {})))
+    (is (identical? (canonical {}) (canonical {})))))
+
+
+(deftest native-cell-needs-its-own-frozen-literal
+  (let [natives (into (declarations "packages/core/concurrency/fns.edn" #{:cell})
+                      (declarations "packages/core/logic/fns.edn" #{:const}))
+        owner (ids/fn-id "fixture" :unpinned)]
+    (doseq [args [{} {:initial-value :seed}]]
+      (let [source (conj natives
+                         {:name :seed :namespace "fixture" :parent :const :args {:value {:value {}}}}
+                         {:name :unpinned :namespace "fixture" :parent :cell :args args})]
+        (is (= :compile-time-value-compilation-required
+               (rejection-code #(runtimes source owner))))))))
+
+
+(deftest a-cell-cannot-be-initialized-from-an-unverified-binding
   (let [source (into (declarations "packages/core/concurrency/fns.edn" #{:cell :deref})
-                     (declarations "packages/web/http/fns.edn" #{:response-cache-cell :_response-cache-current}))]
-    (is (= :compile-time-value-compilation-required
-           (rejection-code #(runtimes source (ids/fn-id "web.http" :_response-cache-current)))))))
+                     (declarations "packages/web/http/fns.edn" #{:response-cache-cell :_response-cache-current}))
+        owner (ids/fn-id "web.http" :_response-cache-current)
+        target (ids/fn-id "web.http" :response-cache-cell)
+        cell (ids/fn-id "core.concurrency" :cell)
+        binding (ids/binding-id target (ids/slot-id cell :initial-value))
+        lower ir/lower-checked
+        calls (atom 0)
+        observe (fn [package root roots implementations]
+                  (execution/compile-package package root roots
+                                             (assoc implementations cell (fn [_ _] (swap! calls inc)))))]
+    (doseq [change [#(dissoc % :compile-cells?)
+                    #(assoc-in % [:input-bindings binding :value] {:different true})
+                    #(assoc-in % [:input-bindings binding :scope-path] [(random-uuid)])
+                    #(update-in % [:implementations target :root-entry] dissoc :compile-time-value?)
+                    #(assoc-in % [:implementations target :root-entry :effects] #{:state})]]
+      (with-redefs [ir/lower-checked (fn [analysis options] (lower analysis (change options)))]
+        (is (= :compile-time-value-compilation-required
+               (rejection-code #(runtimes source owner observe))))))
+    (is (zero? @calls))))
 
 
 (deftest scoped-list-operand-executes-at-its-preserved-legacy-position

@@ -31,10 +31,21 @@
   (domain/native-source? source encode-id {:data :jsonb} :text #{}))
 
 
+(defn type-expression-domain?
+  [type]
+  (= #{:keyword :text [:list :any] [:map :keyword :any]} (set (types/union-members type))))
+
+
 (defn type-expression-field?
   [{:keys [type-id type]}]
-  (and (= type-expression-id type-id)
-       (= #{:keyword :text [:list :any] [:map :keyword :any]} (set (types/union-members type)))))
+  (and (= type-expression-id type-id) (type-expression-domain? type)))
+
+
+(defn nullable-type-expression?
+  "Match the native type-expression domain with an additional nil arm."
+  [type nullable]
+  (and (type-expression-domain? type)
+       (= (conj (set (types/union-members type)) :null) (set (types/union-members nullable)))))
 
 
 (defn encoder-input?

@@ -19,6 +19,35 @@
     [graphden.types.validator :as validator]))
 
 
+(deftest type-defaults-cross-only-the-checked-immediate-callback-argument
+  (let [[owner callback-id field source-id] (repeatedly 4 random-uuid)
+        scope [owner []]
+        child [owner [callback-id]]
+        source [scope [source-id]]
+        target [child [field]]
+        native (ids/fn-id "core.system" :try)
+        body [scope [(ids/slot-id native :body)]]
+        rescue [scope [(ids/slot-id native :on-throw)]]
+        type [:union :keyword :text [:list :any] [:map :keyword :any]]
+        aliases {:id field :type type :type-id (ids/fn-id "core.refinements" :type-expression) :required false}
+        signature {:base-fn-id native :root-entry {:namespace "core.system" :name :try :fn-id native
+                                                   :args '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
+                                                   :return '[:union a b] :effects #{}}
+                   :argument-paths {:body (second body) :on-throw (second rescue)}}
+        analysis {:scopes {[] {:signature-source signature}
+                           [callback-id] {:configured-contract {:fields [aliases]}}}}
+        expressions {source {:op :invoke :type type}
+                     target {:op :supplied :type type :default-source source}}
+        check #(#'ir/immediate-default-reader? %1 %2 %3 target)]
+    (is (check analysis expressions body))
+    (is (not (check analysis expressions rescue)))
+    (is (not (check (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db}) expressions body)))
+    (is (not (check (assoc-in analysis [:scopes [callback-id] :configured-contract :fields 0 :required] true)
+                    expressions body)))
+    (is (not (check analysis (assoc-in expressions [target :default] nil) body)))
+    (is (not (check analysis (assoc-in expressions [source :type] :any) body)))))
+
+
 (deftest projected-defaults-read-one-cell-on-demand
   (let [root [:root []]
         child [:root [:producer]]

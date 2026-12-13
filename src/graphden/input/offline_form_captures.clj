@@ -114,7 +114,8 @@
              (seq (routes/native-reader-slots graph reader))))))
 
 
-(defn- public-arguments
+(defn public-arguments
+  "Describe archived argument names and their omitted, nil and supplied profiles."
   [graph owner]
   (let [fields (sort (:accepted (surface/surface-names owner graph)))
         entries (surface/surface-entries owner graph)]

@@ -2023,6 +2023,33 @@
                (:bindings parent-node)))))
 
 
+(defn- computed-type-default?
+  [expressions address]
+  (let [{:keys [op type default-source] :as expression} (get expressions address)
+        source (get expressions default-source)]
+    (and (= :supplied op) (not (contains? expression :default))
+         (= :invoke (:op source)) (= type (:type source))
+         (type-expression/type-expression-domain? type))))
+
+
+(defn- immediate-default-reader?
+  [analysis expressions [scope path] [target-scope target-path :as target]]
+  (let [field (descriptor/find-node (get-in analysis [:scopes (second target-scope) :configured-contract]) target-path)
+        native (get-in analysis [:scopes (second scope) :signature-source])
+        try-id (ids/fn-id "core.system" :try)
+        filter-id (ids/fn-id "core.hof" :filter)]
+    (and (= 1 (count target-path)) (false? (:required field))
+         (type-expression/type-expression-field? field) (computed-type-default? expressions target)
+         (or (and (= [(ids/slot-id try-id :body)] path)
+                  (list-domain/native-source? native try-id
+                                              '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
+                                              '[:union a b] #{}))
+             (and (= [(ids/slot-id filter-id :pred)] path)
+                  (list-domain/native-source? native filter-id
+                                              '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                              '[:list a] #{}))))))
+
+
 (defn- external-reader-scope
   "Follow the exact value scopes and supplied record groups to the captured leaf."
   [analysis routes expressions group-path leaf-path scope [target-scope target-path :as target]]
@@ -2033,7 +2060,9 @@
                   edge (get expressions result-address)
                   through? (case reference-mode
                              :value (= :invoke (:op edge))
-                             :graph-callable (and (= :closure (:op edge)) (optional-list-tail? analysis expressions target)
+                             :graph-callable (and (= :closure (:op edge))
+                                                  (or (optional-list-tail? analysis expressions target)
+                                                      (immediate-default-reader? analysis expressions result-address target))
                                                   (some #{{:target target :value-path (subvec leaf-path (inc depth))}}
                                                         (get-in analysis [:closures result-address :external-captures])))
                              false)]
@@ -2209,12 +2238,17 @@
          (or (= address target)
              (= {:op :read :source address} (select-keys (get expressions target) [:op :source])))
          (every? (fn [at]
-                   (let [{:keys [op default-source]} (get expressions at)]
+                   (let [{:keys [op default-source]} (get expressions at)
+                         source (when default-source (frame (first default-source)))
+                         reader (frame (first at))]
                      (and (= :supplied op)
                           (or (nil? default-source)
-                              ;; The detached method allocates both cells per request.
                               (and invocation (contains? expressions default-source)
-                                   (= invocation (frame (first at)) (frame (first default-source))))))))
+                                   ;; Both cells are allocated in the request or in a checked immediate callback.
+                                   (or (= invocation reader source)
+                                       (and source reader (computed-type-default? expressions at)
+                                            (or (= invocation source) (ancestor-scope? invocation source))
+                                            (or (= source reader) (ancestor-scope? source reader)))))))))
                  external))))
 
 
@@ -2374,10 +2408,13 @@
         local-defaults (into #{} (filter (fn [[scope path :as address]]
                                            (let [{:keys [op default-source]} (get expressions address)
                                                  frame (owner scope)
-                                                 callback (callbacks frame)]
+                                                 callback (callbacks frame)
+                                                 source (get lexical-addresses default-source (owner (first default-source)))]
                                              (and (= :supplied op) (= 1 (count path)) callback
                                                   (contains? (:external-addresses callback) address)
-                                                  (= frame (get lexical-addresses default-source (owner (first default-source))))))))
+                                                  (or (= frame source)
+                                                      (and source (computed-type-default? expressions address)
+                                                           (ancestor-scope? source frame) (not (:detachable? callback))))))))
                              external)
         address-owner (fn [address]
                         (condp contains? address
@@ -2405,7 +2442,10 @@
                                    (= root (first source)) (= :literal (get-in expressions [source :op])))]
         (when (case op
                 :read (if (local-defaults source)
-                        (not= local (address-owner source))
+                        (and (not= local (address-owner source))
+                             (not (and (computed-type-default? expressions source)
+                                       (ancestor-scope? (address-owner source) local)
+                                       (not (:detachable? callback)))))
                         (and (not= local (if (external source) (owner (first source)) (address-owner source)))
                              (or (and (:detachable? callback) (not detached-literal?))
                                  (and (not= root (first source))
@@ -2424,7 +2464,8 @@
                                (ancestor-scope? (address-owner default-source) local)
                                (let [callback (callbacks local)]
                                  (and callback (not (:detachable? callback))
-                                      (some #(= address (:address %)) (:call-sites callback)))))))
+                                      (or (local-defaults address)
+                                          (some #(= address (:address %)) (:call-sites callback))))))))
                 false)
           (reject! :cross-frame-expression {:address address}))))
     (into {} (map (fn [[frame scopes]]

@@ -35,6 +35,7 @@
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
+    [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-scoped :as scoped]
@@ -227,7 +228,8 @@
                forms (form-captures/replay source validation original trusted)
                results (execution-inputs/replay source forms original trusted)
                grouped (execution-items/replay source results original)
-               compatibility (ordinary-captures/replay-compatibility-reason source grouped original trusted (:prepared field-domains))]
+               dispatched (representations/replay source grouped original trusted)
+               compatibility (ordinary-captures/replay-compatibility-reason source dispatched original trusted (:prepared field-domains))]
            (picker/replay source compatibility original)))
       inherited)))
 

@@ -6,6 +6,7 @@
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.surface :as surface]
+    [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
@@ -348,6 +349,12 @@
            (integer? (get-in key-binding [:expression :value]))))))
 
 
+(defn non-null-read?
+  "The repeated pure read is dominated by native some? on the same value."
+  [graph implementations path binding]
+  (depends-on-guard? graph implementations path binding :some? pure-read (constantly true)))
+
+
 (defn- guarded-vector-type
   [graph implementations path {:keys [address expected-type reference] :as binding}]
   (let [vector-type [:list :any]
@@ -379,8 +386,16 @@
                (= #{:null record} members) (types/record-type? record)
                (not (types/type-any? types/marker-type? record))
                (types/subtype? record expected-type)
-               (depends-on-guard? graph implementations path binding :some? pure-read (constantly true)))
+               (non-null-read? graph implementations path binding))
       expected-type)))
+
+
+(defn- guarded-type-expression
+  [graph implementations path {:keys [expected-type reference] :as binding}]
+  (when (and (= :value (:mode reference))
+             (type-expression/nullable-type-expression? expected-type (:actual-type reference))
+             (non-null-read? graph implementations path binding))
+    expected-type))
 
 
 (defn selected-read-type
@@ -388,7 +403,8 @@
   [graph implementations path binding]
   (or (selected-scalar-type graph implementations path binding)
       (guarded-vector-type graph implementations path binding)
-      (guarded-dictionary-type graph implementations path binding)))
+      (guarded-dictionary-type graph implementations path binding)
+      (guarded-type-expression graph implementations path binding)))
 
 
 (defn install
@@ -408,7 +424,8 @@
         (reduce-kv (fn [g address binding]
                      (if-let [type (or (when test (selected-scalar-type evidence implementations path binding))
                                        (guarded-vector-type evidence implementations path binding)
-                                       (guarded-dictionary-type evidence implementations path binding))]
+                                       (guarded-dictionary-type evidence implementations path binding)
+                                       (guarded-type-expression evidence implementations path binding))]
                        (let [g (assoc-in g [:scopes path :bindings address :selected-read-type] type)]
                          (if (and (= [:list :any] type) (vector-assoc-operand? evidence implementations path address))
                            (-> g (assoc-in [:scopes path ::vector-assoc?] true)

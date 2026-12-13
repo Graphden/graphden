@@ -346,7 +346,8 @@
           (set (map #(select-keys % [:fn-id :slot-id :uses]) sites)))))))
 
 
-(defn- receiver-path
+(defn receiver-path
+  "Trace a physical input through checked forwarding to its first unsupplied receiver."
   [analysis routes [root :as scope] field]
   (loop [at [scope [field]] path []]
     (let [[[owner uses] field-path] at

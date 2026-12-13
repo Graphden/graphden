@@ -128,14 +128,14 @@
 
 
 (deftest native-identity-consumes-an-exact-forwarded-public-record
-  (let [[owner writer field member] (repeatedly 4 random-uuid)
+  (let [[owner parent writer field member] (repeatedly 5 random-uuid)
         native (ids/fn-id "core.logic" :const)
         scope [owner [writer]]
         path [(ids/slot-id native :value)]
         address [scope path]
         relayed [scope [field]]
-        source [[owner []] [field]]
-        leaf [[owner []] [field member]]
+        source [[owner [parent]] [field]]
+        leaf [[owner [parent]] [field member]]
         type {:value [:union :text [:map :keyword :any]]}
         abi {:base-fn-id native :argument-paths {:value path}
              :root-entry {:fn-id native :namespace "core.logic" :name :const
@@ -429,12 +429,23 @@
                                                           :reference {:mode :projection :actual-type callable-type :source host}}}}}}
         proof #(materialized-record/proof analysis %1 %2 {:address address :expected-type expected
                                                           :trigger :container-materialization})
-        check (materialized-record/build-check (proof expressions {producer abi}))]
+        check (materialized-record/build-check (proof expressions {producer abi}))
+        outer [root [host-port]]
+        forwarded (assoc expressions host {:op :read :type callable-type :source outer}
+                         outer {:op :supplied :type callable-type})
+        bind-host (assoc-in analysis [:scopes [writer] :bindings host]
+                            {:expression {:kind :projection :scope root :path [host-port]}
+                             :expected-type callable-type
+                             :reference {:mode :projection :actual-type callable-type :source outer}})
+        return-proof #(materialized-record/proof % forwarded {producer abi}
+                                                  {:address address :expected-type expected :trigger :container-materialization})]
     (is (= 200 (:status (check {:status 200 :headers nil :body "ok"}))))
     (is (thrown? clojure.lang.ExceptionInfo (:status (check {:status 600 :headers nil :body "ok"}))))
     (is (nil? (proof (assoc-in expressions [host :optional-native-read?] true) {producer abi})))
     (is (nil? (proof (assoc-in expressions [argument :type] :any) {producer abi})))
-    (is (nil? (proof expressions {producer (assoc-in abi [:root-entry :effects] #{:db})})))))
+    (is (nil? (proof expressions {producer (assoc-in abi [:root-entry :effects] #{:db})})))
+    (is (= expected (:type (return-proof bind-host))))
+    (is (nil? (return-proof (assoc-in bind-host [:scopes [writer] :bindings host :reference :source] host))))))
 
 
 (deftest pinned-identity-record-checks-the-selected-domain-at-materialization-and-read

@@ -1,6 +1,7 @@
 (ns graphden.input.record-write-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.ir :as ir]
     [graphden.input.record-write :as write]
     [graphden.packages.records.ids :as ids]
     [graphden.types.validator :as validator]))
@@ -60,6 +61,26 @@
     (doseq [path [[] [:headers] [:headers 1] [:body "Connection"] [:unknown "Connection"]
                   [:headers "Connection" :extra]]]
       (is (not (recognized? (assoc-in model [:expressions input :value] path)))))))
+
+
+(deftest projected-written-record-keeps-both-record-and-dictionary-checks
+  (let [{:keys [analysis expressions scopes address expected]} (fixture :assoc-in)
+        [scope path] address
+        consumer [scope [(random-uuid)]]
+        dictionary [:union :null [:map :keyword :any]]
+        expressions (assoc expressions consumer {:op :read :type expected :source address})
+        analysis (assoc-in analysis [:scopes [] :bindings consumer]
+                           {:expression {:kind :projection :scope scope :path path}
+                            :expected-type expected
+                            :reference {:mode :projection :source address :actual-type expected}})
+        obligation {:address consumer :kind :container-type :trigger :container-materialization
+                    :expected-type expected :additional-types [dictionary]}
+        read-checks (fn [check]
+                      (get-in (#'ir/read-obligations (assoc analysis :obligations [check]) expressions scopes {})
+                              [:value-obligations consumer]))]
+    (is (= [expected dictionary] (read-checks obligation)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (read-checks (assoc obligation :additional-types [[:map :text :int]]))))))
 
 
 (deftest checked-native-identity-retains-the-written-record-contract

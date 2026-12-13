@@ -14,21 +14,32 @@
 (defrecord Fields [type])
 
 
+(defn- checked-callable-source?
+  [analysis expressions address type]
+  (loop [at address seen #{}]
+    (when-not (seen at)
+      (let [{:keys [op source nil-when-absent? optional-native-read?] :as expression} (expressions at)]
+        (when (= type (:type expression))
+          (case op
+            :supplied (and (seq seen) (not optional-native-read?))
+            :read (let [binding (get-in analysis [:scopes (second (first at)) :bindings at])]
+                    (when (and (not nil-when-absent?)
+                               (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
+                               (= :projection (get-in binding [:reference :mode]))
+                               (= source (get-in binding [:reference :source]))
+                               (= type (:expected-type binding) (get-in binding [:reference :actual-type])))
+                      (recur source (conj seen at))))
+            nil))))))
+
+
 (defn- checked-call-result?
   [analysis expressions scopes producer expected]
   (let [call (ids/fn-id "core.system" :call)
         callable [producer [(ids/slot-id call :func)]]
         argument [producer [(ids/slot-id call :arg)]]
-        {:keys [op source type nil-when-absent?]} (expressions callable)
-        origin (expressions source)
-        binding (get-in analysis [:scopes (second producer) :bindings callable])]
-    (and (= :read op) (not nil-when-absent?) (= producer (first source))
-         (= :supplied (:op origin)) (not (:optional-native-read? origin))
-         (= {:kind :projection :scope producer :path (second source)} (:expression binding))
-         (= :projection (get-in binding [:reference :mode]))
-         (= source (get-in binding [:reference :source]))
-         (= type (:type origin) (:expected-type binding) (get-in binding [:reference :actual-type]))
-         (host/read-type type)
+        type (get-in expressions [callable :type])]
+    (and (host/read-type type)
+         (checked-callable-source? analysis expressions callable type)
          (= expected (types/fn-ret type))
          (= [(:type (expressions argument))] (vec (vals (types/fn-args type))))
          (domain/native? analysis scopes producer call

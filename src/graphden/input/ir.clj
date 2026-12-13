@@ -890,13 +890,6 @@
                                       {:entries [:list :any]} [:map :any :any] #{})))))))
 
 
-(defn- materialized-assoc-record?
-  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
-  (and (= :container-materialization trigger) (empty? additional-types)
-       (validatable-record? expected-type)
-       (record-write/materialized? analysis expressions scopes address expected-type)))
-
-
 (defn- record-projection
   [analysis expressions [scope :as address] expected]
   (let [{:keys [op source type]} (get expressions address)
@@ -912,11 +905,23 @@
   (loop [at address seen #{}]
     (when-not (seen at)
       (case (:op (expressions at))
-        :record at
         :read (when-not (:nil-when-absent? (expressions at))
                 (when-let [source (record-projection analysis expressions at expected)]
                   (recur source (conj seen at))))
-        nil))))
+        (when (= expected (:type (expressions at))) at)))))
+
+
+(defn- materialized-assoc-record?
+  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  (and (= :container-materialization trigger)
+       (or (empty? additional-types)
+           (and (= 1 (count additional-types))
+                (obligations/materialized-dictionary? expected-type (first additional-types))))
+       (validatable-record? expected-type)
+       (or (record-write/materialized? analysis expressions scopes address expected-type)
+           (when-let [source (exact-record-projection-origin analysis expressions address expected-type)]
+             (and (not= address source)
+                  (record-write/materialized? analysis expressions scopes source expected-type))))))
 
 
 (defn- lookup-native-record?
@@ -1061,11 +1066,10 @@
                                 (supplied-record? expressions source expected-type)
                                 (validatable-record? expected-type)
                                 (or (contains? callback-records source)
-                                    (and (empty? (second (first source)))
-                                         (some (fn [node]
-                                                 (= [source :input-field true]
-                                                    ((juxt :address :kind :whole-bindable?) node)))
-                                               (vals (get-in analysis [:public-input :routes]))))))
+                                    (some (fn [node]
+                                            (= [source :input-field true]
+                                               ((juxt :address :kind :whole-bindable?) node)))
+                                          (vals (get-in analysis [:public-input :routes])))))
         supplied-native? (and native-input? (not flat-record?) (empty? additional-types)
                               (or (= :record (:op expression))
                                   (record-projection analysis expressions address expected-type))
@@ -1266,10 +1270,13 @@
                 (assoc-in plan [:value-obligations address] [(mapped-records/->ComputedElements (types/list-elem expected-type))])
 
                 (and (= :container-type kind)
-                     (or (computed-native-record? analysis expressions scopes entry)
-                         (materialized-assoc-record? analysis expressions scopes entry)
+                     (or (materialized-assoc-record? analysis expressions scopes entry)
                          (when-let [source (materialized-record-source analysis expressions address expected-type)]
-                           (materialized-assoc-record? analysis expressions scopes (assoc entry :address source)))
+                           (materialized-assoc-record? analysis expressions scopes (assoc entry :address source)))))
+                (assoc-in plan [:value-obligations address] (into [expected-type] additional-types))
+
+                (and (= :container-type kind)
+                     (or (computed-native-record? analysis expressions scopes entry)
                          (lookup-native-record? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)

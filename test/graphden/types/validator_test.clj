@@ -23,6 +23,19 @@
     (is (= value ((validator/build t) value)))))
 
 
+(deftest checking-untyped-record-fields-preserves-their-lazy-values
+  (let [reads (atom 0)
+        value (input/record-view {:min (input/field-cell #(do (swap! reads inc) 3))})
+        type [:union :empty-map {:min :any} {:max :any}]]
+    (is (validator/shallow-type? type))
+    (is (not (validator/shallow-type? {:min :int})))
+    (is (identical? value (validator/validate! type value)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! type {:other 1})))
+    (is (zero? @reads))
+    (is (= 3 (:min value)))
+    (is (= 1 @reads))))
+
+
 (deftest a-jsonb-union-keeps-its-authored-scalar-arms
   (let [type [:union :jsonb :keyword :uuid]
         value (random-uuid)]

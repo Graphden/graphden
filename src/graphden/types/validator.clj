@@ -38,14 +38,25 @@
 
 (defn- compile-record
   [t path seen]
-  (let [fields (mapv (fn [[k child]] [k (compile-type child (conj path k) seen)]) t)]
+  (let [fields (mapv (fn [[k child]]
+                       [k (when-not (= :any child) (compile-type child (conj path k) seen))]) t)]
     (fn [value p]
       (if (map? value)
         (into [] (mapcat (fn [[k check]]
                            (if (contains? value k)
-                             (check (get value k) (conj p k))
+                             (when check (check (get value k) (conj p k)))
                              (error (conj p k) :missing-field)))) fields)
         (error p :type-mismatch)))))
+
+
+(defn shallow-type?
+  "Recognize resolved types whose validators do not read collection values."
+  [t]
+  (or (contains? #{:keyword :text :bool :int :float :numeric :uuid :null :empty-map} t)
+      (= [:list :any] t)
+      (and (types/map-type? t) (contains? #{:keyword :text :any} (types/map-key t)) (= :any (types/map-val t)))
+      (and (types/record-type? t) (every? #{:any} (vals t)))
+      (and (types/union-type? t) (seq (types/union-members t)) (every? shallow-type? (types/union-members t)))))
 
 
 (defn- compile-elements

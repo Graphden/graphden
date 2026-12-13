@@ -245,6 +245,28 @@
   (and (types/record-type? type) (validatable-type? type)))
 
 
+(defn- shallow-invocation-read
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (= :invoke (get-in expressions [address :op]))
+    (let [binding (get-in analysis [:scopes (second scope) :bindings address])
+          actual (get-in binding [:reference :actual-type])
+          merge-id (ids/fn-id "core.collections" :merge)
+          source (list-domain/value-scope analysis expressions address)]
+      (when (and source (= expected (get-in expressions [address :type]))
+                 (= actual (get-in analysis [:scopes (second source) :signature :return])))
+        (cond
+          (and (= expected actual) (types/union-type? expected)
+               (validator/shallow-type? expected) (validatable-type? expected)) expected
+
+          (and (= expected (:expected-type binding)) (types/list-type? actual) (types/list-type? expected)
+               (validator/shallow-type? (types/list-elem expected)) (validatable-type? expected)
+               (types/subtype? actual expected)
+               (= path [(ids/slot-id merge-id :maps)])
+               (list-domain/native? analysis scopes scope merge-id '{:maps [:list [:union :null [:map a :any]]]}
+                                    [:map :any :any] #{}))
+          (mapped-records/->ComputedElements (types/list-elem expected)))))))
+
+
 (defn- materialized-record-consumer?
   [analysis scopes [scope path] expected]
   (let [{:keys [fn-id name args return effects]} (get-in scopes [scope :root-entry])]
@@ -804,8 +826,8 @@
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
                             (when (types/record-type? expected-type)
                               (let [record (materialized-record/proof analysis expressions scopes
-                                                                     {:address address :expected-type expected-type
-                                                                      :trigger :container-materialization})]
+                                                                      {:address address :expected-type expected-type
+                                                                       :trigger :container-materialization})]
                                 (when (seq (:decoded-fields record)) record)))))
                       (when (and (empty? additional-types)
                                  (or (try-result/read-type analysis expressions scopes closures address expected-type)
@@ -917,7 +939,8 @@
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
                       (callback-input/every-read-type scopes address expected-type)
                       (when (and (#{:literal :invoke} op) (empty? additional-types))
-                        (stored-list-read analysis expressions scopes address expected-type)))))]
+                        (or (stored-list-read analysis expressions scopes address expected-type)
+                            (shallow-invocation-read analysis expressions scopes address expected-type))))))]
     (when (and (nil? recursive) (= :value-type kind) (= :field-read trigger) (types/fn-type? expected-type) (= :supplied op)
                (or (not (host/host-contract? expected-type)) (nil? check)))
       (reject! :supplied-callable-validation-required details))

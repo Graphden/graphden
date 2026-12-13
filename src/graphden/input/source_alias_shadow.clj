@@ -29,6 +29,36 @@
 (def donor-ids (mapv (partial apply ids/fn-id) (keys donors)))
 
 
+(defn optional-value-rows
+  "Read an optional input through the native lookup's lazy default."
+  [row scope path field]
+  (let [get-id (ids/fn-id "core.collections" :get)
+        read (row scope path {:expression-kind "ref" :ref-fn-id get-id})
+        use (conj scope (:id read))]
+    [read
+     (row use [(ids/slot-id get-id :coll)] {:expression-kind "value" :value-present true :value {}})
+     (row use [(ids/slot-id get-id :key)] {:expression-kind "value" :value-present true :value :missing})
+     (row use [(ids/slot-id get-id :default)] {:expression-kind "projection"
+                                               :projection-scope-path [] :projection-path [field]})]))
+
+
+(defn presence-selection-rows
+  "Select an already declared value by presence in a record of optional fields."
+  [row {:keys [destination record key preferred fallback]}]
+  (let [iff (ids/fn-id "core.logic" :if)
+        has (ids/fn-id "core.collections" :contains?)
+        picker (row [] [destination] {:expression-kind "ref" :ref-fn-id iff})
+        parent [(:id picker)]
+        probe (row parent [(ids/slot-id iff :test)] {:expression-kind "ref" :ref-fn-id has})
+        use (conj parent (:id probe))
+        project (fn [id] {:expression-kind "projection" :projection-scope-path [] :projection-path [id]})]
+    (into [picker probe
+           (row parent [(ids/slot-id iff :then)] (project preferred))
+           (row parent [(ids/slot-id iff :else)] (project fallback))
+           (row use [(ids/slot-id has :key)] {:expression-kind "value" :value-present true :value key})]
+          (optional-value-rows row use [(ids/slot-id has :coll)] record))))
+
+
 (defn- child-snapshot
   [snapshot graph parent owner supplied ambient occupied {:keys [preferred ambient-fallback?]}]
   (let [pfield (ids/slot-id parent ambient)
@@ -75,11 +105,7 @@
                          :else (ids/binding-id owner (first dest)))]
                 (merge {:id id :fn-id owner :scope-path uses :target-path dest :kind :input-binding :value-present false} expr)))
         proj (fn [dest] {:expression-kind "projection" :projection-scope-path [] :projection-path [dest]})
-        ref (fn [target] {:expression-kind "ref" :ref-fn-id target})
         valx (fn [v] {:expression-kind "value" :value-present true :value v})
-        iff (ids/fn-id "core.logic" :if)
-        has (ids/fn-id "core.collections" :contains?)
-        get-id (ids/fn-id "core.collections" :get)
         anchor (get-in graph [:slot-map pfield])
         origin-row (get-in graph [:binding-by-fn-slot [owner pfield]])
         old-members (get-in graph [:fn-slots-by-fn owner])
@@ -98,29 +124,14 @@
         replacements (for [{:keys [row]} occupied :when (preferred (writers/original-occurrence graph ((juxt :scope-path :target-path) row)))]
                        (-> row (assoc :id (migration/derived-id :forwarded-field owner (:scope-path row) (first (:target-path row)))
                                       :fn-id owner :projection-path [(if ambient-fallback? shadow fallback)])))
-        picker (row [] [shadow] (ref iff))
-        p [(:id picker)]
-        probe (row p [(ids/slot-id iff :test)] (ref has))
-        q (conj p (:id probe))
-        table-read (row q [(ids/slot-id has :coll)] (ref get-id))
-        table-scope (conj q (:id table-read))
-        bound (row [] [fallback] (ref get-id))
         alias-id (ids/binding-id owner pfield)
         rows (concat replacements
-                     [bound
-                      (row [(:id bound)] [(ids/slot-id get-id :coll)] (valx {}))
-                      (row [(:id bound)] [(ids/slot-id get-id :key)] (valx :missing))
-                      (row [(:id bound)] [(ids/slot-id get-id :default)] (proj afield))
-                      (assoc (row [] [pfield] (dissoc (proj fallback) :expression-kind)) :id alias-id)]
+                     (optional-value-rows row [] [fallback] afield)
+                     [(assoc (row [] [pfield] (dissoc (proj fallback) :expression-kind)) :id alias-id)]
                      (when ambient-fallback?
-                       [picker probe (row [] [record member] (proj afield)) (row [] [record tag] (valx true))
-                        (row p [(ids/slot-id iff :then)] (proj fallback))
-                        (row p [(ids/slot-id iff :else)] (proj pfield))
-                        table-read
-                        (row table-scope [(ids/slot-id get-id :coll)] (valx {}))
-                        (row table-scope [(ids/slot-id get-id :key)] (valx :missing))
-                        (row table-scope [(ids/slot-id get-id :default)] (proj record))
-                        (row q [(ids/slot-id has :key)] (valx :preferred))]))
+                       (into [(row [] [record member] (proj afield)) (row [] [record tag] (valx true))]
+                             (presence-selection-rows row {:destination shadow :record record :key :preferred
+                                                           :preferred fallback :fallback pfield}))))
         extended (update with-fields :bindings into (map (juxt :id identity)) rows)]
     (when-not (and (= (count rows) (count (set (map :id rows))))
                    (every? (fn [table]

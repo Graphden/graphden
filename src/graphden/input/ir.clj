@@ -594,6 +594,31 @@
             (recur source))))))
 
 
+(declare ^:private record-projection ^:private supplied-record?)
+
+
+(defn- projected-call-record-source
+  "Find a supplied record passed through exact projections to a native call."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (and (types/record-type? expected)
+             (not (types/type-any? types/element-collection? expected)))
+    (let [id (ids/fn-id "core.system" :call)
+          argument [scope [(ids/slot-id id :arg)]]
+          callable (get-in expressions [[scope [(ids/slot-id id :func)]] :type])]
+      (when (and (types/fn-type? callable) (= [expected] (vec (vals (types/fn-args callable))))
+                 (list-domain/native? analysis scopes scope id
+                                      '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+                 (validatable-record? expected))
+        (loop [at argument seen #{}]
+          (when-not (seen at)
+            (if-let [source (record-projection analysis expressions at expected)]
+              (when (and (not (get-in expressions [at :nil-when-absent?]))
+                         (or (= (first source) (first at)) (ancestor-scope? (first source) (first at))))
+                (recur source (conj seen at)))
+              (when (and (seen address) (supplied-record? expressions at expected))
+                at))))))))
+
+
 (defn- projected-record-read-source
   [analysis expressions [scope path :as address] expected]
   (let [{:keys [op source]} (get expressions address)
@@ -773,6 +798,9 @@
                       (when (empty? additional-types)
                         (legacy-lookups/read-type analysis expressions scopes (::input-bindings analysis) address))
                       (when (projected-record-read-source analysis expressions address expected-type) :any)
+                      (when (and (empty? additional-types)
+                                 (projected-call-record-source analysis expressions scopes address expected-type))
+                        expected-type)
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
                             (when (empty? additional-types)
@@ -1317,7 +1345,9 @@
                 :else
                 (let [types (cons expected-type additional-types)
                       checks (into [] (keep #(read-validator analysis expressions scopes closures (assoc entry :expected-type %))) types)
-                      source (some #(projected-record-read-source analysis expressions address %) types)]
+                      source (or (some #(projected-record-read-source analysis expressions address %) types)
+                                 (when (empty? additional-types)
+                                   (projected-call-record-source analysis expressions scopes address expected-type)))]
                   (cond-> plan
                     (seq checks) (assoc-in [:value-obligations address] checks)
                     (contains? whole source) (update-in [:whole-record-inputs source] #(or % :any))))))

@@ -1004,6 +1004,42 @@
                         expressions abi expected)))))
 
 
+(deftest native-call-retains-a-checked-whole-record-through-its-alias
+  (let [[owner edge request-field uri-field alias-field] (repeatedly 5 random-uuid)
+        scope [owner [edge]]
+        parent [owner []]
+        id (ids/fn-id "core.system" :call)
+        abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.system" :name :call
+                                        :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}
+             :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])}
+        argument [scope (get-in abi [:argument-paths :arg])]
+        callable [scope (get-in abi [:argument-paths :func])]
+        alias [scope [alias-field]]
+        source [parent [request-field]]
+        leaf [parent [request-field uri-field]]
+        expected {:uri :text}
+        project (fn [[source-scope source-path :as at]]
+                  {:expected-type expected :reference {:mode :projection :source at :actual-type expected}
+                   :expression {:kind :projection :scope source-scope :path source-path}})
+        expressions {argument {:op :read :type expected :source alias}
+                     alias {:op :read :type expected :source source}
+                     callable {:op :supplied :type [:fn {:arg expected} :text :any :unknown]}
+                     source {:op :record :type expected :fields [[:uri leaf]]}
+                     leaf {:op :supplied :type :text}}
+        obligation (fn [address] {:address address :kind :value-type :trigger :field-read :expected-type expected})
+        analysis {:scopes {[edge] {:bindings {argument (project alias) alias (project source)}
+                                   :signature-source abi}}
+                  :public-input {:routes {[:request] {:address source :kind :input-field :whole-bindable? true}}}
+                  :obligations (mapv obligation [argument alias])}
+        obligations (#'ir/read-obligations analysis expressions {scope abi} {})]
+    (is (= {argument [expected] alias [expected]} (:value-obligations obligations)))
+    (is (= {source :any} (:whole-record-inputs obligations)))
+    (is (nil? (#'ir/projected-call-record-source analysis (assoc-in expressions [alias :nil-when-absent?] true)
+                                                 {scope abi} alias expected)))
+    (is (nil? (#'ir/projected-call-record-source analysis (assoc-in expressions [leaf :op] :invoke)
+                                                 {scope abi} alias expected)))))
+
+
 (deftest computed-assoc-input-keeps-a-proved-text-key-a-text-key
   (let [native (ids/fn-id "core.collections" :assoc)
         [root target binding] (repeatedly 3 random-uuid)

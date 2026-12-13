@@ -34,6 +34,7 @@
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
@@ -193,7 +194,8 @@
                application (route-assembly/replay-application-backend source shell original)
                transport (transport/replay source application original trusted)
                cache-store (cache-value/replay source transport original trusted)
-               ordinary (ordinary-captures/replay source cache-store original trusted)
+               server (server-handlers/replay source cache-store original trusted)
+               ordinary (ordinary-captures/replay source server original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                relayed (ordinary-captures/replay-argument-relays source named original trusted)

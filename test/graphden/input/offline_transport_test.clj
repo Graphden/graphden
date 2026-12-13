@@ -81,8 +81,23 @@
         owner (id :encode-response)]
     (is (= 7 (count (:exceptions plan))))
     (is (empty? (:exceptions after)) (pr-str (:exceptions after)))
-    (is (= 31 (count (added :input-binding))))
-    (is (= 6 (count (added :fn-slot))))
+    (is (= 32 (count (added :input-binding))))
+    (is (= 7 (count (added :fn-slot))))
+    (testing "The same public handler feeds the private response on the wrapper and its child"
+      (let [target (migration/target-snapshot source after)
+            index #(into {} (map (juxt :id identity)) (target %))
+            view {:fns (index :fn) :fields (index :slot)
+                  :members (group-by :fn-id (:fn-slot target))
+                  :bindings (group-by :fn-id (:input-binding target))}
+            response (:id (first (filter #(= (id :_call-base-handler) (:ref-fn-id %)) writes)))
+            handler [(ids/slot-id (id :_call-base-handler) :base-handler)]]
+        (doseq [owner (map id [:encode-stringify-wrap :_fresh-response])]
+          (let [analysis (:analysis (compile/analyze-stored (view/collect-frozen owner view) owner trusted))
+                routes (get-in analysis [:public-input :routes])]
+            (is (= [[owner []] handler] (:address (routes [:base-handler]))))
+            (is (not (contains? routes [:response])))
+            (is (some #(and (= [[owner [response]] handler] (:from %))
+                            (= [[owner []] handler] (:source %))) (:projections analysis)))))))
     (testing "The original reference keeps its identity on the native argument"
       (is (= (:id (first writes)) (origins [[owner []] [(ids/slot-id (id :const) :value)]])))
       (is (not (contains? origins [[owner []] [(:slot-id (first writes))]]))))
@@ -251,7 +266,7 @@
     (is (= 9 (count (paths [(:slot-id request)]))))
     (is (= 2 (count hooks)))
     (is (= #{[call]} (set (map :target-path hooks))))
-    (is (= [3 4] (sort (map (comp count :scope-path) hooks))))
+    (is (= [2 3] (sort (map (comp count :scope-path) hooks))))
     (is (= after (transport/replay source after history trusted)))
     (let [rejected (fn [candidate]
                      (let [result (transport/replay source candidate history trusted)]

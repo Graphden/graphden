@@ -42,6 +42,8 @@
 
 
 (def ^:private cache-wrap (ids/fn-id "web.http" :response-cache-wrap))
+(def ^:private call-handler (ids/fn-id "web.http" :_call-base-handler))
+(def ^:private call-handler-slot (ids/slot-id call-handler :base-handler))
 (def ^:private handler-slot (ids/slot-id cache-wrap :base-handler))
 (def ^:private wrap-declarations {cache-wrap {:request [:supplied 24]}})
 
@@ -160,6 +162,21 @@
       (into #{} (map #(scoped/replay-address uses [(:uses %) [(:slot-id %)]])) readers))))
 
 
+(defn- encoder-handler
+  "The response initializer is the only consumer of the public handler.
+   Keep the handler at its original physical slot across the inherited call."
+  [{:keys [uses] :as context} history writers]
+  (let [{:keys [id stamp]} (some #(when (= :response (:field %)) %) writers)
+        paths #{[[id] [call-handler-slot]]}
+        reader {:uses [id] :slot-id call-handler-slot :fn-id call-handler}
+        port {:id id :fn-id wrapper :field :base-handler :slot-id call-handler-slot :stamp stamp}]
+    (when (and (= paths (supplied-reads history uses wrapper :base-handler 1))
+               (= paths (supplied-reads history uses fresh :base-handler 1)))
+      (when-let [claimed (claim context port [reader])]
+        {:claim (dissoc claimed :writer)
+         :verified (assoc port :readers paths)}))))
+
+
 (defn- archived-request?
   "Match only the implicit projections emitted from the cache-key writer.
    Unrelated rows, versions or explicit overrides cannot be superseded."
@@ -241,10 +258,19 @@
 (defn- relay-handler
   "The wrapper already owns its handler input. Route its two original
    call sites without opening another handler on either miss path."
-  [{:keys [uses fields emitted] :as context} plan history writer]
+  [{:keys [uses fields emitted by-owner] :as context} plan history writer]
   (let [paths (supplied-reads history uses cache-wrap :base-handler 2)
-        receiver (ids/fn-id "web.http" :_call-base-handler)
-        slot (ids/slot-id receiver :base-handler)
+        slot call-handler-slot
+        destination (fn [[scope path]]
+                      (let [parent (pop scope)
+                            inlet (some #(when (and (= "projection" (:expression-kind %))
+                                                    (= [(peek scope)] (:scope-path %))
+                                                    (= [] (:projection-scope-path %))
+                                                    (= path (:target-path %) (:projection-path %))) %)
+                                        (by-owner wrapper))]
+                        (if (and inlet (= fresh (:ref-fn-id (emitted (peek parent)))))
+                          [parent path]
+                          [scope path])))
         declared (fields handler-slot)
         issue {:code :rename-projection-required :entity :fn :id cache-wrap}]
     (when (and (= 2 (count paths)) (some #{issue} (:exceptions plan))
@@ -254,12 +280,13 @@
                (every? (fn [[scope path]]
                          (and (= [slot] path)
                               (= store (:ref-fn-id (emitted (first scope))))
-                              (= receiver (:ref-fn-id (emitted (peek scope)))))) paths))
+                              (= call-handler (:ref-fn-id (emitted (peek scope)))))) paths))
       {:plan (update plan :exceptions #(filterv (complement #{issue}) %))
        :reads (mapv (fn [[scope path]]
                       {:id (migration/derived-id :archived-transport-reader (:id writer) scope path)
                        :fn-id cache-wrap :scope-path scope :target-path path :expression-kind "projection"
-                       :projection-scope-path [] :projection-path [handler-slot] :value-present false}) (sort paths))
+                       :projection-scope-path [] :projection-path [handler-slot] :value-present false})
+                    (sort (map destination paths)))
        :verified {:field :base-handler :slot-id handler-slot :readers paths}})))
 
 
@@ -287,7 +314,8 @@
             public (set (map :address (vals routes)))]
         (and (= :checked (:status analysis))
              (or (not= immutable owner) (checked-response? analysis target))
-             (or (not= cache-wrap owner)
+             (or (not (#{wrapper fresh} owner)) (not (contains? routes [:response])))
+             (or (not (#{wrapper fresh cache-wrap} owner))
                  (= #{[:request] [:base-handler]}
                     (set (filter #(#{:request :base-handler} (peek %)) (keys routes)))))
              (every? (fn [{:keys [slot-id field readers]}]
@@ -374,14 +402,19 @@
                                             (assoc writer :readers
                                                    (mapv #(scoped/replay-address (:uses context) [(:uses %) [(:slot-id %)]])
                                                          (sites (:id writer))))) others))]
-              (if-let [relay-fn (cond (groups store) relay-request (groups cache-wrap) relay-handler)]
-                (when-let [relay (relay-fn context moved history (first writers))]
-                  (when (first claims)
-                    (ordinary/install-group source (:plan relay)
-                                            (update-in claims [0 :reads] into (:reads relay))
-                                            (partial checked? trusted (update verified (:fn-id (first writers))
-                                                                              conj (:verified relay))))))
-                (ordinary/install-group source moved claims (partial checked? trusted verified))))))))))
+              (if (groups encoder)
+                (when-let [{:keys [claim] verified-handler :verified} (encoder-handler context history writers)]
+                  (let [verified (update verified wrapper conj verified-handler)]
+                    (ordinary/install-group source moved (conj claims claim)
+                                            (partial checked? trusted (assoc verified fresh (verified wrapper))))))
+                (if-let [relay-fn (cond (groups store) relay-request (groups cache-wrap) relay-handler)]
+                  (when-let [relay (relay-fn context moved history (first writers))]
+                    (when (first claims)
+                      (ordinary/install-group source (:plan relay)
+                                              (update-in claims [0 :reads] into (:reads relay))
+                                              (partial checked? trusted (update verified (:fn-id (first writers))
+                                                                                conj (:verified relay))))))
+                  (ordinary/install-group source moved claims (partial checked? trusted verified)))))))))))
 
 
 (defn- replay-group

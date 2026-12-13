@@ -5,6 +5,7 @@
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-lexical-callbacks :as lexical]
@@ -63,17 +64,49 @@
      :value-present false}))
 
 
+(defn- record-port
+  "Recover a whole record address only when the callback routes cover exactly
+   its declared direct leaves and keep their original names."
+  [analysis sites]
+  (when (and (seq sites) (every? #(= 2 (count (second (:target %)))) sites)
+             (every? #(seq (:value-path %)) sites))
+    (let [[[owner scope :as frame] [field]] (:target (first sites))
+          port [frame [field]]
+          value-parent (pop (:value-path (first sites)))
+          record (descriptor/find-node (get-in analysis [:scopes scope :configured-contract]) [field])
+          children (:fields record)
+          routes (set (map (juxt :target :value-path) sites))
+          expected (into #{} (map (fn [{:keys [id name]}] [[frame [field id]] (conj value-parent name)])) children)]
+      (when (and (= owner (:fn-id analysis)) (uuid? field)
+                 (seq children) (not-any? :fields children)
+                 (= routes expected) (= (count routes) (count sites) (count children)))
+        {:address port :type (:type record) :type-id (:type-id record)}))))
+
+
+(defn- parameter-layout
+  [analysis {:keys [parameters call-sites external-captures]}]
+  (when (and (= 1 (count parameters)) (seq call-sites) (seq external-captures)
+             (every? #(= parameters [(:parameter %)]) call-sites))
+    (let [[site & sites] call-sites
+          external-targets (set (map :target external-captures))]
+      (if (and (empty? sites) (= [] (:value-path site)))
+        {:primary (:target site) :ports external-targets :removed external-targets}
+        (when-let [{:keys [address type type-id]} (record-port analysis call-sites)]
+          (when (and (uuid? type-id) (= (count external-targets) (count external-captures)))
+            (let [groups (group-by (fn [{[scope path] :target}] [scope (vec (butlast path))]) external-captures)
+                  records (mapv #(record-port analysis %) (vals groups))]
+              (when (every? #(= [type type-id] ((juxt :type :type-id) %)) records)
+                {:primary address :ports (set (map :address records)) :removed external-targets}))))))))
+
+
 (defn- proved-projections
   [{:keys [raw rows history original stamps list-uses occupied]} analysis edges
    {:keys [from to mode binding-id target-fn-id]}]
   (let [{:keys [fn-id slot-id] :as writer} (raw binding-id)
         stored (rows binding-id)
-        {:keys [parameters call-sites external-captures]} (get-in analysis [:closures from])
-        [site & sites] call-sites
-        primary (:target site)
-        ports (set (map :target external-captures))]
-    (when (and writer (= :graph-callable mode) (= 1 (count parameters)) site (empty? sites)
-               (= [] (:value-path site)) (= parameters [(:parameter site)]) (seq ports)
+        closure (get-in analysis [:closures from])
+        {:keys [primary ports removed]} (parameter-layout analysis closure)]
+    (when (and writer (= :graph-callable mode) primary (seq ports)
                (nil? (:org-id writer)) (= target-fn-id (:ref-fn-id writer))
                (= [binding-id fn-id [] [slot-id] target-fn-id "ref"]
                   (mapv stored [:id :fn-id :scope-path :target-path :ref-fn-id :expression-kind])))
@@ -86,14 +119,14 @@
                                     (map vector readers witnessed))
             target (conj ports primary)
             stamp (ordinary/archived-writer-stamp stamps writer)]
-        (when (and stamp (= parameters [parameter]) (seq readers) (every? seq witnessed)
+        (when (and stamp (= (:parameters closure) [parameter]) (seq readers) (every? seq witnessed)
                    (= 1 (count primary-readers))
                    (= target (set/intersection target (into #{} cat witnessed)))
                    (every? #(some target %) witnessed)
                    (revisions/same-readers? history fn-id writer evidence original-ports))
           (let [rows (mapv (partial projection writer (first from) primary) (sort ports))]
             (when (not-any? (comp occupied (juxt :fn-id :scope-path :target-path)) rows)
-              {:rows rows :from from :stamp stamp :primary primary :targets ports})))))))
+              {:rows rows :from from :stamp stamp :primary primary :targets ports :removed removed})))))))
 
 
 (defn- callback-abis [analysis]
@@ -107,7 +140,7 @@
 
 (defn- verify
   [graph root before after claims]
-  (let [targets (into #{} (mapcat :targets) claims)
+  (let [targets (into #{} (mapcat :removed) claims)
         names (into #{} (map :name) (get-in after [:public-input :root :fields]))]
     (and (= :checked (:status before) (:status after))
          (= (:dependencies before) (:dependencies after))

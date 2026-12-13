@@ -664,25 +664,77 @@
           {:base base :added added :keys (conj (set (keys value)) (get-in added [:expression :value]))})))))
 
 
+(defn- vector-assoc-record?
+  [analysis expressions scopes child expected]
+  (when-let [{:keys [argument-paths]} (verified-assoc analysis scopes child)]
+    (let [{:keys [added keys]} (literal-assoc-keys analysis child)
+          field (get-in added [:expression :value])
+          value-type (get expected field)
+          element (when (types/list-type? value-type) (types/list-elem value-type))
+          value [child (:value argument-paths)]]
+      (and (= expected (get-in analysis [:scopes (second child) :signature :return]))
+           (= keys (set (clojure.core/keys expected)))
+           (or (= :any element) (domain/shallow-element-type? element))
+           (domain/vector-result-type analysis expressions scopes value value-type :any)))))
+
+
+(defn- exact-literal-base?
+  [analysis expressions scopes child expected]
+  (when-let [{:keys [base added]} (literal-assoc-keys analysis child)]
+    (let [literal (get-in base [:expression :value])
+          field (get-in added [:expression :value])
+          operand #(get expressions [child (get-in scopes [child :argument-paths %])])]
+      (and (keyword? field) (not (contains? literal field))
+           (= :literal (:op (operand :map)) (:op (operand :key)))
+           (= field (:value (operand :key))) (= literal (:value (operand :map)))
+           (= (dissoc expected field) (literals/classify-literal literal))))))
+
+
+(defn- checked-integer-assoc?
+  "One additional literal key may take a checked nonnegative integer.
+   Its configured input guard remains responsible for the gradual producer."
+  [analysis expressions scopes child expected]
+  (when-let [{:keys [argument-paths base-fn-id]} (verified-assoc analysis scopes child)]
+    (let [node (get-in analysis [:scopes (second child)])
+          operand #(vector child (argument-paths %))
+          key-at (operand :key) value (operand :value) base (operand :map)
+          field (:value (get expressions key-at))
+          bound #(get-in node [:bindings %])
+          previous (domain/value-scope analysis expressions base)
+          scalar (domain/value-scope analysis expressions value)
+          integer [:refine :int [:>= 0]]
+          record (dissoc expected field)]
+      (and previous scalar
+           (domain/native? analysis scopes child base-fn-id
+                           '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})
+           (= expected (get-in node [:signature :return]))
+           (keyword? field) (= :literal (:op (get expressions key-at))) (uuid? (:binding-id (bound key-at)))
+           (= {:kind :value :value field} (:expression (bound key-at)))
+           (= {:mode :literal :actual-type :keyword} (:reference (bound key-at)))
+           (= [:union :null [:map :keyword :any]] (:type (get expressions base)) (:expected-type (bound base)))
+           (= record (get-in (bound base) [:reference :actual-type]))
+           (= :any (get-in (bound value) [:reference :actual-type])
+              (get-in analysis [:scopes (second scalar) :signature :return]))
+           (= integer (get expected field) (:expected-type (bound value)) (:type (get expressions value))
+              (:type (descriptor/find-node (:configured-contract node) (second value))))
+           (some #(and (= [value :value-type :field-read integer] ((juxt :address :kind :trigger :expected-type) %))
+                       (empty? (:additional-types %))) (:obligations node))
+           (exact-literal-base? analysis expressions scopes previous record)
+           (vector-assoc-record? analysis expressions scopes previous record)))))
+
+
 (defn materialized-assoc-read-type
-  "Retain the complete check on a literal record with one realized vector added."
+  "Retain the complete check on a literal record with one realized vector
+   and, optionally, one independently checked integer added."
   [analysis expressions scopes [scope :as address] expected]
   (when (types/record-type? expected)
     (let [binding (get-in analysis [:scopes (second scope) :bindings address])]
       (when (and (= :jsonb (:type (get expressions address)) (:expected-type binding))
                  (= expected (get-in binding [:reference :actual-type])))
         (when-let [child (domain/value-scope analysis expressions address)]
-          (when-let [{:keys [argument-paths]} (verified-assoc analysis scopes child)]
-            (let [{:keys [added keys]} (literal-assoc-keys analysis child)
-                  field (get-in added [:expression :value])
-                  value-type (get expected field)
-                  element (when (types/list-type? value-type) (types/list-elem value-type))
-                  value [child (:value argument-paths)]]
-              (when (and (= expected (get-in analysis [:scopes (second child) :signature :return]))
-                         (= keys (set (clojure.core/keys expected)))
-                         (or (= :any element) (domain/shallow-element-type? element))
-                         (domain/vector-result-type analysis expressions scopes value value-type :any))
-                expected))))))))
+          (when (or (vector-assoc-record? analysis expressions scopes child expected)
+                    (checked-integer-assoc? analysis expressions scopes child expected))
+            expected))))))
 
 
 (defn assoc-record-value

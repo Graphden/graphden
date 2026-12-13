@@ -281,3 +281,64 @@
     (is (nil? (proof graph (assoc-in expr [address :binding-id] (random-uuid)) scopes)))
     (is (nil? (proof graph expr (assoc-in scopes [child :root-entry :effects] #{:db-read}))))
     (is (nil? (proof (assoc-in graph [:scopes [edge] :signature :return] [:list :int]) expr scopes)))))
+
+
+(deftest materialized-vector-record-can-add-an-exact-refined-integer
+  (let [root (random-uuid) owner [root []] at [owner [(random-uuid)]]
+        paths (fn [[owner path]] [owner (conj path (random-uuid))])
+        outer (paths owner) inner (paths outer) vector-scope (paths inner) limit-scope (paths outer)
+        assoc-abi (native-source "core.collections" :assoc '{:map [:union :null [:map a :any]] :key :any :value :any} :any)
+        ports (:argument-paths assoc-abi)
+        assoc-abi (assoc-in assoc-abi [:root-entry :physical-abi :arguments]
+                            (into {} (map (fn [[k [id]]] [k {:field-id id}])) ports))
+        vector-abi (native-source "core.collections" :vec '{:coll [:list a]} '[:list a])
+        scopes {outer assoc-abi inner assoc-abi vector-scope vector-abi}
+        operand (fn [scope k] [scope (ports k)])
+        base {:from :fn-execution :select [:*] :order-by [[:started-at :desc]]}
+        where [:list [:union :keyword [:list :any]]]
+        partial {:from :keyword :select [:list :keyword] :order-by [:list [:list :keyword]] :where where}
+        limit [:refine :int [:>= 0]]
+        expected (assoc partial :limit limit)
+        calls [[at outer :jsonb expected]
+               [(operand outer :map) inner [:union :null [:map :keyword :any]] partial]
+               [(operand outer :value) limit-scope limit :any]
+               [(operand inner :value) vector-scope :any where]]
+        literals [[(operand outer :key) :limit] [(operand inner :key) :where] [(operand inner :map) base]]
+        add-call (fn [m [[scope :as address] [_ path :as child] type result]]
+                   (let [id (random-uuid) edge (peek path)]
+                     (-> m
+                         (assoc-in [:scopes path :fn-id] id)
+                         (assoc-in [:scopes path :signature :return] result)
+                         (assoc-in [:scopes path :signature-source] (scopes child))
+                         (assoc-in [:scopes (second scope) :bindings address]
+                                   {:binding-id edge :expected-type type :expression {:kind :ref :fn-id id}
+                                    :reference {:mode :value :actual-type result}})
+                         (assoc-in [:expressions address] {:op :invoke :type type :scope child :target-id id :binding-id edge}))))
+        initial (reduce (fn [m [[scope :as address] value]]
+                        (-> m
+                            (assoc-in [:scopes (second scope) :bindings address]
+                                      {:binding-id (random-uuid) :expression {:kind :value :value value}
+                                       :reference {:mode :literal :actual-type (if (keyword? value) :keyword :jsonb)}})
+                            (assoc-in [:expressions address] {:op :literal :value value})))
+                      (reduce add-call {} calls) literals)
+        graph (-> initial
+                  (assoc-in [:scopes (second outer) :configured-contract :fields] [{:id (first (ports :value)) :type limit}])
+                  (assoc-in [:scopes (second outer) :obligations]
+                            [{:address (operand outer :value) :kind :value-type :trigger :field-read :expected-type limit}]))
+        proof #(lookup/materialized-assoc-read-type % (:expressions %) scopes at expected)
+        sample (assoc base :limit 20 :where [:= [:id 1]])]
+    (is (= expected (proof graph)))
+    (is (= sample (validator/validate! expected sample)))
+    (doseq [bad [(assoc sample :limit -1) (assoc sample :order-by [["bad"]]) (assoc sample :where [false])]]
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected bad))))
+    (doseq [[path stale] [[[:expressions (operand outer :key) :value] :different]
+                          [[:expressions (operand outer :map) :binding-id] (random-uuid)]
+                          [[:expressions (operand inner :value) :op] :supplied]
+                          [[:expressions (operand inner :map) :value :order-by] [["started-at" "desc"]]]
+                          [[:scopes (second vector-scope) :signature-source :base-fn-id] (random-uuid)]
+                          [[:scopes (second outer) :obligations] []]
+                          [[:scopes (second outer) :configured-contract :fields 0 :type] :any]
+                          [[:scopes (second limit-scope) :signature :return] :int]
+                          [[:scopes (second inner) :signature :return] (dissoc partial :order-by)]
+                          [[:scopes (second outer) :bindings (operand outer :key) :reference :mode] :value]]]
+      (is (nil? (proof (assoc-in graph path stale)))))))

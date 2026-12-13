@@ -3,6 +3,7 @@
   (:require
     [graphden.input.absent-lookup :as absent-lookup]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.surface :as surface]
     [graphden.input.zipmap-abi :as zipmap]
@@ -93,6 +94,8 @@
 (def ^:private selector-contracts
   {:first ["core.collections" '{:coll [:union :null [:list a]]} '[:union :null a]]
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
+   :nil? ["core.logic" '{:value a} :bool]
+   :or ["core.logic" {:values [:list :any]} :bool]
    :if ["core.logic" '{:test :any :then a :else b} '[:union a b]]})
 
 
@@ -127,6 +130,78 @@
       (when (and (= target (get-in graph [:scopes child :fn-id]))
                  (= [expected] (mapv #(select-keys % (keys expected)) edges)))
         child))))
+
+
+(defn- simple-projection
+  [graph [scope path :as address]]
+  (let [{:keys [reference expression]} (get-in graph [:scopes (second scope) :bindings address])
+        [source-scope source-path :as source] (:source reference)]
+    (when (and (= :projection (:mode reference))
+               (= {:kind :projection :scope source-scope :path source-path} expression)
+               (= (first scope) (:fn-id graph) (first source-scope))
+               (= 1 (count path) (count source-path))
+               (uuid? (first source-path))
+               (not-any? reference [:nil-when-absent? :presence-source])
+               (not (types/type-any? types/marker-type? (:actual-type reference))))
+      source)))
+
+
+(defn- projection-origin
+  [graph address]
+  (loop [at address seen #{}]
+    (when-not (seen at)
+      (if-let [source (simple-projection graph at)]
+        (recur source (conj seen at))
+        (when (and (seq seen)
+                   (not= :projection (get-in graph [:scopes (second (first at)) :bindings at :reference :mode])))
+          at)))))
+
+
+(defn- disjunction-guard
+  [graph implementations path]
+  (when (<= 2 (count path))
+    (let [parent (subvec path 0 (- (count path) 2))]
+      (when-let [or-node (selector-node graph implementations parent :or)]
+        (let [values (selector-binding graph or-node parent :or :values)
+              builder-path (pop path)]
+          (when (= builder-path (selector-child graph parent values))
+            (let [builder-node (get-in graph [:scopes builder-path])
+                  builder (implementations (:fn-id builder-node))
+                  {:keys [owner-id operands]} (:generated-list builder)
+                  [test alternative] operands
+                  {:keys [builder-id tail-id]} (lists/origin (:fn-id or-node) (first (second (:address values))) (:binding-id values))
+                  edge #(get-in builder-node [:bindings [[(:fn-id graph) builder-path] (get-in builder [:argument-paths %])]])
+                  tail (edge :tail)]
+              (when (and (= owner-id (:fn-id or-node)) (= builder-id (:fn-id builder-node) (:base-fn-id builder))
+                         (= 2 (count operands))
+                         (= [tail-id] (get-in builder [:argument-paths :tail]))
+                         (= {:kind :value :value []} (:expression tail)) (= :literal (get-in tail [:reference :mode]))
+                         (= path (selector-child graph builder-path (edge alternative))))
+                (let [test-path (selector-child graph builder-path (edge test))
+                      guard (selector-node graph implementations test-path :nil?)]
+                  (when guard
+                    (projection-origin graph (:address (selector-binding graph guard test-path :nil? :value)))))))))))))
+
+
+(defn disjunction-narrowing
+  "An authenticated two-operand native or reaches its second operand only
+   when the first nil test of the same projected cell returns false."
+  [graph [scope :as address] observed]
+  (when-let [guard (get-in graph [:scopes (second scope) ::non-null-source])]
+    (let [expected (get-in graph [:scopes (second scope) :bindings address :expected-type])
+          arms (set (types/union-members observed))
+          narrowed (when (and (= 2 (count arms)) (arms :null)) (first (disj arms :null)))]
+      (when (and narrowed (not (types/type-any? types/marker-type? observed))
+                 (or (and (#{:text :uuid :int} expected) (= expected narrowed))
+                     (and (types/set-predicate-signature expected) (types/set-type? narrowed)
+                          (types/subtype? narrowed [:set :any])))
+                 (= guard (projection-origin graph address)))
+        (loop [at address result {}]
+          (if (and (= scope (first at)) (not (result at)))
+            (if-let [source (simple-projection graph at)]
+              (recur source (assoc result at narrowed))
+              result)
+            result))))))
 
 
 (defn- selected-source
@@ -180,6 +255,9 @@
    even when the producer and the guard reach the same authored field."
   [graph path implementations baseline-readers]
   (let [graph (absent-lookup/install graph path implementations)
+        graph (if-let [source (disjunction-guard graph implementations path)]
+                (assoc-in graph [:scopes path ::non-null-source] source)
+                graph)
         node (get-in graph [:scopes path])]
     (if (seq path)
       (let [evidence (assoc graph ::implementations implementations ::baseline-readers baseline-readers)

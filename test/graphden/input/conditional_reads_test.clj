@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.conditional-reads :as conditional]
+    [graphden.input.list-builder :as lists]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -36,3 +37,60 @@
     (is (nil? (read-type graph (assoc-in exprs [target :binding-id] (random-uuid)) scopes)))
     (is (nil? (read-type graph exprs (assoc-in scopes [inner :base-fn-id] (random-uuid)))))
     (is (nil? (read-type (assoc-in graph [:scopes [] :bindings target :expression :fn-id] (random-uuid)) exprs scopes)))))
+
+
+(deftest disjunction-narrows-only-the-projection-tested-for-nil
+  (let [root (random-uuid)
+        or-id (ids/fn-id "core.logic" :or)
+        nil-id (ids/fn-id "core.logic" :nil?)
+        values (ids/slot-id or-id :values)
+        {:keys [builder-id binding-id tail-id]} (lists/origin or-id values)
+        guard-id (random-uuid)
+        reader-id (random-uuid)
+        guard-edge (random-uuid)
+        reader-edge (random-uuid)
+        path [binding-id reader-edge]
+        branch [root path]
+        source [[root []] [(random-uuid)]]
+        input [branch [(random-uuid)]]
+        nullable [:union :null :text]
+        native (fn [id operation args]
+                 {:base-fn-id id :root-entry {:fn-id id :namespace "core.logic" :name operation :args args :return :bool :effects #{}}
+                  :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))})
+        positions {:item-0 [(ids/slot-id builder-id :item-0)] :item-1 [(ids/slot-id builder-id :item-1)] :tail [tail-id]}
+        implements {or-id (native or-id :or {:values [:list :any]})
+                    guard-id (native nil-id :nil? '{:value a})
+                    builder-id {:base-fn-id builder-id :generated-list {:owner-id or-id :operands [:item-0 :item-1]}
+                                :argument-paths positions}}
+        or-input [[root []] [values]]
+        first-operand [[root [binding-id]] (:item-0 positions)]
+        second-operand [[root [binding-id]] (:item-1 positions)]
+        tail [[root [binding-id]] [tail-id]]
+        nil-input [[root [binding-id guard-edge]] (get-in implements [guard-id :argument-paths :value])]
+        value (fn [address id target]
+                {:address address :binding-id id :expression {:kind :ref :fn-id target} :reference {:mode :value}})
+        reference (fn [address id target]
+                    {:from address :to [root (conj (second (first address)) id)] :binding-id id
+                     :target-fn-id target :mode :value})
+        projection (fn [[use field] expected]
+                     {:expected-type expected :expression {:kind :projection :scope use :path field}
+                      :reference {:mode :projection :source [use field] :actual-type nullable}})
+        graph {:fn-id root
+               :scopes {[] {:fn-id or-id :declaration-order [or-id] :bindings {or-input (value or-input binding-id builder-id)}}
+                        [binding-id] {:fn-id builder-id
+                                      :bindings {first-operand (value first-operand guard-edge guard-id)
+                                                 second-operand (value second-operand reader-edge reader-id)
+                                                 tail {:expression {:kind :value :value []}
+                                                       :reference {:mode :literal :actual-type [:list :never]}}}}
+                        [binding-id guard-edge] {:fn-id guard-id :declaration-order [nil-id guard-id]
+                                                 :bindings {nil-input (assoc (projection source nullable) :address nil-input)}}
+                        path {:fn-id reader-id :bindings {input (projection source :text)}}}
+               :dependencies [(reference or-input binding-id builder-id)
+                              (reference first-operand guard-edge guard-id)
+                              (reference second-operand reader-edge reader-id)]}
+        proof #(conditional/disjunction-narrowing (conditional/install % path implements nil) input nullable)]
+    (is (= {input :text} (proof graph)))
+    (is (nil? (proof (assoc-in graph [:scopes path :bindings input]
+                               (projection [[root []] [(random-uuid)]] :text)))))
+    (is (nil? (proof (assoc-in graph [:scopes [binding-id] :bindings tail :reference :mode] :unresolved))))
+    (is (nil? (proof (assoc-in graph [:scopes path :bindings input :reference :nil-when-absent?] true))))))

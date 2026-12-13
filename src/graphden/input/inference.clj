@@ -124,6 +124,12 @@
         (assoc-in [:scopes path :signature-source] (:signature-source result))
         (cond-> (seq (:operand-reads result))
           (update :list-operand-read-types (fnil into {}) (map (juxt :address :type) (vals (:operand-reads result)))))
+        (cond-> (seq (:disjunction-reads result))
+          (update-in [:scopes path :bindings]
+                     (fn [bindings]
+                       (reduce-kv (fn [out address type]
+                                    (assoc-in out [address :disjunction-read-type] type))
+                                  bindings (:disjunction-reads result)))))
         (assoc-in [:scopes path :signature-proofs] (:argument-proofs result))
         (update-in [:scopes path :substitution] checking/merge-solutions (:substitution result))
         (update-in [:scopes path :diagnostics] into diagnostics)

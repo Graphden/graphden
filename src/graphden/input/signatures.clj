@@ -5,6 +5,7 @@
     [clojure.string :as str]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.checking :as checking]
+    [graphden.input.conditional-reads :as conditional]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-operand-reads :as operand-reads]
@@ -540,6 +541,17 @@
                       (and stored-return (not (:infer-return? generated-list)))
                       (assoc :return-type (types/resolve renaming (variables/type-in-scope implementation-scope stored-return))))
         facts (binding-facts graph scope argument-paths)
+        guarded-reads (into {} (mapcat (fn [{:keys [address type]}]
+                                         (conditional/disjunction-narrowing graph address type)))
+                            (vals (:bindings-info facts)))
+        facts (if (seq guarded-reads)
+                (update facts :bindings-info
+                        (fn [bindings]
+                          (update-vals bindings (fn [{:keys [address] :as fact}]
+                                                  (if-let [type (guarded-reads address)]
+                                                    (assoc fact :type type)
+                                                    fact)))))
+                facts)
         operand-reads (operand-reads/checked-operands graph scope implementation facts)
         facts (reduce-kv (fn [facts argument {:keys [type]}]
                            (assoc-in facts [:bindings-info argument :type] type))
@@ -572,7 +584,7 @@
     (when-not (and (:return signature) (set? (:effects signature))
                    (map? (:substitution result)) (map? (:argument-proofs result)))
       (context/reject! :invalid-signature-result {:scope scope}))
-    {:operand-reads operand-reads
+    {:operand-reads operand-reads :disjunction-reads guarded-reads
      :signature signature :signature-source (select-keys implementation [:base-fn-id :root-entry :argument-paths :generated-list])
      :substitution (checking/merge-solutions (:substitution result) nullable-list)
      :argument-proofs (:argument-proofs result)}))

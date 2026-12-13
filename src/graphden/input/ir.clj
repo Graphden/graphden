@@ -821,6 +821,13 @@
                               (lookup-abi/literal-result-type analysis address bound expected-type))))
                       (when (empty? additional-types)
                         (conditional/positive-branch-read-type analysis expressions scopes address expected-type))
+                      (when (and (= :read op) (empty? additional-types))
+                        (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])
+                              checked (:disjunction-read-type binding)]
+                          (when (and checked (= expected-type (:expected-type binding))
+                                     (= :projection (get-in binding [:reference :mode]))
+                                     (types/subtype? checked expected-type) (validatable-type? checked))
+                            checked)))
                       (when (empty? additional-types)
                         (conditional/projected-literal-result-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)

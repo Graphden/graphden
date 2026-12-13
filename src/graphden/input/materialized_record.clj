@@ -1,6 +1,7 @@
 (ns graphden.input.materialized-record
   "Keep fields of an authenticated native record checked at their own reads."
   (:require
+    [graphden.input.host-callable :as host]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.metadata :as metadata]
@@ -11,6 +12,27 @@
 
 
 (defrecord Fields [type])
+
+
+(defn- checked-call-result?
+  [analysis expressions scopes producer expected]
+  (let [call (ids/fn-id "core.system" :call)
+        callable [producer [(ids/slot-id call :func)]]
+        argument [producer [(ids/slot-id call :arg)]]
+        {:keys [op source type nil-when-absent?]} (expressions callable)
+        origin (expressions source)
+        binding (get-in analysis [:scopes (second producer) :bindings callable])]
+    (and (= :read op) (not nil-when-absent?) (= producer (first source))
+         (= :supplied (:op origin)) (not (:optional-native-read? origin))
+         (= {:kind :projection :scope producer :path (second source)} (:expression binding))
+         (= :projection (get-in binding [:reference :mode]))
+         (= source (get-in binding [:reference :source]))
+         (= type (:type origin) (:expected-type binding) (get-in binding [:reference :actual-type]))
+         (host/read-type type)
+         (= expected (types/fn-ret type))
+         (= [(:type (expressions argument))] (vec (vals (types/fn-args type))))
+         (domain/native? analysis scopes producer call
+                         '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{}))))
 
 
 (defn- exact-record-edge?
@@ -73,7 +95,10 @@
                          (= expected-type (types/resolve-alias return)
                             (get-in analysis [:scopes (second producer) :signature :return])))
                     (and (= invocation address)
-                         (pinned-identity? analysis expressions scopes address producer expected-type)))
+                         (pinned-identity? analysis expressions scopes address producer expected-type))
+                    (and (exact-record-edge? analysis expressions invocation expected-type)
+                         (= expected-type (get-in analysis [:scopes (second producer) :signature :return]))
+                         (checked-call-result? analysis expressions scopes producer expected-type)))
             (try
               (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
               (catch clojure.lang.ExceptionInfo error

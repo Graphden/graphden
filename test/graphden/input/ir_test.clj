@@ -351,6 +351,43 @@
     (is (nil? (proof bindings expressions (update-in scopes [producer :root-entry] dissoc :materialized-result?))))))
 
 
+(deftest native-call-result-retains-the-checked-host-record-domain
+  (let [[owner writer field host-port] (repeatedly 4 random-uuid)
+        native (ids/fn-id "core.system" :call)
+        root [owner []]
+        producer [owner [writer]]
+        address [root [field]]
+        host [producer [host-port]]
+        paths (into {} (map #(vector % [(ids/slot-id native %)])) [:func :arg])
+        callable [producer (:func paths)]
+        argument [producer (:arg paths)]
+        expected {:status [:refine :int [:and [:>= 100] [:<= 599]]] :headers [:union :null [:map :any :any]] :body :any}
+        request {:uri :text}
+        callable-type [:fn {:request request} expected :any :unknown]
+        abi {:base-fn-id native :argument-paths paths
+             :root-entry {:fn-id native :namespace "core.system" :name :call :effects #{}
+                          :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        expressions {address {:op :invoke :type expected :binding-id writer :target-id native :scope producer}
+                     callable {:op :read :type callable-type :source host}
+                     host {:op :supplied :type callable-type}
+                     argument {:op :read :type request}}
+        analysis {:scopes {[] {:bindings {address {:binding-id writer :expected-type expected
+                                                  :expression {:kind :ref :fn-id native}
+                                                  :reference {:mode :value :actual-type expected}}}}
+                           [writer] {:fn-id native :signature-source abi :signature {:return expected}
+                                     :bindings {callable {:expression {:kind :projection :scope producer :path [host-port]}
+                                                          :expected-type callable-type
+                                                          :reference {:mode :projection :actual-type callable-type :source host}}}}}}
+        proof #(materialized-record/proof analysis %1 %2 {:address address :expected-type expected
+                                                          :trigger :container-materialization})
+        check (materialized-record/build-check (proof expressions {producer abi}))]
+    (is (= 200 (:status (check {:status 200 :headers nil :body "ok"}))))
+    (is (thrown? clojure.lang.ExceptionInfo (:status (check {:status 600 :headers nil :body "ok"}))))
+    (is (nil? (proof (assoc-in expressions [host :optional-native-read?] true) {producer abi})))
+    (is (nil? (proof (assoc-in expressions [argument :type] :any) {producer abi})))
+    (is (nil? (proof expressions {producer (assoc-in abi [:root-entry :effects] #{:db})})))))
+
+
 (deftest pinned-identity-record-checks-the-selected-domain-at-materialization-and-read
   (let [[owner writer field fk] (repeatedly 4 random-uuid)
         native (ids/fn-id "core.logic" :const)

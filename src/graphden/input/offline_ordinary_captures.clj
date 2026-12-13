@@ -103,6 +103,51 @@
                               (sort ports))}))))))))
 
 
+(defn- supplied-reader
+  [graph owner field]
+  (let [entries (surface/surface-entries owner graph)
+        slots (into #{} (keep #(when (= field (:ext-name %)) (:slot-id %))) entries)]
+    (when (and (= #{field} (:accepted (surface/surface-names owner graph))) (= 1 (count slots)))
+      (let [marker (Object.)
+            trace (routes/origin-cell-index graph owner (surface/translate-arguments entries {field marker}))
+            [reader & others] (into #{} (keep #(when (identical? marker (get-in % [:origin :value])) (:reader %)))
+                                    (:reads trace))]
+        (when (and (:complete? trace) reader (empty? others) (seq (:uses reader))
+                   (empty? (:callbacks reader)) (nil? (:item-id reader))
+                   (= field (:name reader))
+                   (= (first slots) (:slot-id reader) (ids/slot-id (:fn-id reader) field)))
+          reader)))))
+
+
+(defn- public-claim
+  "A local writer may coexist with a single unbound native reader deeper
+   in that writer's initializer. Restore its original named entry only when its
+   complete physical route is identical from the owner's birth onwards."
+  [{:keys [fields members by-id]} history provenance uses occupied trusted
+   [owner [{:keys [inputs member position writer]} & others]]]
+  (when (and (empty? others) (= 1 (count inputs)))
+    (let [field (first inputs)
+          input (:fn-id member)
+          stamp (first (get-in provenance [:functions owner]))
+          birth (get-in history [:births owner])
+          read-at #(supplied-reader ((:graph history) %) owner field)
+          reader (read-at (:latest history))
+          slot (:slot-id reader)
+          [scope path] (scoped/replay-address uses [(:uses reader) [slot]])]
+      (when (and reader (= writer (first scope)) (contains? trusted (:fn-id reader))
+                 (= (:fn-id reader) (:ref-fn-id (by-id (peek scope))))
+                 (not (occupied [owner scope path])) (not (occupied [owner [] [slot]]))
+                 (= (name field) (:name (fields slot)))
+                 (not-any? #(= (name field) (:name (fields (:slot-id %)))) (members input))
+                 (= birth (:change-revision stamp))
+                 (every? #(= reader (read-at %)) (subseq (:cuts history) >= birth < (:latest history))))
+        {:owner owner :public field :inputs inputs :stamp stamp :name (name field) :position position
+         :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot}
+         :reads [{:id (migration/derived-id :archived-ordinary-public-reader owner scope path)
+                  :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+                  :projection-scope-path [] :projection-path [slot] :value-present false}]}))))
+
+
 (defn- version-id
   [stamp foreign id]
   (migration/derived-id :ordinary-capture-version foreign id (:id stamp)))
@@ -132,7 +177,7 @@
                               out (map-indexed vector (sort-by (comp :slot-id :member) entries))))
                     {:fn-slot [] :fn-slot-version [] :input-binding [] :input-binding-version []}
                     (vals (into (sorted-map) (group-by (comp :fn-id :member) claims))))
-        claimed (set (map :writer claims))]
+        claimed (set (keep :writer claims))]
     (-> plan
         (update :additions #(merge-with into % additions))
         (update-in [:mapping :binding-origins] into
@@ -151,7 +196,13 @@
           inputs (into #{} (map :name) (get-in public [:root :fields]))]
       (and (= :checked (get-in prepared [:analysis :status]))
            (= inputs (:inputs (first claims)))
-           (not-any? #(supplied [[owner []] [(get-in % [:member :slot-id])]]) claims)))
+           (some :writer claims)
+           (every? (fn [{:keys [member] field :public}]
+                     (let [port [[owner []] [(:slot-id member)]]]
+                       (if field
+                         (= [:input-field true port]
+                            ((juxt :kind :whole-bindable? :address) (get-in public [:routes [field]])))
+                         (not (supplied port))))) claims)))
     (catch clojure.lang.ExceptionInfo error
       (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
         false
@@ -198,8 +249,10 @@
             uses (scoped/list-uses source (:by-id target) lists branch)
             previous (set (map address (vals (:by-id target))))
             trace-readers (partial readers reader-shape)
-            claims (into [] (keep (partial recovered target history original provenance uses previous trace-readers)) candidates)]
-        (loop [claims (independent-claims source plan claims)]
+            claims (into [] (keep (partial recovered target history original provenance uses previous trace-readers)) candidates)
+            supplied (keep (partial public-claim target history provenance uses previous trusted)
+                           (group-by :owner claims))]
+        (loop [claims (independent-claims source plan (into claims supplied))]
           (if (seq claims)
             (let [candidate (install plan claims)
                   frozen (index-target source candidate)

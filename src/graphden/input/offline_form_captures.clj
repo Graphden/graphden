@@ -422,6 +422,32 @@
       plan)))
 
 
+(defn replay-private-references
+  "Restore complete private reference groups wherever the original reader
+   and historical checks agree. A callable's writers move together."
+  [source plan history trusted]
+  (let [references (filterv :ref-fn-id (:binding source))
+        unresolved (into #{} (map :id) (pending-writers plan references))
+        names (into {} (map (juxt :id :name)) (:slot source))
+        by-owner (group-by :fn-id references)
+        candidates (into {}
+                         (filter (fn [[_ rows]]
+                                   (and (every? (comp unresolved :id) rows)
+                                        (= (count rows) (count (set (map (comp names :slot-id) rows)))))))
+                         by-owner)]
+    (if (seq candidates)
+      (let [index (ordinary/index-target source plan)
+            writers (sort-by :id (mapcat val candidates))
+            by-owner (group-by :owner (keep identity (unary-reference-claims source index history writers)))
+            complete (into []
+                           (mapcat (fn [[owner claims]]
+                                     (when (= (set (map :writer claims)) (set (map :id (candidates owner))))
+                                       claims)))
+                           (sort-by key by-owner))]
+        (install-verified source plan index trusted complete))
+      plan)))
+
+
 (defn- renamed-list-readers
   [target approved? alias graph owner {:keys [slot-id]}]
   (let [field (keyword (:name alias))

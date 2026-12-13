@@ -1077,10 +1077,10 @@
         expressions {target {:op :supplied}}
         owned? (fn [owners initializers scope]
                  (#'ir/enclosing-parameter? callback-scopes owners initializers expressions scope {:target target}))]
-    (is (owned? {target [outer]} {initializer declaring} inner))
-    (is (not (owned? {target [outer inner]} {initializer declaring} inner)))
-    (is (not (owned? {target [outer]} {initializer inner} inner)))
-    (is (not (owned? {target [outer]} {initializer declaring} [root [(fixture/id :sibling)]])))))
+    (is (owned? {target [{:frame outer}]} {initializer declaring} inner))
+    (is (not (owned? {target [{:frame outer} {:frame inner}]} {initializer declaring} inner)))
+    (is (not (owned? {target [{:frame outer}]} {initializer inner} inner)))
+    (is (not (owned? {target [{:frame outer}]} {initializer declaring} [root [(fixture/id :sibling)]])))))
 
 
 (deftest named-invocation-preserves-explicit-input-cells

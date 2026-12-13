@@ -1,6 +1,7 @@
 (ns graphden.input.memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.capture :as capture]
     [graphden.input.frame :as frames]
     [graphden.input.memo :as memo]
     [graphden.input.runtime :as input])
@@ -30,6 +31,22 @@
     (is (= (get scope-keys a) (get scope-keys b)))
     (is (number? (hash scope-keys)))
     (is (not-any? realized? (vals (:cells f))))))
+
+
+(deftest deferred-callback-keys-compute-only-the-invoked-scope
+  (let [left [:root [:left]] right [:root [:right]]
+        computed (atom [])
+        model (frame {[left [:value]] {:op :literal :type :text :value "left"}
+                      [right [:value]] {:op :literal :type :text :value "right"}}
+                     {left {:value [:value]} right {:value [:value]}})
+        callback (assoc model :input-keys (memo/scope-key-reader model))]
+    (with-redefs [capture/bounded-value? (fn [value _] (swap! computed conj value) true)]
+      (is (= {:value [:value :text "left"]} (memo/invocation-input-key callback left)))
+      (is (= {:value [:value :text "left"]} (memo/invocation-input-key callback left)))
+      (is (= ["left"] @computed))
+      (is (= {:value [:value :text "right"]} (memo/invocation-input-key callback right)))
+      (is (= ["left" "right"] @computed)))
+    (is (not-any? realized? (vals (:cells model))))))
 
 
 (deftest computed-captures-share-within-an-invocation-but-not-across-it
@@ -181,7 +198,7 @@
                                                       :presence-program [{:address item :kind :supplied}]}}}
                           :lifetime {:thread (Thread/currentThread) :open? (volatile! true)}}
                          callback :reader {}))]
-    (with-redefs [frames/invoke-scope (fn [local scope _] (get-in local [:input-keys scope]))]
+    (with-redefs [frames/invoke-scope (fn [local scope _] (memo/invocation-input-key local scope))]
       (let [mapped (make-callback true) ordinary (make-callback false) first-key (mapped "a")]
         (is (= {:item [:value :text "a"]} (second first-key)))
         (is (= first-key (mapped "a")))

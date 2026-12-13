@@ -225,7 +225,9 @@
                  :lifetime (if parent (:lifetime parent)
                                (when (seq (:closures ir))
                                  {:thread (Thread/currentThread) :open? (volatile! true)}))}
-          frame (assoc frame :input-keys (memo/scope-keys frame))]
+          frame (assoc frame :input-keys (if parent
+                                          (memo/scope-key-reader frame)
+                                          (memo/scope-keys frame)))]
       (vreset! frozen frame)
       frame)))
 

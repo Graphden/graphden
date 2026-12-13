@@ -136,14 +136,16 @@
     (input-keys scope)))
 
 
-(defn scope-keys
-  "For target S, local computations use authored binding identity plus their
+(defn scope-key-reader
+  "Return a function that computes keys for scopes as they are invoked.
+   For target S, local computations use authored binding identity plus their
    inputs. Computed captures OUTSIDE S use their invocation-local source cell.
    Thus repeated named S uses share local definitions, while a new enclosing
    invocation cannot reuse a stale captured result from a shared request memo.
    Known eager literals/parameters retain value equality through projections."
-  [{:keys [ir supplied input-sources present cells scopes invocation-key]}]
+  [{:keys [ir supplied input-sources present cells invocation-key]}]
   (let [result (volatile! {})
+        keys (volatile! {})
         hosts (IdentityHashMap.)
         dictionaries (raw-ring/dictionary-carriers (:expressions ir) (:closures ir))]
     (letfn [(arguments
@@ -252,8 +254,21 @@
                                 [:cell type (get cells address)]
                                 :else (ir/reject! :opaque-input-key-required {:address address}))]
                     (vswap! result assoc memo-address value)
-                    value))))]
-      (into {} (map (fn [scope]
-                      (let [key (arguments scope scope)]
-                        [scope (if invocation-key [invocation-key key] key)])))
-            (or scopes (keys (:scopes ir)))))))
+                    value))))
+            (key-for [scope]
+              (let [key (arguments scope scope)]
+                (if invocation-key [invocation-key key] key)))]
+      (fn [scope]
+        (locking keys
+          (if-let [entry (find @keys scope)]
+            (val entry)
+            (let [key (key-for scope)]
+              (vswap! keys assoc scope key)
+              key)))))))
+
+
+(defn scope-keys
+  "Compute the keys for every scope in an outer frame."
+  [{:keys [ir scopes] :as frame}]
+  (let [read-key (scope-key-reader frame)]
+    (into {} (map (juxt identity read-key)) (or scopes (keys (:scopes ir))))))

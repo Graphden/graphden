@@ -203,6 +203,48 @@
   (list-domain/native? graph scopes scope (:if native-ids) {:test :any :then 'a :else 'b} [:union 'a 'b] #{}))
 
 
+(defn- record-with-shallow-fields?
+  [type]
+  (and (types/record-type? type) (seq type)
+       (every? #{:bool :uuid :int :numeric :keyword :text [:map :text :any] [:list :any]} (vals type))))
+
+
+(defn- checked-result-branch
+  [analysis expressions scope name]
+  (let [address [scope [(ids/slot-id (:if native-ids) name)]]
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        expr (expressions address)
+        actual (get-in bound [:reference :actual-type])]
+    (when (and (uuid? (:binding-id bound)) (= address (:address bound))
+               (= actual (:type expr) (:expected-type bound)))
+      (case (:op expr)
+        :invoke (when-let [child (list-domain/value-scope analysis expressions address)]
+                  (when (= actual (get-in analysis [:scopes (second child) :signature :return])) actual))
+        :read (let [source (:source expr)]
+                (when (and (= scope (first source)) (= :projection (get-in bound [:reference :mode]))
+                           (= source (get-in bound [:reference :source]))
+                           (= {:kind :projection :scope scope :path (second source)} (:expression bound))
+                           (= actual (get-in expressions [source :type]))
+                           (list-domain/value-scope analysis expressions source))
+                  actual))
+        nil))))
+
+
+(defn shallow-record-result-type
+  "Keep a runtime field guard on the exact joined branches of a native conditional.
+   List<Any> validates only the outer sequential value."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (and (types/union-type? expected) (every? record-with-shallow-fields? (types/union-members expected)))
+    (let [bound (get-in analysis [:scopes (second scope) :bindings address])]
+      (when (and (= address (:address bound)) (= expected (:expected-type bound)
+                                 (get-in bound [:reference :actual-type]) (get-in expressions [address :type])))
+        (when-let [producer (list-domain/value-scope analysis expressions address)]
+          (when (and (native-conditional? analysis scopes producer)
+                     (= expected (get-in analysis [:scopes (second producer) :signature :return])))
+            (let [branches (mapv #(checked-result-branch analysis expressions producer %) [:then :else])]
+              (when (and (every? some? branches) (= expected (types/make-union branches))) expected))))))))
+
+
 (defn- constant-branch
   [analysis expressions scopes address]
   (let [expression (get expressions address)]

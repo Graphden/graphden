@@ -6,7 +6,9 @@
     [graphden.input.compile :as compile]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-guarded-parser :as guarded]
     [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
@@ -439,6 +441,65 @@
                              [:analysis :public-input :root :fields])))))))))))
 
 
+(defn- checked-success-pin?
+  [indexed trusted writer pin donor]
+  (let [after (update-in indexed [:bindings supplier] into [pin donor])
+        analysis (:analysis (compile/analyze-stored (view/collect-frozen supplier after) supplier trusted))
+        address [[supplier (:scope-path pin)] (:target-path pin)]
+        node (get-in analysis [:scopes (:scope-path pin)])
+        bound (get-in node [:bindings address])
+        actual (get-in bound [:reference :actual-type])
+        asserted (metadata/asserted-read-type node bound actual)
+        child (:scope-path donor)
+        argument (get-in analysis [:scopes child :bindings [[supplier child] (:target-path donor)]])]
+    (and asserted (= asserted (:expected-type bound))
+         (= (:id pin) (:binding-id bound)) (= (:id donor) (:binding-id argument))
+         (= [[supplier []] [(:slot-id writer)]] (get-in argument [:reference :source]))
+         (= :projection (get-in argument [:reference :mode])))))
+
+
+(defn- parser-success-plan
+  [source plan history target indexed trusted]
+  (let [graph ((:graph history) (:latest history))
+        [writer & extra] (filter #(= parser (:ref-fn-id %)) (get-in graph [:bindings-by-fn supplier]))
+        branch (get-in source [:branch 0 :id])
+        stamp (ordinary/archived-writer-stamp {:branch branch :writers (group-by :binding-id (:binding-version source))
+                                               :functions (group-by :fn-id (:fn-version source))} writer)
+        proof-at (fn [g owner w]
+                   (when-let [roles (parser-selectors g owner w)]
+                     (when-let [proof (guarded/source-guard g parser roles)]
+                       [roles proof])))]
+    (when (and writer stamp (empty? extra) (some #(= [:cross-reference-input (:id writer)] ((juxt :code :id) %)) (:exceptions plan)))
+      (when-let [[roles proof :as expected] (proof-at graph supplier writer)]
+        (let [{path :uses native :slot-id} (:native roles)
+              id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) path [native])
+              constant (ids/fn-id "core.logic" :const)
+              pin {:id id :fn-id supplier :scope-path path :target-path [native] :value-present false
+                   :ref-fn-id constant :expression-kind "ref" :type-override-fn-id (:success-type proof)}
+              donor {:id (migration/derived-id :guarded-success-read id) :fn-id supplier :scope-path (conj path id)
+                     :target-path [(ids/slot-id constant :value)] :expression-kind "projection"
+                     :projection-scope-path [] :projection-path [(:slot-id writer)] :value-present false}
+              future-scope (:scope-path donor)
+              empty-child? (not-any? (fn [row]
+                                       (let [scope (:scope-path row)]
+                                         (and (= supplier (:fn-id row)) (<= (count future-scope) (count scope))
+                                              (= future-scope (subvec scope 0 (count future-scope))))))
+                                     (concat (:input-binding target) (:input-binding-version target)))
+              check (fn [i]
+                      (let [an (:analysis (compile/analyze-stored (view/collect-frozen supplier i) supplier trusted))]
+                        (and (= (:success-type proof) (get-in i [:fields native :type-fn-id]))
+                             (nil? (get-in an [:scopes path :bindings [[supplier path] [native]]]))
+                             (guarded/guarded-target? an supplier writer roles proof))))]
+          (when (and empty-child? (guarded/protected-in-callers? target supplier writer roles)
+                     (revisions/same-readers? history supplier writer expected proof-at)
+                     (check indexed) (all-targets? supplier target indexed stamp check))
+            (let [amended (projections/install-projections plan target [pin donor] [stamp])]
+              (when (and (not (identical? plan amended)) (checked-success-pin? indexed trusted writer pin donor))
+                (update amended :exceptions
+                        #(filterv (fn [issue] (not= [:cross-reference-input (:id writer)] ((juxt :code :id) issue))) %))))))))))
+
+
+
 (defn- checked-plan
   [current build-plan]
   (try (or (build-plan) current)
@@ -461,5 +522,10 @@
                               (when (and (seq rows) (historical-targets? target indexed proof))
                                 (projections/install-projections plan target rows [stamp]))))
            parsed (checked-plan snapshot-plan #(parser-plan source snapshot-plan history target indexed))]
-       (if trusted (checked-plan parsed #(selector-plan source parsed history target indexed trusted)) parsed))
+       (if trusted
+         (let [selected (checked-plan parsed #(selector-plan source parsed history target indexed trusted))
+               actual (migration/target-snapshot (select-keys source kinds)
+                         (update-vals (select-keys selected [:changes :additions]) #(select-keys % kinds)))]
+           (checked-plan selected #(parser-success-plan source selected history actual (target-index actual) trusted)))
+         parsed))
      plan)))

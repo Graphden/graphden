@@ -4,6 +4,7 @@
     [graphden.input.asserted-dictionary :as asserted-dictionary]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.variables :as variables]
@@ -124,24 +125,25 @@
                :status (if (empty? diagnostics) :checked :incomplete)))))
 
 
-(def ^:private equality-fields
-  (let [owner (ids/fn-id "core.logic" :equal?)]
-    #{[(ids/slot-id owner :a)] [(ids/slot-id owner :b)]}))
+(def ^:private equality-id (ids/fn-id "core.logic" :equal?))
+(def ^:private equality-paths (into {} (map #(vector % [(ids/slot-id equality-id %)])) [:a :b]))
+(def ^:private equality-fields (set (vals equality-paths)))
+
+
+(defn- native-equality?
+  [node]
+  (and (empty? (:metadata-proofs node))
+       (domain/native-source? (:signature-source node) equality-id '{:a a :b a} :bool #{})
+       (= :bool (get-in node [:signature :return]))))
 
 
 (defn- json-comparison?
   [graph variable literal value]
   (let [[scope] (:address literal)
-        owner (ids/fn-id "core.logic" :equal?)
-        node (get-in graph [:scopes (second scope)])
-        {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)]
+        node (get-in graph [:scopes (second scope)])]
     (and (= :text (get-in literal [:reference :actual-type]))
          (= :value (get-in literal [:expression :kind])) (string? (get-in literal [:expression :value]))
-         (= owner base-fn-id (:fn-id root-entry))
-         (= ["core.logic" :equal? '{:a a :b a} :bool #{}] ((juxt :namespace :name :args :return :effects) root-entry))
-         (= {:a [(ids/slot-id owner :a)] :b [(ids/slot-id owner :b)]} argument-paths)
-         (= variable (variables/type-in-scope scope 'a)) (= :bool (get-in node [:signature :return]))
-         (empty? (:metadata-proofs node))
+         (native-equality? node) (= variable (variables/type-in-scope scope 'a))
          (not-any? #(and (not (equality-fields [(:id %)])) (types/type-any? #{variable} (:type %)))
                    (get-in node [:configured-contract :fields]))
          (lookup/json-field? graph value))))
@@ -178,12 +180,60 @@
             initial pairs)))
 
 
+(defn- equality-alias
+  [node [scope :as address]]
+  (let [{:keys [reference expression]} (get-in node [:bindings address])
+        [source-scope field :as source] (:source reference)
+        alias (get-in node [:bindings source])]
+    (when (and (= scope source-scope) (= 1 (count field)) (not (equality-fields field))
+               (= :projection (:mode reference) (get-in alias [:reference :mode]))
+               (= {:kind :projection :scope scope :path field} expression)
+               (not-any? reference [:nil-when-absent? :presence-source])
+               (not-any? (:reference alias) [:nil-when-absent? :presence-source]))
+      source)))
+
+
+(defn- projected-equality-domain
+  [node scope]
+  (when (native-equality? node)
+    (let [operands (get-in node [:signature :resolved-bindings])]
+      (some (fn [[literal-name value-name]]
+              (let [{narrow :type value :value present? :value-present literal :address} (operands literal-name)
+                    {broad :type other :address} (operands value-name)
+                    alias (equality-alias node other)
+                    addresses [literal other alias]]
+                (when (and (true? present?) (types/primitive? narrow)
+                           (= literal [scope (equality-paths literal-name)]) (= other [scope (equality-paths value-name)])
+                           alias (some #{narrow} (types/union-members broad))
+                           (not (types/type-any? types/marker-type? broad))
+                           (= {:mode :literal :actual-type narrow} (get-in node [:bindings literal :reference]))
+                           (= {:kind :value :value value} (get-in node [:bindings literal :expression]))
+                           (every? (fn [[_ path]]
+                                     (let [declared (:type (descriptor/find-node (:declared-contract node) path))]
+                                       (or (types/type-var? declared) (= :any declared) (= broad declared))))
+                                   addresses))
+                  [broad addresses])))
+            [[:a :b] [:b :a]]))))
+
+
+(defn- restore-equality-domain
+  [root path node]
+  (if-let [[type addresses] (projected-equality-domain node [root path])]
+    (reduce (fn [out [_ path :as address]]
+              (-> out
+                  (update :configured-contract descriptor/update-node path #(assoc % :type type))
+                  (assoc-in [:bindings address :expected-type] type)))
+            node addresses)
+    node))
+
+
 (defn check-graph
   "Reconcile scoped solutions, then replay directional checks against that
    common solution. This connects constructor inputs/returns and projections
    without introducing another type engine. Literal payloads stay opaque."
   [graph check-expression]
-  (let [nodes (sort-by (comp (partial mapv str) key) (:scopes graph))
+  (let [graph (update graph :scopes #(into {} (map (fn [[path node]] [path (restore-equality-domain (:fn-id graph) path node)])) %))
+        nodes (sort-by (comp (partial mapv str) key) (:scopes graph))
         initial (reduce merge-solutions {} (map (comp :substitution val) nodes))
         entries (into []
                       (mapcat (fn [[_ node]]

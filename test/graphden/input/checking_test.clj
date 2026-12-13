@@ -72,3 +72,46 @@
                      (assoc-in graph [:scopes [binding producer] :signature :return] :any)
                      (assoc-in graph [:scopes [binding] :metadata-proofs binding] {:type :text})]]
       (is (nil? (solve changed))))))
+
+
+(deftest equality-keeps-a-checked-union-behind-its-local-projection
+  (let [root (random-uuid)
+        scope [root []]
+        native (ids/fn-id "core.logic" :equal?)
+        paths (into {} (map #(vector % [(ids/slot-id native %)])) [:a :b])
+        literal [scope (:b paths)]
+        other [scope (:a paths)]
+        alias [scope [(random-uuid)]]
+        source [scope [(random-uuid)]]
+        observed [:union :keyword :text [:list :any]]
+        project (fn [address [use path :as source]]
+                  {:address address :expected-type :keyword
+                   :expression {:kind :projection :scope use :path path}
+                   :reference {:mode :projection :source source :actual-type observed}})
+        fields [{:id (last (second literal)) :name :b :type 'a}
+                {:id (last (second other)) :name :a :type 'a}
+                {:id (last (second alias)) :name :local :type :any}]
+        node {:declared-contract {:fields fields :type '{:a a :b a :local :any}}
+              :configured-contract {:fields (mapv #(assoc % :type :keyword) fields)
+                                    :type {:a :keyword :b :keyword :local :keyword}}
+              :substitution {}
+              :bindings {literal {:address literal :expected-type :keyword
+                                  :reference {:mode :literal :actual-type :keyword}
+                                  :expression {:kind :value :value :fn-ref}}
+                         other (project other alias)
+                         alias (project alias source)}
+              :signature-source {:base-fn-id native :argument-paths paths
+                                 :root-entry {:fn-id native :namespace "core.logic" :name :equal?
+                                              :args '{:a a :b a} :return :bool :effects #{}}}
+              :signature {:return :bool :resolved-bindings {:b {:type :keyword :value-present true :value :fn-ref :address literal}
+                                                            :a {:type observed :address other}}}}
+        run (fn [node]
+              (let [graph (checking/check-graph {:fn-id root :scopes {[] node}}
+                                               (fn [{:keys [substitution]}] {:status :checked :substitution substitution}))]
+                (mapv #(get-in graph [:scopes [] :bindings % :expected-type]) [literal other alias])))]
+    (is (= [observed observed observed] (run node)))
+    (doseq [changed [(assoc-in node [:declared-contract :fields 2 :type] :keyword)
+                     (assoc-in node [:signature :resolved-bindings :a :type] [:union :null :text])
+                     (assoc-in node [:signature-source :root-entry :effects] #{:db})
+                     (assoc-in node [:bindings other :reference :source] source)]]
+      (is (= [:keyword :keyword :keyword] (run changed))))))

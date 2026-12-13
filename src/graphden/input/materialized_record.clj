@@ -11,6 +11,26 @@
 (defrecord Fields [type])
 
 
+(defn- exact-record-edge?
+  [analysis expressions address expected-type]
+  (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+    (= expected-type (:type (expressions address)) (:expected-type binding)
+       (get-in binding [:reference :actual-type]))))
+
+
+(defn- invocation-address
+  [analysis expressions address expected-type]
+  (let [{:keys [op source]} (expressions address)]
+    (if (= :read op)
+      (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+        (when (and (= :projection (get-in binding [:reference :mode]))
+                   (= source (get-in binding [:reference :source]))
+                   (= {:kind :projection :scope (first source) :path (second source)} (:expression binding))
+                   (exact-record-edge? analysis expressions address expected-type))
+          source))
+      address)))
+
+
 (defn proof
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
@@ -19,17 +39,17 @@
                        (not (types/type-any? types/element-collection?
                                              (if (types/list-type? type) (types/list-elem type) type))))
                      (vals expected-type)))
-    (when-let [producer (domain/value-scope analysis expressions address)]
-      (let [{:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])
-            binding (get-in analysis [:scopes (second (first address)) :bindings address])]
-        (when (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
-                   (= expected-type (:type (get expressions address)) (:expected-type binding)
-                      (get-in binding [:reference :actual-type]) (types/resolve-alias return)
-                      (get-in analysis [:scopes (second producer) :signature :return])))
-          (try
-            (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
-            (catch clojure.lang.ExceptionInfo error
-              (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error)))))))))
+    (when-let [invocation (invocation-address analysis expressions address expected-type)]
+      (when-let [producer (domain/value-scope analysis expressions invocation)]
+        (let [{:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
+          (when (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
+                     (exact-record-edge? analysis expressions invocation expected-type)
+                     (= expected-type (types/resolve-alias return)
+                        (get-in analysis [:scopes (second producer) :signature :return])))
+            (try
+              (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
+              (catch clojure.lang.ExceptionInfo error
+                (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error))))))))))
 
 
 (defn- field-check

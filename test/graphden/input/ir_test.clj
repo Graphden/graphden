@@ -9,6 +9,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.list-builder :as lists]
     [graphden.input.lookup-abi :as lookup]
+    [graphden.input.materialized-record :as materialized-record]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
@@ -254,6 +255,42 @@
         (is (nil? (read-type (assoc-in typed [:scopes [picked] :bindings fallback] (literal :text "")))))
         (is (nil? (read-type (assoc-in typed [:scopes [] :metadata-proofs] {:proof {:address address}}))))
         (is (nil? (read-type (assoc-in typed [:scopes [] :bindings peer] (literal domain {:not-a-scalar value})))))))))
+
+
+(deftest projected-materialized-native-record-retains-its-field-checks
+  (let [owner (random-uuid)
+        writer (random-uuid)
+        reader (random-uuid)
+        native (ids/fn-id "app.layout" :_load-graph-cached)
+        type {:nodes [:list :jsonb]}
+        source [[owner []] [(random-uuid)]]
+        address [[owner [reader]] [(random-uuid)]]
+        producer [owner [writer]]
+        abi {:base-fn-id native :argument-paths {}
+             :root-entry {:fn-id native :namespace "app.layout" :name :_load-graph-cached
+                          :args {} :return type :effects #{:db} :materialized-result? true}}
+        invocation {:op :invoke :type type :binding-id writer :target-id native :scope producer}
+        projection {:op :read :type type :source source}
+        source-binding {:binding-id writer :expected-type type :expression {:kind :ref :fn-id native}
+                        :reference {:mode :value :actual-type type}}
+        projected-binding {:expected-type type
+                           :expression {:kind :projection :scope (first source) :path (second source)}
+                           :reference {:mode :projection :source source :actual-type type}}
+        bindings {:scopes {[] {:bindings {source source-binding}}
+                           [writer] {:fn-id native :signature-source abi :signature {:return type}}
+                           [reader] {:bindings {address projected-binding}}}}
+        expressions {source invocation address projection}
+        proof #(materialized-record/proof %1 %2 %3 {:address address :expected-type type :trigger :container-materialization})
+        scopes {producer abi}
+        receipt (proof bindings expressions scopes)
+        check (materialized-record/build-check receipt)]
+    (is (= type (:type receipt)))
+    (is (= [{"id" "a"}] (:nodes (check {:nodes [{"id" "a"}]}))))
+    (is (thrown? clojure.lang.ExceptionInfo (check {})))
+    (is (nil? (proof (assoc-in bindings [:scopes [reader] :bindings address :reference :actual-type] :any)
+                     expressions scopes)))
+    (is (nil? (proof bindings (assoc-in expressions [address :source] address) scopes)))
+    (is (nil? (proof bindings expressions (update-in scopes [producer :root-entry] dissoc :materialized-result?))))))
 
 
 (deftest materializing-a-projected-native-record-requires-its-exact-argument-identity

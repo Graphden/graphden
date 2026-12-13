@@ -154,7 +154,7 @@
 (def impls
   {:_fn-branch-local-seed _fn-branch-local-seed
    :_fn-slot-seal-facts _fn-slot-seal-facts
-   :_load-graph-cached _load-graph-cached
+   :_load-graph-cached {:impl _load-graph-cached :materialized-result? true}
    :_layout-read-json-body {:impl _layout-read-json-body :taint-propagate? true}
    :_layout-parse-expansions {:impl _layout-parse-expansions :taint-propagate? true}
    :_layout-parse-uuid {:impl _layout-parse-uuid :taint-propagate? true}

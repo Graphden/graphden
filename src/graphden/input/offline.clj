@@ -15,6 +15,7 @@
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-execution-inputs :as execution-inputs]
+    [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-filter-predicates :as filter-predicates]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-formatted-writes :as formatted-writes]
@@ -225,7 +226,8 @@
                validation (ordinary-captures/replay-request-validation source usages original trusted)
                forms (form-captures/replay source validation original trusted)
                results (execution-inputs/replay source forms original trusted)
-               compatibility (ordinary-captures/replay-compatibility-reason source results original trusted (:prepared field-domains))]
+               grouped (execution-items/replay source results original)
+               compatibility (ordinary-captures/replay-compatibility-reason source grouped original trusted (:prepared field-domains))]
            (picker/replay source compatibility original)))
       inherited)))
 

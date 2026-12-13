@@ -8,6 +8,7 @@
 
 (def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
 (def ^:private assoc-in-id (ids/fn-id "core.collections" :assoc-in))
+(def ^:private const-id (ids/fn-id "core.logic" :const))
 
 
 (defn- literal-write?
@@ -32,15 +33,24 @@
 
 
 (defn materialized?
-  "Follow the checked value edge to a literal write. The consumer still
+  "Follow checked value edges through native identity calls to a literal write. The consumer still
    validates the assembled record. Avoid walking deferred sequences or JSON."
   [analysis expressions scopes address expected]
   (when-not (types/type-any? #(or (types/list-type? %) (#{:sequence :jsonb} %)) expected)
-    (when-let [producer (domain/value-scope analysis expressions address)]
-      (let [[scope] address
-            bound (get-in analysis [:scopes (second scope) :bindings address])
-            actual (get-in bound [:reference :actual-type])]
-        (and (= expected (:expected-type bound) (:type (get expressions address)))
-             (types/record-type? actual) (types/subtype? actual expected)
-             (= actual (get-in analysis [:scopes (second producer) :signature :return]))
-             (literal-write? analysis expressions scopes producer expected actual))))))
+    (loop [address address]
+      (when-let [producer (domain/value-scope analysis expressions address)]
+        (let [[scope] address
+              bound (get-in analysis [:scopes (second scope) :bindings address])
+              actual (get-in bound [:reference :actual-type])
+              declared (:expected-type bound)
+              value [producer [(ids/slot-id const-id :value)]]
+              value-type (get-in analysis [:scopes (second producer) :bindings value :reference :actual-type])]
+          (when (and (= declared (:type (get expressions address)))
+                     (or (= expected declared)
+                         (and (types/record-type? declared) (types/subtype? expected declared)))
+                     (types/record-type? actual) (types/subtype? actual expected)
+                     (= actual (get-in analysis [:scopes (second producer) :signature :return])))
+            (if (and (= actual value-type)
+                     (domain/native? analysis scopes producer const-id '{:value a} 'a #{}))
+              (recur value)
+              (literal-write? analysis expressions scopes producer expected actual))))))))

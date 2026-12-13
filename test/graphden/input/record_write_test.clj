@@ -42,6 +42,8 @@
   (doseq [name [:assoc :assoc-in]
           :let [{:keys [address producer expected input] :as model} (fixture name)]]
     (is (recognized? model))
+    (is (recognized? (assoc model :expected (assoc expected :headers [:map :any :any]))))
+    (is (not (recognized? (assoc model :expected (assoc expected :headers [:map :text :text])))))
     (doseq [unproved [(assoc-in model [:expressions address :binding-id] (random-uuid))
                       (assoc-in model [:expressions input :op] :supplied)
                       (assoc-in model [:scopes producer :root-entry :effects] #{:network})
@@ -58,3 +60,36 @@
     (doseq [path [[] [:headers] [:headers 1] [:body "Connection"] [:unknown "Connection"]
                   [:headers "Connection" :extra]]]
       (is (not (recognized? (assoc-in model [:expressions input :value] path)))))))
+
+
+(deftest checked-native-identity-retains-the-written-record-contract
+  (let [{:keys [analysis expressions scopes address input producer expected] :as model} (fixture :assoc)
+        [owner [writer]] producer
+        [edge target] (repeatedly 2 random-uuid)
+        identity-scope [owner [edge]]
+        write-scope [owner [edge writer]]
+        constant (ids/fn-id "core.logic" :const)
+        value-path [(ids/slot-id constant :value)]
+        value [identity-scope value-path]
+        writer-input [write-scope (second input)]
+        abi {:base-fn-id constant :root-entry {:fn-id constant :namespace "core.logic" :name :const
+                                              :args '{:value a} :return 'a :effects #{}}
+             :argument-paths {:value value-path}}
+        bound (get-in analysis [:scopes [] :bindings address])
+        actual (get-in bound [:reference :actual-type])
+        entry {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type expected
+               :reference {:mode :value :actual-type actual}}
+        projected (assoc model
+                         :analysis {:scopes {[] {:bindings {address entry}}
+                                             [edge] {:fn-id target :signature-source abi :signature {:return actual}
+                                                     :bindings {value bound}}
+                                             [edge writer] (get-in analysis [:scopes [writer]])}}
+                         :expressions {address {:op :invoke :type expected :scope identity-scope
+                                                :binding-id edge :target-id target}
+                                       value (assoc (expressions address) :scope write-scope)
+                                       writer-input (expressions input)}
+                         :scopes {identity-scope abi write-scope (scopes producer)})]
+    (is (recognized? projected))
+    (is (not (recognized? (assoc-in projected [:scopes identity-scope :root-entry :effects] #{:network}))))
+    (is (not (recognized? (assoc-in projected [:analysis :scopes [edge] :bindings value :reference :actual-type]
+                                   expected))))))

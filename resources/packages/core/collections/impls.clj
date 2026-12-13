@@ -496,12 +496,8 @@
 ;; on key collisions (matches clojure.core/merge semantics).
 ;; `:elem-types` carries the per-item types when `:maps` is bound to a
 ;; literal vector of refs/values; if every item is a record we can
-;; rebuild the exact merged shape. Otherwise falls through to the
-;; declared return — `[:map :any :any]` — because we don't track
-;; per-key narrowing on heterogeneous merges. (The previous fallback
-;; `(or maps-type default-ret)` returned `[:list T]` — the slot's own
-;; type — which is structurally wrong: `:merge` produces a map, never
-;; a list.)
+;; rebuild the exact merged shape. A dictionary type that covers all
+;; non-nil operands also covers the result when one operand is a map.
 
 (defn merge-return-rule
   [bindings-info default-ret]
@@ -525,7 +521,17 @@
            (apply = (map types/map-val elem-types)))
       (first elem-types)
 
-      :else default-ret)))
+      :else
+      (or (when (some types/map-type? elem-types)
+            (let [maps (mapv types/strip-null (remove #{:null} elem-types))]
+              (when (every? types/map-type? maps)
+                (some (fn [candidate]
+                        (when (every? #(and (= (types/map-key candidate) (types/map-key %))
+                                            (types/subtype? (types/map-val %) (types/map-val candidate)))
+                                      maps)
+                          candidate))
+                      maps))))
+          default-ret))))
 
 
 ;; --- :select-keys -----------------------------------------------------------

@@ -611,6 +611,15 @@
              ((rule 'merge-return-rule)
               {:maps {:elem-types [[:map :text :text] {:a :int}]}}
               [:map :any :any])))))
+  (testing ":merge preserves a covering dictionary type with a guaranteed map"
+    (let [infer (rule 'merge-return-rule)
+          loose [:map :any :any]
+          dict [:map :keyword :any]
+          nullable [:union :null dict]
+          typed [:map :keyword :int]]
+      (is (= dict (infer {:maps {:list-elements [{:type nullable} {:type typed}]}} loose)))
+      (is (= loose (infer {:maps {:elem-types [nullable :null]}} loose)))
+      (is (= loose (infer {:maps {:elem-types [nullable [:map :text :int]]}} loose)))))
   (testing ":into a literal {} is a fresh open map, not the declared union"
     (is (= [:map :any :any]
            ((rule 'into-return-rule) {:to {:type :empty-map}} :jsonb))))

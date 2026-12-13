@@ -73,6 +73,24 @@
     (is (= (get scope-keys a) (get scope-keys b)))))
 
 
+(deftest large-stored-records-have-a-nonforcing-value-key-within-the-plan
+  (let [a [:root [:a]] b [:root [:b]] c [:root [:c]]
+        addresses (mapv #(vector % [:x]) [a b c])
+        entries (vec (range 10001))
+        values [{:items entries} {:items (into [] entries)} {:items (conj entries 10001)}]
+        type {:items [:list :int]}
+        expressions (zipmap addresses (map #(hash-map :op :literal :value % :type type) values))
+        planned (update (frame expressions (zipmap [a b c] (repeat {:x [:x]}))) :ir
+                        assoc :stored-record-literals (set addresses))
+        first-frame (update planned :ir memo/with-stored-record-keys)
+        next-frame (update planned :ir memo/with-stored-record-keys)
+        first-keys (memo/scope-keys first-frame)]
+    (is (= (get first-keys a) (get first-keys b)))
+    (is (not= (get first-keys a) (get first-keys c)))
+    (is (false? (= (get first-keys a) (get (memo/scope-keys next-frame) a))))
+    (is (not-any? realized? (vals (:cells first-frame))))))
+
+
 (deftest an-empty-map-literal-shares-across-alpha-equivalent-readers
   (let [a [:root [:a]] b [:root [:b]] c [:root [:c]]
         expressions {[a [:x]] {:op :literal :value {} :type '[:union :null [:map a$left :any]]}

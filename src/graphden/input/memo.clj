@@ -27,6 +27,20 @@
        (= prefix (subvec path 0 (count prefix)))))
 
 
+(defn with-stored-record-keys
+  "Intern equal checked record literals once per compiled plan."
+  [{:keys [stored-record-literals expressions] :as plan}]
+  (if (seq stored-record-literals)
+    (let [literal-key (memoize (fn [_] (Object.)))]
+      (assoc plan ::stored-record-keys
+             (into {} (keep (fn [address]
+                              (let [value (get-in expressions [address :value])]
+                                (when-not (capture/bounded-value? value (:hiccup-raw-string shapes/runtime-predicates))
+                                  [address (literal-key value)]))))
+                   stored-record-literals)))
+    plan))
+
+
 (defn with-original-map-callbacks
   "A proved environment callback shares the outer request memo across its items.
    Use the source binding, lexical scope and physical reader to match its use."
@@ -211,6 +225,8 @@
                                                               cell))]
                                       [::host-input path type checks identity-cell])
                                     [:cell type (get cells address)]))
+                                (and (= :literal op) (contains? (::stored-record-keys ir) address))
+                                [::stored-record type (get-in ir [::stored-record-keys address])]
                                 (capture/bounded-value? known (:hiccup-raw-string shapes/runtime-predicates))
                                 [:value (if (and (= :literal op) (= {} known))
                                           ;; An authored empty map has no entries to validate against a scoped binder.

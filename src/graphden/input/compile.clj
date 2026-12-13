@@ -54,6 +54,7 @@
                                          :compile-cells? true
                                          :detached-closures? detached-closures?})
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
+        plan (memo/with-stored-record-keys plan)
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
         plan (memo/with-query-read-keys plan analysis)
         checks (merge-with into

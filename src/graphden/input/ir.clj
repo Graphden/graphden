@@ -1333,6 +1333,12 @@
                 (and (= [:value-type :field-read] [kind trigger]) (types/list-type? (sources address)) (empty? additional-types))
                 (assoc-in plan [:value-obligations address] [(mapped-records/->ComputedElements (types/list-elem expected-type))])
 
+                (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+                     (constant-record-operand-type analysis expressions scopes address expected-type))
+                (-> plan
+                    (assoc-in [:value-obligations address] [expected-type])
+                    (update :stored-record-literals (fnil conj #{}) address))
+
                 (and (= :container-type kind)
                      (or (materialized-assoc-record? analysis expressions scopes entry)
                          (when-let [source (materialized-record-source analysis expressions address expected-type)]

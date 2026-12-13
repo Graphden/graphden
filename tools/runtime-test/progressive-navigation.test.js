@@ -71,6 +71,23 @@ function navigation() {
   }
   {
     const n = navigation();
+    const id = '00000000-0000-0000-0000-000000000001';
+    const bookmark = 'fn:' + id;
+    n.ctx.graphData.fns.push({id, name: 'alpha'});
+    n.ctx.location = {hash: '#' + bookmark};
+    n.ctx.gdShellSurface = (surface, _, options) => {
+      assert.equal(surface, 'build');
+      if (options?.pushHash !== false) n.ctx.location.hash = '';
+    };
+    const restored = n.ctx.selectFnByName(bookmark, false);
+    n.pending.get(id)(true);
+    await restored;
+    assert.equal(n.ctx.selectedFnId, id);
+    assert.equal(n.ctx.location.hash, '#' + bookmark);
+    assert.deepEqual(n.history, []);
+  }
+  {
+    const n = navigation();
     const releases = [];
     n.ctx.renderGraph = () => new Promise(resolve => releases.push(resolve));
     const first = n.ctx.selectFn('B');

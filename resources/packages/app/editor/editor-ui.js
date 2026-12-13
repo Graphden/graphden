@@ -189,7 +189,7 @@ async function resolveFnSelection(name, updateHistory, epoch) {
     if (!current()) return;
     const row = loaded ? graphData?.fns.find(fn => fn.id === id) : null;
     if (row && (identityBookmark || getQualifiedFnName(row) === name)) {
-      if (typeof gdShellSurface === 'function') gdShellSurface('build');
+      if (typeof gdShellSurface === 'function') gdShellSurface('build', null, {pushHash: false});
       await selectFn(id, updateHistory);
       return;
     }

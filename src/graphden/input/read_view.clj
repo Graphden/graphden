@@ -17,6 +17,7 @@
 
 
 (def ^:private max-functions 1024)
+(def ^:private max-descriptors 1024)
 (def ^:private max-relations 8192)
 
 
@@ -74,9 +75,33 @@
                 (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id) bindings))))
 
 
+(defn- executable-dependencies
+  [{:keys [parent-ids base-fn-id] :as row} bindings]
+  (concat parent-ids [base-fn-id] (callback-map/references row)
+          (mapcat (juxt :ref-fn-id :resolver-fn-id) bindings)))
+
+
+(defn- executable-owners
+  [roots fns bindings]
+  (let [bindings-by-owner (group-by :fn-id (vals bindings))]
+    ;; An owner with a stored body consumes executable budget even when
+    ;; another definition reaches it solely through a declared type.
+    (loop [pending (into (set roots) (keys bindings-by-owner)) found #{}]
+      (if (seq pending)
+        (let [found (into found pending)
+              dependencies (into #{} (comp (mapcat #(executable-dependencies (fns %) (bindings-by-owner %)))
+                                           (filter fns)) pending)]
+          (when (> (count found) max-functions) (context/reject! :stored-input-function-limit {}))
+          (recur (set/difference dependencies found) found))
+        found))))
+
+
 (defn- freeze
-  [{:keys [fns members] :as view}]
-  (let [empty-members (into {} (map #(vector % [])) (keep :input-type-fn-id (vals fns)))]
+  [roots {:keys [fns members bindings] :as view}]
+  (let [executable (executable-owners roots fns bindings)
+        descriptors (- (count fns) (count executable))
+        empty-members (into {} (map #(vector % [])) (keep :input-type-fn-id (vals fns)))]
+    (when (> descriptors max-descriptors) (context/reject! :stored-input-function-limit {}))
     (context/build-context (assoc view :members (merge empty-members members)))))
 
 
@@ -85,7 +110,7 @@
   [root {:keys [fns fields members bindings]}]
   (loop [pending #{root} context {:fns {} :fields {} :members {} :bindings {}} remaining max-relations]
     (if (empty? pending)
-      (freeze context)
+      (freeze [root] context)
       (let [found (set (keys (:fns context)))
             nodes (select-keys fns pending)
             member-groups (select-keys members pending)
@@ -93,7 +118,7 @@
             slots (select-keys fields (map :slot-id member-rows))
             edges (into [] (mapcat #(get bindings %)) pending)
             remaining (- remaining (count member-rows) (count edges))]
-        (when (or (> (+ (count pending) (count found)) max-functions) (neg? remaining))
+        (when (or (> (+ (count pending) (count found)) (+ max-functions max-descriptors)) (neg? remaining))
           (context/reject! :stored-input-function-limit {}))
         (when-not (= pending (set (keys nodes)))
           (context/reject! :missing-stored-input-dependency {}))
@@ -113,8 +138,8 @@
   [storage roots authorize! detached?]
   (loop [pending (set roots), view {:fns {} :fields {} :members {} :bindings {}}, remaining max-relations]
     (if (empty? pending)
-      (freeze view)
-      (let [_ (when (> (+ (count pending) (count (:fns view))) max-functions)
+      (freeze roots view)
+      (let [_ (when (> (+ (count pending) (count (:fns view))) (+ max-functions max-descriptors))
                 (context/reject! :stored-input-function-limit {}))
             {:keys [fns owners]} (authorized-source authorize! (exact-rows storage :fn pending))
             binding-owners (into #{} (filter #(get-in fns [% :input-type-fn-id])) owners)

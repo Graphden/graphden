@@ -57,6 +57,24 @@
             list-type))))))
 
 
+(defn- lookup-record-dictionary
+  [analysis expressions scopes producer dictionary]
+  (let [get-id (ids/fn-id "core.collections" :get)
+        node (get-in analysis [:scopes (second producer)])
+        {:keys [root-entry argument-paths]} (get scopes producer)
+        {:keys [argument path]} (lookup-abi/dictionary-reader-argument root-entry 'a)
+        record (get-in node [:bindings [producer path] :reference :actual-type])
+        key (get expressions [producer (:key argument-paths)])
+        field (get record (:value key))]
+    (when (and (= :coll argument) (= path (:coll argument-paths))
+               (domain/native? analysis scopes producer get-id (:args root-entry) :any #{})
+               (= :literal (:op key)) (keyword? (:value key))
+               (types/record-type? record)
+               (= dictionary (get-in node [:signature :return]))
+               (or (= dictionary field) (= #{:null dictionary} (set (types/union-members field)))))
+      field)))
+
+
 (defn lookup-map-result
   "Check a materialized native map at its lookup or membership test."
   [analysis expressions scopes [scope path :as address] expected]
@@ -74,7 +92,9 @@
                (= {:argument :coll :path path} (lookup-abi/dictionary-reader-argument entry 'a))
                (domain/native? analysis scopes scope lookup (:args entry) returned #{}))
       (when-let [producer (domain/value-scope analysis expressions address)]
-        (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
+        (or (when (= dictionary (get-in bound [:reference :actual-type]))
+              (lookup-record-dictionary analysis expressions scopes producer dictionary))
+            (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
                                   '{:m [:union :null [:map a :any]]
                                     :f [:fn {:value v} w :any :unknown]} :any #{})
                   (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
@@ -83,7 +103,7 @@
                        (= {:op :literal :value dictionary}
                           (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
                                        [:op :value]))))
-          dictionary)))))
+              dictionary))))))
 
 
 (defn approval-id-read-type

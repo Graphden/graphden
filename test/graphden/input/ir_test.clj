@@ -127,6 +127,38 @@
     (is (nil? (check [:headers "Connection"] [:headers "Accept"])))))
 
 
+(deftest native-lookup-checks-a-dictionary-selected-from-a-typed-record
+  (let [[owner writer] (repeatedly 2 random-uuid)
+        root [owner []]
+        producer [owner [writer]]
+        native (ids/fn-id "core.collections" :get)
+        paths (into {} (map #(vector % [(ids/slot-id native %)])) [:coll :key :default])
+        address [root (:coll paths)]
+        source [producer (:coll paths)]
+        key [producer (:key paths)]
+        dict [:map :any :any]
+        expected [:union :null [:list :any] [:map :any :any] [:set :any]]
+        abi {:base-fn-id native :argument-paths paths
+             :root-entry {:fn-id native :namespace "core.collections" :name :get :effects #{} :return :any
+                          :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}}
+        call {:kind :ref :fn-id native}
+        analysis {:scopes {[] {:signature-source abi
+                               :bindings {address {:binding-id writer :expression call :expected-type expected
+                                                   :reference {:mode :value :actual-type dict}}}}
+                           [writer] {:fn-id native :signature-source abi :signature {:return dict}
+                                     :bindings {source {:reference {:mode :projection :actual-type {:headers dict}}}}}}}
+        expressions {address {:op :invoke :type expected :scope producer :target-id native :binding-id writer}
+                     key {:op :literal :value :headers}}
+        check #(collection-results/lookup-map-result %1 %2 {root abi producer abi} address expected)]
+    (is (= dict (check analysis expressions)))
+    (is (nil? (check analysis (assoc-in expressions [key :value] :body))))
+    (is (= [:union :null dict]
+           (check (assoc-in analysis [:scopes [writer] :bindings source :reference :actual-type :headers]
+                            [:union :null dict]) expressions)))
+    (is (nil? (check (assoc-in analysis [:scopes [writer] :bindings source :reference :actual-type :headers]
+                               [:union :text dict]) expressions)))))
+
+
 (deftest native-identity-consumes-an-exact-forwarded-public-record
   (let [[owner parent writer field member] (repeatedly 5 random-uuid)
         native (ids/fn-id "core.logic" :const)

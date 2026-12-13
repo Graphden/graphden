@@ -159,7 +159,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         const name = control.value.trim();
         if (!name) return {ok: false, error: 'Enter an input name.'};
         command['new-name'] = name;
-      } else if (ref) {
+      } else if (action !== 'remove' && ref) {
         command['ref-fn-id'] = ref.id;
       } else if (scalar) {
         const {value, error} = scalar.read();

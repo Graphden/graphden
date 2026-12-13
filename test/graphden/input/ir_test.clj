@@ -127,6 +127,37 @@
     (is (nil? (check [:headers "Connection"] [:headers "Accept"])))))
 
 
+(deftest native-identity-consumes-an-exact-forwarded-public-record
+  (let [[owner writer field member] (repeatedly 4 random-uuid)
+        native (ids/fn-id "core.logic" :const)
+        scope [owner [writer]]
+        path [(ids/slot-id native :value)]
+        address [scope path]
+        relayed [scope [field]]
+        source [[owner []] [field]]
+        leaf [[owner []] [field member]]
+        type {:value [:union :text [:map :keyword :any]]}
+        abi {:base-fn-id native :argument-paths {:value path}
+             :root-entry {:fn-id native :namespace "core.logic" :name :const
+                          :args '{:value a} :return 'a :effects #{}}}
+        projection (fn [[scope path :as source]]
+                     {:expected-type type :expression {:kind :projection :scope scope :path path}
+                      :reference {:mode :projection :actual-type type :source source}})
+        node {:signature-source abi :signature {:return type} :configured-contract {:fields [{:id field :type type}]}
+              :bindings {address (projection relayed) relayed (projection source)}}
+        expressions {address {:op :read :type type :source relayed} relayed {:op :read :type type :source source}
+                     source {:op :record :type type :fields [[:value leaf]]}
+                     leaf {:op :supplied :type (:value type)}}
+        analysis {:scopes {[writer] node}
+                  :public-input {:routes {[:dispatch] {:address source :kind :input-field :whole-bindable? true}}}}
+        proof (fn [graph cells]
+                (#'ir/container-validator graph cells {scope abi} #{}
+                                         {:address address :expected-type type :trigger :container-materialization}))]
+    (is (= {:source source :required [:value] :key-type :any} (proof analysis expressions)))
+    (is (thrown? clojure.lang.ExceptionInfo (proof analysis (assoc-in expressions [relayed :nil-when-absent?] true))))
+    (is (thrown? clojure.lang.ExceptionInfo (proof analysis (assoc-in expressions [leaf :type] :any))))))
+
+
 (deftest a-projected-stored-constant-retains-the-nullable-record-check
   (let [[owner target writer literal-writer field port] (repeatedly 6 random-uuid)
         root [owner []]

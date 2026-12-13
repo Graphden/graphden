@@ -907,6 +907,18 @@
       source)))
 
 
+(defn- exact-record-projection-origin
+  [analysis expressions address expected]
+  (loop [at address seen #{}]
+    (when-not (seen at)
+      (case (:op (expressions at))
+        :record at
+        :read (when-not (:nil-when-absent? (expressions at))
+                (when-let [source (record-projection analysis expressions at expected)]
+                  (recur source (conj seen at))))
+        nil))))
+
+
 (defn- lookup-native-record?
   [analysis expressions scopes {:keys [address expected-type] :as entry}]
   (let [[scope] address
@@ -1045,7 +1057,10 @@
         native-input? (native-record-argument? native path expected-type)
         flat-record? (obligations/materializable-record? expected-type)
         supplied-boundary? (and (or (= source address)
-                                    (= source (record-projection analysis expressions address expected-type)))
+                                    (= source (record-projection analysis expressions address expected-type))
+                                    (and identity-input
+                                         (not (:nil-when-absent? expression))
+                                         (= source (exact-record-projection-origin analysis expressions identity-input expected-type))))
                                 (empty? additional-types)
                                 (supplied-record? expressions source expected-type)
                                 (validatable-record? expected-type)

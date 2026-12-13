@@ -202,7 +202,7 @@
           :vals [{:value "value-form-label"} {:as :field-id}]}}
   {:name :_form-field-label-el
    :parent :list
-   :args {:items [{:value "label"} :_form-field-label-attrs {:as :field-name :type :text}]}}
+   :args {:items [{:value "label"} :_form-field-label-attrs {:as :field-name :type :nullable-text}]}}
   {:name :_form-field-heading-el
    :parent :list
    :args {:items [{:value "div"} {:value {"class" "value-form-label"}} {:as :field-name}]}}

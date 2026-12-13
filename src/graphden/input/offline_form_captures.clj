@@ -1,6 +1,7 @@
 (ns graphden.input.offline-form-captures
   "Recover archived form readers of stored list operands and their scoped defaults."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-form-aliases :as form-aliases]
@@ -392,6 +393,50 @@
     (filterv (comp pending :id) writers)))
 
 
+(defn- nullable-list-field
+  [source target graph trusted {:keys [fn-id slot-id ref-fn-id id] :as writer}]
+  (let [field (get-in target [:fields slot-id])
+        text-id (ids/primitive-fn-id :text)
+        name-id (ids/fn-id "core.strings" :name)
+        nullable-id (ids/fn-id "core.refinements" :nullable-text)
+        signature (get-in trusted [name-id :signature])
+        [member & others] (filter #(= slot-id (:slot-id %)) (:fn-slot source))
+        effective (get-in graph [:binding-by-fn-slot [fn-id slot-id]])]
+    (when (and field signature member
+               (= [text-id false nil nil] (mapv field [:type-fn-id :required :source-slot-id :org-id]))
+               (= [name-id "core.strings" :name '{:value a} [:union :null :text] #{}]
+                  (mapv signature [:fn-id :namespace :name :args :return :effects]))
+               (= name-id (:id (lookups/root-fn ref-fn-id (:fn-map graph) graph)))
+               (= [id] (mapv :id (filter #(= slot-id (:slot-id %)) (:binding source))))
+               (= [id] (mapv :binding-id (filter #(= slot-id (:slot-id %)) (:binding-version source))))
+               (not-any? #(= slot-id (:source-slot-id %)) (:slot source))
+               (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal]))
+               (empty? others)
+               (= [(:id member)] (mapv :fn-slot-id (filter #(= slot-id (:slot-id %)) (:fn-slot-version source)))))
+      (let [readers (original-readers writer (routes/reference-reader-index graph fn-id effective {}))
+            readers-of-slot (filter #(= slot-id (:slot-id %)) readers)]
+        (when (and (seq readers-of-slot)
+                   (every? #(= (:fn-id member) (:fn-id %)) readers-of-slot)
+                   (every? #(and (:item-id %) (empty? (:callbacks %))
+                                 (ordinary/exact-list-reader? target graph %)) readers))
+          (assoc field :type-fn-id nullable-id))))))
+
+
+(defn- replay-nullable-list-fields
+  [source plan history trusted approved? writers]
+  (let [target (ordinary/index-target source plan)
+        graph ((:graph history) (:latest history))]
+    (reduce (fn [current writer]
+              (if-let [field (nullable-list-field source target graph trusted writer)]
+                (let [corrected (update-in current [:changes :slot] (fnil conj []) field)
+                      peers (filterv #(= (:fn-id writer) (:fn-id %)) (pending-writers current writers))
+                      candidate (replay-claims source corrected history trusted approved?
+                                               (partial reference-sites (partial some :item-id)) peers)]
+                  (if (seq (pending-writers candidate [writer])) current candidate))
+                current))
+            plan writers)))
+
+
 (defn- ordinary-sites?
   [readers]
   (every? #(and (nil? (:item-id %)) (empty? (:callbacks %))) readers))
@@ -440,9 +485,11 @@
                   literals (replay-claims source callback-plan history trusted approved? literal-sites
                                           (filterv (comp true? :value-present) writers))
                   initialized (replay-claims source literals history trusted approved? initializer-sites
-                                             (pending-writers literals references) true)]
-              (replay-claims source initialized history trusted approved? (partial reference-sites ordinary-sites?)
-                             (pending-writers initialized references)))))
+                                             (pending-writers literals references) true)
+                  nullable (replay-nullable-list-fields source initialized history trusted approved?
+                                                        (pending-writers initialized references))]
+              (replay-claims source nullable history trusted approved? (partial reference-sites ordinary-sites?)
+                             (pending-writers nullable references)))))
         plan))
     plan))
 

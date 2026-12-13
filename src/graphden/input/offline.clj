@@ -22,6 +22,7 @@
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
+    [graphden.input.offline-inspector :as inspector]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
@@ -226,7 +227,8 @@
                usages (ordinary-captures/replay-type-usages source instances original trusted)
                validation (ordinary-captures/replay-request-validation source usages original trusted)
                forms (form-captures/replay source validation original trusted)
-               results (execution-inputs/replay source forms original trusted)
+               lint (inspector/replay source forms original trusted)
+               results (execution-inputs/replay source lint original trusted)
                grouped (execution-items/replay source results original)
                dispatched (representations/replay source grouped original trusted)
                dictionaries (execution-items/replay-dictionaries source dispatched original trusted)

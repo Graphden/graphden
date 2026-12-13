@@ -30,3 +30,21 @@
     (is (nil? (proof (assoc-in analysis [:scopes [callback nested] :configured-contract :fields 0]
                                (record captured {:left :text :right :int}))
                      closure)))))
+
+
+(deftest positional-reader-follows-its-projection-to-a-port-inside-the-callback
+  (let [[root callback nested callee fn-id item] (repeatedly 6 random-uuid)
+        path [callback nested callee]
+        reader [[root path] [item]]
+        parent [[root [callback nested]] [item]]
+        analysis {:scopes {path {:fn-id fn-id
+                                 :bindings {reader {:expression {:kind :projection}
+                                                    :reference {:source parent}}}}}}
+        source {:reader {:fn-id fn-id :uses [nested callee]} :ports #{item}}
+        prove (fn [from]
+                (#'positional/scoped-reader
+                 (assoc-in analysis [:scopes path :bindings reader :reference :source] from)
+                 #{} {} [root [callback]] source))]
+    (is (= #{reader parent} (prove parent)))
+    (is (= #{reader} (prove [[root []] [item]])))
+    (is (= #{reader} (prove [[root [callback callee]] [item]])))))

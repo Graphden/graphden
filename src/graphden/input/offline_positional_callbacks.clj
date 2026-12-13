@@ -16,11 +16,13 @@
     [graphden.input.source-env-routes :as routes]))
 
 
-(defn- index-rows [rows]
+(defn- index-rows
+  [rows]
   (into {} (map (juxt :id identity)) rows))
 
 
-(defn- frozen-index [snapshot]
+(defn- frozen-index
+  [snapshot]
   {:fns (index-rows (:fn snapshot)) :fields (index-rows (:slot snapshot))
    :members (group-by :fn-id (:fn-slot snapshot))
    :bindings (group-by :fn-id (:input-binding snapshot))})
@@ -35,10 +37,10 @@
                    (every? #(and (nil? (:item-id %)) (vector? (:uses %)) (vector? (:callbacks %))) readers))
           {:parameter parameter
            :readers (into #{} (map (fn [{:keys [slot-id] :as reader}]
-                                    (let [source (get-in graph [:slot-map slot-id :source-slot-id])
-                                          native (routes/native-reader-slots graph reader)]
-                                      {:reader reader :primary? (= parameter (positional slot-id))
-                                       :ports (cond-> #{slot-id} (native source) (conj source))})))
+                                     (let [source (get-in graph [:slot-map slot-id :source-slot-id])
+                                           native (routes/native-reader-slots graph reader)]
+                                       {:reader reader :primary? (= parameter (positional slot-id))
+                                        :ports (cond-> #{slot-id} (native source) (conj source))})))
                           readers)})))))
 
 
@@ -52,7 +54,18 @@
                          (some #(edges [bid target [root (subvec path 0 %)]])
                                (range (inc (count prefix)) (inc (count path)))))
                        callbacks))
-      (into #{} (map #(vector [root path] [%])) ports))))
+      (into #{}
+            (mapcat (fn [port]
+                      (let [address [[root path] [port]]
+                            node (get-in analysis [:scopes path :bindings address])
+                            [[source-root source-scope] source-path :as source] (get-in node [:reference :source])]
+                        (if (and (= :projection (get-in node [:expression :kind]))
+                                 (= root source-root) (= [port] source-path)
+                                 (<= (count prefix) (count source-scope) (dec (count path)))
+                                 (= source-scope (subvec path 0 (count source-scope))))
+                          [address source]
+                          [address]))))
+            ports))))
 
 
 (defn- projection
@@ -129,7 +142,8 @@
               {:rows rows :from from :stamp stamp :primary primary :targets ports :removed removed})))))))
 
 
-(defn- callback-abis [analysis]
+(defn- callback-abis
+  [analysis]
   (update-vals (:closures analysis) #(select-keys % [:parameters :call-sites :callable-type])))
 
 
@@ -138,15 +152,25 @@
   (not-any? addresses (mapcat (comp (partial map :target) :external-captures) (vals (:closures analysis)))))
 
 
+(defn- same-public-inputs?
+  [graph root analysis]
+  (let [names (into #{} (map :name) (get-in analysis [:public-input :root :fields]))]
+    (or (= names (:accepted (surface/surface-names root graph)))
+        (= (into #{} (map (juxt :ext-name :slot-id)) (surface/surface-entries root graph))
+           (into #{} (keep (fn [[path {:keys [kind address]}]]
+                             (when (= :input-field kind)
+                               [(peek path) (peek (second address))])))
+                 (get-in analysis [:public-input :routes]))))))
+
+
 (defn- verify
   [graph root before after claims]
-  (let [targets (into #{} (mapcat :removed) claims)
-        names (into #{} (map :name) (get-in after [:public-input :root :fields]))]
+  (let [targets (into #{} (mapcat :removed) claims)]
     (and (= :checked (:status before) (:status after))
          (= (:dependencies before) (:dependencies after))
          (= (callback-abis before) (callback-abis after))
          (lexical/surviving-leaves-match? before after targets)
-         (= names (:accepted (surface/surface-names root graph)))
+         (same-public-inputs? graph root after)
          (no-captured-reader-left? after targets)
          (every? (fn [{:keys [from primary targets]}]
                    (and (= [] (get-in after [:closures from :external-captures]))
@@ -157,7 +181,8 @@
                  claims))))
 
 
-(defn- replay-root [source plan history trusted root]
+(defn- replay-root
+  [source plan history trusted root]
   (let [original ((:graph history) (:latest history))
         target (migration/target-snapshot source plan)
         rows (index-rows (:input-binding target))

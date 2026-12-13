@@ -5,6 +5,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-form-aliases :as form-aliases]
+    [graphden.input.offline-form-records :as form-records]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -487,9 +488,11 @@
                   initialized (replay-claims source literals history trusted approved? initializer-sites
                                              (pending-writers literals references) true)
                   nullable (replay-nullable-list-fields source initialized history trusted approved?
-                                                        (pending-writers initialized references))]
-              (replay-claims source nullable history trusted approved? (partial reference-sites ordinary-sites?)
-                             (pending-writers nullable references)))))
+                                                        (pending-writers initialized references))
+                  records (form-records/replay source nullable history trusted (pending-writers nullable references)
+                                               approved? capture-destination)]
+              (replay-claims source records history trusted approved? (partial reference-sites ordinary-sites?)
+                             (pending-writers records references)))))
         plan))
     plan))
 

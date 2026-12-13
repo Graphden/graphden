@@ -5,6 +5,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-query :as query]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -79,12 +80,12 @@
         legacy (surface/surface-names fn-id original)
         row (by-id id)]
     (when (and (uuid? input) (contains? fns input) (string? name)
-               (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
+               (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :list-append :list-closed]))
                effective
                (not-any? #(= name (:name (fields (:slot-id %)))) present)
                (not (contains? (:accepted legacy) (keyword name)))
-               (= [id fn-id [] [slot-id] (if value-present "value" "ref") ref-fn-id value]
-                  (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value])))
+               (= [id fn-id [] [slot-id] (if value-present "value" "ref") ref-fn-id value (:type-override-fn-id writer)]
+                  (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value :type-override-fn-id])))
       (when-let [stamp (archived-writer-stamp stamps-context writer)]
         (when-let [physical (trace-readers original fn-id effective)]
           (when (revisions/same-readers? history fn-id writer physical trace-readers)
@@ -155,6 +156,36 @@
                          :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
                          :projection-scope-path [] :projection-path [slot] :value-present false})
                       ports)}))))
+
+
+(defn- query-request-claim
+  "Reuse the request port already installed on the query initializer."
+  [{:keys [fns fields members by-id]} {:keys [graph latest births] :as history} _ _ occupied _
+   [owner [{:keys [inputs member position writer stamp]} & others]]]
+  (when (and (empty? others) (= #{:request} inputs) (= (births owner) (:change-revision stamp)))
+    (let [source (graph latest)
+          emitted (by-id writer)
+          target (:ref-fn-id emitted)
+          effective (get-in source [:binding-by-fn-slot [owner (:slot-id member)]])
+          field (query/request-field-id target)
+          input (get-in fns [target :input-type-fn-id])
+          [port & duplicate] (filter #(= field (:slot-id %)) (members input))
+          input-type (:fn-id member)
+          scope [writer]
+          path [field]
+          trace (query/initializer-request-reads source owner effective)]
+      (when (and (= writer (:id effective)) (= target (:ref-fn-id effective))
+                 (= "request" (:name (fields field))) (false? (:required (fields field)))
+                 port (empty? duplicate) (= {:value nil} (:input-default port))
+                 (not-any? #(= "request" (:name (fields (:slot-id %)))) (members input-type))
+                 (not (occupied [owner [] path])) (not (occupied [owner scope path]))
+                 trace (revisions/same-readers? history owner effective trace query/initializer-request-reads))
+        {:owner owner :public :request :inputs inputs :stamp stamp :name "request" :position position
+         :member {:id (ids/fn-slot-id input-type field) :fn-id input-type :slot-id field
+                  :input-default (:input-default port)}
+         :reads [{:id (migration/derived-id :archived-ordinary-public-reader owner scope path)
+                  :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+                  :projection-scope-path [] :projection-path path :value-present false}]}))))
 
 
 (defn- version-id
@@ -243,7 +274,7 @@
 
 
 (defn- replay-writers
-  [source plan history trusted writer-shape reader-shape prepare]
+  [source plan history trusted writer-shape reader-shape prepare attach-public]
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         children (into #{} (mapcat :parent-ids) (:fn source))
         candidates (filter #(and (issues (:id %)) (not (children (:fn-id %))) (writer-shape %)
@@ -259,7 +290,7 @@
             previous (set (map address (vals (:by-id target))))
             trace-readers (partial readers reader-shape)
             claims (into [] (keep (partial recovered target history original provenance uses previous trace-readers)) candidates)
-            supplied (keep (partial public-claim target history provenance uses previous trusted)
+            supplied (keep (partial attach-public target history provenance uses previous trusted)
                            (group-by :owner claims))]
         (loop [claims (independent-claims source plan (into claims supplied))]
           (if (seq claims)
@@ -278,8 +309,8 @@
 (defn replay
   "Install complete archived lexical projections for independent, compilable owners."
   [source plan history trusted]
-  (replay-writers source plan history trusted (constantly true) (fn [_ reader] (empty? (:callbacks reader)))
-                  compile/compile-stored))
+  (replay-writers source plan history trusted #(nil? (:type-override-fn-id %)) (fn [_ reader] (empty? (:callbacks reader)))
+                  compile/compile-stored public-claim))
 
 
 (defn- map-callback-reader?
@@ -300,8 +331,8 @@
   [source plan history trusted]
   (let [facts (ids/fn-id "web.crud" :_graph-tree-facts)
         callback (ids/fn-id "web.crud" :_graph-tree-count-row)]
-    (replay-writers source plan history trusted #(= facts (:ref-fn-id %))
-                    (partial map-callback-reader? callback "namespace-id") compile/analyze-stored)))
+    (replay-writers source plan history trusted #(and (= facts (:ref-fn-id %)) (nil? (:type-override-fn-id %)))
+                    (partial map-callback-reader? callback "namespace-id") compile/analyze-stored public-claim)))
 
 
 (defn replay-free-argument-names
@@ -309,5 +340,17 @@
   [source plan history trusted]
   (let [names (ids/fn-id "web.crud" :_free-arg-via-names)
         callback (ids/fn-id "web.crud" :_free-arg-display-row)]
-    (replay-writers source plan history trusted #(= names (:ref-fn-id %))
-                    (partial map-callback-reader? callback "entry") compile/compile-stored)))
+    (replay-writers source plan history trusted #(and (= names (:ref-fn-id %)) (nil? (:type-override-fn-id %)))
+                    (partial map-callback-reader? callback "entry") compile/compile-stored public-claim)))
+
+
+(defn replay-function-row-lookups
+  "Keep the version-resolved row lookup on its original request and UUID writer."
+  [source plan history trusted]
+  (let [param (ids/fn-id "app.lookups" :fn-id-param)
+        field (ids/slot-id (ids/fn-id "app.lookups" :_frbi-id-nil?) :fn-id)
+        nullable-uuid (ids/fn-id "core.refinements" :nullable-uuid)
+        writer? #(and (= param (:ref-fn-id %)) (= field (:slot-id %))
+                      (contains? #{nil nullable-uuid} (:type-override-fn-id %)))]
+    (replay-writers source plan history trusted writer? (fn [_ reader] (empty? (:callbacks reader)))
+                    compile/compile-stored query-request-claim)))

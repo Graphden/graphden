@@ -19,7 +19,8 @@
 (def ^:private request-type (ids/fn-id "web.ring-adapter" :ring-request-shape))
 
 
-(defn- request-reads
+(defn initializer-request-reads
+  "Prove the three published query readers across missing, supplied, and nil requests."
   [graph owner binding]
   (when (= #{:request} (:accepted (surface/surface-names owner graph)))
     (let [entries (surface/surface-entries owner graph)
@@ -123,7 +124,7 @@
                  (not-any? #(#{:absent :supplied} (get-in % [:origin :kind])) (:reads initializer))
                  (stable-frames? context (into (:frame-fn-ids source) (:frame-fn-ids initializer)) cutoff))
         {:binding-id id}))
-    (when (= readers (:readers (request-reads graph child binding))) {})))
+    (when (= readers (:readers (initializer-request-reads graph child binding))) {})))
 
 
 (defn- owner-proof
@@ -137,7 +138,7 @@
                (= [query] (get-in graph [:fn-map ref-fn-id :parent-ids]))
                (not-any? some? (map writer [:resolver-fn-id :list-append :list-closed :terminal :type-override-fn-id])))
       (let [port (receiver graph fn-id writer)
-            input (request-reads graph fn-id writer)
+            input (initializer-request-reads graph fn-id writer)
             cutoff (:change-revision writer-version)
             named (name-reads graph ref-fn-id label)
             heirs (disj (descendants fn-id #{}) fn-id)
@@ -233,10 +234,15 @@
         owners))
 
 
+(defn request-field-id
+  [owner]
+  (migration/derived-id :query-request-field owner))
+
+
 (defn- query-rows
   [{:keys [addresses members fields template?]} {:keys [fn-id id]}
    {:keys [port requests labels owners bound-requests writer-version]}]
-  (let [field (migration/derived-id :query-request-field fn-id)
+  (let [field (request-field-id fn-id)
         input-id (migration/derived-id :query-request-type request-type)
         slot {:id field :name "request" :type-fn-id input-id :required false}
         memberships (mapv (fn [owner]

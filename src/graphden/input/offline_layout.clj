@@ -548,8 +548,9 @@
                      preview (form-captures/replay-reference-group source pages history trusted
                                                                    (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})
                      confirmed (checked-plan preview #(preview-request/replay source preview history trusted))
-                     gallery (checked-plan confirmed #(preview-cards/replay source confirmed history trusted))]
-                 (form-captures/replay-reference-group source gallery history trusted
+                     gallery (checked-plan confirmed #(preview-cards/replay source confirmed history trusted))
+                     outcome (checked-plan gallery #(preview-cards/replay-outcome-return source gallery trusted prepared))]
+                 (form-captures/replay-reference-group source outcome history trusted
                                                        (ids/fn-id "app.execution" :_partial-service-popover-body)
                                                        #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
                guarded)))

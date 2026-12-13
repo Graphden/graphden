@@ -8,6 +8,7 @@
     [graphden.input.inheritance :as inheritance]
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-ambient-methods :as ambient]
     [graphden.input.offline-guarded-parser :as guarded]
     [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-ordinary-captures :as ordinary]
@@ -511,7 +512,8 @@
 (defn replay
   "Recover archived layout reads, including the selector's closed type-expression paths."
   ([source plan history] (replay source plan history nil))
-  ([source plan history trusted]
+  ([source plan history trusted] (replay source plan history trusted nil))
+  ([source plan history trusted prepared]
    (if (contains? (:births history) handler)
      (let [kinds [:fn :fn-version :fn-slot :fn-slot-version :slot :input-binding :input-binding-version]
            target (migration/target-snapshot (select-keys source kinds)
@@ -526,6 +528,8 @@
          (let [selected (checked-plan parsed #(selector-plan source parsed history target indexed trusted))
                actual (migration/target-snapshot (select-keys source kinds)
                          (update-vals (select-keys selected [:changes :additions]) #(select-keys % kinds)))]
-           (checked-plan selected #(parser-success-plan source selected history actual (target-index actual) trusted)))
+           (let [index (target-index actual)
+                 guarded (checked-plan selected #(parser-success-plan source selected history actual index trusted))]
+             (if prepared (checked-plan guarded #(ambient/replay source guarded history index trusted prepared)) guarded)))
          parsed))
      plan)))

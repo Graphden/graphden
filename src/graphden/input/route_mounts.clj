@@ -4,6 +4,7 @@
     [graphden.editor.root-binding :as editor]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.input.ambient-method :as ambient]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
@@ -155,19 +156,63 @@
       (into [path (assoc-in methods [method key] ring)] children))))
 
 
+(defn- ambient-factory
+  [ctx storage authorize! occurrence bind-inputs frozen {:keys [owner allocation scope handler factory-hash] :as proof}]
+  (let [row (some-> (get-in frozen [:bindings allocation]) rows/normalize)
+        prefix (conj scope allocation)
+        nested? (fn [binding]
+                  (let [path (:scope-path binding)]
+                    (and (= owner (:fn-id binding)) (<= (count prefix) (count path))
+                         (= prefix (subvec path 0 (count prefix))))))]
+    (when-not (and (every? owned/owned-fn-id? [owner handler (:decoder proof)])
+                   (= [owner scope [method-handler-port] "ref" handler]
+                      (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                   (not-any? row [:value-present :resolver-fn-id :type-override-fn-id :terminal :public-name])
+                   (not-any? nested? (vals (:bindings frozen))))
+      (reject! owner))
+    (let [cut (view/collect-for-removal storage owner allocation authorize!)
+          raw (:detached-binding cut)
+          factory-view (dissoc cut :detached-binding)]
+      (when-not (and (= row (some-> raw rows/normalize)) (= factory-hash (ambient/factory-hash factory-view owner)))
+        (reject! owner))
+      (let [{factory :invoke declaration :analysis} (compile/compile-boot-stored (:base-fns ctx) factory-view owner)
+            [port & more] (for [[path info] (get-in declaration [:public-input :routes])
+                                :when (= [:input-field true [[owner scope] [method-handler-port]]]
+                                         ((juxt :kind :whole-bindable? :address) info))] path)
+            prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage handler authorize!) handler)
+            paths (ambient/request-paths (:analysis prepared) proof)
+            public (get-in prepared [:analysis :public-input :routes])
+            required (into #{} (keep (fn [[path r]] (when (and (= :input-field (:kind r)) (:required-now? r)
+                                                                (:whole-bindable? r) (= 1 (count (second (:address r)))))
+                                                       path))) public)
+            factory-ctx (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [owner factory])
+            method-ctx (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [handler (:invoke prepared)])]
+        (when-not (and port (empty? more) (seq paths) (every? (set paths) required)) (reject! owner))
+        (let [endpoint (with-meta
+                         (fn [_]
+                           (let [request *application-request*]
+                             (when-not (and (map? request) (= ambient/request-keys (set (keys request)))) (reject! owner))
+                             (runtime/execute method-ctx handler (reduce #(assoc-in %1 %2 request) {} paths))))
+                         {:graphden.executor/fn-id handler :graphden.executor/lambda-params []})
+              inputs (assoc-in (bind-inputs occurrence (:public-input declaration)) port endpoint)]
+          #(runtime/execute factory-ctx owner inputs))))))
+
+
 (defn- prepare-factory
   [ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend]
   (let [frozen (if (= editor-route target)
                  (:execution (editor/http-execution-view storage authorize!))
-                 (view/collect storage target authorize!))
-        {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
-        inputs (bind-inputs occurrence (:public-input analysis))
-        context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
-        handler (when backend (method-handler-abi analysis))
-        factory #(runtime/execute context target inputs)]
-    (if handler
-      #(attach-method-envelope target handler backend (factory))
-      factory)))
+                 (view/collect storage target authorize!))]
+    (if-let [proof (when backend (ambient/receipt (get-in frozen [:fns target])))]
+      (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof)
+      (let [{:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
+            inputs (bind-inputs occurrence (:public-input analysis))
+            context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
+            handler (when backend (method-handler-abi analysis))
+            factory #(runtime/execute context target inputs)]
+        (if handler
+          #(attach-method-envelope target handler backend (factory))
+          factory)))))
 
 
 (defn prepare-stored-factory

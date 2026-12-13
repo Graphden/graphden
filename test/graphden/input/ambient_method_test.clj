@@ -1,0 +1,48 @@
+(ns graphden.input.ambient-method-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.input.ambient-method :as method]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest only-the-certified-application-method-gets-the-outer-request
+  (let [owner (ids/fn-id "app.routes" :layout-api)
+        allocation (ids/binding-id owner method/method-port)
+        handler (ids/fn-id "app.layout" :_layout-api-handler)
+        decoder (ids/fn-id "app.layout" :_layout-read-json-body)
+        field (ids/slot-id decoder :request)
+        scope [(random-uuid)]
+        reads [[(random-uuid)] [(random-uuid)]]
+        seal (apply str (repeat 64 "a"))
+        issue #(method/receipt {:id owner :constraint %})
+        value (method/constraint allocation scope handler decoder field reads seal)
+        receipt (issue value)
+        analysis {:fn-id handler
+                  :scopes (zipmap reads (repeat {:signature-source {:base-fn-id decoder :root-entry {:fn-id decoder}}}))
+                  :public-input {:routes (into {} (map-indexed (fn [i path]
+                                                               [[i :request] {:kind :input-field :whole-bindable? true
+                                                                              :origin-field-id field :address [[handler path] [field]]
+                                                                              :type (zipmap method/request-keys (repeat :any))}])
+                                                             reads))}}]
+    (is (= (set reads) (:reads receipt)))
+    (is (= #{[0 :request] [1 :request]} (set (method/request-paths analysis receipt))))
+    (is (nil? (method/request-paths (update analysis :scopes dissoc (first reads)) receipt)))
+    (is (nil? (method/request-paths (update-in analysis [:public-input :routes] dissoc [0 :request]) receipt)))
+    (is (nil? (issue (assoc value 3 (str (random-uuid))))))
+    (is (nil? (issue (assoc value 5 (str (random-uuid))))))
+    (is (nil? (issue (assoc value 6 [(first (value 6)) (first (value 6))]))))
+    (is (nil? (issue (assoc value 7 "broken"))))))
+
+
+(deftest middleware-and-method-order-are-sealed
+  (let [owner (random-uuid) middleware (random-uuid) input (random-uuid)
+        field (random-uuid) member (random-uuid)
+        view {:fns {owner {:id owner :parent-ids [middleware]} middleware {:id middleware}}
+              :members {input [{:id member :fn-id input :slot-id field :position 0}]}
+              :fields {field {:id field :name "handler"}}
+              :bindings {}}
+        seal #(method/factory-hash % owner)]
+    (is (= (seal view) (seal (assoc-in view [:fns owner :description] "new description"))))
+    (is (= (seal view) (seal (update view :fns #(into {} (reverse %))))))
+    (is (not= (seal view) (seal (assoc-in view [:members input 0 :position] 1))))
+    (is (not= (seal view) (seal (assoc-in view [:fns owner :parent-ids] []))))))

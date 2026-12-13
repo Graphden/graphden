@@ -507,6 +507,17 @@
   ([graph owner supplied entry] (origin-index* graph owner supplied entry)))
 
 
+(defn archived-supplied-read?
+  "Check the selected original occurrence all the way from a named root input."
+  [graph owner supplied field value path reader]
+  (let [trace (origin-index* graph owner supplied {:mode :named} path false)
+        exact (filter #(= [path (:fn-id reader) (:slot-id reader)]
+                          ((juxt :uses :fn-id :slot-id) (:reader %))) (:reads trace))]
+    (and (:complete? trace) (= 1 (count exact))
+         (= [:supplied field] ((juxt :kind :input-key) (:origin (first exact))))
+         (identical? value (get-in (first exact) [:origin :value])))))
+
+
 (defn archived-reference-read?
   "Check every observation at one physical use of an archived deferred writer,
    preserving the allocation frame when a path runs in multiple callbacks."

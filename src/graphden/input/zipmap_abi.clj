@@ -55,16 +55,34 @@
     (domain/generated-argument-list analysis expressions scopes address binder expected)))
 
 
+(defn- fixed-keys
+  [consumer expressions zip]
+  (let [{:keys [list-elements value-present value]} (get-in consumer [:signature :resolved-bindings :keys])
+        address [zip [(ids/slot-id zipper :keys)]]
+        cell (get expressions address)
+        binding (get-in consumer [:bindings address])]
+    (cond
+      (and (vector? list-elements)
+           (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) list-elements))
+      (mapv :value list-elements)
+
+      (and (true? value-present) (vector? value) (every? keyword? value)
+           (= {:op :literal :value value :type [:list :keyword]} (select-keys cell [:op :value :type]))
+           (= address (:address binding)) (uuid? (:binding-id binding))
+           (= {:kind :value :value value} (:expression binding))
+           (= :literal (get-in binding [:reference :mode])))
+      value)))
+
+
 (defn- closed-values
   [analysis expressions scopes address expected]
   (when (and (types/list-type? expected) (not (types/type-any? types/type-var? expected)))
     (when-let [{:keys [operands tail-address consumer-node] :as builder}
                (generated-argument-list analysis expressions scopes address :vals 'v expected)]
-      (let [key-facts (get-in consumer-node [:signature :resolved-bindings :keys :list-elements])]
+      (let [keys (fixed-keys consumer-node expressions (first address))]
         (when (and (= {:op :literal :value [] :type [:list :never]} (get expressions tail-address))
-                   (vector? key-facts) (= (count operands) (count key-facts))
-                   (every? #(and (true? (:value-present %)) (= :keyword (:type %)) (keyword? (:value %))) key-facts))
-          (assoc builder :keys (mapv :value key-facts)))))))
+                   (some? keys) (= (count operands) (count keys)))
+          (assoc builder :keys keys))))))
 
 
 (defn closed-values-read-type

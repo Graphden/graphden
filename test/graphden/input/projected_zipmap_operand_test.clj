@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.list-builder :as lists]
+    [graphden.input.materialized-record :as materialized]
     [graphden.input.zipmap-abi :as zip]
     [graphden.packages.records.ids :as ids]))
 
@@ -70,3 +71,34 @@
                           [[:scopes result :root-entry :args :vals] :any]
                           [[:analysis :scopes [link] :signature :resolved-bindings :keys :list-elements 0 :value-present] false]]]
       (is (nil? (proof (assoc-in state path value))) (pr-str path)))))
+
+
+(deftest a-sealed-zipmap-with-literal-keys-can-materialize-its-checked-record
+  (let [[owner target reference field key-binding] (repeatedly 5 random-uuid)
+        root [owner []]
+        producer [owner [reference]]
+        address [root [field]]
+        keys-path [producer [(ids/slot-id (ids/fn-id "core.collections" :zipmap) :keys)]]
+        fields [:active :payload]
+        expected {:active :bool :payload [:union :null [:map :keyword :any]]}
+        model (-> (with-values-list {} producer target fields expected true)
+                  (assoc-in [:analysis :scopes [] :bindings address]
+                            {:binding-id reference :expression {:kind :ref :fn-id target}
+                             :expected-type expected :reference {:mode :value :actual-type expected}})
+                  (assoc-in [:analysis :scopes [reference] :signature :resolved-bindings :keys]
+                            {:value-present true :value fields})
+                  (assoc-in [:analysis :scopes [reference] :bindings keys-path]
+                            {:address keys-path :binding-id key-binding
+                             :expression {:kind :value :value fields} :reference {:mode :literal}})
+                  (assoc-in [:expressions keys-path] {:op :literal :value fields :type [:list :keyword]})
+                  (assoc-in [:expressions address]
+                            {:op :invoke :type expected :scope producer :target-id target :binding-id reference}))
+        proof (fn [{:keys [analysis expressions scopes]}]
+                (materialized/proof analysis expressions scopes
+                                    {:address address :expected-type expected :trigger :container-materialization}))
+        check (materialized/build-check (proof model))]
+    (is (= expected (:type (proof model))))
+    (is (= false (:active (check {:active false :payload nil}))))
+    (is (thrown? clojure.lang.ExceptionInfo (:active (check {:active "false" :payload nil}))))
+    (is (nil? (proof (assoc-in model [:expressions keys-path :value] [:active :alternate]))))
+    (is (nil? (proof (assoc-in model [:analysis :scopes [reference] :bindings keys-path :reference :mode] :projection))))))

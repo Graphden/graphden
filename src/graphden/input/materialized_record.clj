@@ -6,6 +6,7 @@
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.metadata :as metadata]
     [graphden.input.runtime :as input]
+    [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.validator :as validator]))
@@ -109,7 +110,8 @@
                          (pinned-identity? analysis expressions scopes address producer expected-type))
                     (and (exact-record-edge? analysis expressions invocation expected-type)
                          (= expected-type (get-in analysis [:scopes (second producer) :signature :return]))
-                         (checked-call-result? analysis expressions scopes producer expected-type)))
+                         (or (checked-call-result? analysis expressions scopes producer expected-type)
+                             (zipmap/closed-record-result? analysis expressions scopes producer expected-type))))
             (try
               (when (= expected-type (validator/checked-type expected-type)) (->Fields expected-type))
               (catch clojure.lang.ExceptionInfo error

@@ -84,36 +84,41 @@
 
 (defn- recovered
   [{:keys [fns fields members by-id]} history original stamps-context list-uses occupied trace-readers
-   {:keys [id fn-id slot-id ref-fn-id value-present value] :as writer}]
+   {:keys [id fn-id slot-id ref-fn-id value-present value] :as writer} & [initializer-proof?]]
   (let [input (:input-type-fn-id (fns fn-id))
         name (:name (fields slot-id))
         present (get members input)
         effective (get-in original [:binding-by-fn-slot [fn-id slot-id]])
         legacy (surface/surface-names fn-id original)
+        exposed? (and (string? name) (contains? (:accepted legacy) (keyword name)))
         row (by-id id)]
     (when (and (uuid? input) (contains? fns input) (string? name)
                (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :list-append :list-closed]))
                effective
                (not-any? #(= name (:name (fields (:slot-id %)))) present)
-               (not (contains? (:accepted legacy) (keyword name)))
+               (or initializer-proof? (not exposed?))
                (= [id fn-id [] [slot-id] (if value-present "value" "ref") ref-fn-id value (:type-override-fn-id writer)]
                   (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value :type-override-fn-id])))
       (when-let [stamp (archived-writer-stamp stamps-context writer)]
         (when-let [physical (trace-readers original fn-id effective)]
-          (when (revisions/same-readers? history fn-id writer physical trace-readers)
-            (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
-                                         (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical)]
-              (when (every? (fn [[scope path reader]]
-                              (and (= reader (:ref-fn-id (by-id (peek scope))))
-                                   (not (occupied [fn-id scope path])))) ports)
-                {:owner fn-id :writer id :stamp stamp :name name :inputs (set (:names legacy))
-                 :position (inc (reduce max -1 (map :position present)))
-                 :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
-                 :reads (mapv (fn [[scope path _ default?]]
-                                {:id (migration/derived-id :archived-ordinary-lexical-reader id scope path)
-                                 :fn-id fn-id :scope-path scope :target-path path :expression-kind (when-not default? "projection")
-                                 :projection-scope-path [] :projection-path [slot-id] :value-present false})
-                              (sort ports))}))))))))
+          (let [initializer-fields (into #{} (map ::initializer-field) physical)
+                initializer (when (= 1 (count initializer-fields)) (first initializer-fields))]
+            (when (and (or (uuid? initializer) (not exposed?))
+                       (revisions/same-readers? history fn-id writer physical trace-readers))
+              (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
+                                           (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical)]
+                (when (every? (fn [[scope path reader]]
+                                (and (= reader (:ref-fn-id (by-id (peek scope))))
+                                     (not (occupied [fn-id scope path])))) ports)
+                  {:owner fn-id :writer id :stamp stamp :name name :inputs (set (:names legacy))
+                   :initializer-field initializer
+                   :position (inc (reduce max -1 (map :position present)))
+                   :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
+                   :reads (mapv (fn [[scope path _ default?]]
+                                  {:id (migration/derived-id :archived-ordinary-lexical-reader id scope path)
+                                   :fn-id fn-id :scope-path scope :target-path path :expression-kind (when-not default? "projection")
+                                   :projection-scope-path [] :projection-path [slot-id] :value-present false})
+                                (sort ports))})))))))))
 
 
 (defn- supplied-readers
@@ -136,7 +141,7 @@
 
 (defn inherited-capture-claims
   "Prove the archived writer and custom reader modes throughout its inheritance."
-  [source target {:keys [graph latest] :as history} trace writers]
+  [source target {:keys [graph latest] :as history} trace writers & [initializer-proof?]]
   (when (and graph (seq writers))
     (let [original (graph latest)
           branch (get-in source [:branch 0 :id])
@@ -151,7 +156,7 @@
                                   (filter owners (rest (lookups/inheritance-chain* id original)))))
                         {} (:fn source))]
       (mapv (fn [{:keys [fn-id slot-id] :as writer}]
-              (when-let [claim (recovered target history original stamps list-uses occupied trace writer)]
+              (when-let [claim (recovered target history original stamps list-uses occupied trace writer initializer-proof?)]
                 (let [children (get heirs fn-id #{})
                       effective (lookups/closest-binding-for-slot fn-id slot-id original)
                       original-readers (trace original fn-id effective)]
@@ -341,14 +346,17 @@
 
 
 (defn- checked-inherited-value?
-  [target trusted restored-ports {:keys [owner writer reads member name]} root]
+  [target trusted restored-ports {:keys [owner writer reads member name initializer-field]} root]
   (try
     (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen root target) root trusted)
           source [[root []] [(:slot-id member)]]
-          node (get-in analysis [:scopes [] :bindings source])]
+          node (get-in analysis [:scopes [] :bindings source])
+          routes (vals (get-in analysis [:public-input :routes]))]
       (and (= :checked (:status analysis))
            (= [owner writer :value] [(:origin-fn-id node) (:binding-id node) (get-in node [:reference :mode])])
-           (not-any? #(= [:input-field source] ((juxt :kind :address) %)) (vals (get-in analysis [:public-input :routes])))
+           (not-any? #(= [:input-field source] ((juxt :kind :address) %)) routes)
+           (or (nil? initializer-field)
+               (some #(= [:input-field [[root [writer]] [initializer-field]]] ((juxt :kind :address) %)) routes))
            (every? (fn [{:keys [id scope-path target-path] :as row}]
                      (let [scope (get-in analysis [:scopes scope-path])]
                        (if (rows/default-source? row)

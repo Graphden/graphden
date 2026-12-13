@@ -93,9 +93,9 @@
 
 
 (defn- reference-sites
-  [target approved? destination graph owner writer]
+  [reader-shape? target approved? destination graph owner writer]
   (let [selected (original-readers writer (routes/reference-reader-index graph owner writer {}))]
-    (when (and (some :item-id selected) (every? (partial proven-reader? target approved? graph) selected))
+    (when (and (seq selected) (reader-shape? selected) (every? (partial proven-reader? target approved? graph) selected))
       (when-let [{:keys [entries markers profiles]} (public-arguments graph owner)]
         (let [sites (mapv (fn [reader]
                             (when-let [mode (read-mode graph owner writer entries markers profiles reader)]
@@ -114,6 +114,38 @@
           (into #{} (map (partial destination graph)) missing))))))
 
 
+(defn- initializer-profile
+  [graph owner writer field supplied-keys [args translated]]
+  (let [trace (routes/forwarding-origin-index graph owner translated)
+        picked (filter (fn [{:keys [origin]}]
+                         (and (= :supplied (:kind origin)) (supplied-keys (:input-key origin))))
+                       (:reads trace))]
+    (when (:complete? trace)
+      (if-let [value (find args field)]
+        (let [[{:keys [reader origin]} & others] picked]
+          (when (and reader (empty? others) (identical? (val value) (:value origin))
+                     (= [(:ref-fn-id writer) [(:id writer)] [] nil]
+                        (mapv reader [:fn-id :uses :callbacks :item-id])))
+            (:slot-id reader)))
+        (when (empty? picked) :omitted)))))
+
+
+(defn- initializer-sites
+  [target approved? destination graph owner writer]
+  (let [field (some-> (get-in target [:fields (:slot-id writer) :name]) keyword)]
+    (when (and field (contains? (:accepted (surface/surface-names owner graph)) field))
+      (when-let [{:keys [entries markers profiles]} (public-arguments graph owner)]
+        (let [trace #(original-readers writer (routes/reference-reader-index graph owner writer %))
+              missing (trace {})
+              supplied-keys (set (keys (surface/translate-arguments entries {field (markers field)})))]
+          (when (and (seq missing) (every? (partial proven-reader? target approved? graph) missing)
+                     (every? #(= missing (trace (second %))) profiles))
+            (let [origins (into #{} (map (partial initializer-profile graph owner writer field supplied-keys)) profiles)
+                  initializer (first (disj origins :omitted))]
+              (when (and (= origins #{:omitted initializer}) (uuid? initializer))
+                (into #{} (map #(assoc (destination graph %) ::ordinary/initializer-field initializer)) missing)))))))))
+
+
 (defn- install-verified
   [source plan base trusted claims]
   (loop [claims claims]
@@ -129,15 +161,26 @@
         :else plan))))
 
 
-(defn- replay-literals
-  [source plan history trusted approved? writers]
+(defn- replay-claims
+  [source plan history trusted approved? site-trace writers & [initializer-proof?]]
   (if (seq writers)
     (let [target (ordinary/index-target source plan)
           destination (memoize (partial capture-destination target))
-          trace (memoize (partial literal-sites target approved? destination))
-          claims (filterv some? (ordinary/inherited-capture-claims source target history trace writers))]
+          trace (memoize (partial site-trace target approved? destination))
+          claims (filterv some? (ordinary/inherited-capture-claims source target history trace writers initializer-proof?))]
       (install-verified source plan target trusted claims))
     plan))
+
+
+(defn- pending-writers
+  [plan writers]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (filterv (comp pending :id) writers)))
+
+
+(defn- ordinary-sites?
+  [readers]
+  (every? #(and (nil? (:item-id %)) (empty? (:callbacks %))) readers))
 
 
 (defn- replay-pass
@@ -159,16 +202,20 @@
         (let [approved? (ordinary/unary-capture-reader)
               references (filterv (comp uuid? :ref-fn-id) writers)
               destination (memoize (partial capture-destination target))
-              trace (memoize (partial reference-sites target approved? destination))
+              trace (memoize (partial reference-sites (partial some :item-id) target approved? destination))
               claims (filterv some? (ordinary/inherited-capture-claims source target history trace references))
               list-plan (install-verified source plan target trusted claims)
               list-target (ordinary/index-target source list-plan)
-              remaining (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions list-plan))
               callback-claims (filterv some? (ordinary/inherited-unary-capture-claims
-                                               source list-target history (filterv (comp remaining :id) references)
+                                               source list-target history (pending-writers list-plan references)
                                                approved? (memoize (partial capture-destination list-target))))
-              callback-plan (install-verified source list-plan list-target trusted callback-claims)]
-          (replay-literals source callback-plan history trusted approved? (filterv (comp true? :value-present) writers)))
+              callback-plan (install-verified source list-plan list-target trusted callback-claims)
+              literals (replay-claims source callback-plan history trusted approved? literal-sites
+                                      (filterv (comp true? :value-present) writers))
+              initialized (replay-claims source literals history trusted approved? initializer-sites
+                                         (pending-writers literals references) true)]
+          (replay-claims source initialized history trusted approved? (partial reference-sites ordinary-sites?)
+                         (pending-writers initialized references)))
         plan))
     plan))
 

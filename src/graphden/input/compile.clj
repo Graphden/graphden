@@ -18,7 +18,9 @@
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
+    [graphden.input.stored-value-program :as value-program]
     [graphden.input.type-expression-abi :as type-expression]
+    [graphden.packages.records.ids :as ids]
     [graphden.types.check :as check]
     [graphden.types.validator :as validator]))
 
@@ -134,5 +136,13 @@
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
-  (let [trusted (stored/boot-native-roots base-implementations frozen)]
-    (assoc (compile-stored frozen owner trusted) :trusted trusted)))
+  (let [trusted (stored/boot-native-roots base-implementations frozen)
+        reused (when (contains? #{(ids/fn-id "app.routes" :api-value-form)
+                                  (ids/fn-id "app.forms" :value-form-handler)} owner)
+                 (value-program/prepare frozen owner trusted
+                                        {:target (ids/fn-id "app.forms" :_control-bounds)
+                                         :argument :type-expr
+                                         :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
+                                        compile-stored))
+        prepared (or reused {:context frozen :trusted trusted})]
+    (assoc (compile-stored (:context prepared) owner (:trusted prepared)) :trusted trusted)))

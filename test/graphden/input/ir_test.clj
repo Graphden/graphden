@@ -85,6 +85,32 @@
       (is (nil? (read-type [graph (assoc-in cells [target :op] :record) reader domain]))))))
 
 
+(deftest projected-stored-list-invocations-retain-element-checks
+  (let [[owner target writer field port] (repeatedly 5 random-uuid)
+        root [owner []]
+        producer [owner [writer]]
+        source [root [field]]
+        reader [root [port]]
+        list-type [:list :text]
+        optional-list [:union :null list-type]
+        binding {:id writer :fn-id owner :target-path [field] :expression-kind "ref" :ref-fn-id target}
+        expressions {source {:op :invoke :type list-type :target-id target :binding-id writer :scope producer}
+                     reader {:op :read :type optional-list :source source}}
+        analysis {::ir/input-bindings {writer binding}
+                  :scopes {[] {:declared-contract {:fields [{:id field :type list-type}]}
+                               :bindings {source {:binding-id writer :origin-fn-id owner :expected-type list-type
+                                                  :expression {:kind :ref :fn-id target}
+                                                  :reference {:mode :value :actual-type list-type}}
+                                          reader {:expression {:kind :projection :scope root :path [field]}
+                                                  :reference {:mode :projection :source source}}}}
+                           [writer] {:fn-id target :signature {:return list-type}
+                                     :signature-source {:root-entry {:args {}}}}}}
+        check #(get (#'ir/projected-stored-list-read % expressions {} reader optional-list) :type)]
+    (is (= :text (check analysis)))
+    (is (nil? (check (assoc-in analysis [:scopes [writer] :signature :return] [:list :int]))))
+    (is (nil? (check (assoc-in analysis [:scopes [] :bindings reader :reference :source] reader))))))
+
+
 (deftest a-projected-stored-constant-retains-the-nullable-record-check
   (let [[owner target writer literal-writer field port] (repeatedly 6 random-uuid)
         root [owner []]

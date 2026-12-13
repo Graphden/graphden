@@ -700,7 +700,7 @@
 
 
 (defn- projected-stored-list-read
-  [analysis expressions address expected]
+  [analysis expressions scopes address expected]
   (when-let [domain (nullable-list-domain expected)]
     (when (= :read (get-in expressions [address :op]))
       (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
@@ -711,7 +711,7 @@
             (case (:op expression)
               :invoke (let [type (:type expression)]
                         (when (contains? #{domain expected} type)
-                          (stored-list-read analysis expressions source type)))
+                          (stored-list-read analysis expressions scopes source type)))
               :supplied (when (or (supplied-read-type expression domain)
                                   (supplied-read-type expression expected))
                           expected)
@@ -813,7 +813,7 @@
                       (when (empty? additional-types)
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (projected-stored-list-read analysis expressions address expected-type))
+                        (projected-stored-list-read analysis expressions scopes address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (when (and (empty? additional-types) (generated-list-source analysis address :operand))

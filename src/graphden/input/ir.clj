@@ -346,26 +346,50 @@
        (= source (subvec path 0 (count source)))))
 
 
+(defn- constant-record-type
+  [analysis expressions scopes [scope path :as operand]]
+  (let [constant (ids/fn-id "core.logic" :const)
+        {:keys [op value type]} (get expressions operand)
+        node (get-in analysis [:scopes (second scope)])
+        binding (get-in node [:bindings operand])]
+    (when (and (= [(ids/slot-id constant :value)] path)
+               (list-domain/native? analysis scopes scope constant '{:value a} 'a #{})
+               (= :literal op) (map? value) (uuid? (:binding-id binding))
+               (= {:kind :value :value value} (:expression binding))
+               (= :literal (get-in binding [:reference :mode]))
+               (= type (literals/classify-literal value)
+                  (get-in binding [:reference :actual-type]) (get-in node [:signature :return])))
+      type)))
+
+
 (defn- stored-record-literal-read-type
   [analysis expressions scopes [scope :as address] expected]
   (when (and (some types/record-type? (types/union-members expected))
              (validatable-type? expected))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
-      (let [constant (ids/fn-id "core.logic" :const)
-            operand [producer [(ids/slot-id constant :value)]]
-            {:keys [op value type]} (get expressions operand)
-            node (get-in analysis [:scopes (second producer)])
-            binding (get-in node [:bindings operand])
+      (let [operand [producer [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
             consumer (get-in analysis [:scopes (second scope) :bindings address])]
-        (when (and (list-domain/native? analysis scopes producer constant '{:value a} 'a #{})
-                   (= :literal op) (map? value) (uuid? (:binding-id binding))
-                   (= {:kind :value :value value} (:expression binding))
-                   (= :literal (get-in binding [:reference :mode]))
-                   (= expected (:expected-type consumer) (get-in expressions [address :type]))
-                   (= type (literals/classify-literal value)
-                      (get-in binding [:reference :actual-type]) (get-in consumer [:reference :actual-type])
-                      (get-in node [:signature :return]))
-                   (types/subtype? type expected))
+        (when-let [type (constant-record-type analysis expressions scopes operand)]
+          (when (and (= expected (:expected-type consumer) (get-in expressions [address :type]))
+                     (= type (get-in consumer [:reference :actual-type]))
+                     (types/subtype? type expected))
+            expected))))))
+
+
+(defn- constant-record-operand-type
+  "Retain the record validator on a stored constant with empty list fields."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [value (get-in expressions [address :value])
+        empty-vector? #(and (vector? %) (empty? %))]
+    (when (and (map? value) (not (record? value)) (every? keyword? (keys value))
+               (some empty-vector? (vals value))
+               (every? #(or (empty-vector? %) (and (not (coll? %)) (literals/classify-literal %))) (vals value))
+               (validatable-record? expected))
+      (let [{:keys [binding-id origin-fn-id expected-type]} (get-in analysis [:scopes (second scope) :bindings address])
+            row (get (::input-bindings analysis) binding-id)]
+        (when (and (= binding-id (:id row)) (= origin-fn-id (:fn-id row)) (= path (:target-path row))
+                   (= "value" (:expression-kind row)) (true? (:value-present row)) (= value (:value row))
+                   (= expected expected-type (constant-record-type analysis expressions scopes address)))
           expected)))))
 
 
@@ -785,7 +809,8 @@
                       (when (and (#{:invoke :literal} op) (empty? additional-types) (types/record-type? expected-type))
                         (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type))
                       (when (and (= :literal op) (empty? additional-types))
-                        (asserted-dictionary/literal-read-type analysis expressions scopes address expected-type))
+                        (or (asserted-dictionary/literal-read-type analysis expressions scopes address expected-type)
+                            (constant-record-operand-type analysis expressions scopes address expected-type)))
                       (when (and (= :invoke op) (empty? additional-types) (validatable-type? expected-type))
                         (let [scope (second (first address)) bound (get-in analysis [:scopes scope :bindings address])]
                           (or (when (= expected-type (:selected-read-type bound) (conditional/selected-read-type analysis nil scope bound)) expected-type)

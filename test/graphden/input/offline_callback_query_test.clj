@@ -93,3 +93,55 @@
     (is (query-key/ordered-label? alias [slot] [alias :param-name]))
     (is (not (query-key/ordered-label? alias [slot] [:param-name alias])))
     (is (not (query-key/ordered-label? alias [slot] [(random-uuid)])))))
+
+
+(deftest nullable-query-substitution-is-local-to-the-certified-callback
+  (let [[parent edge owner caller via-owner alias] (repeatedly 6 random-uuid)
+        choice (ids/fn-id "core.logic" :coalesce)
+        query (ids/fn-id "web.crud" :query-param)
+        original (ids/fn-id "web.crud" :_query-param-keyword-key)
+        nullable (ids/fn-id "web.crud" :_query-param-nullable-key)
+        getter (ids/fn-id "core.collections" :get)
+        via (ids/binding-id query (ids/slot-id choice :default))
+        old (ids/binding-id via-owner (ids/slot-id choice :value))
+        list-id (ids/binding-id original (ids/slot-id (ids/fn-id "core.collections" :get-in) :path))
+        request (ids/slot-id original :request)
+        label (ids/slot-id alias :param-name)
+        string (ids/slot-id (ids/fn-id "core.strings" :str-to-keyword) :string)
+        projection (fn [scope target source] (#'query-key/projection scope target (ids/slot-id query source)))
+        req (projection [via old] request :request)
+        key (projection [via old list-id (ids/binding-list-item-id list-id 1)] label :param-name)
+        ref (fn [fn-id id scope slot target]
+              {:id id :fn-id fn-id :scope-path scope :target-path [slot]
+               :expression-kind "ref" :ref-fn-id target :value-present false})
+        original-ref (ref via-owner old [] (ids/slot-id choice :value) original)
+        prefix [caller via]
+        replacement (migration/derived-id :callback-query-key owner prefix)
+        redirect (ref owner replacement prefix (ids/slot-id choice :value) nullable)
+        selector (fn [arg field]
+                   (let [scope (conj prefix replacement (ids/binding-id nullable (ids/slot-id getter arg)))]
+                     (ref owner (migration/derived-id :callback-envelope-lookup owner scope [field])
+                          scope field callback-map/selector-id)))
+        coll (selector :coll request)
+        kw (selector :key string)
+        claims {replacement old (:id coll) (:id req) (:id kw) (:id key)}
+        handler (ref parent edge [] (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler) owner)
+        ctx {:bindings (into {} (map (juxt :id identity))
+                             [handler original-ref req key redirect coll kw (ref query via [] (ids/slot-id choice :default) via-owner)])
+             :fields {request {:name "request"} label {:name "param-name"}}
+             :fns {owner {:constraint (callback-map/declaration edge parent (random-uuid) (keys claims) claims)}}}
+        at (fn [row path] (assoc row :origin-fn-id (:fn-id row) :origin-use-path path))
+        stage (fn [ctx path originals suffix]
+                (let [overlay (at (assoc redirect :scope-path suffix) [edge])
+                      rows (conj (mapv #(at % path) originals) overlay)]
+                  (callback-map/with-query-readers ctx [parent path] rows)))
+        read-counts #(vector (count (stage % [edge caller] [req key] [via]))
+                             (count (stage % [edge caller via] [original-ref] [])))]
+    (is (= [1 1] (read-counts ctx)))
+    (is (callback-map/local-query-reader? ctx [parent [edge caller via]] (at (assoc redirect :scope-path []) [edge])))
+    (doseq [changed [(dissoc ctx :fns) (update ctx :bindings dissoc (:id kw))
+                     (assoc-in ctx [:bindings (:id coll) :required] true)
+                     (assoc-in ctx [:bindings old :type-override-fn-id] (random-uuid))
+                     (assoc-in ctx [:bindings replacement :scope-path] [via])]]
+      (is (not (callback-map/local-query-reader? changed [parent [edge caller via]] (at (assoc redirect :scope-path []) [edge]))))
+      (is (= [3 2] (read-counts changed))))))

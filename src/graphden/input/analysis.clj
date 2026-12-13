@@ -82,7 +82,8 @@
                             {:mode :literal :actual-type (literals/classify-input-literal (:value expression))})
                    :projection {:mode :unresolved :reason :projection-analysis-required})
         ;; A migrated selector can read a fallback computed in this invocation.
-        owner (when (and (= :ref (:kind expression)) (not (:scoped-fallback? selector)))
+        owner (when (and (= :ref (:kind expression)) (not (:scoped-fallback? selector))
+                         (not (callback-map/local-query-reader? ctx scope row)))
                 (lexical-value-owner ctx scope row))]
     (cond-> {:address [scope path] :binding-id (:id row) :origin-fn-id (:origin-fn-id row)
              :expression expression :dispatch-type expected :expected-type expected :reference dispatch}
@@ -147,6 +148,7 @@
                                                  :origin-fn-id (or (:origin-fn-id %) (:fn-id %))))
                          (concat (map #(assoc % :origin-use-path (second scope)) (remove (comp excluded :id) bindings)) additional-rows
                                  (get-in ctx [::use-bindings fn-id])))
+             owned (callback-map/with-query-readers ctx scope owned)
              implementation (get implementations fn-id)
              append-only-tail (lists/invocation-tail-default fn-id implementation)
              terminal (or append-only-tail

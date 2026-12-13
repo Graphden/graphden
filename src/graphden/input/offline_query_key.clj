@@ -182,11 +182,11 @@
 
 (defn adapt
   "Reuse the original list item's birth revision and resolve its new physical edge."
-  [context {:keys [alias label additions]}]
+  [context {:keys [alias label additions] :as proof}]
   (-> context
       (assoc-in [:list-uses item :path] [key-edge])
       (update-in [:graph :fn-map] into (map (juxt :id identity) (:fn additions)))
-      (assoc :query-alias alias :query-label label
+      (assoc :query-proof proof :query-alias alias :query-label label
              :query-users (group-by (juxt :fn-id :projection-scope-path (comp first :projection-path))
                                     (filter :projection-path (vals (:rows context)))))))
 
@@ -251,3 +251,23 @@
                (complete-readers? context owner address claims))
       {:id (migration/derived-id :closed-query owner scope field) :fn-id owner :scope-path scope
        :target-path [field] :expression-kind "value" :value-present true :value nil})))
+
+
+(defn scoped-selection
+  "Translate a proven reader from the temporary planning view to this
+   handler's own reference. The shared query declaration stays untouched."
+  [{:keys [query-proof]} owner [scope field :as address] projection]
+  (let [{:keys [moves]} query-proof
+        [prior moved] (some (fn [[id row]] (when (= projection (:id row)) [id row])) moves)]
+    (if-not moved
+      {:address address :projection projection}
+      (let [[via edge operand :as suffix] (:scope-path moved)
+            n (- (count scope) (count suffix))]
+        (when (and (nat-int? n) (= suffix (subvec scope n)) (= field (:target-path moved))
+                   (= nullable (:ref-fn-id (moves edge))) (#{key-edge params-edge} operand))
+          (let [prefix (conj (subvec scope 0 n) via)
+                id (migration/derived-id :callback-query-key owner prefix)]
+            {:address [(conj prefix id operand) field] :projection prior
+             :edges {id {:id id :fn-id owner :scope-path prefix :target-path (:target-path (moves edge))
+                         :expression-kind "ref" :ref-fn-id nullable :value-present false}}
+             :claims {id edge} :parts #{[id operand]}}))))))

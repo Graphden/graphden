@@ -221,6 +221,83 @@
       stored)))
 
 
+(def ^:private query (ids/fn-id "web.crud" :query-param))
+(def ^:private original-key (ids/fn-id "web.crud" :_query-param-keyword-key))
+(def ^:private nullable-key (ids/fn-id "web.crud" :_query-param-nullable-key))
+(def ^:private coalesce-value (ids/slot-id (ids/fn-id "core.logic" :coalesce) :value))
+(def ^:private query-via (ids/binding-id query (ids/slot-id (ids/fn-id "core.logic" :coalesce) :default)))
+
+
+(defn- plain-reference?
+  [row owner scope path target]
+  (and (= [owner scope path "ref" target false]
+          (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present]))
+       (not-any? some? (map row [:type-override-fn-id :required :description :terminal :public-name
+                                 :value :resolver-fn-id :org-id :projection-path :projection-scope-path]))))
+
+
+(defn- query-projection
+  [ctx owner locals forwarded prefix branch native field parameter old-path]
+  (let [scope (conj prefix branch (ids/binding-id nullable-key (ids/slot-id (ids/fn-id "core.collections" :get) native)))
+        id (migration/derived-id :callback-envelope-lookup owner scope [field])
+        selector (some-> (get-in ctx [:bindings id]) rows/normalize)
+        original (some-> (get-in ctx [:bindings (forwarded id)]) rows/normalize)]
+    (when (and selector original (locals id) (= id (:id selector))
+               (plain-reference? selector owner scope [field] selector-id)
+               (= old-path (:scope-path original)) (= parameter (query-reader (:fields ctx) original)))
+      (:id original))))
+
+
+(defn- query-replacements
+  [ctx path {:keys [id origin-fn-id origin-use-path scope-path] :as row}]
+  (let [stored (covered-row ctx (into path scope-path) row)
+        prefix (:scope-path stored)
+        [[binding owner _ locals forwarded :as receipt] & more]
+        (filter (fn [[edge _ _ local]] (and (= edge (peek origin-use-path)) (local id)))
+                (entries (get-in ctx [:fns origin-fn-id])))
+        binding-at #(some-> (get-in ctx [:bindings %]) rows/normalize)
+        handler (binding-at binding)
+        via (binding-at query-via)
+        original (when receipt (binding-at (forwarded id)))]
+    (when (and receipt (empty? more) stored handler via original (= query-via (peek prefix))
+               (= id (migration/derived-id :callback-query-key origin-fn-id prefix))
+               (plain-reference? stored origin-fn-id prefix [coalesce-value] nullable-key)
+               (plain-reference? handler owner (:scope-path handler) handler-path origin-fn-id)
+               (plain-reference? via query [] [(ids/slot-id (ids/fn-id "core.logic" :coalesce) :default)] (:ref-fn-id via))
+               (plain-reference? original (:ref-fn-id via) [] [coalesce-value] original-key)
+               (= (:id original) (ids/binding-id (:ref-fn-id via) coalesce-value)))
+      (let [old-path [query-via (:id original)]
+            list-id (ids/binding-id original-key (ids/slot-id (ids/fn-id "core.collections" :get-in) :path))
+            request (query-projection ctx origin-fn-id locals forwarded prefix id :coll
+                                      (ids/slot-id original-key :request) :request old-path)
+            label (query-projection ctx origin-fn-id locals forwarded prefix id :key
+                                    (ids/slot-id (ids/fn-id "core.strings" :str-to-keyword) :string)
+                                    :param-name (conj old-path list-id (ids/binding-list-item-id list-id 1)))]
+        (when (and request label)
+          (if (empty? scope-path) #{(:id original)} #{request label}))))))
+
+
+(defn local-query-reader?
+  "The verified replacement evaluates where the original coalesce reads
+   its value. Its selector fallback belongs to that invocation."
+  [ctx [_ path] row]
+  (and (= nullable-key (:ref-fn-id row)) (= [] (:scope-path row))
+       (some? (query-replacements ctx path row))))
+
+
+(defn with-query-readers
+  "Only the certified callback occurrence uses the local key reader.
+   Leave the shared template visible to every other invocation."
+  [ctx [_ path] owned]
+  (if-let [edge (some #(when (and (= nullable-key (:ref-fn-id %))
+                                   (or (= [] (:scope-path %)) (= [query-via] (:scope-path %)))) %) owned)]
+    (if-let [removed (query-replacements ctx path edge)]
+      (filterv #(not (and (= path (:origin-use-path %)) (removed (:id %))
+                          (covered-row ctx (into path (:scope-path %)) %))) owned)
+      owned)
+    owned))
+
+
 (defn original-capture?
   "Recognize a projected read of the original writer inside a callback."
   [{:keys [id fn-id scope-path target-path projection-scope-path projection-path] :as row}]

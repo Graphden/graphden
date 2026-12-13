@@ -319,8 +319,11 @@
                              (not (protected address)) (not (intermediates address))
                              (or query (callback-map/generated-forwarding? (rows projection)))
                              (every? (partial matching-selection? claim) others))
-                    (let [rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))]
-                      {:rows rows :forwarded {(:id (first rows)) projection}}))))]
+                    (when-let [{:keys [address projection edges claims parts]}
+                               (query-key/scoped-selection context owner address projection)]
+                      (let [rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))]
+                        (cond-> {:rows rows :forwarded (assoc claims (:id (first rows)) projection)}
+                          edges (assoc :query-edges edges :query-parts parts)))))))]
     (when (every? some? parts)
       (let [result (apply merge-with into parts)
             requests (filter #(= :request (parameter (second (first (:steps %))))) claims)]
@@ -656,14 +659,14 @@
 
 
 (defn- installed-route
-  [context source-row scope record {:keys [rows forwarded]} fixed]
+  [context source-row scope record {:keys [rows forwarded query-edges query-parts]} fixed]
   (let [{writer :id caller :fn-id target :ref-fn-id} source-row
-        rows (into (vec rows) fixed)
+        rows (into (into (vec rows) fixed) (sort-by :id (vals query-edges)))
         claims (into #{} (keep (fn [{:keys [fn-id id]}] (when (= target fn-id) id))) rows)
         addresses (map (juxt :fn-id :scope-path :target-path) rows)
         occupied? (fn [address]
                     (some :expression-kind ((:by-port context) address)))]
-    (when (and (seq claims)
+    (when (and (seq claims) (= (* 2 (count query-edges)) (count query-parts))
                (= (count rows) (count (set addresses)))
                (not-any? occupied? addresses)
                (not (occupied? [caller scope [handler]])))
@@ -843,19 +846,12 @@
       plan)))
 
 
-(defn- install-query-key
-  [plan {:keys [moves additions stamp]}]
-  (let [replace-row (fn [row] (get moves (:id row) row))
-        replace-version (fn [version]
-                          (if-let [row (moves (:input-binding-id version))]
-                            (if (= (:id row) (:input-binding-id version))
-                              (assoc version :ref-fn-id (:ref-fn-id row))
-                              (copy-version :input-binding :input-binding-id row version))
-                            version))]
-    (-> plan
-        (update-in [:additions :input-binding] #(mapv replace-row %))
-        (update-in [:additions :input-binding-version] #(mapv replace-version %))
-        (add-rows additions stamp))))
+(defn- query-view
+  [context {:keys [moves] :as proof}]
+  ;; Trace the prospective addresses only in memory. All stored reference
+  ;; changes belong to the callback that proved the corresponding readers.
+  (let [rows (into (apply dissoc (:rows context) (keys moves)) (map (juxt :id identity)) (vals moves))]
+    (query-key/adapt (index-rows context rows) proof)))
 
 
 (defn replay-query
@@ -867,11 +863,11 @@
     (if (and branch selector-declaration (seq possible))
       (let [original (route-context source plan branch)]
         (if-let [proof (query-key/prepare original plan stable-binding)]
-          (let [prepared (install-query-key plan proof)
+          (let [prepared (add-rows plan (:additions proof) (:stamp proof))
                 single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target)))
                              (group-by :ref-fn-id (:binding source)))
                 base (assoc original :selector-declaration selector-declaration :stable-targets single)
-                view #(query-key/adapt (merge base (planned-source-context source %)) proof)]
+                view #(query-view (merge base (planned-source-context source %)) proof)]
             (with-schema
               #(let [[after] (reduce
                                (fn [[current context :as state] row]

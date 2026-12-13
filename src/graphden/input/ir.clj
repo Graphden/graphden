@@ -828,6 +828,8 @@
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (when (and (empty? additional-types) (generated-list-source analysis address :operand))

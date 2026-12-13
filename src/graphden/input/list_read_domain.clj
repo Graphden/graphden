@@ -95,6 +95,35 @@
             expected))))))
 
 
+(defn projected-filter-sort-read-type
+  "Retain the sort operand's row-shape guard on a local projection of an eager filter."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [sort-id (ids/fn-id "core.hof" :sort-by)
+        cell (get expressions address)
+        [source-scope source-path :as source] (:source cell)
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        reference (:reference bound)
+        rows [:list [:list :any]]]
+    (when (and (= [:union :null rows] expected (:type cell) (:expected-type bound))
+               (= [(ids/slot-id sort-id :coll)] path)
+               (= :read (:op cell)) (= scope source-scope)
+               (= 1 (count source-path)) (uuid? (first source-path)) (not= address source)
+               (uuid? (:binding-id bound))
+               (= {:kind :projection :scope scope :path source-path} (:expression bound))
+               (= :projection (:mode reference)) (= source (:source reference))
+               (= [:list :any] (:actual-type reference))
+               (not-any? #(or (get reference %) (get cell %))
+                         [:nil-when-absent? :presence-source :enclosing-projection])
+               (native? analysis scopes scope sort-id
+                        '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
+                        '[:list a] #{}))
+      (when-let [child (checked-list-result-scope analysis expressions source rows :sequence)]
+        (when (native? analysis scopes child (ids/fn-id "core.hof" :filter)
+                       '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                       '[:list a] #{})
+          expected)))))
+
+
 (defn retain-sequence-check
   [expressions address]
   (let [{::keys [declared] :keys [type]} (get expressions address)]

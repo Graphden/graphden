@@ -23,16 +23,20 @@
 
 
 (defn constructor-field
-  "A vector always constructs a list. A List|Set consumer still retains
-   its entire declared schema and exact physical type FK."
+  "Recover the ordered constructor type at the consumer's original field.
+   Native merge reads individual dictionaries whose keys can have different types."
   [{:keys [id type type-id] :as field} names]
-  (if-let [branch (and (shapes/union-type? type) (history/vector-binding-type id type))]
-    (let [prior (history/prior-declaration-type id type)]
-      (when-not (or (= type-id (types/resolve-type-ref type names))
-                    (and prior (= type-id (types/resolve-type-ref prior names))))
-        (reject! :list-element-declarations-required))
-      (assoc field :type branch :type-id (types/resolve-type-ref branch names)))
-    field))
+  (if (and (= builder/merge-maps-slot id)
+           (= '[:list [:union :null [:map a :any]]] type)
+           (= type-id (ids/primitive-fn-id :sequence)))
+    (assoc field :type builder/merge-constructor-type)
+    (if-let [branch (and (shapes/union-type? type) (history/vector-binding-type id type))]
+      (let [prior (history/prior-declaration-type id type)]
+        (when-not (or (= type-id (types/resolve-type-ref type names))
+                      (and prior (= type-id (types/resolve-type-ref prior names))))
+          (reject! :list-element-declarations-required))
+        (assoc field :type branch :type-id (types/resolve-type-ref branch names)))
+      field)))
 
 
 (defn- item-type-id

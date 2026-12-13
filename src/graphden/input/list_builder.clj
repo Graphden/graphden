@@ -20,6 +20,22 @@
   (ids/uuid-v5 binding-id "list-builder"))
 
 
+(def merge-maps-slot (ids/slot-id (ids/fn-id "core.collections" :merge) :maps))
+(def merge-constructor-type [:list [:union :null [:map :any :any]]])
+
+
+(defn operand-type
+  "Assign the type checked when the generated constructor reads one operand."
+  [target-id list-type position]
+  (let [element (types/list-elem list-type)]
+    (cond
+      (and (= merge-maps-slot target-id) (= merge-constructor-type list-type))
+      [:union :null [:map (symbol (str "operand-key-" position)) :any]]
+
+      (types/type-var? element) (symbol (str "operand-" position))
+      :else element)))
+
+
 (defn origin
   "Derive a generated construction's identities from its old field binding."
   ([owner-id target-id]
@@ -220,7 +236,7 @@
                                (nil? ref-fn-id) {:kind :value :value value}
                                :else (reject! :list-item-origin-mismatch)))) items)
         fragment (assoc (origin fn-id slot-id id) :items items
-                         :resolved-identity? true :tail (if list-closed :closed :append-only))]
+                        :resolved-identity? true :tail (if list-closed :closed :append-only))]
     (compiler-items fragment)
     fragment))
 

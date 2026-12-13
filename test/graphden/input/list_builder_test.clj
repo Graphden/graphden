@@ -113,19 +113,21 @@
     (is (= 2 (count (get-in generated [:list-implementation :generated-list :operands]))))))
 
 
-(deftest only-the-reviewed-merge-slot-shares-its-nested-dictionary-binder
+(deftest native-merge-checks-each-dictionary-with-its-own-key-type
   (let [element '[:union :null [:map a :any]]
         build (fn [module native field type]
                 (let [declarations [{:namespace module :name native :args {field {:type [:list type]}} :return-type :any}
                                     {:namespace "fixture" :name :child :parent (keyword module (name native))
-                                     :args {field [{:value {}}]}}]
+                                     :args {field [{:value {:name "Ada"}} {:value {"class" "active"}}]}}]
                       prepared (parse/prepare-module declarations {} {})
                       child (last (:definitions (source/plan-module declarations prepared)))
                       trace (get-in child [:legacy :arguments 0 :list-builder])]
                   (:list-implementation (signature/entry (:identity child) (:name->id prepared) trace))))]
     (let [{:keys [argument-declarations argument-paths]} (build "core.collections" :merge :maps element)]
-      (is (= #{:item-0 :tail} (set (keys argument-declarations))))
-      (is (= element (get-in argument-declarations [:item-0 :type])))
+      (is (= #{:item-0 :item-1 :tail} (set (keys argument-declarations))))
+      (is (= '[:union :null [:map operand-key-0 :any]] (get-in argument-declarations [:item-0 :type])))
+      (is (= '[:union :null [:map operand-key-1 :any]] (get-in argument-declarations [:item-1 :type])))
+      (is (= [:list [:union :null [:map :any :any]]] (get-in argument-declarations [:tail :type])))
       (is (= [(get-in argument-declarations [:item-0 :id])] (:item-0 argument-paths))))
     (is (nil? (:argument-declarations (build "fixture" :merge :maps element))))
     (is (nil? (:argument-declarations (build "core.collections" :merge :maps :text))))))

@@ -1185,6 +1185,8 @@
                :dependencies [{:from [[owner []] input] :to scope :mode :value}]}
         validator #(when-let [t (#'ir/field-read-type % operand '[:union :null [:map a$builder :any]] :invoke)] t)]
     (is (= [:union :null [:map :any :any]] (validator graph)))
+    (is (= [:union :null [:map :any :any]]
+           (validator (assoc-in graph [:scopes [binding] :bindings operand :reference :actual-type] :jsonb))))
     (is (nil? (validator (assoc-in graph [:scopes [] :signature-source :root-entry :return] '[:map a :any]))))
     (is (nil? (validator (assoc graph :dependencies []))))
     (is (nil? (validator (assoc-in graph [:scopes [binding] :bindings operand :reference :actual-type] :text))))))

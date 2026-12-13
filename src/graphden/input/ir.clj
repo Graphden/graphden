@@ -213,7 +213,8 @@
         element (if tail? (types/list-elem expected) expected)
         [dictionary :as maps] (remove #{:null} (types/union-members element))
         actual (get-in binding [:reference :actual-type])
-        gradual? (and (= :invoke op) (= :any actual) (types/map-type? dictionary) (= :any (types/map-val dictionary)))
+        gradual? (and (= :invoke op) (contains? #{:any :jsonb} actual)
+                      (types/map-type? dictionary) (= :any (types/map-val dictionary)))
         map-arm? #(or (#{:null :empty-map} %) (types/map-type? %) (types/record-type? %))]
     (when (and (= 1 (count maps)) (or gradual? (open-key-map? dictionary) (open-key-union-map? analysis dictionary))
                (= #{:null dictionary} (set (types/union-members element)))

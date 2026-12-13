@@ -15,17 +15,13 @@
                   {:type :input/source-snapshot :code :list-builder-signature-required :fn-id owner :reason reason})))
 
 
-(def ^:private merge-maps-slot (ids/slot-id (ids/fn-id "core.collections" :merge) :maps))
-
-
 (defn- generated-field
-  [slots items return-type polymorphic? {:keys [position slot-id]}]
+  [slots items target-id return-type {:keys [position slot-id]}]
   (let [slot (slots slot-id)
         name (keyword (:name slot))
-        type (cond
-               (= position (count items)) return-type
-               polymorphic? (symbol (str "operand-" position))
-               :else (second return-type))]
+        type (if (= position (count items))
+               return-type
+               (builder/operand-type target-id return-type position))]
     {:id slot-id :name name :type type :type-id (:type-fn-id slot) :required (:required slot)}))
 
 
@@ -41,6 +37,7 @@
 (defn- element-type?
   [resolve-named element]
   (or (contains? #{:any :numeric :int :text :bool :keyword} element)
+      (= (second builder/merge-constructor-type) element)
       (and (keyword? element) (= :union (:kind (resolve-named element))))
       (and (types/union-type? element) (= 3 (count element))
            (let [[dictionary :as dictionaries] (remove #{:null} (types/union-members element))]
@@ -77,7 +74,7 @@
            edge (some #(when (= (:binding-id fragment) (:id %)) %) (:bindings recovered))
            slots (into {} (map (juxt :id identity)) (filter #(= :slot (:kind %)) declarations))
            members (sort-by :position (filter #(= :fn-slot (:kind %)) declarations))
-           fields (mapv (partial generated-field slots items type polymorphic?) members)
+           fields (mapv (partial generated-field slots items target-id type) members)
            owner (some #(when (= builder-id (:id %)) %) declarations)
            args (into {} (map (juxt :name :type)) fields)
            root-entry (cond-> {:fn-id builder-id :args args :return type :effects #{}
@@ -94,7 +91,8 @@
                                           :infer-return? polymorphic?}
                                    (= :append-only (:tail fragment)) (assoc :append-only? true))
                  :argument-paths (into {} (map (fn [{:keys [name id]}] [name [id]])) fields)}
-          (and (= merge-maps-slot target-id) (= '[:list [:union :null [:map a :any]]] type))
+          (and (= builder/merge-maps-slot target-id) (contains? #{builder/merge-constructor-type
+                                                                  '[:list [:union :null [:map a :any]]]} type))
           (assoc :argument-declarations (into {} (map (juxt :name identity)) fields)))}))))
 
 

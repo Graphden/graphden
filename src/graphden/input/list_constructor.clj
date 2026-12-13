@@ -3,6 +3,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.list-execution :as execution]
     [graphden.input.migration :as migration]
@@ -21,7 +22,7 @@
 
 (defn implementation
   [ctx base]
-  (when-let [{:keys [builder-id owner-id element-id return-id required list-type nominal-element? append-only?]}
+  (when-let [{:keys [builder-id owner-id target-id element-id return-id required list-type nominal-element? append-only?]}
              (receipt/parsed-origin ctx (get-in ctx [:fns base :constraint]))]
     (let [{:keys [parent-ids input-type-fn-id return-type-fn-id]} (get-in ctx [:fns base])
           fields (:fields (descriptor/resolve-contract ctx base))
@@ -54,8 +55,8 @@
             element (types/list-elem return-type)
             polymorphic? (types/type-var? element)
             args (into {:tail return-type}
-                       (map-indexed (fn [position name]
-                                      [name (if polymorphic? (symbol (str "operand-" position)) element)])) operands)]
+                       (map-indexed (fn [position name] [name (builder/operand-type target-id return-type position)]))
+                       operands)]
         {:base-fn-id base
          :root-entry (cond-> {:fn-id base :args args :return return-type :effects #{}
                               :execution #{:jvm-server} :taint-propagate? true}

@@ -257,3 +257,69 @@
                (= (supplied-readers graph callee name)
                   (into #{} (map #(-> % (update :uses subvec 1) (update :callbacks subvec 1))) readers)))
       #{{:fn-id callee :slot-id slot-id :name name :uses [use] :callbacks (:callbacks (first readers))}})))
+
+
+(defn- branch-value-readers?
+  [callback graph owner writer]
+  (let [callee (:ref-fn-id callback)
+        edge [owner (:slot-id callback) callee (:id callback)]
+        priorities (reader-priorities callee [:current-value :value] graph)
+        entries (surface/surface-entries owner graph)
+        reader-key (juxt :uses :slot-id :fn-id)
+        readers (into #{} (map reader-key) (keys priorities))]
+    (and (seq readers) (= #{:input} (:accepted (surface/surface-names owner graph)))
+         (= callback (get-in graph [:binding-by-fn-slot [owner (:slot-id callback)]]))
+         (every? (fn [args]
+                   (let [trace (routes/reference-reader-index graph owner writer (surface/translate-arguments entries args))
+                         selected (into #{} (comp (filter #(= (:id writer) (:binding-id (key %)))) (mapcat val))
+                                        (:readers-by-origin trace))]
+                     (and (:complete? trace)
+                          (every? #(and (= [edge] (:callbacks %)) (= (:id callback) (first (:uses %)))) selected)
+                          (= readers (into #{} (map #(reader-key (update % :uses subvec 1))) selected)))))
+                 [{} {:input nil} {:input (Object.)}]))))
+
+
+(defn replay-branch-value
+  "Give both inputs of the archived union predicate the same deferred current value."
+  [source plan {:keys [graph latest] :as history}]
+  (if-not graph
+    plan
+    (let [original (graph latest)
+          target (ordinary/index-target source plan)
+          active (ids/fn-id "app.forms" :_render-active)
+          predicate (ids/fn-id "app.forms" :_render-branch-fits?)
+          selection (ids/fn-id "core.hof" :find-first)
+          [call & other-calls] (filter #(and (= [] (:scope-path %)) (= "ref" (:expression-kind %))
+                                             (= [selection] (get-in target [:fns (:ref-fn-id %) :parent-ids])))
+                                       (get-in target [:bindings active]))
+          owner (:ref-fn-id call)
+          bindings (get-in target [:bindings owner])
+          [callback & other-callbacks] (filter #(= [[] [(ids/slot-id selection :pred)] "ref" predicate]
+                                                   ((juxt :scope-path :target-path :expression-kind :ref-fn-id) %))
+                                               bindings)
+          [writer & other-writers] (filter #(and (= [] (:scope-path %)) (= "ref" (:expression-kind %))
+                                                 (= (ids/fn-id "app.forms" :_render-value) (:ref-fn-id %))
+                                                 (= ["current-value"] (mapv (comp :name (:fields target)) (:target-path %))))
+                                           bindings)
+          [field] (:target-path writer)
+          value (ids/slot-id predicate :value)
+          scope [(:id callback)]
+          rows (into {} (map (juxt (juxt :scope-path :target-path) identity)) bindings)
+          relay (rows [scope [field]])
+          row (new-row owner scope [value] (projection field))
+          archival (into {} (map (juxt :id identity)) (:binding source))]
+      (if (and call callback writer (empty? other-calls) (empty? other-callbacks) (empty? other-writers)
+               (every? (comp archival :id) [writer callback])
+               (= [owner scope [field] "projection" [] [field]]
+                  ((juxt :fn-id :scope-path :target-path :expression-kind :projection-scope-path :projection-path) relay))
+               (nil? (rows [scope [value]])))
+        (let [original-writer (archival (:id writer))
+              stamps {:branch (get-in source [:branch 0 :id])
+                      :writers (group-by :binding-id (:binding-version source))
+                      :functions (group-by :fn-id (:fn-version source))}
+              stamp (ordinary/archived-writer-stamp stamps original-writer)
+              trace (partial branch-value-readers? (get-in original [:binding-by-fn-slot [owner (ids/slot-id selection :pred)]]))]
+          (if (and stamp (revisions/same-readers? history owner original-writer true trace))
+            (ordinary/append-archived-projection plan target stamp row)
+            plan))
+        plan))))

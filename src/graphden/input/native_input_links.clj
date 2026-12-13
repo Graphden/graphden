@@ -4,6 +4,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.rows :as rows]
+    [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -40,12 +41,15 @@
   [ctx implementations node {:keys [binding-id origin-fn-id address]} [from path] field port]
   (when (and (= from (first address)) (= path [(:id field)]) (= (second address) [(:id port)])
              (false? (:required field)) (true? (:required port))
-             (= (:id port) (get-in ctx [:fields (:id field) :source-slot-id]))
-             (accepts-absent-value? (:type port)))
-    (let [{:keys [base-fn-id root-entry argument-paths]} (get implementations (:fn-id node))
+             (= (:id port) (get-in ctx [:fields (:id field) :source-slot-id])))
+    (let [{:keys [base-fn-id root-entry argument-paths] :as implementation} (get implementations (:fn-id node))
           argument (:name port)
           raw (get-in ctx [:bindings binding-id])
-          stored (when raw (rows/normalize raw))]
+          stored (when raw (rows/normalize raw))
+          encoder? (and (= :data argument) (type-expression/encoder-source? implementation)
+                        (= (:type-id field) (:type-override-fn-id stored))
+                        (= (:type field) (:type port))
+                        (type-expression/type-expression-field? field))]
       (and (uuid? base-fn-id) (= base-fn-id (:fn-id root-entry))
            (= (:id port) (ids/slot-id base-fn-id argument))
            (= [(:id port)] (get argument-paths argument))
@@ -58,7 +62,8 @@
            (= binding-id (ids/binding-id origin-fn-id (:id port)))
            (= [origin-fn-id "projection" [] [(:id port)] [] [(:id field)]]
               ((juxt :fn-id :expression-kind :scope-path :target-path :projection-scope-path :projection-path) stored))
-           (not-any? some? (map stored [:type-override-fn-id :required :terminal]))))))
+           (not-any? some? (map stored [:required :terminal]))
+           (or encoder? (and (nil? (:type-override-fn-id stored)) (accepts-absent-value? (:type port))))))))
 
 
 (defn projection-links

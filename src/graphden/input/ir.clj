@@ -699,6 +699,16 @@
   (into {} (map (fn [name] [[(ids/slot-id equal-id name)] name])) (keys equal-args)))
 
 
+(defn- dynamic-first-result?
+  [analysis expressions scopes address input]
+  (when (= :any (get-in input [:reference :actual-type]))
+    (when-let [source (list-domain/value-scope analysis expressions address)]
+      (let [node (get-in analysis [:scopes (second source)])]
+        (and (empty? (:metadata-proofs node)) (= :any (get-in node [:signature :return]))
+             (list-domain/native? analysis scopes source (ids/fn-id "core.collections" :first)
+                                  '{:coll [:union :null [:list a]]} '[:union :null a] #{}))))))
+
+
 (defn- literal-lookup-comparison-read-type
   [analysis expressions scopes [scope path :as address] expected]
   (when-let [side (and (types/primitive? expected) (equal-fields path))]
@@ -720,7 +730,8 @@
                        input (get-in node [:bindings address])]
                    (and (not (coll? value)) (= expected (literals/classify-literal value))
                         (if (= :keyword expected)
-                          (lookup-abi/keyword-map-field? analysis input)
+                          (or (lookup-abi/keyword-map-field? analysis input)
+                              (dynamic-first-result? analysis expressions scopes address input))
                           (or (lookup-abi/optional-field-lookup? analysis input)
                               (and (= :text expected)
                                    (lookup-abi/coalesced-lookup? analysis expressions scopes address

@@ -254,6 +254,25 @@
          :input-binding-id (:id row) :id (version-id stamp :input-binding-id (:id row))))
 
 
+(defn append-archived-projection
+  "Add a validated, unoccupied projection with the original writer's stamp."
+  [plan target stamp {:keys [id fn-id scope-path target-path] :as row}]
+  (let [address [[fn-id scope-path] target-path]]
+    (if (or (get-in target [:by-id id])
+            (contains? (get-in plan [:mapping :binding-origins]) address)
+            (some #(= [scope-path target-path] ((juxt :scope-path :target-path) %))
+                  (get-in target [:bindings fn-id])))
+      plan
+      (try
+        (inputs/validate-row! (assoc target :bindings (assoc (:by-id target) id row)) row)
+        (-> plan
+            (update-in [:additions :input-binding] conj row)
+            (update-in [:additions :input-binding-version] conj (projection-version stamp row))
+            (assoc-in [:mapping :binding-origins address] id))
+        (catch clojure.lang.ExceptionInfo error
+          (if (= "input" (some-> error ex-data :type namespace)) plan (throw error)))))))
+
+
 (defn- install
   [plan claims]
   (let [stamped (fn [stamp foreign row]

@@ -535,6 +535,189 @@
   (every? #(and (nil? (:item-id %)) (empty? (:callbacks %))) readers))
 
 
+(defn- encoder-reads?
+  [alias graph owner _]
+  (let [name (keyword (:name alias))
+        field (:id alias)
+        entries (surface/surface-entries owner graph)
+        reader {:fn-id owner :slot-id field :name name :callbacks [] :uses []}
+        marker (Object.)]
+    (and (= [{:ext-name name :slot-id field}] entries)
+         (every? (fn [[args origin]]
+                   (let [{:keys [complete? reads]} (routes/forwarding-origin-index graph owner (surface/translate-arguments entries args))]
+                     (and complete? (= [{:origin origin :reader reader}] (mapv #(select-keys % [:origin :reader]) reads)))))
+                 [[{} {:kind :absent}]
+                  [{name nil} {:kind :supplied :input-key field :value nil}]
+                  [{name marker} {:kind :supplied :input-key field :value marker}]]))))
+
+
+(defn- replay-encoder-aliases
+  [source plan {:keys [graph latest] :as history} trusted]
+  (if-not graph
+    plan
+    (let [target (ordinary/index-target source plan)
+          encoder (ids/fn-id "core.system" :to-json-string)
+          data (ids/slot-id encoder :data)
+          type-id (ids/fn-id "core.refinements" :type-expression)
+          namespace (get-in target [:fns (ids/fn-id "app.forms" :value-form) :namespace-id])
+          stamps {:branch (get-in source [:branch 0 :id])
+                  :writers (group-by :binding-id (:binding-version source))
+                  :functions (group-by :fn-id (:fn-version source))}]
+      (reduce
+        (fn [current {:keys [fn-id id slot-id type-override-fn-id] :as original}]
+          (let [owner (get-in target [:fns fn-id])
+                row (get-in target [:by-id id])]
+            (if (and (uuid? namespace) (= namespace (:namespace-id owner)) (nil? (:org-id owner))
+                     (= [encoder] (:parent-ids owner)) (= data slot-id) (= type-id type-override-fn-id)
+                     (= [fn-id [] [data] nil false type-id]
+                        ((juxt :fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id) row))
+                     (not-any? some? (map row [:required :terminal :resolver-fn-id :public-name])))
+              (let [fields (map (comp (:fields target) :slot-id) (get-in target [:members (:input-type-fn-id owner)]))
+                    [alias & others] (filter #(= data (:source-slot-id %)) fields)
+                    history-rows (filterv #(= id (:input-binding-id %)) (get-in current [:additions :input-binding-version]))
+                    original-stamp (ordinary/archived-writer-stamp stamps original)
+                    trace (partial encoder-reads? alias)]
+                (if (and alias (empty? others) (= type-id (:type-fn-id alias)) (false? (:required alias))
+                         original-stamp (= [row] (filterv #(= id (:id %)) (get-in current [:additions :input-binding])))
+                         (= 1 (count history-rows)) (= [data] (:target-path (first history-rows)))
+                         (revisions/same-readers? history fn-id original true trace))
+                  (let [projection {:expression-kind "projection" :projection-scope-path [] :projection-path [(:id alias)]}
+                        revise (fn [identity rows] (mapv #(cond-> % (= id (identity %)) (merge projection)) rows))
+                        candidate (-> current
+                                      (update-in [:additions :input-binding] (partial revise :id))
+                                      (update-in [:additions :input-binding-version] (partial revise :input-binding-id)))
+                        indexed (ordinary/index-target source candidate)]
+                    (try
+                      (inputs/validate-row! (assoc indexed :bindings (:by-id indexed)) (get-in indexed [:by-id id]))
+                      (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen fn-id indexed) fn-id trusted)
+                            fields (mapv (juxt :name :required) (get-in analysis [:public-input :root :fields]))]
+                        (if (and (= :checked (:status analysis)) (= [[(keyword (:name alias)) false]] fields))
+                          candidate
+                          current))
+                      (catch clojure.lang.ExceptionInfo error
+                        (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                          current
+                          (throw error)))))
+                  current))
+              current)))
+        plan (:binding source)))))
+
+
+(defn- replay-render-state
+  [source plan {:keys [graph latest] :as history}]
+  (if-not graph
+    plan
+    (let [target (ordinary/index-target source plan)
+          original (graph latest)
+          stamps {:branch (get-in source [:branch 0 :id])
+                  :writers (group-by :binding-id (:binding-version source))
+                  :functions (group-by :fn-id (:fn-version source))}
+          bindings (into {} (map (juxt :id identity)) (:binding source))
+          list-uses (scoped/list-uses source (:by-id target)
+                                      (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                      (:branch stamps))
+          trace (fn [original owner writer]
+                  (when-let [{:keys [profiles]} (public-arguments original owner)]
+                    (let [readers (mapv (fn [[_ args]]
+                                          (original-readers writer (routes/reference-reader-index original owner writer args)))
+                                        profiles)
+                          [reference] readers
+                          reader (first reference)]
+                      (when (and (= 1 (count reference)) (:item-id reader) (empty? (:callbacks reader))
+                                 (proven-reader? target (constantly true) original reader)
+                                 (every? #{reference} readers))
+                        reference))))
+          form (partial ids/fn-id "app.forms")]
+      (reduce
+        (fn [current [owner-name port producer-name]]
+          (let [owner (form owner-name)
+                [stored & others] (filter #(and (= [] (:scope-path %)) (= 1 (count (:target-path %)))
+                                                (= "ref" (:expression-kind %))
+                                                (= (form producer-name) (:ref-fn-id %))
+                                                (= (name port) (get-in target [:fields (first (:target-path %)) :name])))
+                                          (get-in target [:bindings owner]))
+                id (:id stored)
+                field (first (:target-path stored))
+                writer (bindings id)
+                effective (get-in original [:binding-by-fn-slot [owner field]])]
+            (if (and writer effective (empty? others) (= id (:id effective))
+                     (= (:ref-fn-id stored) (:ref-fn-id writer))
+                     (not (contains? (:accepted (surface/surface-names owner original)) port)))
+              (let [stamp (ordinary/archived-writer-stamp stamps writer)
+                    readers (trace original owner effective)
+                    {:keys [uses slot-id fn-id] :as reader} (first readers)
+                    [scope path] (when reader (scoped/replay-address list-uses [uses [slot-id]]))
+                    row {:id (migration/derived-id :archived-form-render-input id slot-id)
+                         :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+                         :projection-scope-path [] :projection-path [field] :value-present false}]
+                (if (and stamp reader (seq scope) (= port (:name reader))
+                         (= fn-id (get-in target [:by-id (peek scope) :ref-fn-id]))
+                         (not (get-in target [:by-id (:id row)]))
+                         (revisions/same-readers? history owner writer readers trace)
+                         (every? (fn [child]
+                                   (and (= id (:id (lookups/closest-binding-for-slot child field original)))
+                                        (revisions/same-readers? history child writer readers trace)))
+                                 (keep (fn [{:keys [id]}]
+                                         (when (some #{owner} (rest (lookups/inheritance-chain* id original))) id))
+                                       (:fn source))))
+                  (ordinary/append-archived-projection current target stamp row)
+                  current))
+              current)))
+        plan [[:build-value-form :form :_build-value-form-descriptor]
+              [:_value-form-control :current-value :_value-form-current]]))))
+
+
+(defn- replay-descriptor-port
+  [source plan {:keys [graph latest] :as history}]
+  (if-not graph
+    plan
+    (let [target (ordinary/index-target source plan)
+          original (graph latest)
+          form (partial ids/fn-id "app.forms")
+          owner (form :_value-form-control)
+          descriptor (form :_build-value-form-descriptor)
+          [template & other-templates] (filter #(and (= [] (:scope-path %)) (= descriptor (:ref-fn-id %)))
+                                               (get-in target [:bindings (form :build-value-form)]))
+          [writer & other-writers] (filter #(and (= [] (:scope-path %)) (= (form :_value-form-eff-type) (:ref-fn-id %)))
+                                           (get-in target [:bindings owner]))
+          scope [(:id template)]
+          [field] (:target-path writer)
+          port (get-in target [:fields field :source-slot-id])
+          type-id (ids/fn-id "core.refinements" :type-expression)
+          metadata (get-in target [:by-id (ids/binding-id descriptor port)])
+          readers (filterv #(and (= (:id template) (first (:scope-path %)))
+                                 (nil? (:expression-kind %))
+                                 (= [] (:projection-scope-path %)) (= [field] (:projection-path %)))
+                           (get-in target [:bindings owner]))
+          [reader] readers
+          row {:id (migration/derived-id :archived-form-type-default (:id writer) (:id template))
+               :fn-id owner :scope-path scope :target-path [port] :expression-kind "projection"
+               :projection-scope-path [] :projection-path [field] :value-present false}
+          effective (get-in original [:binding-by-fn-slot [owner field]])]
+      (if (and template writer (empty? other-templates) (empty? other-writers) (= 1 (count readers))
+               (= [descriptor [] [port] nil type-id]
+                  ((juxt :fn-id :scope-path :target-path :expression-kind :type-override-fn-id) metadata))
+               (= ["eff-type" type-id] ((juxt :name :type-fn-id) (get-in target [:fields field])))
+               (= ["type-expr" type-id] ((juxt :name :type-fn-id) (get-in target [:fields port])))
+               (= (:id writer) (:id effective))
+               (not (get-in target [:by-id (:id row)])))
+        (let [raw (some #(when (= (:id writer) (:id %)) %) (:binding source))
+              stamps {:branch (get-in source [:branch 0 :id])
+                      :writers (group-by :binding-id (:binding-version source))
+                      :functions (group-by :fn-id (:fn-version source))}
+              stamp (when raw (ordinary/archived-writer-stamp stamps raw))
+              trace (partial reference-sites #(and (= 1 (count %)) (every? :item-id %)) target
+                             (fn [_ site] (empty? (:callbacks site))) (fn [_ site] site))
+              observed (trace original owner effective)
+              [site & more] (seq observed)]
+          (if (and stamp site (empty? more) (::ordinary/default-source? site)
+                   (= :type-expr (:name site)) (= (:target-path reader) [(:slot-id site)])
+                   (revisions/same-readers? history owner raw observed trace))
+            (ordinary/append-archived-projection plan target stamp row)
+            plan))
+        plan))))
+
+
 (defn- replay-pass
   [source plan {:keys [graph] :as history} trusted phase]
   (if graph
@@ -606,4 +789,9 @@
                                   (when-not (= current updated) updated)))
                               [:values :required-types :optional-types :aliases])
                         current)]
-      (if (identical? current candidate) current (recur candidate)))))
+      (if (identical? current candidate)
+        (let [encoded (replay-encoder-aliases source current history trusted)
+              branch (form-aliases/replay-branch-value source encoded history)
+              rendering (replay-render-state source branch history)]
+          (replay-descriptor-port source rendering history))
+        (recur candidate)))))

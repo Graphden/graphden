@@ -411,6 +411,14 @@
     (is (nil? (check (assoc-in graph [:scopes [picked] :bindings fallback] (literal :text "")))))
     (is (nil? (check (assoc-in graph [:scopes [] :metadata-proofs] {:proof {:address address}}))))
     (is (nil? (check (assoc-in graph [:scopes [picked] :bindings coll :reference :source] coll))))
+    (let [head (entry "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a])
+          analysis (assoc-in graph [:scopes [picked] :signature-source] head)
+          expressions {address {:op :invoke :scope getter :binding-id picked :target-id target}}
+          model (assoc scopes getter head)
+          comparison-read #(#'ir/literal-lookup-comparison-read-type %1 %2 model address :keyword)]
+      (is (= :any (comparison-read analysis expressions)))
+      (is (nil? (comparison-read (assoc-in analysis [:scopes [picked] :signature :return] :text) expressions)))
+      (is (nil? (comparison-read analysis (assoc-in expressions [address :binding-id] (random-uuid))))))
     (doseq [[domain value] [[:text "known"] [:bool true] [:int 7] [:uuid (random-uuid)]]]
       (let [typed (-> graph
                       (assoc-in [:substitution (variables/type-in-scope scope 'a)] domain)

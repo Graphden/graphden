@@ -26,19 +26,38 @@
 (def ^:private values-path [(ids/slot-id zipmap-id :vals)])
 
 
+(defn encoder-source?
+  [source]
+  (domain/native-source? source encode-id {:data :jsonb} :text #{}))
+
+
+(defn type-expression-field?
+  [{:keys [type-id type]}]
+  (and (= type-expression-id type-id)
+       (= #{:keyword :text [:list :any] [:map :keyword :any]} (set (types/union-members type)))))
+
+
 (defn encoder-input?
   "The native JSON encoder accepts the keyword arm of a type expression."
   [analysis [scope path :as address] expected]
-  (when (= #{:keyword :text [:list :any] [:map :keyword :any]} (set (types/union-members expected)))
-    (let [node (get-in analysis [:scopes (second scope)])
-          data [scope [(ids/slot-id encode-id :data)]]
-          reader (get-in node [:bindings data])
-          field (descriptor/find-node (:configured-contract node) path)]
-      (and (domain/native-source? (:signature-source node) encode-id {:data :jsonb} :text #{})
-           (= type-expression-id (:type-id field)) (= expected (:type field))
-           (or (= address data)
-               (and (= {:kind :projection :scope scope :path path} (:expression reader))
-                    (= [:projection address] ((juxt :mode :source) (:reference reader)))))))))
+  (let [node (get-in analysis [:scopes (second scope)])]
+    (when (encoder-source? (:signature-source node))
+      (let [data [scope [(ids/slot-id encode-id :data)]]
+            reader (get-in node [:bindings data])
+            field (descriptor/find-node (:configured-contract node) path)]
+        (and (= expected (:type field)) (type-expression-field? field)
+             (or (= address data)
+                 (and (= {:kind :projection :scope scope :path path} (:expression reader))
+                      (= [:projection address] ((juxt :mode :source) (:reference reader))))))))))
+
+
+(defn- optional-encoder-input?
+  [analysis expressions [scope :as address] expected]
+  (let [data [scope [(ids/slot-id encode-id :data)]]
+        read (expressions data)]
+    (and (= :read (:op read)) (:nil-when-absent? read)
+         (or (= data address) (= address (:source read)))
+         (encoder-input? analysis address expected))))
 
 
 (defn- exact-source
@@ -199,13 +218,14 @@
             :supplied
             (let [field (descriptor/find-node (:configured-contract frame) path)]
               (when (and (nil? binding) (= 1 (count path)) (false? (:required field)) (= expected (:type field))
-                         (some (fn [{:keys [binding-id policy-row] :as proof}]
-                                 (and (= binding-id (ids/binding-id (:fn-id frame) (first path)))
-                                      (= [at :accepted expected type-expression-id]
-                                         (mapv proof [:address :type-policy :asserted-type :type-override-fn-id]))
-                                      (= [binding-id (:fn-id frame) [] path type-expression-id nil]
-                                         (mapv policy-row [:id :fn-id :scope-path :target-path :type-override-fn-id :expression-kind]))))
-                               (vals (:metadata-proofs frame))))
+                         (or (optional-encoder-input? analysis expressions at expected)
+                             (some (fn [{:keys [binding-id policy-row] :as proof}]
+                                     (and (= binding-id (ids/binding-id (:fn-id frame) (first path)))
+                                          (= [at :accepted expected type-expression-id]
+                                             (mapv proof [:address :type-policy :asserted-type :type-override-fn-id]))
+                                          (= [binding-id (:fn-id frame) [] path type-expression-id nil]
+                                             (mapv policy-row [:id :fn-id :scope-path :target-path :type-override-fn-id :expression-kind]))))
+                                   (vals (:metadata-proofs frame)))))
                 (types/make-union [:null expected])))
             nil))))))
 
@@ -217,7 +237,10 @@
   (let [{:keys [op type]} (expressions address)
         declared (types/resolve-alias :type-expression)]
     (cond
-      (encoder-input? analysis address expected) expected
+      (encoder-input? analysis address expected)
+      (if (optional-encoder-input? analysis expressions address expected)
+        (types/make-union [:null expected])
+        expected)
 
       (and (= values-path path) (types/list-type? expected))
       (when-let [operands (record-operands analysis expressions scopes scope)]

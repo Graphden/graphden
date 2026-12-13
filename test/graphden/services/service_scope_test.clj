@@ -24,7 +24,11 @@
    from overlapping anyone else's service start."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
-    [graphden.executor.compile-runtime :as cr]))
+    [graphden.executor.compile-runtime :as cr]
+    [graphden.input.http-boot :as http-boot]
+    [graphden.packages.records.ids :as ids]
+    [graphden.services.reconciler :as reconciler]
+    [graphden.system.branch-router :as br]))
 
 
 (def ^:dynamic *future-impl* nil)
@@ -60,6 +64,30 @@
     (is (= :ran (cr/run-service-scoped {:org-id "acme"} (constantly :ran))))
     ;; No gate in scope → a forbidden effect is NOT blocked (platform semantics)
     (is (nil? (cr/run-service-scoped {} (fn [] (cr/record-effect! :network)))))))
+
+
+(deftest prepared-branch-handler-starts-the-platform-listener
+  (let [listener (ids/fn-id "app.server" :web-server)
+        application (ids/fn-id "app.server" :_app-ring-response)
+        router {:prepare-ring (constantly identity) :handler-fn-id application}
+        stopper (fn [])
+        ctx {}
+        started (atom [])
+        tenant (random-uuid)
+        other (random-uuid)]
+    (binding [br/*active-router-override* (atom router)]
+      (with-redefs [http-boot/prepare-listener
+                    (fn [context owner handler _]
+                      (swap! started conj [:listener context owner handler])
+                      (constantly stopper))
+                    cr/execute
+                    (fn [context owner args]
+                      (swap! started conj [:executor context owner args])
+                      stopper)]
+        (doseq [svc [{:fn-id listener} {:fn-id listener :org-id tenant} {:fn-id other}]]
+          (is (identical? stopper (:stopper (reconciler/start-service! ctx svc)))))
+        (is (= [[:listener ctx listener application] [:executor ctx listener {}] [:executor ctx other {}]]
+               @started))))))
 
 
 (deftest run-service-scoped-delegates-svc-and-thunk-to-the-installed-seam-test

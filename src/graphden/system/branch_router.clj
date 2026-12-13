@@ -149,7 +149,8 @@
    response. Unarmed cost: one atom deref + `empty?`."
   [branch-ctx handler-fn-id prepare-ring]
   (let [branch-id (vs/current-branch-id (:storage branch-ctx))
-        prepared (when prepare-ring (prepare-ring branch-ctx handler-fn-id))]
+        prepared (when prepare-ring
+                   (recheck/call-with-ctx-slices branch-ctx #(prepare-ring branch-ctx handler-fn-id)))]
     (when (and prepare-ring (not (fn? prepared)))
       (throw (ex-info "Branch handler is not callable"
                       {:type :branch-router/invalid-handler :fn-id handler-fn-id :branch-id branch-id})))

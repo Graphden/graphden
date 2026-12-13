@@ -38,6 +38,8 @@
     [clojure.tools.logging :as log]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.compile.deps :as compile-deps]
+    [graphden.input.http-boot :as http-boot]
+    [graphden.packages.records.ids :as ids]
     [graphden.schema.services.schema :as svc-schema]
     [graphden.services.instances :as instances]
     [graphden.services.liveness :as liveness]
@@ -113,6 +115,20 @@
   ::start-error)
 
 
+(def ^:private platform-web-server (ids/fn-id "app.server" :web-server))
+
+
+(defn- invoke-service-start
+  [ctx {:keys [fn-id org-id]} args]
+  (let [router (br/current-router)]
+    (if (and (:prepare-ring router) (= fn-id platform-web-server) (nil? org-id))
+      (let [ring #(br/dispatch router %)
+            start (http-boot/prepare-listener ctx fn-id (:handler-fn-id router)
+                                              (fn [_ _] (constantly ring)))]
+        (start args))
+      (cr/execute ctx fn-id args))))
+
+
 (defn- start-service-once!
   "One attempt: invoke the fn via the executor. Returns the stopper (the fn's
    return value — which MAY legitimately be nil for a fire-and-forget
@@ -135,7 +151,7 @@
         svc-id (:id svc)]
     (try
       (log/info "service start" svc-id "fn-id" fn-id)
-      (cr/run-service-scoped svc (fn [] (cr/execute ctx fn-id args)))
+      (cr/run-service-scoped svc (fn [] (invoke-service-start ctx svc args)))
       (catch Exception e
         (log/error e "service start failed" svc-id "fn-id" fn-id)
         start-error))))

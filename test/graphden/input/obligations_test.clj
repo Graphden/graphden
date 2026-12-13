@@ -98,6 +98,20 @@
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
 
 
+(deftest a-nullable-record-read-retains-the-keyword-dictionary-check
+  (let [field (random-uuid)
+        address [[(random-uuid) []] [field]]
+        record [:union :null {:method :keyword}]
+        dictionary [:union :null [:map :keyword :any]]
+        check #(hash-map :code :runtime-type-obligation :address address :expected-type %)]
+    (doseq [[first-type second-type] [[record dictionary] [dictionary record]]]
+      (let [result (obligations/separate
+                     {:scopes {[] {:configured-contract {:fields [{:id field :type :any}]}}}
+                      :diagnostics (mapv check [first-type second-type])})]
+        (is (= [[address first-type [second-type] :field-read]]
+               (mapv (juxt :address :expected-type :additional-types :trigger) (:obligations result))))))))
+
+
 (deftest a-json-collection-reader-retains-both-checks
   (let [field (random-uuid)
         address [[(random-uuid) []] [field]]

@@ -102,6 +102,14 @@
        (every? keyword? (keys record)) (every? dictionary-field? (vals record))))
 
 
+(defn- nullable-record-dictionary?
+  [record dictionary]
+  (let [record-arm (types/strip-null record)]
+    (and (= [:union :null [:map :keyword :any]] dictionary)
+         (= #{:null record-arm} (set (types/union-members record)))
+         (materialized-dictionary? record-arm dictionary))))
+
+
 (defn- non-null-record-check?
   "For identical record fields, requiring a map also discharges the
    corresponding nullable map check. No field may be added or dropped."
@@ -192,7 +200,9 @@
         intersection (assoc by-id id (assoc existing :expected-type intersection))
         encoded-type (assoc by-id id (assoc existing :expected-type encoded-type))
         (and field-read? (empty? (:additional-types existing))
-             (or (hof/specialization graph (:address incoming) prior expected-type)
+             (or (nullable-record-dictionary? prior expected-type)
+                 (nullable-record-dictionary? expected-type prior)
+                 (hof/specialization graph (:address incoming) prior expected-type)
                  (projected-host-call-checks? graph (:address incoming) prior expected-type)))
         (assoc by-id id (assoc existing :additional-types [expected-type]))
         jsonb-collection

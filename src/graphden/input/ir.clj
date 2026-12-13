@@ -1321,7 +1321,7 @@
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
              (types/record-type? expected-type)
-             (every? validator/shallow-type? (vals expected-type))
+             (every? #(or (= :jsonb %) (validator/shallow-type? %)) (vals expected-type))
              (validatable-record? expected-type))
     (let [[scope path] address
           {:keys [base-fn-id root-entry argument-paths]} (get scopes scope)
@@ -1331,7 +1331,10 @@
                  (= expected-type (types/resolve-alias declared)))
         (when-let [source (materialized-record-source analysis expressions address expected-type)]
           (when-let [producer (list-domain/value-scope analysis expressions source)]
-            (zipmap/closed-record-result? analysis expressions scopes producer expected-type)))))))
+            (let [returned (get-in analysis [:scopes (second producer) :signature :return])]
+              (and (types/record-type? returned) (= (set (keys expected-type)) (set (keys returned)))
+                   (types/subtype? returned expected-type)
+                   (zipmap/closed-record-result? analysis expressions scopes producer returned)))))))))
 
 
 (defn- inherited-value-checks

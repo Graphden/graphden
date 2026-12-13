@@ -100,6 +100,14 @@
                 (= (:type native) rich)))))
 
 
+(defn- predicate-alias-domain?
+  [native field rich]
+  (when-let [predicate (types/set-predicate-signature rich)]
+    (and (= (:type-id native) (:type-id field))
+         (= rich (:type native))
+         (= predicate (:type field)))))
+
+
 (defn- projected-generic-alias?
   "The same use-scope binds the native parameter to its local alias.
    This V2 row ties their binders, including binder occurrences in the return."
@@ -116,7 +124,8 @@
          (= slot (get-in ctx [:fields local :source-slot-id]))
          (= (:type-id schema) (:type-id native))
          (= (:physical schema) (:type native))
-         (same-physical-domain? native field (:rich schema))
+         (or (same-physical-domain? native field (:rich schema))
+             (predicate-alias-domain? native field (:rich schema)))
          (= (:rich schema) (types/resolve-alias (get-in root-entry [:args argument])))
          (= [id owner "projection" [] [slot] [] [local]]
             ((juxt :id :fn-id :expression-kind :scope-path :target-path :projection-scope-path :projection-path) row))
@@ -181,10 +190,10 @@
     (let [fields (:fields (descriptor/resolve-contract ctx base-fn-id))
           candidates (mapv (fn [{:keys [owner field native rich restore?] :as candidate}]
                              (assoc candidate :restore?
-                                    (and restore?
-                                         (or (not (types/type-any? types/type-var? rich))
-                                             (projected-generic-alias? ctx owner native field abi)
-                                             (replacement? ctx order base-fn-id candidate)))))
+                                    (or (and restore? (not (types/type-any? types/type-var? rich)))
+                                        (and (or restore? (predicate-alias-domain? native field rich))
+                                             (projected-generic-alias? ctx owner native field abi))
+                                        (and restore? (replacement? ctx order base-fn-id candidate)))))
                            (aliases ctx order base-fn-id fields root-entry))
           replacements (filterv (partial replacement? ctx order base-fn-id) candidates)
           groups (group-by (comp :id :native) replacements)

@@ -83,6 +83,30 @@
                  (read-checks (assoc obligation :additional-types [[:map :text :int]]))))))
 
 
+(deftest projected-written-record-retains-a-checked-result-through-an-untyped-slot
+  (let [{:keys [analysis expressions scopes address expected producer]} (fixture :assoc)
+        [scope path] address
+        consumer [scope [(random-uuid)]]
+        analysis (-> analysis
+                     (assoc-in [:scopes [] :bindings address :expected-type] :any)
+                     (assoc-in [:scopes [] :bindings consumer]
+                               {:expression {:kind :projection :scope scope :path path}
+                                :expected-type expected
+                                :reference {:mode :projection :source address :actual-type :any}}))
+        expressions (-> expressions
+                        (assoc-in [address :type] :any)
+                        (assoc consumer {:op :read :type expected :source address}))
+        obligation {:address consumer :kind :container-type :trigger :container-materialization
+                    :expected-type expected}
+        checks (fn [model]
+                 (#'ir/read-obligations (assoc model :obligations [obligation]) expressions scopes {}))]
+    (is (= [expected] (get-in (checks analysis) [:value-obligations consumer])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (checks (-> analysis
+                      (assoc-in [:scopes [] :bindings address :reference :actual-type] :any)
+                      (assoc-in [:scopes (second producer) :signature :return] :any)))))))
+
+
 (deftest checked-native-identity-retains-the-written-record-contract
   (let [{:keys [analysis expressions scopes address input producer expected] :as model} (fixture :assoc)
         [owner [writer]] producer

@@ -61,7 +61,8 @@
       version)))
 
 
-(defn- index-target
+(defn index-target
+  "Index the resolved functions, input fields and bindings of a migration plan."
   [source plan]
   (let [kinds [:fn :fn-slot :slot :input-binding]
         target (migration/target-snapshot (select-keys source kinds)

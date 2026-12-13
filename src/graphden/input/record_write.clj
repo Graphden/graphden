@@ -34,7 +34,8 @@
 
 (defn materialized?
   "Follow checked value edges through native identity calls to a literal write. The consumer still
-   validates the assembled record. Avoid walking deferred sequences or JSON."
+   validates the assembled record, including when a source slot declares Any. Avoid walking
+   deferred sequences or JSON."
   [analysis expressions scopes address expected]
   (when-not (types/type-any? #(or (types/list-type? %) (#{:sequence :jsonb} %)) expected)
     (loop [address address]
@@ -46,7 +47,8 @@
               value [producer [(ids/slot-id const-id :value)]]
               value-type (get-in analysis [:scopes (second producer) :bindings value :reference :actual-type])]
           (when (and (= declared (:type (get expressions address)))
-                     (or (= expected declared)
+                     (or (= :any declared)
+                         (= expected declared)
                          (and (types/record-type? declared) (types/subtype? expected declared)))
                      (types/record-type? actual) (types/subtype? actual expected)
                      (= actual (get-in analysis [:scopes (second producer) :signature :return])))

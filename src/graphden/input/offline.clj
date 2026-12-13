@@ -11,6 +11,7 @@
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-branch-rows :as branch-rows]
+    [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-formatted-writes :as formatted-writes]
@@ -191,7 +192,8 @@
                shell (route-assembly/replay-application-shell source headers original trusted)
                application (route-assembly/replay-application-backend source shell original)
                transport (transport/replay source application original trusted)
-               ordinary (ordinary-captures/replay source transport original trusted)
+               cache-store (cache-value/replay source transport original trusted)
+               ordinary (ordinary-captures/replay source cache-store original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                relayed (ordinary-captures/replay-argument-relays source named original trusted)

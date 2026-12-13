@@ -1829,7 +1829,8 @@
                                        (or (contains? expression :default) (:default-source expression)) (assoc :default-present? true)
                                        (= :supplied-record kind)
                                        (assoc :required-fields (:required-fields expression)))))))]
-      (doseq [address (sort-by pr-str (keys expressions))] (visit address))
+      (doseq [[_ address] (sort-by first (map (juxt pr-str identity) (keys expressions)))]
+        (visit address))
       @rules)))
 
 

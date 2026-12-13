@@ -38,4 +38,42 @@
       (is (nil? (build analysis expressions (assoc-in scopes [child :root-entry :effects] #{:db}) declared)))
       (is (nil? (build analysis (assoc-in expressions [address :op] :supplied) scopes declared)))
       (is (nil? (build (assoc-in analysis [:scopes [] :metadata-proofs edge :type-override-fn-id] (random-uuid))
-                       expressions scopes declared))))))
+                       expressions scopes declared)))
+      (let [nullable (types/make-union [:null declared])
+            candidate-reader (abi "web.crud" :subtype? {:candidate nullable :expected declared} :bool)
+            candidate [scope (get-in candidate-reader [:argument-paths :candidate])]
+            analysis (-> analysis
+                         (assoc-in [:scopes [] :signature-source] candidate-reader)
+                         (assoc-in [:scopes [] :bindings candidate] (get-in analysis [:scopes [] :bindings address])))
+            expressions {candidate (expressions address)}
+            scopes (assoc scopes scope candidate-reader)
+            receipt (type-expression/read-check analysis expressions scopes candidate nullable)
+            validate (type-expression/build-check receipt)]
+        (is (= 52 (validate 52)))
+        (is (nil? (validate nil)))
+        (is (thrown? clojure.lang.ExceptionInfo (validate #{})))
+        (is (nil? (type-expression/read-check analysis (assoc-in expressions [candidate :op] :supplied)
+                                              scopes candidate nullable))))
+      (let [projection (random-uuid)
+            source [scope [(random-uuid)]]
+            annotation (ids/fn-id "core.refinements" :type-expression)
+            proof {:binding-id projection :address address :type-policy :accepted :asserted-type declared
+                   :type-override-fn-id annotation
+                   :policy-row {:id projection :fn-id root :scope-path [] :target-path (second address)
+                                :type-override-fn-id annotation}}
+            projected {:binding-id projection :expected-type declared
+                       :expression {:kind :projection :scope scope :path (second source)}
+                       :reference {:mode :projection :source source :actual-type declared}}
+            analysis (-> analysis
+                         (assoc-in [:scopes [] :fn-id] root)
+                         (assoc-in [:scopes [] :bindings source] (get-in analysis [:scopes [] :bindings address]))
+                         (assoc-in [:scopes [] :bindings address] projected)
+                         (assoc-in [:scopes [] :metadata-proofs projection] proof))
+            expressions {source (expressions address)
+                         address {:op :read :type declared :source source}}
+            validate (build analysis expressions scopes declared)]
+        (is (= 52 (validate 52)))
+        (is (nil? (build (assoc-in analysis [:scopes [] :metadata-proofs projection :policy-row :fn-id] (random-uuid))
+                         expressions scopes declared)))
+        (is (nil? (build (assoc-in analysis [:scopes [] :metadata-proofs projection :asserted-type] :keyword)
+                         expressions scopes declared)))))))

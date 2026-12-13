@@ -1,6 +1,7 @@
 (ns graphden.input.materialized-record
   "Keep fields of an authenticated native record checked at their own reads."
   (:require
+    [clojure.set :as set]
     [graphden.input.host-callable :as host]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mapped-sequence :as mapped]
@@ -127,21 +128,44 @@
                   (zipmap/closed-record-result? analysis expressions scopes producer expected-type))))))
 
 
+(defn- conditional-decoded-fields
+  [analysis expressions scopes invocation producer expected]
+  (let [if-id (ids/fn-id "core.logic" :if)]
+    (when (and (exact-record-edge? analysis expressions invocation expected)
+               (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+               (every? shallow-zipmap-field? (vals expected))
+               (domain/native? analysis scopes producer if-id '{:test :any :then a :else b} '[:union a b] #{}))
+      (let [fields (keys expected)
+            decoded (mapv (fn [branch]
+                            (let [address [producer [(ids/slot-id if-id branch)]]]
+                              (when-let [scope (domain/value-scope analysis expressions address)]
+                                (let [type (get-in analysis [:scopes (second scope) :signature :return])]
+                                  (when (and (types/record-type? type) (= expected (select-keys type fields))
+                                             (exact-record-edge? analysis expressions address type))
+                                    (type-expression/decoded-fields analysis expressions scopes scope type))))))
+                          [:then :else])]
+        (when (every? seq decoded)
+          (apply set/intersection (set fields) decoded))))))
+
+
 (defn proof
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
              (types/record-type? expected-type))
     (when-let [invocation (invocation-address analysis expressions address expected-type)]
       (when-let [producer (domain/value-scope analysis expressions invocation)]
-        (when (or (checked-result? analysis expressions scopes invocation producer expected-type)
-                  (and (= invocation address) (every? plain-field? (vals expected-type))
-                       (pinned-identity? analysis expressions scopes address producer expected-type)))
-          (try
-            (when (= expected-type (validator/checked-type expected-type))
-              (let [decoded (type-expression/decoded-fields analysis expressions scopes producer expected-type)]
-                (cond-> (->Fields expected-type) (seq decoded) (assoc :decoded-fields decoded))))
-            (catch clojure.lang.ExceptionInfo error
-              (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error)))))))))
+        (let [decoded-choice (conditional-decoded-fields analysis expressions scopes invocation producer expected-type)]
+          (when (or (seq decoded-choice)
+                    (checked-result? analysis expressions scopes invocation producer expected-type)
+                    (and (= invocation address) (every? plain-field? (vals expected-type))
+                         (pinned-identity? analysis expressions scopes address producer expected-type)))
+            (try
+              (when (= expected-type (validator/checked-type expected-type))
+                (let [decoded (or (not-empty decoded-choice)
+                                  (type-expression/decoded-fields analysis expressions scopes producer expected-type))]
+                  (cond-> (->Fields expected-type) (seq decoded) (assoc :decoded-fields decoded))))
+              (catch clojure.lang.ExceptionInfo error
+                (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error))))))))))
 
 
 (defn- field-check

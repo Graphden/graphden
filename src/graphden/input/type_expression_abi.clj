@@ -17,6 +17,7 @@
 
 
 (def ^:private decode-id (ids/fn-id "web.crud" :json-to-type))
+(def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
 (def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
 (def ^:private values-path [(ids/slot-id zipmap-id :vals)])
@@ -31,11 +32,17 @@
             binding (get-in node [:bindings at])
             reference (:reference binding)
             proof (get-in node [:metadata-proofs (:binding-id binding)])
-            same-record? (and (= :projection (:mode reference)) (types/record-type? type)
-                              (= type (:expected-type binding) (:actual-type reference) (:type (expressions source)))
-                              (= at (:address proof)) (= (:binding-id binding) (:binding-id proof))
-                              (= :accepted (:type-policy proof)))]
-        (when (or (not (:type-override-fn-id proof)) same-record?)
+            policy (:policy-row proof)
+            same-type? (and (= :projection (:mode reference))
+                            (= type (:expected-type binding) (:actual-type reference) (:type (expressions source)))
+                            (= at (:address proof)) (= (:binding-id binding) (:binding-id proof))
+                            (= :accepted (:type-policy proof))
+                            (or (types/record-type? type)
+                                (and (= type (:asserted-type proof) (types/resolve-alias :type-expression))
+                                     (= type-expression-id (:type-override-fn-id proof) (:type-override-fn-id policy))
+                                     (= [(:binding-id binding) (:fn-id node) [] (second at)]
+                                        ((juxt :id :fn-id :scope-path :target-path) policy)))))]
+        (when (or (not (:type-override-fn-id proof)) same-type?)
           (if (= :read op)
             (when (and (or nil-fallback? (not (or nil-when-absent? (:nil-when-absent? reference))))
                        (= :projection (:mode reference))
@@ -141,7 +148,8 @@
   [analysis scopes [scope path]]
   (let [{:keys [name namespace fn-id args return effects]} (get-in scopes [scope :root-entry])]
     (and (or (and (= namespace "core.logic") (#{:nil? :some? :equal? :coalesce} name))
-             (and (= namespace "web.crud") (#{:subtype? :fn-type? :fn-type-args} name)))
+             (and (= namespace "core.strings") (= :pr-str name))
+             (and (= namespace "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?} name)))
          (= #{} effects)
          (some #{path} (vals (get-in scopes [scope :argument-paths])))
          (domain/native? analysis scopes scope (ids/fn-id namespace name) args return #{}))))
@@ -174,8 +182,10 @@
                  (decoded? analysis expressions scopes address declared))
         (->DecodedType))
 
-      (and (types/union-type? declared) (= type expected (types/make-union [:null declared])))
-      (when (and (decoder-consumer? analysis scopes address)
-                 (domain/value-scope analysis expressions address)
-                 (= expected (validator/checked-type expected)))
-        expected))))
+      (and (types/union-type? declared) (= expected (types/make-union [:null declared])))
+      (when (decoder-consumer? analysis scopes address)
+        (if (decoded? analysis expressions scopes address declared)
+          (->DecodedType)
+          (when (and (= type expected) (domain/value-scope analysis expressions address)
+                     (= expected (validator/checked-type expected)))
+            expected))))))

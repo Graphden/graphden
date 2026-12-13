@@ -90,8 +90,8 @@
         {:argument :coll :path [(ids/slot-id fn-id :coll)]})))
 
 
-(defn- dynamic-field-lookup
-  [graph {[[root path]] :address :keys [binding-id reference expression]}]
+(defn- field-lookup
+  [graph {[[root path]] :address :keys [binding-id reference expression]} returned]
   (let [child-path (conj path binding-id)
         node (get-in graph [:scopes child-path])
         {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
@@ -100,14 +100,15 @@
         key (:key args)
         default (:default args)]
     (when (and (uuid? binding-id) (uuid? (:fn-id node)) (uuid? (:binding-id coll))
-               (= :value (:mode reference)) (= :any (:actual-type reference) (get-in node [:signature :return]))
+               (= :value (:mode reference)) (= returned (:actual-type reference) (get-in node [:signature :return]))
                (= {:kind :ref :fn-id (:fn-id node)} expression)
                (= base-fn-id (:fn-id root-entry) (ids/fn-id "core.collections" :get))
                (collection-argument root-entry 'a) (= #{} (:effects root-entry))
                (= argument-paths (into {} (map (fn [name] [name [(ids/slot-id base-fn-id name)]])) [:coll :key :default]))
                (= {:mode :literal :actual-type :keyword} (:reference key))
                (= :value (get-in key [:expression :kind])) (keyword? (get-in key [:expression :value])))
-      {:scope [root child-path] :path (:coll argument-paths) :node node :collection coll :default default})))
+      {:scope [root child-path] :path (:coll argument-paths) :node node :collection coll :default default
+       :key (get-in key [:expression :value])})))
 
 
 (defn- literal-default?
@@ -116,10 +117,33 @@
        (= {:kind :value :value value} (:expression binding))))
 
 
+(defn dictionary-projection-type
+  "Recognize a checked dictionary from a JSONB-typed lookup result.
+   The checker still requires a validator at the projected read."
+  [graph {:keys [expected-type expression reference]}]
+  (let [{:keys [source actual-type mode]} reference]
+    (when (and (= :projection mode) (= :jsonb actual-type)
+               (= {:kind :projection :scope (first source) :path (second source)} expression)
+               (types/map-type? expected-type) (not (types/type-any? types/type-var? expected-type)))
+      (let [bound (get-in graph [:scopes (second (first source)) :bindings source])]
+        (when (and bound (= source (:address bound)))
+          (when-let [{[_ path] :scope coll :collection :keys [default key]} (field-lookup graph bound expected-type)]
+            (let [producer (get-in graph [:scopes (conj path (:binding-id coll))])
+                  {:keys [args effects return]} (get-in producer [:signature-source :root-entry])]
+              (when (and (literal-default? default {} :empty-map)
+                         (= {:kind :ref :fn-id (:fn-id producer)} (:expression coll))
+                         (= :value (get-in coll [:reference :mode]))
+                         (types/record-type? return)
+                         (= return (get-in coll [:reference :actual-type]) (get-in producer [:signature :return]))
+                         (= expected-type (get return key))
+                         (domain/native-source? (:signature-source producer) (:fn-id producer) args return effects))
+                expected-type))))))))
+
+
 (defn optional-field-lookup?
   "Match a raw native lookup whose missing key returns nil."
   [graph entry]
-  (when-let [{:keys [node default]} (dynamic-field-lookup graph entry)]
+  (when-let [{:keys [node default]} (field-lookup graph entry :any)]
     (and (empty? (:metadata-proofs node)) (literal-default? default nil :null))))
 
 
@@ -127,7 +151,7 @@
   "A native get of a literal key from a checked JSON producer falls back
    to null. Its caller can validate the selected value at the JSON boundary."
   [graph entry]
-  (when-let [{[_ path] :scope coll :collection :keys [node default]} (dynamic-field-lookup graph entry)]
+  (when-let [{[_ path] :scope coll :collection :keys [node default]} (field-lookup graph entry :any)]
     (let [producer (get-in graph [:scopes (conj path (:binding-id coll))])]
       (and (empty? (:metadata-proofs node)) (literal-default? default nil :null)
            (uuid? (:fn-id producer))
@@ -160,11 +184,11 @@
   "Find a checked native lookup from a keyword dictionary, or from a dynamic
    dictionary field obtained through the same native lookup."
   [graph entry]
-  (when-let [{:keys [node default collection] :as lookup} (dynamic-field-lookup graph entry)]
+  (when-let [{:keys [node default collection] :as lookup} (field-lookup graph entry :any)]
     (and (literal-default? default nil :null)
          (or (keyword-dictionary-source? graph lookup)
              (and (empty? (:metadata-proofs node))
-                  (when-let [inner (dynamic-field-lookup graph collection)]
+                  (when-let [inner (field-lookup graph collection :any)]
                     (and (literal-default? (:default inner) {} :empty-map)
                          (keyword-dictionary-source? graph inner))))))))
 

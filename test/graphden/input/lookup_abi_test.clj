@@ -166,6 +166,41 @@
                                                   expressions scopes address type)))))
 
 
+(deftest projected-dictionary-can-use-the-checked-lookup-result-of-a-jsonb-field
+  (let [owner (random-uuid)
+        scope [owner []]
+        getter (random-uuid)
+        producer (random-uuid)
+        address [scope [(random-uuid)]]
+        type [:map :uuid [:union :null :text]]
+        record {:via-names type}
+        get-abi (native-source "core.collections" :get
+                               '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any)
+        facts (native-source "web.crud" :_free-arg-facts {} record)
+        literal (fn [value type]
+                  {:expression {:kind :value :value value} :reference {:mode :literal :actual-type type}})
+        reference (fn [binding target type]
+                    {:binding-id binding :expression {:kind :ref :fn-id target}
+                     :reference {:mode :value :actual-type type}})
+        operand (fn [name] [[owner [getter]] (get-in get-abi [:argument-paths name])])
+        graph {:scopes {[] {:bindings {address (assoc (reference getter (:base-fn-id get-abi) type) :address address)}}
+                        [getter] {:fn-id (:base-fn-id get-abi) :signature-source get-abi
+                                  :signature {:return type}
+                                  :bindings {(operand :coll) (reference producer (:base-fn-id facts) record)
+                                             (operand :key) (literal :via-names :keyword)
+                                             (operand :default) (literal {} :empty-map)}}
+                        [getter producer] {:fn-id (:base-fn-id facts) :signature-source facts
+                                           :signature {:return record}}}}
+        projected {:expected-type type :expression {:kind :projection :scope scope :path (second address)}
+                   :reference {:mode :projection :source address :actual-type :jsonb}}]
+    (is (= type (lookup/dictionary-projection-type graph projected)))
+    (is (nil? (lookup/dictionary-projection-type graph (assoc-in projected [:reference :mode] :capture))))
+    (is (nil? (lookup/dictionary-projection-type
+                (assoc-in graph [:scopes [getter] :bindings (operand :default)] (literal nil :null)) projected)))
+    (is (nil? (lookup/dictionary-projection-type
+                (assoc-in graph [:scopes [getter producer] :signature-source :base-fn-id] (random-uuid)) projected)))))
+
+
 (deftest nullable-first-retains-a-producer-list-and-its-item-check
   (let [owner (random-uuid) edge (random-uuid) scope [owner []] child [owner [edge]]
         item 'element expected [:union :null [:list item]]

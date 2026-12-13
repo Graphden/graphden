@@ -13,36 +13,42 @@
 
 
 (defn check-entry
-  [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type literal-result-type selected-read-type outer-parameter-binder]}]
-  (cond
-    (= :unresolved (:mode reference))
-    {:status :deferred :reason (:reason reference) :substitution substitution}
-    (and (= :graph-callable (:mode reference)) (not (:capture-resolved? reference)))
-    {:status :deferred :reason :capture-analysis-required :substitution substitution}
-    (nil? check-expression)
-    {:status :deferred :reason :type-checker-required :substitution substitution}
-    (and (or asserted-read-type literal-result-type selected-read-type) (= expected-type (or asserted-read-type literal-result-type selected-read-type)) (= :value (:mode reference)))
-    (let [proof (check-expression {:address address :expected expected-type :actual (or asserted-read-type literal-result-type selected-read-type)
-                                   :expression expression :substitution substitution})]
-      (assoc proof :status :deferred :reason :runtime-type-obligation))
-    (and (#{:text :uuid :int} guarded-read-type) (= expected-type guarded-read-type) (= :value (:mode reference))
-         (= #{:null guarded-read-type} (set (types/union-members (:actual-type reference)))))
-    (let [proof (check-expression {:address address :expected expected-type :actual guarded-read-type
-                                   :expression expression :substitution substitution})]
-      (assoc proof :status :deferred :reason :runtime-type-obligation))
-    :else
-    (check-expression {:address address :expected (if (#{:graph-callable :callable-producer} (:mode reference))
-                                                    (or (types/set-predicate-signature expected-type) expected-type)
-                                                    expected-type)
-                       :outer-parameter-binder outer-parameter-binder
-                       :actual (if (and (= :never guarded-read-type) (= :value (:mode reference)) (= :null (:actual-type reference)))
-                                 :never
-                                 (or (:callable-type reference) (:actual-type reference)))
-                       :expression (case (:mode reference)
-                                     :identity {:kind :value :value (:fn-id expression)}
-                                     :resolved-value {:kind :ref :fn-id (:resolver-fn-id expression)}
-                                     expression)
-                       :substitution substitution})))
+  [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type
+                                         literal-result-type selected-read-type dictionary-read-type outer-parameter-binder]}]
+  (let [mode (:mode reference)
+        read-type (case mode
+                    :value (or asserted-read-type literal-result-type selected-read-type)
+                    :projection dictionary-read-type
+                    nil)]
+    (cond
+      (= :unresolved mode)
+      {:status :deferred :reason (:reason reference) :substitution substitution}
+      (and (= :graph-callable mode) (not (:capture-resolved? reference)))
+      {:status :deferred :reason :capture-analysis-required :substitution substitution}
+      (nil? check-expression)
+      {:status :deferred :reason :type-checker-required :substitution substitution}
+      (and read-type (= expected-type read-type))
+      (let [proof (check-expression {:address address :expected expected-type :actual read-type
+                                     :expression expression :substitution substitution})]
+        (assoc proof :status :deferred :reason :runtime-type-obligation))
+      (and (#{:text :uuid :int} guarded-read-type) (= expected-type guarded-read-type) (= :value mode)
+           (= #{:null guarded-read-type} (set (types/union-members (:actual-type reference)))))
+      (let [proof (check-expression {:address address :expected expected-type :actual guarded-read-type
+                                     :expression expression :substitution substitution})]
+        (assoc proof :status :deferred :reason :runtime-type-obligation))
+      :else
+      (check-expression {:address address :expected (if (#{:graph-callable :callable-producer} mode)
+                                                      (or (types/set-predicate-signature expected-type) expected-type)
+                                                      expected-type)
+                         :outer-parameter-binder outer-parameter-binder
+                         :actual (if (and (= :never guarded-read-type) (= :value mode) (= :null (:actual-type reference)))
+                                   :never
+                                   (or (:callable-type reference) (:actual-type reference)))
+                         :expression (case mode
+                                       :identity {:kind :value :value (:fn-id expression)}
+                                       :resolved-value {:kind :ref :fn-id (:resolver-fn-id expression)}
+                                       expression)
+                         :substitution substitution}))))
 
 
 (defn check-entries
@@ -176,9 +182,10 @@
         entries (into []
                       (mapcat (fn [[_ node]]
                                 (map (fn [[address entry]]
-                                       (assoc entry :expected-type
-                                              (:type (descriptor/node-at (:configured-contract node)
-                                                                         (second address)))))
+                                       (let [field (descriptor/node-at (:configured-contract node) (second address))
+                                             typed (assoc entry :expected-type (:type field))
+                                             dictionary (lookup/dictionary-projection-type graph typed)]
+                                         (cond-> typed dictionary (assoc :dictionary-read-type dictionary))))
                                      (sort-by (comp context/address-sort-key key) (:bindings node))))) nodes)
         entries (into entries
                       (map (fn [{:keys [from source actual-type]}]

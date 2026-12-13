@@ -130,6 +130,29 @@
       (is (= declared (read-type changed))))))
 
 
+(deftest a-null-literal-retains-its-type-through-a-nullable-relay
+  (let [[owner field forwarded] (repeatedly 3 random-uuid)
+        declared [:union :null :text]
+        scope [owner []]
+        source [scope [field]]
+        target [scope [forwarded]]
+        graph {:fn-id owner
+               :scopes {[] {:configured-contract {:fields [{:id field :name :source :type declared}
+                                                           {:id forwarded :name :forwarded :type declared}]}
+                            :proofs {source {:status :checked}}
+                            :bindings {source {:address source :binding-id (random-uuid)
+                                               :expression {:kind :value :value nil}
+                                               :reference {:mode :literal :actual-type :null}}
+                                       target {:address target :binding-id (random-uuid)
+                                               :expression {:kind :projection :scope scope :path [field]}
+                                               :reference {:mode :projection :source source}}}}}}
+        check (fn [model] (#'projections/source-read-type model target declared))]
+    (is (= :null (check graph)))
+    (is (= declared (check (assoc-in graph [:scopes [] :proofs source :status] :deferred))))
+    (is (= declared (check (assoc-in graph [:scopes [] :bindings target :reference :presence-source] source))))
+    (is (= declared (check (assoc-in graph [:scopes [] :bindings source :expression :value] "text"))))))
+
+
 (deftest an-occupied-dictionary-forward-preserves-the-exact-producer-type
   (let [[owner target slot forwarded producer-id scope-id alias-id] (repeatedly 7 random-uuid)
         dictionary [:map :keyword :any]

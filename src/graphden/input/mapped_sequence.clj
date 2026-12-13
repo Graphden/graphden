@@ -45,14 +45,20 @@
           paths (get-in scopes [producer-scope :argument-paths])
           callback-address [producer-scope (:func paths)]
           expression (get expressions callback-address)
-          {callback-scope :scope :keys [type parameters] :as callback} (get closures callback-address)
+          {callback-scope :scope :keys [type parameters call-sites] :as callback} (get closures callback-address)
+          original (get-in analysis [:closures callback-address])
           element (types/list-elem expected)]
 
       (when (and callback (= :closure (:op expression))
                  (= callback-scope (:scope expression))
                  (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
                  (= 1 (count parameters) (count (types/fn-args type)))
-                 (= (set parameters) (set (keys (types/fn-args type))))
+                 (or (= (set parameters) (set (keys (types/fn-args type))))
+                     (and (= #{:item} (set (keys (types/fn-args type))))
+                          (seq call-sites)
+                          (= parameters (:parameters original))
+                          (= (set parameters) (set (keys (types/fn-args (:callable-type original)))))
+                          (= (set (map :address call-sites)) (set (map :target (:call-sites original))))))
                  (= element (types/fn-ret type) (get-in analysis [:scopes (second callback-scope) :signature :return]))
                  (checked-map-result? analysis expressions scopes address producer-scope expected))
         (->ElementCheck element)))))

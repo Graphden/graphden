@@ -6,6 +6,7 @@
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
     [graphden.input.lookup-abi :as lookup-abi]
+    [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.reference :as reference]
@@ -176,7 +177,11 @@
   (if-let [{prior :expected-type :as existing} (get by-id id)]
     (let [field-read? (= :field-read (:trigger incoming))
           intersection (when field-read? (required-list-intersection prior expected-type))
-          jsonb-collection (when field-read? (jsonb-collection-check prior expected-type))]
+          jsonb-collection (when field-read? (jsonb-collection-check prior expected-type))
+          encoded-type (when (and field-read? (empty? (:additional-types existing)))
+                         (let [candidate (cond (= :jsonb prior) expected-type (= :jsonb expected-type) prior)]
+                           (when (and candidate (type-expression/encoder-input? graph (:address incoming) candidate))
+                             candidate)))]
       (cond
         (or (some #(check-subsumes? graph incoming % expected-type) (cons prior (:additional-types existing)))
             (and (= :field-read (:trigger incoming))
@@ -185,6 +190,7 @@
         (assoc by-id id (cond-> incoming
                           (:additional-types existing) (assoc :additional-types (:additional-types existing))))
         intersection (assoc by-id id (assoc existing :expected-type intersection))
+        encoded-type (assoc by-id id (assoc existing :expected-type encoded-type))
         (and field-read? (empty? (:additional-types existing))
              (or (hof/specialization graph (:address incoming) prior expected-type)
                  (projected-host-call-checks? graph (:address incoming) prior expected-type)))

@@ -259,6 +259,13 @@
           (and (= expected actual) (types/union-type? expected)
                (validator/shallow-type? expected) (validatable-type? expected)) expected
 
+          ;; These checks inspect keys without realizing any dictionary values.
+          (and (= expected (:expected-type binding))
+               (or (= actual expected) (= #{:null actual} (set (types/union-members expected))))
+               (= [:map :text :any] (types/strip-null actual))
+               (validatable-type? expected))
+          expected
+
           (and (= expected (:expected-type binding)) (types/list-type? actual) (types/list-type? expected)
                (validator/shallow-type? (types/list-elem expected)) (validatable-type? expected)
                (types/subtype? actual expected)
@@ -1297,6 +1304,23 @@
           source))))
 
 
+(defn- projected-closed-record-argument?
+  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (types/record-type? expected-type)
+             (every? validator/shallow-type? (vals expected-type))
+             (validatable-record? expected-type))
+    (let [[scope path] address
+          {:keys [base-fn-id root-entry argument-paths]} (get scopes scope)
+          {:keys [args return effects]} root-entry
+          declared (some (fn [[name slot]] (when (= path slot) (get args name))) argument-paths)]
+      (when (and (list-domain/native? analysis scopes scope base-fn-id args return effects)
+                 (= expected-type (types/resolve-alias declared)))
+        (when-let [source (materialized-record-source analysis expressions address expected-type)]
+          (when-let [producer (list-domain/value-scope analysis expressions source)]
+            (zipmap/closed-record-result? analysis expressions scopes producer expected-type)))))))
+
+
 (defn- inherited-value-checks
   [analysis expressions scopes closures obligations]
   (let [checks (into {} (keep (fn [{:keys [address kind trigger additional-types] :as o}]
@@ -1446,6 +1470,7 @@
                 (and (= :container-type kind)
                      (or (computed-native-record? analysis expressions scopes entry)
                          (lookup-native-record? analysis expressions scopes entry)
+                         (projected-closed-record-argument? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
                               (or (dictionary-selections address)

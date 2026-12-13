@@ -152,6 +152,34 @@
           actual-type)))))
 
 
+(defn- projected-null?
+  "A chain of occupied nullable projections retains an explicit null literal."
+  [graph source]
+  (loop [[scope path :as address] source seen #{}]
+    (when-not (seen address)
+      (let [node (get-in graph [:scopes (second scope)])
+            {:keys [binding-id expression reference] :as entry} (get-in node [:bindings address])
+            contract (:configured-contract node)]
+        (when (and (= (:fn-id graph) (first scope))
+                   (= address (:address entry)) (uuid? binding-id)
+                   (descriptor/find-node contract path)
+                   (types/subtype? :null (descriptor/read-type-at contract path))
+                   (not-any? reference [:presence-source :nil-when-absent? :callback-only?]))
+          (case (:kind expression)
+            :projection
+            (let [upstream ((juxt :scope :path) expression)]
+              (when (and (or (nil? reference) (= :projection (:mode reference)))
+                         (or (nil? (:source reference)) (= upstream (:source reference))))
+                (recur upstream (conj seen address))))
+
+            :value
+            (and (= {:kind :value :value nil} expression)
+                 (= [:literal :null] ((juxt :mode :actual-type) reference))
+                 (= :checked (get-in node [:proofs address :status])))
+
+            nil))))))
+
+
 (defn- source-read-type
   [graph [scope :as source] declared]
   (let [node (get-in graph [:scopes (second scope)])
@@ -164,7 +192,9 @@
              (= :checked (get-in node [:proofs source :status]))
              actual (types/subtype? actual declared))
       actual
-      (or (bound-dictionary-read-type graph source declared entry) declared))))
+      (or (when (and (= :projection (:kind expression)) (projected-null? graph source)) :null)
+          (bound-dictionary-read-type graph source declared entry)
+          declared))))
 
 
 (defn- outer-parameter-read

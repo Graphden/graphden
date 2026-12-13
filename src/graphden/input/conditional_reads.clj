@@ -95,7 +95,9 @@
   {:first ["core.collections" '{:coll [:union :null [:list a]]} '[:union :null a]]
    :rest ["core.collections" '{:coll [:union :null [:list a]]} '[:list a]]
    :get ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]
+   :assoc ["core.collections" '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
+   :some? ["core.logic" '{:value a} :bool]
    :nil? ["core.logic" '{:value a} :bool]
    :or ["core.logic" {:values [:list :any]} :bool]
    :if ["core.logic" '{:test :any :then a :else b} '[:union a b]]})
@@ -272,6 +274,80 @@
         [(:fn-id node) root (:argument-paths impl) source]))))
 
 
+(defn- pure-read
+  [graph implementations path binding]
+  (when-let [entry (selector-child graph path binding)]
+    (let [remaining (volatile! 256)]
+      (letfn [(at
+                [[scope :as address] seen]
+                (when (and (pos? (vswap! remaining dec)) (not (seen address)))
+                  (let [path (second scope)
+                        {:keys [binding-id expression reference] :as binding} (get-in graph [:scopes path :bindings address])
+                        seen (conj seen address)]
+                    (case (:mode reference)
+                      :literal [binding-id expression]
+                      :projection
+                      (when-let [[[_ source-path] :as source] (simple-projection graph address)]
+                        (if (and (<= (count entry) (count source-path))
+                                 (= entry (subvec source-path 0 (count entry))))
+                          (at source seen)
+                          [:captured source]))
+                      :value
+                      (when-let [use (selector-child graph path binding)]
+                        (when-let [result (call use seen)]
+                          [binding-id expression result]))
+                      nil))))
+              (call
+                [use seen]
+                (let [node (get-in graph [:scopes use])
+                      {:keys [argument-paths root-entry base-fn-id]} (or (get implementations (:fn-id node)) (:signature-source node))
+                      scope [(:fn-id graph) use]
+                      bound (set (keys (:bindings node)))]
+                  (when (and (= #{} (:effects root-entry) (get-in node [:signature :effects]))
+                             (= base-fn-id (:fn-id root-entry))
+                             (every? #(bound [scope %]) (vals argument-paths)))
+                    (let [facts (mapv (fn [address] [(second address) (at address seen)]) (sort bound))]
+                      (when (every? second facts)
+                        [(:fn-id node) base-fn-id facts])))))]
+        (call entry #{})))))
+
+
+(defn- find-positive-guard
+  [graph implementations path operation match]
+  (let [root (:fn-id graph)
+        links (into #{} (comp (filter #(= :value (:mode %))) (map :to)) (:dependencies graph))]
+    (some (fn [depth]
+            (let [parent (subvec path 0 depth)
+                  conditional (selector-node graph implementations parent :if)
+                  branch (selector-child graph parent (selector-binding graph conditional parent :if :then))]
+              (when (and (= (subvec path 0 (inc depth)) branch)
+                         (every? #(links [root (subvec path 0 %)]) (range (+ 2 depth) (inc (count path)))))
+                (let [guard (selector-child graph parent (selector-binding graph conditional parent :if :test))]
+                  (when-let [predicate (selector-node graph implementations guard operation)]
+                    (match guard predicate))))))
+          (reverse (range (count path))))))
+
+
+(defn- depends-on-guard?
+  [graph implementations path binding operation evidence accepts?]
+  (when-let [reader (evidence graph implementations path binding)]
+    (find-positive-guard graph implementations path operation
+                         (fn [guard predicate]
+                           (and (accepts? guard predicate)
+                                (= reader (evidence graph implementations guard
+                                                    (selector-binding graph predicate guard operation :value))))))))
+
+
+(defn- vector-assoc-operand?
+  [graph implementations path address]
+  (when-let [assoc (selector-node graph implementations path :assoc)]
+    (let [key-binding (selector-binding graph assoc path :assoc :key)]
+      (and (= address (:address (selector-binding graph assoc path :assoc :map)))
+           (= :literal (get-in key-binding [:reference :mode]))
+           (= :value (get-in key-binding [:expression :kind]))
+           (integer? (get-in key-binding [:expression :value]))))))
+
+
 (defn- guarded-vector-type
   [graph implementations path {:keys [address expected-type reference] :as binding}]
   (let [vector-type [:list :any]
@@ -279,36 +355,40 @@
     (when (and (seq path) (= :value (:mode reference))
                (contains? (set (types/union-members actual)) vector-type)
                (not (types/type-any? types/marker-type? actual))
-               (types/subtype? vector-type expected-type)
-               (some (fn [native]
-                       (when-let [node (selector-node graph implementations path native)]
-                         (= address (:address (selector-binding graph node path native :coll)))))
-                     [:get :first :rest]))
-      (when-let [reader (memoized-text-call graph implementations path binding)]
-        (let [root (:fn-id graph)
-              links (into #{} (comp (filter #(= :value (:mode %))) (map :to)) (:dependencies graph))]
-          (when (some (fn [depth]
-                        (let [parent (subvec path 0 depth)
-                              conditional (selector-node graph implementations parent :if)
-                              branch (selector-child graph parent (selector-binding graph conditional parent :if :then))]
-                          (when (and (= (subvec path 0 (inc depth)) branch)
-                                     (every? #(links [root (subvec path 0 %)]) (range (+ 2 depth) (inc (count path)))))
-                            (let [guard (selector-child graph parent (selector-binding graph conditional parent :if :test))
-                                  predicate (selector-node graph implementations guard :is-a?)
-                                  type-binding (selector-binding graph predicate guard :is-a? :type)]
-                              (and (= {:kind :value :value :vector} (:expression type-binding))
-                                   (= :literal (get-in type-binding [:reference :mode]))
-                                   (= reader (memoized-text-call graph implementations guard
-                                                                 (selector-binding graph predicate guard :is-a? :value))))))))
-                      (reverse (range (count path))))
-            vector-type))))))
+               (or (vector-assoc-operand? graph implementations path address)
+                   (and (types/subtype? vector-type expected-type)
+                        (some (fn [native]
+                                (when-let [node (selector-node graph implementations path native)]
+                                  (= address (:address (selector-binding graph node path native :coll)))))
+                              [:get :first :rest]))))
+      (when (depends-on-guard?
+              graph implementations path binding :is-a? memoized-text-call
+              (fn [guard predicate]
+                (let [type-binding (selector-binding graph predicate guard :is-a? :type)]
+                  (and (= {:kind :value :value :vector} (:expression type-binding))
+                       (= :literal (get-in type-binding [:reference :mode]))))))
+        vector-type))))
+
+
+(defn- guarded-dictionary-type
+  [graph implementations path {:keys [expected-type reference] :as binding}]
+  (let [actual (:actual-type reference)
+        members (set (types/union-members actual))
+        record (first (disj members :null))]
+    (when (and (= [:map :keyword :any] expected-type) (= :value (:mode reference))
+               (= #{:null record} members) (types/record-type? record)
+               (not (types/type-any? types/marker-type? record))
+               (types/subtype? record expected-type)
+               (depends-on-guard? graph implementations path binding :some? pure-read (constantly true)))
+      expected-type)))
 
 
 (defn selected-read-type
   "Type-check the same value again at a read dominated by its native guard."
   [graph implementations path binding]
   (or (selected-scalar-type graph implementations path binding)
-      (guarded-vector-type graph implementations path binding)))
+      (guarded-vector-type graph implementations path binding)
+      (guarded-dictionary-type graph implementations path binding)))
 
 
 (defn install
@@ -327,8 +407,15 @@
             test (when (= path then) (value-use parent (native-binding evidence parent :if :test)))]
         (reduce-kv (fn [g address binding]
                      (if-let [type (or (when test (selected-scalar-type evidence implementations path binding))
-                                       (guarded-vector-type evidence implementations path binding))]
-                       (assoc-in g [:scopes path :bindings address :selected-read-type] type)
+                                       (guarded-vector-type evidence implementations path binding)
+                                       (guarded-dictionary-type evidence implementations path binding))]
+                       (let [g (assoc-in g [:scopes path :bindings address :selected-read-type] type)]
+                         (if (and (= [:list :any] type) (vector-assoc-operand? evidence implementations path address))
+                           (-> g (assoc-in [:scopes path ::vector-assoc?] true)
+                               (assoc-in [:scopes path :bindings address :expected-type] type)
+                               (update-in [:scopes path :configured-contract]
+                                          descriptor/update-node (second address) #(assoc % :type type)))
+                           g))
                        (if-let [type (when test (guarded-type evidence path node test binding))]
                          (assoc-in g [:scopes path :bindings address :guarded-read-type] type)
                          g)))

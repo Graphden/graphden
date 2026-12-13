@@ -80,6 +80,33 @@
                          expressions scopes declared)))))))
 
 
+(deftest json-encoding-retains-the-declared-type-expression
+  (let [scope [(random-uuid) []]
+        native (ids/fn-id "core.system" :to-json-string)
+        path [(ids/slot-id native :data)]
+        alias [(random-uuid)]
+        data [scope path]
+        source [scope alias]
+        type-id (ids/fn-id "core.refinements" :type-expression)
+        declared [:union :keyword :text [:list :any] [:map :keyword :any]]
+        node {:signature-source {:base-fn-id native :argument-paths {:data path}
+                                 :root-entry {:fn-id native :namespace "core.system" :name :to-json-string
+                                              :args {:data :jsonb} :return :text :effects #{}}}
+              :configured-contract {:fields [{:id (first path) :type-id type-id :type declared}
+                                             {:id (first alias) :type-id type-id :type declared}]}
+              :bindings {data {:expression {:kind :projection :scope scope :path alias}
+                               :reference {:mode :projection :source source}}}}
+        check (fn [model address]
+                (type-expression/encoder-input? {:scopes {[] model}} address declared))]
+    (is (check node data))
+    (is (check node source))
+    (is (not (check (assoc-in node [:signature-source :base-fn-id] (random-uuid)) data)))
+    (is (not (check (assoc-in node [:configured-contract :fields 1 :type-id] (random-uuid)) source)))
+    (is (not (check (assoc-in node [:bindings data :reference :source] data) source)))
+    (is (= :text (validator/validate! declared :text)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! :jsonb :text)))))
+
+
 (deftest archived-optional-type-input-preserves-nil-at-projections
   (let [owner (random-uuid)
         scope [owner []]

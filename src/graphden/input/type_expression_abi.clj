@@ -18,11 +18,27 @@
 
 
 (def ^:private decode-id (ids/fn-id "web.crud" :json-to-type))
+(def ^:private encode-id (ids/fn-id "core.system" :to-json-string))
 (def ^:private const-id (ids/fn-id "core.logic" :const))
 (def ^:private type-expression-id (ids/fn-id "core.refinements" :type-expression))
 (def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
 (def ^:private values-path [(ids/slot-id zipmap-id :vals)])
+
+
+(defn encoder-input?
+  "The native JSON encoder accepts the keyword arm of a type expression."
+  [analysis [scope path :as address] expected]
+  (when (= #{:keyword :text [:list :any] [:map :keyword :any]} (set (types/union-members expected)))
+    (let [node (get-in analysis [:scopes (second scope)])
+          data [scope [(ids/slot-id encode-id :data)]]
+          reader (get-in node [:bindings data])
+          field (descriptor/find-node (:configured-contract node) path)]
+      (and (domain/native-source? (:signature-source node) encode-id {:data :jsonb} :text #{})
+           (= type-expression-id (:type-id field)) (= expected (:type field))
+           (or (= address data)
+               (and (= {:kind :projection :scope scope :path path} (:expression reader))
+                    (= [:projection address] ((juxt :mode :source) (:reference reader)))))))))
 
 
 (defn- exact-source
@@ -201,6 +217,8 @@
   (let [{:keys [op type]} (expressions address)
         declared (types/resolve-alias :type-expression)]
     (cond
+      (encoder-input? analysis address expected) expected
+
       (and (= values-path path) (types/list-type? expected))
       (when-let [operands (record-operands analysis expressions scopes scope)]
         (let [element (types/list-elem expected)

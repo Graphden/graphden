@@ -949,6 +949,28 @@
       (is (nil? (read-type "core.collections" :first :coll items items))))))
 
 
+(deftest invoked-dictionaries-retain-the-checked-text-key-boundary
+  (let [[owner edge target field] (repeatedly 4 random-uuid)
+        dictionary [:map :text :any]
+        nullable [:union :null dictionary]
+        source [owner [edge]]
+        address [[owner []] [field]]
+        analysis {:scopes {[] {:bindings {address {:binding-id edge
+                                                   :expression {:kind :ref :fn-id target}
+                                                   :expected-type nullable
+                                                   :reference {:mode :value :actual-type dictionary}}}}
+                           [edge] {:fn-id target :signature {:return dictionary}}}}
+        expression {:op :invoke :scope source :binding-id edge :target-id target :type nullable}
+        check (fn [model cell] (#'ir/shallow-invocation-read model {address cell} {} address nullable))
+        value {"key" (lazy-seq (throw (ex-info "Unexpected realization" {})))}]
+    (is (= nullable (check analysis expression)))
+    (is (identical? value (validator/validate! nullable value)))
+    (is (nil? (validator/validate! nullable nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! nullable {:key 1})))
+    (is (nil? (check (assoc-in analysis [:scopes [edge] :signature :return] :any) expression)))
+    (is (nil? (check analysis (assoc expression :binding-id (random-uuid)))))))
+
+
 (deftest lookup-literal-keeps-the-private-key-domain-at-its-physical-reader
   (let [native (ids/fn-id "core.collections" :get)
         scope [(random-uuid) []]

@@ -6,7 +6,8 @@
     [graphden.types.validator :as validator]))
 
 
-(defn- hof-source [name fields]
+(defn- hof-source
+  [name fields]
   (let [id (ids/fn-id "core.hof" name)]
     {:base-fn-id id
      :root-entry {:fn-id id :namespace "core.hof" :name name :args fields :return '[:list a] :effects #{}}
@@ -45,8 +46,13 @@
         (is (identical? rows (validate rows)))
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"required type" (validate ["scalar"])))))
     (is (nil? (domain/projected-filter-sort-read-type
-               (assoc-in analysis [:scopes (second child) :signature :return] [:list :any])
-               expressions scopes address expected)))
+                (assoc-in analysis [:scopes (second child) :signature :return] [:list :any])
+                expressions scopes address expected)))
+    (is (= expected (domain/projected-filter-sort-read-type
+                      (-> analysis
+                          (assoc-in [:scopes (second child) :signature :return] [:list :any])
+                          (assoc-in [:scopes (second scope) :bindings source :reference :actual-type] [:list :any]))
+                      expressions scopes address expected)))
     (is (nil? (prove (assoc-in expressions [address :presence-source] source) scopes)))
     (is (nil? (prove (assoc-in expressions [source :binding-id] (random-uuid)) scopes)))
     (is (nil? (prove expressions (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]))))

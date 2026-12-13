@@ -807,6 +807,16 @@
               nil)))))))
 
 
+(defn- projected-form-registry-read
+  [analysis expressions scopes address expected]
+  (when (= [:list [:list :any]] expected)
+    (when-let [source (checked-projection-source analysis expressions address expected #{})]
+      (when-let [producer (list-domain/value-scope analysis expressions source)]
+        (when (list-domain/native? analysis scopes producer (ids/fn-id "app.forms" :_form-registry)
+                                   {} [:list :any] #{:db})
+          expected)))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -929,6 +939,8 @@
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (projected-form-registry-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type))
                       (generic/read-type analysis scopes address expected-type)

@@ -80,6 +80,13 @@
      (when (native-vector-result? analysis scopes child) expected))))
 
 
+(defn- native-filter?
+  [analysis scopes scope]
+  (native? analysis scopes scope (ids/fn-id "core.hof" :filter)
+           '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+           '[:list a] #{}))
+
+
 (defn nullable-realized-list-type
   "Keep a shallow element check on a fully realized native result read as an optional list."
   [analysis expressions scopes address expected]
@@ -87,11 +94,12 @@
     (let [result (types/strip-null expected)]
       (when (and (types/list-type? result) (= #{:null result} (set (types/union-members expected)))
                  (shallow-element-type? (types/list-elem result)))
-        (when-let [child (checked-list-result-scope analysis expressions address result expected)]
-          (when (or (native-vector-result? analysis scopes child)
-                    (native? analysis scopes child (ids/fn-id "core.hof" :filter)
-                             '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                             '[:list a] #{}))
+        (let [child (checked-list-result-scope analysis expressions address result expected)
+              general (when (= [:list [:list :any]] result)
+                        (checked-list-result-scope analysis expressions address [:list :any] expected))]
+          (when (or (and child (native-vector-result? analysis scopes child))
+                    (when-let [filter-scope (or child general)]
+                      (native-filter? analysis scopes filter-scope)))
             expected))))))
 
 
@@ -117,10 +125,9 @@
                (native? analysis scopes scope sort-id
                         '{:coll [:union :null [:list a]] :key-fn [:fn {:item a} b #{} :unknown]}
                         '[:list a] #{}))
-      (when-let [child (checked-list-result-scope analysis expressions source rows :sequence)]
-        (when (native? analysis scopes child (ids/fn-id "core.hof" :filter)
-                       '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                       '[:list a] #{})
+      (when-let [child (or (checked-list-result-scope analysis expressions source rows :sequence)
+                           (checked-list-result-scope analysis expressions source [:list :any] :sequence))]
+        (when (native-filter? analysis scopes child)
           expected)))))
 
 

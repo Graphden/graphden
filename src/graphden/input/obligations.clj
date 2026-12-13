@@ -8,7 +8,8 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
-    [graphden.types.reference :as reference]))
+    [graphden.types.reference :as reference]
+    [graphden.types.validator :as validator]))
 
 
 (def ^:private runtime-codes #{:runtime-type-obligation :container-type-obligation})
@@ -79,14 +80,45 @@
        (every? record-field-validatable? (vals record))))
 
 
+(defn- dictionary-field?
+  [field]
+  (or (record-field-validatable? field)
+      (= [:union :null [:map :any :any]] field)
+      (and (types/refine-type? field)
+           (= :int (types/refine-base field))
+           (try (= field (validator/checked-type field))
+                (catch clojure.lang.ExceptionInfo error
+                  (when-not (= :types/unsupported-validator (:type (ex-data error)))
+                    (throw error))
+                  false)))))
+
+
 (defn materialized-dictionary?
+  "Keep the keyword key check separate. The supplied record's own
+   field validators retain the original refinements and nullable maps."
   [record dictionary]
-  (and (materializable-record? record) (keyword-map-check? dictionary)))
+  (and (keyword-map-check? dictionary) (types/record-type? record)
+       (every? keyword? (keys record)) (every? dictionary-field? (vals record))))
+
+
+(defn- non-null-record-check?
+  "For identical record fields, requiring a map also discharges the
+   corresponding nullable map check. No field may be added or dropped."
+  [narrow broad]
+  (and (types/record-type? narrow) (types/record-type? broad)
+       (not (types/type-any? types/type-var? narrow))
+       (= (set (keys narrow)) (set (keys broad)))
+       (every? (fn [[key field]]
+                 (let [expected (get broad key)]
+                   (or (= field expected)
+                       (and (types/map-type? field) (types/union-type? expected)
+                            (= #{:null field} (set (types/union-members expected))))))) narrow)))
 
 
 (defn- check-subsumes?
   [graph {:keys [trigger address]} narrow broad]
   (or (check-implies? narrow broad)
+      (and (= :container-materialization trigger) (non-null-record-check? narrow broad))
       ;; Both validators check sequential? without reading any elements.
       (and (= :field-read trigger) (untyped-list-types narrow) (untyped-list-types broad))
       (when (and (types/union-type? broad)

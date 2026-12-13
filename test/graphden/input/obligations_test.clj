@@ -198,3 +198,32 @@
                                                     [(assoc diag :expected-type rich) diag]]]
                                  (is (= [rich] (mapv :expected-type (check diagnostics)))))
                                (is (thrown? clojure.lang.ExceptionInfo (check [diag (assoc diag :expected-type :text)])))))))
+
+
+(deftest materializing-a-refined-record-retains-the-keyword-dictionary-check
+  (let [field (random-uuid)
+        address [[(random-uuid) []] [field]]
+        status [:refine :int [:and [:>= 100] [:<= 599]]]
+        record {:status status :headers [:union :null [:map :any :any]] :body :any}
+        dictionary [:union :null [:map :keyword :any]]
+        separate (fn [checks]
+                   (:obligations
+                     (obligations/separate
+                       {:scopes {[] {:configured-contract {:fields [{:id field :type record :fields []}]}}}
+                        :diagnostics (mapv #(hash-map :code :container-type-obligation
+                                                     :address address :expected-type %) checks)})))]
+    (doseq [checks [[record dictionary] [dictionary record] [dictionary record dictionary]]]
+      (is (= [[record [dictionary] :container-materialization]]
+             (mapv (juxt :expected-type :additional-types :trigger) (separate checks)))))
+    (let [narrow (assoc record :headers [:map :any :any])]
+      (doseq [checks [[record narrow] [narrow record]]]
+        (is (= [narrow] (mapv :expected-type (separate checks))))))
+    (doseq [checks [[record [:map :text :any]]
+                    [record (dissoc record :body)]
+                    [record (assoc record :headers [:map :keyword :any])]
+                    [record [:map :keyword :text]]
+                    [(assoc record :status [:refine :int [:unsupported]]) dictionary]
+                    [(assoc record :status [:fn {:arg :text} :int]) dictionary]]]
+      (is (= :conflicting-runtime-obligations
+             (try (separate checks) nil
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))

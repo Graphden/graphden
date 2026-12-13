@@ -396,6 +396,22 @@
     (filterv (comp pending :id) writers)))
 
 
+(defn replay-reference-group
+  "Restore one complete set of private reference writers. Retain the original
+   plan if any reader, history, destination or mounted callback is unproven."
+  [source plan history trusted owner names]
+  (let [rows (filterv #(and (= owner (:fn-id %)) (:ref-fn-id %)) (:binding source))
+        fields (into {} (map (juxt :id :name)) (:slot source))]
+    (if (and (seq rows) (= (count names) (count rows))
+             (= names (into #{} (map (comp fields :slot-id)) rows))
+             (= rows (pending-writers plan rows)))
+      (let [candidate (replay-claims source plan history trusted (ordinary/unary-capture-reader)
+                                     (partial reference-sites #(every? (fn [r] (<= (count (:callbacks r)) 1)) %))
+                                     rows)]
+        (if (empty? (pending-writers candidate rows)) candidate plan))
+      plan)))
+
+
 (defn- renamed-list-readers
   [target approved? alias graph owner {:keys [slot-id]}]
   (let [field (keyword (:name alias))

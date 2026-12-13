@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.offline-form-captures :as captures]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.source-origin-cells-test :as fixtures]))
 
@@ -18,3 +19,21 @@
       (is (not (routes/archived-reference-read? graph root {} [] (assoc writer :id (random-uuid)) reader)))
       (is (not (routes/archived-reference-read? graph root {} [(random-uuid)] writer reader)))
       (is (not (routes/archived-reference-read? graph root {} [] writer (assoc reader :callbacks [[:other]])))))))
+
+
+(deftest keep-reference-groups-atomic
+  (let [owner (random-uuid)
+        slots (mapv #(hash-map :id (random-uuid) :name %) ["branches" "fn-id"])
+        writers (mapv #(hash-map :fn-id owner :id (random-uuid) :slot-id (:id %) :ref-fn-id (random-uuid)) slots)
+        source {:binding writers :slot slots}
+        names (set (map :name slots))
+        plan {:exceptions (mapv #(hash-map :code :cross-reference-input :id (:id %)) writers)}
+        partial-plan (update plan :exceptions pop)
+        complete (assoc plan :exceptions [])
+        attempt (fn [original resolved]
+                  (with-redefs-fn {#'captures/replay-claims (constantly resolved)}
+                    #(captures/replay-reference-group source original nil nil owner names)))]
+    (is (identical? plan (attempt plan partial-plan)))
+    (is (identical? partial-plan (attempt partial-plan complete)))
+    (is (identical? complete (attempt plan complete)))
+    (is (identical? complete (attempt complete plan)))))

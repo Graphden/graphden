@@ -9,10 +9,11 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ambient-methods :as ambient]
+    [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-guarded-parser :as guarded]
+    [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-layout-domains :as layout-domains]
     [graphden.input.offline-layout-elements :as elements]
-    [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -239,8 +240,9 @@
         field (:slot-id writer)
         input (get-in indexed [:fns supplier :input-type-fn-id])
         name (get-in indexed [:fields field :name])
-        ports (fn [node slot] (filter #(and (empty? (:scope-path %))
-                                            (or (empty? (:target-path %)) (= slot (first (:target-path %))))) node))
+        ports (fn [node slot]
+                (filter #(and (empty? (:scope-path %))
+                              (or (empty? (:target-path %)) (= slot (first (:target-path %))))) node))
         [emitted & competitors] (ports bindings field)
         read-row (fn [selector native]
                    (let [{:keys [fn-id slot-id] :as reader} (readers selector)
@@ -276,7 +278,7 @@
         branch (get-in source [:branch 0 :id])
         stamp (when writer
                 (ordinary/archived-writer-stamp {:branch branch :writers (group-by :binding-id (:binding-version source))
-                                                :functions (group-by :fn-id (:fn-version source))} writer))]
+                                                 :functions (group-by :fn-id (:fn-version source))} writer))]
     (when (and stamp (empty? other)
                (not-any? writer [:org-id :resolver-fn-id :type-override-fn-id :required :terminal :list-append :list-closed])
                (some #(= [:cross-reference-input :binding (:id writer)] ((juxt :code :entity :id) %)) (:exceptions plan)))
@@ -337,7 +339,7 @@
                     (every?
                       (fn [[sample site]]
                         (routes/archived-reference-read? graph caller (surface/translate-arguments entries sample)
-                                                        prefix writer site))
+                                                         prefix writer site))
                       (for [sample samples site sites] [sample site]))))
                 callers)
           (set (map #(select-keys % [:fn-id :slot-id :uses]) sites)))))))
@@ -409,7 +411,7 @@
           {:owner owner :writer (:id writer) :name (get-in index [:fields field :name])
            :member member :position position :inputs #{:dispatch}
            :public-field (first (filter #(= :dispatch (:name %))
-                                       (get-in analyzed [:public-input :root :fields])))
+                                        (get-in analyzed [:public-input :root :fields])))
            :reads (mapv (fn [[[root scope] path]]
                           {:id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) scope path)
                            :fn-id root :scope-path scope :target-path path :expression-kind "projection"
@@ -425,7 +427,7 @@
         branch (get-in source [:branch 0 :id])
         stamp (when writer
                 (ordinary/archived-writer-stamp {:branch branch :writers (group-by :binding-id (:binding-version source))
-                                                :functions (group-by :fn-id (:fn-version source))} writer))]
+                                                 :functions (group-by :fn-id (:fn-version source))} writer))]
     (when (and trusted stamp (empty? others) (uuid? (:ref-fn-id writer))
                (not-any? writer [:org-id :resolver-fn-id :type-override-fn-id :required :terminal :list-append :list-closed])
                (some #(= [:cross-reference-input :binding (:id writer)] ((juxt :code :entity :id) %)) (:exceptions plan)))
@@ -502,7 +504,6 @@
                         #(filterv (fn [issue] (not= [:cross-reference-input (:id writer)] ((juxt :code :id) issue))) %))))))))))
 
 
-
 (defn- checked-plan
   [current build-plan]
   (try (or (build-plan) current)
@@ -522,23 +523,26 @@
                                              (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
            indexed (target-index target)
            snapshot-plan (checked-plan plan
-                           #(let [{:keys [rows stamp] :as proof} (graph-projections source history indexed)]
-                              (when (and (seq rows) (historical-targets? target indexed proof))
-                                (projections/install-projections plan target rows [stamp]))))
+                                       #(let [{:keys [rows stamp] :as proof} (graph-projections source history indexed)]
+                                          (when (and (seq rows) (historical-targets? target indexed proof))
+                                            (projections/install-projections plan target rows [stamp]))))
            parsed (checked-plan snapshot-plan #(parser-plan source snapshot-plan history target indexed))]
        (if trusted
          (let [selected (checked-plan parsed #(selector-plan source parsed history target indexed trusted))
                actual (migration/target-snapshot (select-keys source kinds)
-                         (update-vals (select-keys selected [:changes :additions]) #(select-keys % kinds)))]
+                                                 (update-vals (select-keys selected [:changes :additions]) #(select-keys % kinds)))]
            (let [index (target-index actual)
                  guarded (checked-plan selected #(parser-success-plan source selected history actual index trusted))]
              (if prepared
                (let [current (migration/target-snapshot (select-keys source kinds)
-                               (update-vals (select-keys guarded [:changes :additions]) #(select-keys % kinds)))
+                                                        (update-vals (select-keys guarded [:changes :additions]) #(select-keys % kinds)))
                      current-index (target-index current)
                      typed (checked-plan guarded #(layout-domains/replay source guarded current current-index trusted prepared all-targets?))
-                     restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))]
-                 (checked-plan restored #(ambient/replay source restored history current-index trusted prepared)))
+                     restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))
+                     methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))]
+                 (form-captures/replay-reference-group source methods history trusted
+                                                       (ids/fn-id "app.execution" :_partial-service-popover-body)
+                                                       #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))
                guarded)))
          parsed))
      plan)))

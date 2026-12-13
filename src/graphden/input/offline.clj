@@ -212,7 +212,9 @@
                graph-routes [(ids/fn-id "app.routes" :api-entities)]
                lexical (lexical-callbacks/replay source layout-plan original trusted graph-routes)]
            (positional-callbacks/replay source lexical original trusted
-                                        (conj graph-routes (ids/fn-id "web.crud" :api-rich-types)))))
+                                        (conj graph-routes
+                                              (ids/fn-id "web.crud" :api-rich-types)
+                                              (ids/fn-id "app.ui-components" :api-editor-configuration-plan)))))
       inherited)))
 
 

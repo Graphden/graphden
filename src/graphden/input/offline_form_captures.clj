@@ -396,6 +396,15 @@
     (filterv (comp pending :id) writers)))
 
 
+(defn unary-reference-claims
+  "Describe archived reference writers and their direct or unary callback readers."
+  [source target history writers]
+  (let [destination (memoize (partial capture-destination target))
+        trace (memoize (partial reference-sites #(every? (fn [r] (<= (count (:callbacks r)) 1)) %)
+                                target (ordinary/unary-capture-reader) destination))]
+    (ordinary/inherited-capture-claims source target history trace writers)))
+
+
 (defn replay-reference-group
   "Restore one complete set of private reference writers. Retain the original
    plan if any reader, history, destination or mounted callback is unproven."

@@ -224,7 +224,7 @@
                usages (ordinary-captures/replay-type-usages source instances original trusted)
                validation (ordinary-captures/replay-request-validation source usages original trusted)
                forms (form-captures/replay source validation original trusted)
-               results (execution-inputs/replay source forms original)
+               results (execution-inputs/replay source forms original trusted)
                compatibility (ordinary-captures/replay-compatibility-reason source results original trusted (:prepared field-domains))]
            (picker/replay source compatibility original)))
       inherited)))

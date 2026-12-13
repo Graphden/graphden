@@ -126,6 +126,37 @@
     (is (nil? (prove analysis (assoc-in expressions [address :binding-id] (random-uuid)) scopes)))))
 
 
+(deftest keys-treats-a-missing-optional-map-as-empty
+  (let [[owner getter-id binding-id] (repeatedly 3 random-uuid)
+        scope [owner []]
+        child [owner [binding-id]]
+        keys-abi (native-source "core.collections" :keys '{:map [:map k v]} '[:list k])
+        get-abi (native-source "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
+                                                         :key :any :default :any} :any)
+        path (get-in keys-abi [:argument-paths :map])
+        address [scope path]
+        expected (variables/type-in-scope scope '[:map k v])
+        port (fn [name] [child (get-in get-abi [:argument-paths name])])
+        literal (fn [type value] {:reference {:mode :literal :actual-type type} :expression {:kind :value :value value}})
+        getter {:fn-id getter-id :signature-source get-abi :signature {:return :any}
+                :bindings {(port :coll) {:binding-id (random-uuid)}
+                           (port :key) (literal :keyword :result)
+                           (port :default) (literal :null nil)}}
+        node {:declared-contract {:fields [{:id (first path) :type '[:map k v]}]}
+              :signature-source keys-abi
+              :bindings {address {:address address :binding-id binding-id :expected-type expected
+                                  :reference {:mode :value :actual-type :any}
+                                  :expression {:kind :ref :fn-id getter-id}}}}
+        graph {:scopes {[] node [binding-id] getter}}
+        domain #(lookup/keys-map-read-domain % address expected :invoke)
+        check (validator/build (domain graph))]
+    (is (nil? (check nil)))
+    (is (= {:name nil} (check {:name nil})))
+    (is (thrown? clojure.lang.ExceptionInfo (check [])))
+    (is (nil? (domain (assoc-in graph [:scopes [binding-id] :bindings (port :default)] (literal :bool false)))))
+    (is (nil? (domain (assoc-in graph [:scopes [] :declared-contract :fields 0 :type] [:map :any :any]))))))
+
+
 (def ^:private empty-source
   (native-source "core.collections" :empty? '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool))
 

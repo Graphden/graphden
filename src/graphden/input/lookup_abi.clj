@@ -378,18 +378,25 @@
 
 (defn keys-map-read-domain
   "The value binder of native keys is private to its map argument. Preserve
-   the checked key type while validating maps whose values can be arbitrary."
+   the checked key type, or keep the nil of an optional lookup into an unpinned map."
   [analysis [owner path :as address] expected op]
-  (when (and (= :invoke op) (= [keys-field] path) (types/map-type? expected) (= :text (types/map-key expected)))
+  (when (and (= :invoke op) (= [keys-field] path) (types/map-type? expected))
     (let [node (get-in analysis [:scopes (second owner)])
           {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
-          reference (get-in node [:bindings address :reference])
-          value-type (variables/type-in-scope owner 'v)]
-      (when (and (= value-type (types/map-val expected)) (= :value (:mode reference)) (= :any (:actual-type reference))
+          {:keys [reference] :as binding} (get-in node [:bindings address])
+          value-type (variables/type-in-scope owner 'v)
+          unpinned (variables/type-in-scope owner '[:map k v])]
+      (when (and (= :value (:mode reference)) (= :any (:actual-type reference))
                  (= keys-id base-fn-id (:fn-id root-entry)) (= ["core.collections" :keys] ((juxt :namespace :name) root-entry))
                  (= '{:map [:map k v]} (:args root-entry)) (= '[:list k] (:return root-entry)) (empty? (:effects root-entry))
                  (= {:map path} argument-paths))
-        (independent-dictionary-domain node value-type expected keys-field keys-field)))))
+        (or (when (and (= unpinned expected (:expected-type binding)
+                          (types/resolve (:substitution analysis) unpinned))
+                       (= '[:map k v] (:type (descriptor/find-node (:declared-contract node) path)))
+                       (empty? (:metadata-proofs node)) (optional-field-lookup? analysis binding))
+              [:union :null [:map :any :any]])
+            (when (and (= :text (types/map-key expected)) (= value-type (types/map-val expected)))
+              (independent-dictionary-domain node value-type expected keys-field keys-field)))))))
 
 
 (defn- projected-collection-domain

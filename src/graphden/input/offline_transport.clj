@@ -130,6 +130,81 @@
           (update :exceptions #(filterv (fn [issue] (not= [:cross-reference-input id] ((juxt :code :id) issue))) %))))))
 
 
+(def ^:private store (ids/fn-id "web.http" :_fresh-with-maybe-store))
+(def ^:private maybe-store (ids/fn-id "web.http" :_response-cache-maybe-store))
+(def ^:private cache-key (ids/fn-id "web.http" :_response-cache-key))
+(def ^:private store-request (ids/slot-id (ids/fn-id "web.http" :_call-base-handler) :request))
+(def ^:private store-declarations {store {:when? [:_fresh-immutable? 1]}})
+
+
+(defn- request-reads
+  "The implicit request has no binding of its own. Prove the same supplied
+   and omitted reads on each cut of the store, including the key branch."
+  [{:keys [graph latest cuts births]} uses]
+  (let [read-at (fn [cut]
+                  (:request (observations (graph cut) store [{:field :request :id :request}])))
+        readers (read-at latest)]
+    (when (and (births store) (= 16 (count readers))
+               (every? #(= readers (read-at %)) (subseq cuts >= (births store) < latest)))
+      (into #{} (map #(scoped/replay-address uses [(:uses %) [(:slot-id %)]])) readers))))
+
+
+(defn- archived-request?
+  "Match only the implicit projections emitted from the cache-key writer.
+   Unrelated rows, versions or explicit overrides cannot be superseded."
+  [{:keys [graph stamps by-owner]} plan key-row addresses]
+  (let [writer (some #(when (= (:id key-row) (:id %)) %) (get-in graph [:bindings-by-fn store]))
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        expected (when stamp
+                   (:additions (scoped/shared-writer {} (constantly nil) writer
+                                                     {:public (mapv #(hash-map :address % :source store-request) addresses)}
+                                                     nil 0 [stamp])))
+        rows (filterv #(= [store-request] (:projection-path %)) (by-owner store))
+        ids (set (map :id rows))
+        versions (filter #(ids (:input-binding-id %)) (get-in plan [:additions :input-binding-version]))]
+    (and stamp (= cache-key (:ref-fn-id writer)) (= (:id key-row) (:id writer))
+         (= 16 (count addresses) (count rows) (count ids) (count versions))
+         (= (set rows) (set (:input-binding expected)))
+         (= (set versions) (set (:input-binding-version expected)))
+         (not-any? (fn [[scope path]] (contains? (get-in plan [:mapping :binding-origins]) [[store scope] path])) addresses))))
+
+
+(defn- relay-request
+  "Feed the two invocations of the inherited encoder independently. Each
+   replaces exactly its six implicit reads. Preserve all four key reads."
+  [{:keys [by-owner] :as context} plan history writer]
+  (let [one (fn [owner target]
+              (let [[edge & more] (filter #(= target (:ref-fn-id %)) (by-owner owner))]
+                (when (and edge (empty? more) (empty? (:scope-path edge))) edge)))
+        key-row (one store cache-key)
+        value (one store fresh)
+        response (one immutable fresh)
+        scopes [[(:id value)] [(:id writer) (:id response)]]
+        paths (request-reads history (:uses context))
+        inherited (filter #(and (= "projection" (:expression-kind %))
+                                (= [] (:projection-scope-path %))
+                                (= "request" (get-in context [:fields (first (:projection-path %)) :name])))
+                          (by-owner wrapper))
+        [request & more] (distinct (map :projection-path inherited))
+        targets (set (for [scope scopes row inherited]
+                       [(into scope (:scope-path row)) (:target-path row)]))
+        carried (filter #(targets [(:scope-path %) (:target-path %)]) (by-owner store))
+        removed (set (map :id carried))
+        remaining (remove targets paths)]
+    (when (and key-row value response (= 6 (count inherited)) (= 1 (count request)) (empty? more)
+               (= 12 (count targets) (count carried) (count removed))
+               (= 4 (count remaining)) (every? #(= (:id key-row) (ffirst %)) remaining)
+               (archived-request? context plan key-row paths))
+      {:plan (-> plan
+                 (update-in [:additions :input-binding] #(filterv (fn [r] (not (removed (:id r)))) %))
+                 (update-in [:additions :input-binding-version] #(filterv (fn [r] (not (removed (:input-binding-id r)))) %)))
+       :reads (mapv (fn [scope]
+                      {:id (migration/derived-id :archived-transport-reader (:id key-row) scope request)
+                       :fn-id store :scope-path scope :target-path request :expression-kind "projection"
+                       :projection-scope-path [] :projection-path [store-request] :value-present false}) scopes)
+       :verified {:field :request :slot-id store-request :readers paths}})))
+
+
 (defn- checked-response?
   [analysis target]
   (let [address [[immutable []] [response-slot]]
@@ -165,7 +240,7 @@
                                               (and (projections at) (not (seen at))
                                                    (recur (projections at) (conj seen at)))))) readers))))
                      (groups owner)))))
-    (if (contains? groups immutable) [immutable] [encoder process-response wrapper fresh])))
+    (cond (groups immutable) [immutable] (groups store) [store] :else [encoder process-response wrapper fresh])))
 
 
 (defn- prepare-writer
@@ -197,6 +272,10 @@
       (when (and (= encoder (:fn-id reader)) (empty? (:uses reader))
                  (= #{value-slot} (routes/native-reader-slots graph reader)))
         (move-result plan result))
+
+      (and (= store (:fn-id writer)) (= maybe-store (:fn-id reader))
+           (= (ids/slot-id maybe-store :when?) (:slot-id writer) (:slot-id reader)))
+      plan
 
       (and (= immutable (:fn-id writer)) (= response-headers (:fn-id reader))
            (= response-slot (:slot-id writer) (:slot-id reader)))
@@ -230,7 +309,13 @@
                                             (assoc writer :readers
                                                    (mapv #(scoped/replay-address (:uses context) [(:uses %) [(:slot-id %)]])
                                                          (sites (:id writer))))) others))]
-              (ordinary/install-group source moved claims (partial checked? trusted verified)))))))))
+              (if (groups store)
+                (when-let [relay (relay-request context moved history (first writers))]
+                  (when (first claims)
+                    (ordinary/install-group source (:plan relay)
+                                            (update-in claims [0 :reads] into (:reads relay))
+                                            (partial checked? trusted (update verified store conj (:verified relay))))))
+                (ordinary/install-group source moved claims (partial checked? trusted verified))))))))))
 
 
 (defn- replay-group
@@ -251,4 +336,5 @@
    Verify each group independently, preserving unrelated diagnostics."
   [source plan history trusted]
   (let [encoded (replay-group source plan history trusted encoder-declarations)]
-    (replay-group source encoded history trusted cache-declarations)))
+    (replay-group source (replay-group source encoded history trusted cache-declarations)
+                  history trusted store-declarations)))

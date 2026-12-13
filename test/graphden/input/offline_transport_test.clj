@@ -1,11 +1,14 @@
 (ns graphden.input.offline-transport-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-transport :as transport]
     [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -35,12 +38,13 @@
 
 (defn- fixture
   "Exercise the encoder's fan-out with ordinary stored text functions."
-  []
+  [& [extra]]
   (let [ports (mapv #(keyword (str "branch-" %)) (range 18))
         natives {:const [:value] :legacy [:value] :combine ports
                  :options [:unencoded-response :request :brotli-quality :compressible-pattern :min-encode-size]
                  :headers [:unencoded-response :request] :body [:unencoded-response]
                  :_resp-connection-closed [:response] :_call-base-handler [:base-handler :request]}
+        natives (merge natives (:natives extra))
         targets (concat (repeat 2 :options) (repeat 3 :headers) (repeat 13 :body))
         forms (into (mapv (fn [[name names]]
                             {:name name :args (zipmap names (repeat {:type :text})) :return-type :text}) natives)
@@ -49,7 +53,7 @@
                      {:name :process-response :parent :encode-response}
                      {:name :encode-stringify-wrap :parent :process-response}
                      {:name :_fresh-response :parent :encode-stringify-wrap}])
-        module (mapv #(assoc % :namespace (if (= :const (:name %)) "core.logic" "web.http")) forms)
+        module (mapv #(assoc % :namespace (if (= :const (:name %)) "core.logic" "web.http")) (into forms (:forms extra)))
         grouped (group-by :kind (parse/parse-prepared-module (parse/prepare-module module {} {})))
         writes (into [(writer :encode-response :legacy :value {:ref-fn-id (id :_enc-final)})
                       (writer :process-response :options :unencoded-response {:ref-fn-id (id :_resp-connection-closed)})
@@ -57,7 +61,7 @@
                       (writer :encode-stringify-wrap :options :request {:type-override-fn-id (ids/primitive-fn-id :text)})]
                      (map #(writer :encode-response :options % {:value-present true :value "setting"}))
                      [:brotli-quality :min-encode-size :compressible-pattern])
-        source (-> grouped (update :binding into writes)
+        source (-> grouped (update :binding into (into writes (:writes extra)))
                    (update :fn conj {:id (ids/primitive-fn-id :text) :name "text"}) stamp)
         trusted (into {} (for [[name names] natives]
                            [(id name) {:signature {:fn-id (id name) :name name :args (zipmap names (repeat :text))
@@ -168,3 +172,55 @@
             opaque (assoc-in trusted [(id :_fresh-response) :signature :return] :any)]
         (is (= plan (transport/replay broken plan (revisions/reader-history broken #{}) trusted)))
         (is (= plan (transport/replay source plan history opaque)))))))
+
+
+(defn- store-fixture
+  []
+  (let [ports [:uri :method :encoding :query]
+        owner (id :_fresh-with-maybe-store)
+        when-row (writer :_fresh-with-maybe-store :_response-cache-maybe-store :when? {:ref-fn-id (id :_fresh-immutable?)})
+        extras {:natives {:store [:key :value :steps] :_response-cache-maybe-store [:when?]
+                          :check [:response] :key ports :extract [:request]}
+                :forms [{:name :_response-cache-key :parent :key :args (zipmap ports (repeat :extract))}
+                        {:name :_fresh-immutable? :parent :check :args {:response :_fresh-response}}
+                        {:name :_fresh-with-maybe-store :parent :store
+                         :args {:key :_response-cache-key :value :_fresh-response :steps :_response-cache-maybe-store}}]
+                :writes [when-row]}
+        {:keys [source history trusted plan]} (fixture extras)
+        baseline (transport/replay source plan history trusted)
+        key-row (some #(when (= (id :_response-cache-key) (:ref-fn-id %)) %) (:binding source))
+        stamp (some #(when (= (:id key-row) (:binding-id %)) %) (:binding-version source))
+        graph ((:graph history) 1)
+        marker (Object.)
+        args (surface/translate-arguments (surface/surface-entries owner graph) {:request marker})
+        trace (routes/forwarding-origin-index graph owner args)
+        request (ids/slot-id (id :_call-base-handler) :request)
+        public (for [{:keys [origin reader]} (:reads trace) :when (identical? marker (:value origin))]
+                 {:source request :address [(:uses reader) [(:slot-id reader)]]})
+        generated (:additions (scoped/shared-writer {} (constantly nil) key-row {:public public} nil 0 [stamp]))
+        input (migration/derived-id :input-type owner)
+        member {:id (migration/derived-id :implicit-input-member owner request) :fn-id input :slot-id request :position 4}
+        before (-> baseline
+                   (update-in [:additions :fn-slot] conj member)
+                   (update :additions #(merge-with into % (select-keys generated [:input-binding :input-binding-version]))))]
+    {:source source :history history :trusted trusted :owner owner :request request :when-row when-row :plan before}))
+
+
+(deftest store-relays-both-encoder-invocations-and-retains-key-readers
+  (let [{:keys [source history trusted owner request when-row plan]} (store-fixture)
+        after (transport/replay source plan history trusted)
+        projections (fn [p] (filter #(and (= owner (:fn-id %)) (= [request] (:projection-path %)))
+                                     (get-in p [:additions :input-binding])))
+        old (projections plan)
+        kept (filter (set old) (projections after))
+        changed (remove (set old) (projections after))]
+    (is (= [(:id when-row)] (mapv :id (:exceptions plan))))
+    (is (= 16 (count old)))
+    (is (empty? (:exceptions after)))
+    (is (= 4 (count kept)))
+    (is (= [1 2] (sort (map (comp count :scope-path) changed))))
+    (is (= after (transport/replay source after history trusted)))
+    (testing "A changed historical projection cannot be folded into the encoder"
+      (let [conflict (update-in plan [:additions :input-binding-version] conj
+                                (last (get-in plan [:additions :input-binding-version])))]
+        (is (= conflict (transport/replay source conflict history trusted)))))))

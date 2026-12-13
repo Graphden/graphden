@@ -346,15 +346,23 @@
 
 
 (defn- checked-inherited-value?
-  [target trusted restored-ports {:keys [owner writer reads member name initializer-field]} root]
+  [target trusted restored-ports {:keys [owner writer reads member name initializer-field type-port?]} root]
   (try
     (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen root target) root trusted)
           source [[root []] [(:slot-id member)]]
           node (get-in analysis [:scopes [] :bindings source])
-          routes (vals (get-in analysis [:public-input :routes]))]
+          routes (vals (get-in analysis [:public-input :routes]))
+          original (get-in target [:by-id writer])
+          mode (if (= "value" (:expression-kind original)) :literal :value)
+          exposed? (some #(= [:input-field source] ((juxt :kind :address) %)) routes)]
       (and (= :checked (:status analysis))
-           (= [owner writer :value] [(:origin-fn-id node) (:binding-id node) (get-in node [:reference :mode])])
-           (not-any? #(= [:input-field source] ((juxt :kind :address) %)) routes)
+           (if type-port?
+             (and (nil? node) exposed?
+                  (= [writer source :accepted (:type-override-fn-id original)]
+                     (mapv (get-in analysis [:scopes [] :metadata-proofs writer])
+                           [:binding-id :address :type-policy :type-override-fn-id])))
+             (and (not exposed?)
+                  (= [owner writer mode] [(:origin-fn-id node) (:binding-id node) (get-in node [:reference :mode])])))
            (or (nil? initializer-field)
                (some #(= [:input-field [[root [writer]] [initializer-field]]] ((juxt :kind :address) %)) routes))
            (every? (fn [{:keys [id scope-path target-path] :as row}]

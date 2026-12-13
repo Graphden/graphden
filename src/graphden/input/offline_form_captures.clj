@@ -2,7 +2,10 @@
   "Recover archived form readers of stored list operands and their scoped defaults."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -146,6 +149,68 @@
                 (into #{} (map #(assoc (destination graph %) ::ordinary/initializer-field initializer)) missing)))))))))
 
 
+(defn- supplied-profile?
+  [graph owner field source-keys selected sole? [args translated]]
+  (if-let [value (find args field)]
+    (let [trace (routes/forwarding-origin-index graph owner translated)]
+      (if (:complete? trace)
+        (= selected (into #{}
+                          (keep (fn [{:keys [reader origin]}]
+                                  (when (and (= :supplied (:kind origin)) (source-keys (:input-key origin))
+                                             (identical? (val value) (:value origin)))
+                                    reader)))
+                          (:reads trace)))
+        (and sole?
+             (every? (fn [reader]
+                       (some #(routes/archived-supplied-read? graph owner translated % (val value) (:uses reader) reader) source-keys))
+                     selected))))
+    true))
+
+
+(defn- type-port-sites
+  [target approved? destination graph owner {:keys [slot-id]}]
+  (let [field (some-> (get-in target [:fields slot-id :name]) keyword)]
+    (when (and field (get-in graph [:slot-map slot-id :required])
+               (contains? (:accepted (surface/surface-names owner graph)) field))
+      (when-let [{:keys [entries markers profiles]} (public-arguments graph owner)]
+        (let [selected (set (:readers (routes/supplied-reader-ownership graph owner field)))
+              absent (set (:readers (routes/absent-reader-ownership graph owner)))
+              keys (set (keys (surface/translate-arguments entries {field (markers field)})))]
+          (when (and (seq selected) (every? absent selected)
+                     (every? (partial proven-reader? target approved? graph) selected)
+                     (every? (partial supplied-profile? graph owner field keys selected (= 1 (count markers))) profiles))
+            (into #{} (map (partial destination graph)) selected)))))))
+
+
+(defn- type-port-claim
+  [target history original stamps list-uses occupied trace {:keys [id fn-id slot-id type-override-fn-id] :as writer}]
+  (let [input (get-in target [:fns fn-id :input-type-fn-id])
+        present (get-in target [:members input])
+        name (get-in target [:fields slot-id :name])
+        emitted (get-in target [:by-id id])]
+    (when (and (uuid? input) (string? name) (uuid? type-override-fn-id)
+               (= [id fn-id [] [slot-id] nil false type-override-fn-id]
+                  (mapv emitted [:id :fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id]))
+               (not-any? some? (map writer [:org-id :ref-fn-id :value :resolver-fn-id :required :terminal :list-append :list-closed]))
+               (not-any? #(= name (get-in target [:fields (:slot-id %) :name])) present))
+      (when-let [stamp (ordinary/archived-writer-stamp stamps writer)]
+        (when-let [readers (trace original fn-id writer)]
+          (when (revisions/same-readers? history fn-id writer readers trace)
+            (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id]}]
+                                         (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id))) readers)]
+              (when (every? (fn [[scope path reader]]
+                              (and (= reader (get-in target [:by-id (peek scope) :ref-fn-id]))
+                                   (not (occupied [fn-id scope path])))) ports)
+                {:owner fn-id :writer id :stamp stamp :name name :type-port? true
+                 :position (inc (reduce max -1 (keep :position present)))
+                 :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
+                 :reads (mapv (fn [[scope fields]]
+                                {:id (migration/derived-id :archived-type-port-projection id scope fields)
+                                 :fn-id fn-id :scope-path scope :target-path fields :expression-kind "projection"
+                                 :value-present false :projection-scope-path [] :projection-path [slot-id]})
+                              (sort ports))}))))))))
+
+
 (defn- install-verified
   [source plan base trusted claims]
   (loop [claims claims]
@@ -172,6 +237,26 @@
     plan))
 
 
+(defn- replay-type-ports
+  [source plan {:keys [graph latest] :as history} trusted approved? writers]
+  (if (seq writers)
+    (let [target (ordinary/index-target source plan)
+          branch (get-in source [:branch 0 :id])
+          stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                  :functions (group-by :fn-id (:fn-version source))}
+          lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+          uses (scoped/list-uses source (:by-id target) lists branch)
+          occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals (:by-id target)))
+          ancestors (into #{} (mapcat :parent-ids) (:fn source))
+          destination (memoize (partial capture-destination target))
+          trace (memoize (partial type-port-sites target approved? destination))
+          claims (into [] (comp (remove (comp ancestors :fn-id))
+                                (keep (partial type-port-claim target history (graph latest) stamps uses occupied trace)))
+                       writers)]
+      (install-verified source plan target trusted claims))
+    plan))
+
+
 (defn- pending-writers
   [plan writers]
   (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
@@ -184,7 +269,7 @@
 
 
 (defn- replay-pass
-  [source plan {:keys [graph] :as history} trusted]
+  [source plan {:keys [graph] :as history} trusted type-ports?]
   (if graph
     (let [target (ordinary/index-target source plan)
           route (ids/fn-id "app.routes" :api-value-form)
@@ -195,27 +280,32 @@
                           (when-not (= "input" (some-> error ex-data :type namespace)) (throw error)))))
           unresolved (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
           form-namespace (get-in target [:fns (ids/fn-id "app.forms" :value-form) :namespace-id])
-          writers (filterv #(and (unresolved (:id %)) (or (uuid? (:ref-fn-id %)) (true? (:value-present %)))
+          writers (filterv #(and (unresolved (:id %))
+                                 (if type-ports?
+                                   (and (nil? (:ref-fn-id %)) (false? (:value-present %)) (uuid? (:type-override-fn-id %)))
+                                   (or (uuid? (:ref-fn-id %)) (true? (:value-present %))))
                                  (= form-namespace (get-in reachable [(:fn-id %) :namespace-id]))
                                  (contains? reachable (:fn-id %))) (:binding source))]
       (if (and (uuid? form-namespace) (seq writers))
-        (let [approved? (ordinary/unary-capture-reader)
-              references (filterv (comp uuid? :ref-fn-id) writers)
-              destination (memoize (partial capture-destination target))
-              trace (memoize (partial reference-sites (partial some :item-id) target approved? destination))
-              claims (filterv some? (ordinary/inherited-capture-claims source target history trace references))
-              list-plan (install-verified source plan target trusted claims)
-              list-target (ordinary/index-target source list-plan)
-              callback-claims (filterv some? (ordinary/inherited-unary-capture-claims
-                                               source list-target history (pending-writers list-plan references)
-                                               approved? (memoize (partial capture-destination list-target))))
-              callback-plan (install-verified source list-plan list-target trusted callback-claims)
-              literals (replay-claims source callback-plan history trusted approved? literal-sites
-                                      (filterv (comp true? :value-present) writers))
-              initialized (replay-claims source literals history trusted approved? initializer-sites
-                                         (pending-writers literals references) true)]
-          (replay-claims source initialized history trusted approved? (partial reference-sites ordinary-sites?)
-                         (pending-writers initialized references)))
+        (let [approved? (ordinary/unary-capture-reader)]
+          (if type-ports?
+            (replay-type-ports source plan history trusted approved? writers)
+            (let [references (filterv (comp uuid? :ref-fn-id) writers)
+                  destination (memoize (partial capture-destination target))
+                  trace (memoize (partial reference-sites (partial some :item-id) target approved? destination))
+                  claims (filterv some? (ordinary/inherited-capture-claims source target history trace references))
+                  list-plan (install-verified source plan target trusted claims)
+                  list-target (ordinary/index-target source list-plan)
+                  callback-claims (filterv some? (ordinary/inherited-unary-capture-claims
+                                                   source list-target history (pending-writers list-plan references)
+                                                   approved? (memoize (partial capture-destination list-target))))
+                  callback-plan (install-verified source list-plan list-target trusted callback-claims)
+                  literals (replay-claims source callback-plan history trusted approved? literal-sites
+                                          (filterv (comp true? :value-present) writers))
+                  initialized (replay-claims source literals history trusted approved? initializer-sites
+                                             (pending-writers literals references) true)]
+              (replay-claims source initialized history trusted approved? (partial reference-sites ordinary-sites?)
+                             (pending-writers initialized references)))))
         plan))
     plan))
 
@@ -227,5 +317,8 @@
    independent group to the usual type checker."
   [source plan history trusted]
   (loop [current plan]
-    (let [candidate (replay-pass source current history trusted)]
-      (if (= current candidate) current (recur candidate)))))
+    (let [values (replay-pass source current history trusted false)]
+      (if (= current values)
+        (let [typed (replay-pass source values history trusted true)]
+          (if (= values typed) typed (recur typed)))
+        (recur values)))))

@@ -273,6 +273,24 @@
                     (every? #(and (= 1 (ids %)) (not (existing %))) (new-ids claim)))) claims)))
 
 
+(defn install-group
+  "Install an indivisible set of archived claims only when their generated
+   identities, names and destinations are independent and the caller proves
+   the complete indexed result. Return nil on conflict or failed verification."
+  [source plan claims verify]
+  (when (and (seq claims) (every? some? claims)
+             (= claims (independent-claims source plan claims)))
+    (let [origins (get-in plan [:mapping :binding-origins])
+          occupied (into #{} (map address)
+                         (concat (:input-binding source) (get-in plan [:changes :input-binding])
+                                 (get-in plan [:additions :input-binding])))]
+      (when-not (some (fn [{:keys [fn-id scope-path target-path] :as row}]
+                        (or (occupied (address row)) (contains? origins [[fn-id scope-path] target-path])))
+                      (mapcat :reads claims))
+        (let [candidate (install plan claims)]
+          (when (verify (index-target source candidate)) candidate))))))
+
+
 (defn- replay-writers
   [source plan history trusted writer-shape reader-shape prepare attach-public]
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))

@@ -30,6 +30,7 @@
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-transport :as transport]
     [graphden.input.offline-types :as types]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
@@ -186,7 +187,8 @@
                headers (route-assembly/replay-header-defaults source mounted original trusted)
                shell (route-assembly/replay-application-shell source headers original trusted)
                application (route-assembly/replay-application-backend source shell original)
-               ordinary (ordinary-captures/replay source application original trusted)
+               transport (transport/replay source application original trusted)
+               ordinary (ordinary-captures/replay source transport original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source ordinary original trusted)
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                row-lookups (ordinary-captures/replay-function-row-lookups source named original trusted)

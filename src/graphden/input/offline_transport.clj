@@ -1,0 +1,212 @@
+(ns graphden.input.offline-transport
+  "Recover the archived response encoder's shared lexical values."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
+
+
+(def ^:private encoder (ids/fn-id "web.http" :encode-response))
+(def ^:private process-response (ids/fn-id "web.http" :process-response))
+(def ^:private wrapper (ids/fn-id "web.http" :encode-stringify-wrap))
+(def ^:private fresh (ids/fn-id "web.http" :_fresh-response))
+(def ^:private value-slot (ids/slot-id (ids/fn-id "core.logic" :const) :value))
+
+
+(def ^:private declarations
+  {encoder {:value [:_enc-final 1] :brotli-quality [:literal 2]
+            :compressible-pattern [:literal 2] :min-encode-size [:literal 2]}
+   process-response {:unencoded-response [:_resp-connection-closed 18]}
+   wrapper {:response [:_call-base-handler 1] :request [:supplied 6]}})
+
+
+(defn- observations
+  [graph owner writers]
+  (let [entries (surface/surface-entries owner graph)
+        names (:accepted (surface/surface-names owner graph))
+        markers (zipmap (sort names) (repeatedly #(Object.)))
+        trace #(routes/forwarding-origin-index graph owner (surface/translate-arguments entries %))
+        omitted (trace {})
+        supplied (trace markers)
+        selected (fn [index {:keys [id field]}]
+                   (into #{} (keep (fn [{:keys [origin reader]}]
+                                     (when (if (= :request field)
+                                             (and (= :supplied (:kind origin))
+                                                  (identical? (:request markers) (:value origin)))
+                                             (and (= id (:binding-id origin)) (empty? (:uses origin))))
+                                       reader))) (:reads index)))
+        reads (fn [{:keys [field] :as writer}]
+                (let [sites (selected supplied writer)
+                      before (if (= :request field)
+                               (into #{} (keep #(when (and (= :absent (get-in % [:origin :kind]))
+                                                           (sites (:reader %))) (:reader %))) (:reads omitted))
+                               (selected omitted writer))]
+                  (when (and (= sites before) (seq sites)
+                             (every? #(and (empty? (:callbacks %)) (nil? (:item-id %))) sites))
+                    sites)))]
+    (when (and (:complete? omitted) (:complete? supplied))
+      (into {} (map (fn [writer] [(:id writer) (reads writer)])) writers))))
+
+
+(defn- stable-readers
+  [{:keys [graph] :as history} owner writers]
+  (let [birth (get-in history [:births owner])
+        at (fn [cut]
+             (let [original (graph cut)]
+               (when (every? (fn [{:keys [fn-id slot-id id]}]
+                               (= id (get-in original [:binding-by-fn-slot [fn-id slot-id] :id]))) writers)
+                 (observations original owner writers))))
+        sites (at (:latest history))]
+    (when (and birth sites (every? some? (vals sites))
+               (every? #(= sites (at %)) (subseq (:cuts history) >= birth < (:latest history))))
+      sites)))
+
+
+(defn- destination
+  "A migrated intermediate may already forward this exact reader. Supply
+   that projection's source once instead of shadowing its destination."
+  [{:keys [uses emitted by-owner]} {:keys [fn-id slot-id] :as reader}]
+  (let [[scope path :as direct] (scoped/replay-address uses [(:uses reader) [slot-id]])]
+    (when (and (seq scope) (= fn-id (:ref-fn-id (emitted (peek scope)))))
+      (or (some (fn [i]
+                  (let [owner (:ref-fn-id (emitted (scope i)))
+                        suffix (subvec scope (inc i))
+                        [row & more] (filter #(= [suffix path] ((juxt :scope-path :target-path) %))
+                                             (by-owner owner))]
+                    (when (and row (empty? more) (= "projection" (:expression-kind row))
+                               (= [] (:projection-scope-path row)) (= 1 (count (:projection-path row))))
+                      [(subvec scope 0 (inc i)) (:projection-path row)])))
+                (range (dec (count scope))))
+          direct))))
+
+
+(defn- claim
+  [{:keys [members fields] :as context} {:keys [id fn-id slot-id field stamp]} readers]
+  (let [input (migration/derived-id :input-type fn-id)
+        current (members input)
+        paths (set (map (partial destination context) readers))]
+    (when (and (seq paths) (not (contains? paths nil))
+               (not-any? #(= (name field) (:name (fields (:slot-id %)))) current))
+      {:owner fn-id :writer id :stamp stamp :name (name field)
+       :position (inc (reduce max -1 (keep :position current)))
+       :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
+       :reads (mapv (fn [[scope path]]
+                      {:id (migration/derived-id :archived-transport-reader id scope path)
+                       :fn-id fn-id :scope-path scope :target-path path :expression-kind "projection"
+                       :projection-scope-path [] :projection-path [slot-id] :value-present false})
+                    (sort paths))})))
+
+
+(defn- move-result
+  "The inherited const has one physical argument. Keep the original value
+   reference and its version IDs when correcting the same-frame address."
+  [plan {:keys [id fn-id slot-id stamp]}]
+  (let [before [[fn-id []] [slot-id]]
+        after [[fn-id []] [value-slot]]
+        origins (get-in plan [:mapping :binding-origins])
+        move (fn [key rows] (mapv #(cond-> % (= id (key %)) (assoc :target-path [value-slot])) rows))
+        [version & more] (filter #(= id (:input-binding-id %)) (get-in plan [:additions :input-binding-version]))]
+    (when (and (= id (get origins before)) (not (contains? origins after))
+               (not-any? #(= [fn-id [] [value-slot]] ((juxt :fn-id :scope-path :target-path) %))
+                         (get-in plan [:additions :input-binding]))
+               (= (:id stamp) (:id version)) (empty? more) (= [slot-id] (:target-path version)))
+      (-> plan
+          (update-in [:additions :input-binding] (partial move :id))
+          (update-in [:additions :input-binding-version] (partial move :input-binding-id))
+          (update-in [:mapping :binding-origins] #(-> % (dissoc before) (assoc after id)))
+          (update :exceptions #(filterv (fn [issue] (not= [:cross-reference-input id] ((juxt :code :id) issue))) %))))))
+
+
+(defn- checked?
+  [trusted groups target]
+  (every?
+    (fn [owner]
+      (let [analysis (:analysis (compile/analyze-stored (view/collect-frozen owner target) owner trusted))
+            projections (into {} (map (juxt :from :source)) (:projections analysis))
+            routes (get-in analysis [:public-input :routes])
+            public (set (map :address (vals routes)))]
+        (and (= :checked (:status analysis))
+             (every? (fn [{:keys [slot-id field readers]}]
+                       (let [root [[owner []] [slot-id]]]
+                         (and (if (= :request field)
+                                (= [:input-field true root] ((juxt :kind :whole-bindable? :address) (routes [:request])))
+                                (not (public root)))
+                              (every? (fn [[scope path]]
+                                        (loop [at [[owner scope] path] seen #{}]
+                                          (or (= root at)
+                                              (and (projections at) (not (seen at))
+                                                   (recur (projections at) (conj seen at)))))) readers))))
+                     (groups owner)))))
+    [encoder process-response wrapper fresh]))
+
+
+(defn- prepare-writer
+  [{:keys [stamps emitted graph]} writer]
+  (let [{:keys [id slot-id fn-id ref-fn-id value-present value]} writer
+        field (keyword (get-in graph [:slot-map slot-id :name]))
+        [source expected] (get-in declarations [fn-id field])
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        row (emitted id)
+        kind (cond value-present "value" ref-fn-id "ref")]
+    (when (and stamp expected row
+               (= [fn-id [] [slot-id] kind ref-fn-id value]
+                  (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :value]))
+               (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :list-append :list-closed]))
+               (case source
+                 :literal (and value-present (nil? ref-fn-id))
+                 :supplied (and (not value-present) (nil? ref-fn-id) (uuid? (:type-override-fn-id writer)))
+                 (= ref-fn-id (ids/fn-id "web.http" source))))
+      (assoc writer :field field :expected expected :stamp stamp))))
+
+
+(defn- recover
+  [source plan history trusted candidates]
+  (let [graph ((:graph history) (:latest history))
+        branch (get-in source [:branch 0 :id])
+        rows (get-in plan [:additions :input-binding])
+        emitted (into {} (map (juxt :id identity)) rows)
+        lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+        context {:graph graph :stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                                      :functions (group-by :fn-id (:fn-version source))}
+                 :fields (:slot-map graph) :emitted emitted :by-owner (group-by :fn-id rows)
+                 :members (group-by :fn-id (get-in plan [:additions :fn-slot]))
+                 :uses (scoped/list-uses source emitted lists branch)}
+        writers (mapv (partial prepare-writer context) candidates)
+        groups (group-by :fn-id writers)]
+    (when (and (every? some? writers)
+               (= (update-vals declarations (comp set keys)) (update-vals groups #(set (map :field %)))))
+      (let [sites (into {} (mapcat (fn [[owner entries]] (stable-readers history owner entries))) groups)
+            [result] (filter #(= :value (:field %)) writers)
+            reader (first (sites (:id result)))
+            others (remove #{result} writers)]
+        (when (and (every? #(= (:expected %) (count (sites (:id %)))) writers)
+                   (= encoder (:fn-id reader)) (empty? (:uses reader))
+                   (= #{value-slot} (routes/native-reader-slots graph reader)))
+          (when-let [moved (move-result plan result)]
+            (let [claims (mapv #(claim context % (sites (:id %))) others)
+                  verified (group-by :fn-id
+                                     (map (fn [writer]
+                                            (assoc writer :readers
+                                                   (mapv #(scoped/replay-address (:uses context) [(:uses %) [(:slot-id %)]])
+                                                         (sites (:id writer))))) others))]
+              (ordinary/install-group source moved claims (partial checked? trusted verified)))))))))
+
+
+(defn replay
+  "Restore the inherited encoder, request and response writers together.
+   A changed archived route or an occupied destination leaves the plan intact."
+  [source plan history trusted]
+  (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        candidates (filterv #(and (declarations (:fn-id %)) (issues (:id %))) (:binding source))]
+    (if (and (:graph history) (= (reduce + (map count (vals declarations))) (count candidates)))
+      (try (or (recover source plan history trusted candidates) plan)
+           (catch clojure.lang.ExceptionInfo error
+             (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+               plan
+               (throw error))))
+      plan)))

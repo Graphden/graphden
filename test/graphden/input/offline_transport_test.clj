@@ -1,9 +1,11 @@
 (ns graphden.input.offline-transport-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-transport :as transport]
+    [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -108,3 +110,61 @@
                                           (assoc (first (:binding-version source))
                                                  :id (random-uuid) :binding-id (:id (first writes))))
                                   plan history trusted)))))
+
+
+(defn- cache-fixture
+  []
+  (let [shape {:status :int :headers :jsonb :body :any}
+        forms [{:name :ring-response-shape :namespace "core.system" :type shape}
+               {:name :_fresh-response :args {:control {:type :text}} :return-type :ring-response-shape}
+               {:name :_response-headers :args {:response {:type :ring-response-shape}} :return-type :text}
+               {:name :response-immutable? :args {:value {:type :text}} :return-type :bool}
+               {:name :_fresh-immutable? :parent :response-immutable? :args {:value :_response-headers}}]
+        module (mapv #(merge {:namespace "web.http"} %) forms)
+        grouped (group-by :kind (parse/parse-prepared-module (parse/prepare-module module {} {})))
+        response (writer :_fresh-immutable? :_response-headers :response {:ref-fn-id (id :_fresh-response)})
+        native (fn [name args result]
+                 [(id name) {:signature {:fn-id (id name) :name name :args args :return result :effects #{}}
+                             :impl (constantly nil)}])
+        trusted (into {} [(native :_fresh-response {:control :text} shape)
+                          (native :_response-headers {:response shape} :text)
+                          (native :response-immutable? {:value :text} :bool)])
+        source (-> grouped (update :binding conj response)
+                   (update :fn into (map #(hash-map :id (ids/primitive-fn-id %) :name (name %)) ids/primitive-names))
+                   stamp)]
+    {:source source :trusted trusted :response response :history (revisions/reader-history source #{})
+     :plan (migration/plan source)}))
+
+
+(deftest cache-predicate-retains-the-typed-fresh-response
+  (let [{:keys [source trusted history response plan]} (cache-fixture)
+        after (transport/replay source plan history trusted)
+        [read] (filter #(= "projection" (:expression-kind %)) (get-in after [:additions :input-binding]))
+        [edge] (filter #(= (id :_response-headers) (:ref-fn-id %)) (:binding source))
+        field [(:slot-id response)]]
+    (is (= [(:id response)] (mapv :id (:exceptions plan))))
+    (is (empty? (:exceptions after)))
+    (is (= [(:fn-id response) [(:id edge)] field [] field]
+           ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) read)))
+    (is (= [1] (mapv :change-revision (filter #(= (:id read) (:input-binding-id %))
+                                             (get-in after [:additions :input-binding-version])))))
+    (is (= after (transport/replay source after history trusted)))
+    (testing "Only the fresh response input remains public"
+      (let [owner (:fn-id response)
+            target (migration/target-snapshot source after)
+            index #(into {} (map (juxt :id identity)) (target %))
+            frozen (view/collect-frozen owner {:fns (index :fn) :fields (index :slot)
+                                               :members (group-by :fn-id (:fn-slot target))
+                                               :bindings (group-by :fn-id (:input-binding target))})
+            {:keys [analysis]} (compile/analyze-stored frozen owner trusted)
+            binding (get-in analysis [:scopes [] :bindings [[owner []] field]])]
+        (is (= {[] :input-record [:response] :reference-inputs [:response :control] :input-field}
+               (update-vals (get-in analysis [:public-input :routes]) :kind)))
+        (is (= {:status :int :headers :jsonb :body :any}
+               (:expected-type binding) (get-in binding [:reference :actual-type])))))
+    (testing "A missing contract on either side keeps the original exception"
+      (let [erase-type #(cond-> % (= (:id %) (:slot-id response)) (assoc :type-fn-id (ids/primitive-fn-id :any)))
+            broken (update source :slot (partial mapv erase-type))
+            opaque (assoc-in trusted [(id :_fresh-response) :signature :return] :any)]
+        (is (= plan (transport/replay broken plan (revisions/reader-history broken #{}) trusted)))
+        (is (= plan (transport/replay source plan history opaque)))))))

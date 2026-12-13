@@ -1,5 +1,5 @@
 (ns graphden.input.offline-transport
-  "Recover the archived response encoder's shared lexical values."
+  "Recover archived lexical values in the response encoder and cache predicate."
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
@@ -8,21 +8,29 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (def ^:private encoder (ids/fn-id "web.http" :encode-response))
 (def ^:private process-response (ids/fn-id "web.http" :process-response))
 (def ^:private wrapper (ids/fn-id "web.http" :encode-stringify-wrap))
 (def ^:private fresh (ids/fn-id "web.http" :_fresh-response))
+(def ^:private immutable (ids/fn-id "web.http" :_fresh-immutable?))
+(def ^:private response-headers (ids/fn-id "web.http" :_response-headers))
+(def ^:private response-slot (ids/slot-id response-headers :response))
 (def ^:private value-slot (ids/slot-id (ids/fn-id "core.logic" :const) :value))
 
 
-(def ^:private declarations
+(def ^:private encoder-declarations
   {encoder {:value [:_enc-final 1] :brotli-quality [:literal 2]
             :compressible-pattern [:literal 2] :min-encode-size [:literal 2]}
    process-response {:unencoded-response [:_resp-connection-closed 18]}
    wrapper {:response [:_call-base-handler 1] :request [:supplied 6]}})
+
+
+(def ^:private cache-declarations
+  {immutable {:response [:_fresh-response 1]}})
 
 
 (defn- observations
@@ -122,6 +130,20 @@
           (update :exceptions #(filterv (fn [issue] (not= [:cross-reference-input id] ((juxt :code :id) issue))) %))))))
 
 
+(defn- checked-response?
+  [analysis target]
+  (let [address [[immutable []] [response-slot]]
+        {:keys [reference expected-type expression]} (get-in analysis [:scopes [] :bindings address])]
+    (and (= (ids/fn-id "core.system" :ring-response-shape)
+            (get-in target [:fields response-slot :type-fn-id]))
+         (= {:kind :ref :fn-id fresh} expression)
+         (= :value (:mode reference))
+         (types/record-type? expected-type)
+         (= #{:status :headers :body} (set (keys expected-type)))
+         (types/record-type? (:actual-type reference))
+         (types/subtype? (:actual-type reference) expected-type))))
+
+
 (defn- checked?
   [trusted groups target]
   (every?
@@ -131,6 +153,7 @@
             routes (get-in analysis [:public-input :routes])
             public (set (map :address (vals routes)))]
         (and (= :checked (:status analysis))
+             (or (not= immutable owner) (checked-response? analysis target))
              (every? (fn [{:keys [slot-id field readers]}]
                        (let [root [[owner []] [slot-id]]]
                          (and (if (= :request field)
@@ -142,11 +165,11 @@
                                               (and (projections at) (not (seen at))
                                                    (recur (projections at) (conj seen at)))))) readers))))
                      (groups owner)))))
-    [encoder process-response wrapper fresh]))
+    (if (contains? groups immutable) [immutable] [encoder process-response wrapper fresh])))
 
 
 (defn- prepare-writer
-  [{:keys [stamps emitted graph]} writer]
+  [{:keys [stamps emitted graph declarations]} writer]
   (let [{:keys [id slot-id fn-id ref-fn-id value-present value]} writer
         field (keyword (get-in graph [:slot-map slot-id :name]))
         [source expected] (get-in declarations [fn-id field])
@@ -164,15 +187,32 @@
       (assoc writer :field field :expected expected :stamp stamp))))
 
 
+(defn- prepare-group
+  [graph plan writers sites]
+  (let [[writer] writers
+        [result] (filter #(= :value (:field %)) writers)
+        reader (first (sites (:id (or result writer))))]
+    (cond
+      result
+      (when (and (= encoder (:fn-id reader)) (empty? (:uses reader))
+                 (= #{value-slot} (routes/native-reader-slots graph reader)))
+        (move-result plan result))
+
+      (and (= immutable (:fn-id writer)) (= response-headers (:fn-id reader))
+           (= response-slot (:slot-id writer) (:slot-id reader)))
+      plan)))
+
+
 (defn- recover
-  [source plan history trusted candidates]
+  [source plan history trusted declarations candidates]
   (let [graph ((:graph history) (:latest history))
         branch (get-in source [:branch 0 :id])
         rows (get-in plan [:additions :input-binding])
         emitted (into {} (map (juxt :id identity)) rows)
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-        context {:graph graph :stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
-                                      :functions (group-by :fn-id (:fn-version source))}
+        context {:graph graph :declarations declarations
+                 :stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                          :functions (group-by :fn-id (:fn-version source))}
                  :fields (:slot-map graph) :emitted emitted :by-owner (group-by :fn-id rows)
                  :members (group-by :fn-id (get-in plan [:additions :fn-slot]))
                  :uses (scoped/list-uses source emitted lists branch)}
@@ -181,13 +221,9 @@
     (when (and (every? some? writers)
                (= (update-vals declarations (comp set keys)) (update-vals groups #(set (map :field %)))))
       (let [sites (into {} (mapcat (fn [[owner entries]] (stable-readers history owner entries))) groups)
-            [result] (filter #(= :value (:field %)) writers)
-            reader (first (sites (:id result)))
-            others (remove #{result} writers)]
-        (when (and (every? #(= (:expected %) (count (sites (:id %)))) writers)
-                   (= encoder (:fn-id reader)) (empty? (:uses reader))
-                   (= #{value-slot} (routes/native-reader-slots graph reader)))
-          (when-let [moved (move-result plan result)]
+            others (remove #(= :value (:field %)) writers)]
+        (when (every? #(= (:expected %) (count (sites (:id %)))) writers)
+          (when-let [moved (prepare-group graph plan writers sites)]
             (let [claims (mapv #(claim context % (sites (:id %))) others)
                   verified (group-by :fn-id
                                      (map (fn [writer]
@@ -197,16 +233,22 @@
               (ordinary/install-group source moved claims (partial checked? trusted verified)))))))))
 
 
-(defn replay
-  "Restore the inherited encoder, request and response writers together.
-   A changed archived route or an occupied destination leaves the plan intact."
-  [source plan history trusted]
+(defn- replay-group
+  [source plan history trusted declarations]
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
         candidates (filterv #(and (declarations (:fn-id %)) (issues (:id %))) (:binding source))]
     (if (and (:graph history) (= (reduce + (map count (vals declarations))) (count candidates)))
-      (try (or (recover source plan history trusted candidates) plan)
+      (try (or (recover source plan history trusted declarations candidates) plan)
            (catch clojure.lang.ExceptionInfo error
              (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                plan
                (throw error))))
       plan)))
+
+
+(defn replay
+  "Recover the encoder before the cache predicate that consumes its output.
+   Verify each group independently, preserving unrelated diagnostics."
+  [source plan history trusted]
+  (let [encoded (replay-group source plan history trusted encoder-declarations)]
+    (replay-group source encoded history trusted cache-declarations)))

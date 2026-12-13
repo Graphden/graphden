@@ -111,6 +111,22 @@
     (is (nil? (check (assoc-in analysis [:scopes [] :bindings reader :reference :source] reader))))))
 
 
+(deftest stored-path-vectors-retain-their-shallow-element-contract
+  (let [[owner writer field] (repeatedly 3 random-uuid)
+        address [[owner []] [field]]
+        expected [:list [:union :int :keyword :text]]
+        check (fn [value row-value]
+                (let [row {:id writer :fn-id owner :target-path [field] :expression-kind "value"
+                           :value-present true :value row-value}
+                      bound {:binding-id writer :origin-fn-id owner :expected-type expected
+                             :reference {:mode :literal :actual-type [:list :any]}}
+                      analysis {::ir/input-bindings {writer row} :scopes {[] {:bindings {address bound}}}}]
+                  (#'ir/stored-list-read analysis {address {:op :literal :type expected :value value}} {} address expected)))]
+    (is (= expected (check [:headers "Connection"] [:headers "Connection"])))
+    (is (nil? (check [:headers nil] [:headers nil])))
+    (is (nil? (check [:headers "Connection"] [:headers "Accept"])))))
+
+
 (deftest a-projected-stored-constant-retains-the-nullable-record-check
   (let [[owner target writer literal-writer field port] (repeatedly 6 random-uuid)
         root [owner []]

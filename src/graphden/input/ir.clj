@@ -654,6 +654,18 @@
       domain)))
 
 
+(defn- checked-stored-list-literal?
+  [value domain]
+  (when (list-domain/shallow-element-type? (types/list-elem domain))
+    (try
+      (validator/validate! domain value)
+      true
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (= :execution-error/type-mismatch (:type (ex-data error)))
+          (throw error))
+        false))))
+
+
 (defn- stored-list-read
   [analysis expressions scopes [scope field :as address] expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
@@ -691,7 +703,8 @@
           :literal
           (when (and (= :literal (:mode reference)) (= "value" (:expression-kind row))
                      (:value-present row) (vector? value) (= value (:value row))
-                     (types/subtype? (:actual-type reference) expected))
+                     (or (types/subtype? (:actual-type reference) expected)
+                         (checked-stored-list-literal? value domain)))
             expected)
           nil)))))
 

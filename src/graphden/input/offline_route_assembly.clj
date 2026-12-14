@@ -500,40 +500,48 @@
     plan))
 
 
+(defn- replay-one-application-backend
+  [source plan history graph stamps [owner parent]]
+  (let [holder (ids/fn-id "storage.protocol" :storage-query-call)
+        field (ids/slot-id holder :storage-query)
+        backend (ids/fn-id "storage.pg" :pg-query)
+        writer (get-in graph [:binding-by-fn-slot [owner field]])
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        target (migration/target-snapshot source plan)
+        indexed (context-index target)
+        input (get-in indexed [:fns owner :input-type-fn-id])
+        stored (some #(when (= (:id writer) (:id %)) %) (get-in indexed [:bindings owner]))
+        original-field (get-in graph [:slot-map field])
+        readers (fn [original _ _]
+                  (when (and (get-in original [:fn-map backend])
+                             (= [parent] (get-in original [:fn-map owner :parent-ids]))
+                             (= original-field (get-in original [:slot-map field])))
+                    field))]
+    (if (and stamp (= backend (:ref-fn-id writer))
+             (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
+             (= [owner [] [field] "ref" backend]
+                (mapv stored [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+             (uuid? input) (contains? (:fns indexed) input)
+             (= "storage-query" (:name original-field) (get-in indexed [:fields field :name]))
+             (= (:type-fn-id original-field) (get-in indexed [:fields field :type-fn-id]))
+             (not-any? #(= "storage-query" (get-in indexed [:fields (:slot-id %) :name]))
+                       (get-in indexed [:members input]))
+             (revisions/same-readers? history owner writer field readers))
+      (let [declared (append-member plan target input field stamp :archived-application-backend-member-version)]
+        (if (= declared plan)
+          plan
+          (update declared :exceptions
+                  #(filterv (fn [{:keys [code id]}]
+                              (not (and (= :cross-reference-input code) (= (:id writer) id)))) %))))
+      plan)))
+
+
 (defn replay-application-backend
-  "Declare the original backend field on the application that binds it."
+  "Declare the original backend field on each packaged application that binds it."
   [source plan history]
   (if-let [graph (when (:graph history) ((:graph history) (:latest history)))]
-    (let [holder (ids/fn-id "storage.protocol" :storage-query-call)
-          field (ids/slot-id holder :storage-query)
-          backend (ids/fn-id "storage.pg" :pg-query)
-          writer (get-in graph [:binding-by-fn-slot [app-handler field]])
-          stamp (ordinary/archived-writer-stamp (immutable-writer-stamps source) writer)
-          target (migration/target-snapshot source plan)
-          indexed (context-index target)
-          input (get-in indexed [:fns app-handler :input-type-fn-id])
-          stored (some #(when (= (:id writer) (:id %)) %) (get-in indexed [:bindings app-handler]))
-          original-field (get-in graph [:slot-map field])
-          readers (fn [original _ _]
-                    (when (and (get-in original [:fn-map backend])
-                               (= [ring-response] (get-in original [:fn-map app-handler :parent-ids]))
-                               (= original-field (get-in original [:slot-map field])))
-                      field))]
-      (if (and stamp (= backend (:ref-fn-id writer))
-               (not-any? some? (map writer [:org-id :type-override-fn-id :resolver-fn-id :required :terminal :list-append :list-closed]))
-               (= [app-handler [] [field] "ref" backend]
-                  (mapv stored [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
-               (uuid? input) (contains? (:fns indexed) input)
-               (= "storage-query" (:name original-field) (get-in indexed [:fields field :name]))
-               (= (:type-fn-id original-field) (get-in indexed [:fields field :type-fn-id]))
-               (not-any? #(= "storage-query" (get-in indexed [:fields (:slot-id %) :name]))
-                         (get-in indexed [:members input]))
-               (revisions/same-readers? history app-handler writer field readers))
-        (let [declared (append-member plan target input field stamp :archived-application-backend-member-version)]
-          (if (= declared plan)
-            plan
-            (update declared :exceptions
-                    #(filterv (fn [{:keys [code id]}]
-                                (not (and (= :cross-reference-input code) (= (:id writer) id)))) %))))
-        plan))
+    (let [stamps (immutable-writer-stamps source)
+          mcp [(ids/fn-id "app.mcp" :_mcp-ring-response) (ids/fn-id "web.ring-adapter" :router-result-or-nil)]]
+      (reduce #(replay-one-application-backend source %1 history graph stamps %2) plan
+              [[app-handler ring-response] mcp]))
     plan))

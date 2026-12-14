@@ -74,20 +74,26 @@
 
 (defn- compile-map
   [t path seen]
-  (let [key-check (compile-type (types/map-key t) (conj path :key) seen)
+  (let [key-type (types/map-key t)
+        key-check (compile-type key-type (conj path :key) seen)
         value-type (types/map-val t)
         val-check (when-not (= :any value-type) (compile-type value-type (conj path :value) seen))]
     (fn [value p]
       (if (map? value)
         ;; Dynamic keys may themselves be secret input. Use entry positions,
         ;; not key contents, in diagnostics. Untyped values need no reads.
-        (if val-check
+        (cond
+          val-check
           (into [] (mapcat (fn [[i [k v]]]
                              (concat (key-check k (conj p i :key))
                                      (val-check v (conj p i :value)))))
                 (map-indexed vector value))
+
+          (not= :any key-type)
           (into [] (mapcat (fn [[i key]] (key-check key (conj p i :key))))
-                (map-indexed vector (keys value))))
+                (map-indexed vector (keys value)))
+
+          :else [])
         (error p :type-mismatch)))))
 
 

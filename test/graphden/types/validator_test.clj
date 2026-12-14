@@ -86,6 +86,14 @@
                 (catch clojure.lang.ExceptionInfo error (ex-data error)))))))
 
 
+(deftest unconstrained-map-validation-does-not-enumerate-keys
+  (let [unread (proxy [clojure.lang.APersistentMap] []
+                 (seq [] (throw (ex-info "Enumerated an unconstrained map" {}))))
+        check (validator/build [:map :any :any])]
+    (is (identical? unread (check unread)))
+    (is (thrown? clojure.lang.ExceptionInfo (check [])))))
+
+
 (deftest unconstrained-refinement-still-checks-its-base-type
   (let [check (validator/build [:refine :text [:any]])]
     (is (= "" (check "")))

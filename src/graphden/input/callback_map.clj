@@ -13,6 +13,7 @@
 
 
 (def ^:private tag "graphden.input/callback-envelope/2")
+(def ^:private packed-tag "graphden.input/callback-envelope/3")
 (def ^:private domain [:map :any :any])
 (def ^:private handler-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)])
 (def selector-id (ids/fn-id "core.collections" :_callback-envelope-value))
@@ -67,11 +68,29 @@
         (conj ids locals forwarded)))))
 
 
-(defn- entries
+(defn entries
+  "Read occurrence identities without opening their generated operands."
   [{:keys [constraint]}]
-  (when (and (vector? constraint) (= 2 (count constraint)) (= tag (first constraint))
-             (vector? (peek constraint)))
-    (into [] (keep receipt-entry) (peek constraint))))
+  (when (and (vector? constraint) (vector? (second constraint))
+             (or (= [tag 2] [(first constraint) (count constraint)])
+                 (= [packed-tag 3] [(first constraint) (count constraint)])))
+    (into [] (keep receipt-entry) (second constraint))))
+
+
+(defn packed?
+  [{:keys [constraint]}]
+  (and (vector? constraint) (= packed-tag (first constraint))))
+
+
+(defn pack
+  "Store the generated selector operands alongside the existing receipt."
+  [row selectors]
+  (assoc row :constraint [packed-tag (second (:constraint row)) selectors]))
+
+
+(defn unpack
+  [row]
+  (assoc row :constraint [tag (second (:constraint row))]))
 
 
 (defn references

@@ -1,7 +1,11 @@
 (ns graphden.input.read-view-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.read-view :as view]))
+    [graphden.input.callback-map :as callback-map]
+    [graphden.input.callback-storage :as callback-storage]
+    [graphden.input.migration :as migration]
+    [graphden.input.read-view :as view]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- type-closure
@@ -31,3 +35,56 @@
     (is (= :stored-input-function-limit (rejection-code root (type-closure root 1025))))
     (is (= :stored-input-function-limit (rejection-code root inheritance)))
     (is (= :stored-input-function-limit (rejection-code root stored-bodies)))))
+
+
+(deftest compact-selectors-retain-exact-scoped-operands
+  (let [owner (random-uuid)
+        writer (random-uuid)
+        caller (random-uuid)
+        scope [(random-uuid) (random-uuid)]
+        path [(random-uuid)]
+        fallback-field (random-uuid)
+        carrier (migration/derived-id :callback-envelope-input owner writer)
+        arg (migration/derived-id :callback-envelope-field owner writer)
+        selector-type callback-map/selector-id
+        selector-id (migration/derived-id :callback-envelope-lookup owner scope path)
+        scoped-binding {:id selector-id :fn-id owner :scope-path scope :target-path path
+                        :expression-kind "ref" :ref-fn-id selector-type :value-present false}
+        operand-ids (mapv #(callback-storage/operand-id selector-id %) callback-storage/ports)
+        literals [{:expression-kind "projection" :value-present false
+                   :projection-scope-path [] :projection-path [arg]}
+                  {:expression-kind "value" :value-present true :value (first path)}
+                  {:expression-kind "value" :value-present true :value :query}
+                  {:expression-kind "projection" :value-present false
+                   :projection-scope-path (subvec scope 0 1) :projection-path [fallback-field]}]
+        operands (mapv (fn [id port payload]
+                         (merge {:id id :fn-id owner :scope-path (conj scope selector-id)
+                                 :target-path [(ids/slot-id selector-type port)]}
+                                payload))
+                       operand-ids callback-storage/ports literals)
+        row {:id owner :constraint (callback-map/declaration writer caller carrier
+                                                             (conj operand-ids selector-id) {})}
+        unpacked {:fns {owner row selector-type {:id selector-type} carrier {:id carrier}}
+                  :fields {arg {:id arg :name "arg"}}
+                  :members {carrier [{:fn-id carrier :slot-id arg}]}
+                  :bindings {owner (conj operands scoped-binding)}}
+        indexed (assoc unpacked :bindings (into {} (map (juxt :id identity)) (get-in unpacked [:bindings owner])))
+        encoded (callback-storage/encode-selector indexed owner (first (callback-map/entries row)) scoped-binding)
+        packed (-> unpacked
+                   (assoc-in [:fns owner] (callback-map/pack row [encoded]))
+                   (assoc-in [:bindings owner] [scoped-binding]))
+        collect #(dissoc (view/collect-frozen owner %) :snapshot-id)]
+    (is (= [(str selector-id) ["uuid" (str (first path))] ["keyword" "query"] [1 (str fallback-field)]]
+           encoded))
+    (is (= (collect unpacked) (collect packed)))
+    (is (= (collect (assoc-in unpacked [:bindings owner] []))
+           (collect (assoc-in packed [:bindings owner] []))))
+    (is (= :invalid-callback-envelope
+           (rejection-code owner (update-in packed [:bindings owner] conj (first operands)))))
+    (is (= :invalid-callback-envelope
+           (rejection-code owner (assoc-in packed [:fns owner :constraint 2] [encoded encoded]))))
+    (is (= :invalid-callback-envelope
+           (rejection-code owner (assoc-in packed [:fns owner :constraint 2 0 3 0] (count scope)))))
+    (is (nil? (callback-storage/encode-selector
+                (assoc-in indexed [:bindings (last operand-ids) :description] "authored")
+                owner (first (callback-map/entries row)) scoped-binding)))))

@@ -5,6 +5,7 @@
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.authority :as authority]
     [graphden.input.callback-map :as callback-map]
+    [graphden.input.callback-storage :as callback-storage]
     [graphden.input.context :as context]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
@@ -102,7 +103,7 @@
         descriptors (- (count fns) (count executable))
         empty-members (into {} (map #(vector % [])) (keep :input-type-fn-id (vals fns)))]
     (when (> descriptors max-descriptors) (context/reject! :stored-input-function-limit {}))
-    (context/build-context (assoc view :members (merge empty-members members)))))
+    (context/build-context (callback-storage/expand (assoc view :members (merge empty-members members))))))
 
 
 (defn collect-frozen

@@ -6,6 +6,7 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.renames :as renames]
     [graphden.input.callback-map :as callback-map]
+    [graphden.input.callback-storage :as callback-storage]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-query-key :as query-key]
@@ -556,6 +557,79 @@
   [entity foreign row stamp]
   (assoc (merge row (select-keys stamp stamp-keys))
          foreign (:id row) :id (migration/derived-id :callback-envelope-version entity (:id row) (:id stamp))))
+
+
+(defn- compact-selector
+  [{:keys [view operand-versions source-ids]} target receipt stamp selector]
+  (when-let [encoded (callback-storage/encode-selector view target receipt selector)]
+    (let [ids (mapv #(callback-storage/operand-id (:id selector) %) callback-storage/ports)
+          same-birth? (fn [id]
+                        (let [[version & later] (operand-versions id)
+                              expected (copy-version :input-binding :input-binding-id
+                                                     (get-in view [:bindings id]) stamp)]
+                          (and (empty? later) (= expected version)
+                               (not (source-ids id)) (not (source-ids (:id version))))))]
+      (when (and (same-birth? (:id selector)) (every? same-birth? ids))
+        {:encoded encoded :operands ids}))))
+
+
+(defn- compact-callback
+  [{:keys [source-rows function-versions planned-versions selectors] :as data}
+   {:keys [id constraint] :as row}]
+  (let [[receipt & extra] (callback-map/entries row)
+        [writer] receipt
+        [original & later] (function-versions id)
+        [version & duplicate] (planned-versions id)]
+    (when (and receipt (empty? extra) (not (callback-map/packed? row)) original
+               (empty? later) version (empty? duplicate)
+               (= (:id original) (:id version))
+               (nil? (:deleted-at original)) (= (:branch data) (:branch-id original))
+               (= constraint (:constraint version)))
+      (when-let [stamp (stable-binding data (source-rows writer))]
+        (let [selected (into []
+                             (keep (partial compact-selector data id receipt stamp))
+                             (selectors id))]
+          (when (seq selected)
+            {:owner id
+             :constraint (:constraint (callback-map/pack row (mapv :encoded selected)))
+             :operands (into #{} (mapcat :operands) selected)}))))))
+
+
+(defn compact-selectors
+  "Pack only generated selector operands whose identities and historical rows
+   are reproduced exactly. Run after the final archive replay."
+  [source {:keys [additions changes] :as plan}]
+  (let [added-bindings (:input-binding additions)
+        source-ids (into #{} (map :id) (concat (:input-binding source) (:input-binding-version source)))
+        data {:branch (get-in source [:branch 0 :id])
+              :source-rows (into {} (map (juxt :id identity)) (:binding source))
+              :source-ids source-ids
+              :versions (group-by :binding-id (:binding-version source))
+              :operand-versions (group-by :input-binding-id (:input-binding-version additions))
+              :function-versions (group-by :fn-id (:fn-version source))
+              :planned-versions (group-by :fn-id (:fn-version changes))
+              :selectors (group-by :fn-id (filter #(= selector (:ref-fn-id %)) added-bindings))
+              :view {:members (group-by :fn-id (:fn-slot additions))
+                     :fields (into {} (map (juxt :id identity)) (:slot additions))
+                     :bindings (into {} (keep (fn [[id [row & extra]]]
+                                                (when (empty? extra) [id row])))
+                                     (group-by :id added-bindings))}}
+        selected (into [] (keep (partial compact-callback data)) (:fn changes))]
+    (if (seq selected)
+      (let [constraints (into {} (map (juxt :owner :constraint)) selected)
+            removed (into #{} (mapcat :operands) selected)
+            attach (fn [id-key rows]
+                     (mapv #(if-let [constraint (constraints (id-key %))]
+                              (assoc % :constraint constraint)
+                              %) rows))]
+        (-> plan
+            (update-in [:changes :fn] (partial attach :id))
+            (update-in [:changes :fn-version] (partial attach :fn-id))
+            (update-in [:additions :input-binding] #(filterv (complement (comp removed :id)) %))
+            (update-in [:additions :input-binding-version]
+                       #(filterv (complement (comp removed :input-binding-id)) %))
+            (update-in [:mapping :binding-origins] #(into {} (remove (comp removed val)) %))))
+      plan)))
 
 
 (defn- add-rows

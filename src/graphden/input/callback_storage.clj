@@ -1,0 +1,173 @@
+(ns graphden.input.callback-storage
+  "Expand compact, generated callback selector operands inside a read snapshot."
+  (:require
+    [graphden.input.callback-map :as callback-map]
+    [graphden.input.context :as context]
+    [graphden.input.migration :as migration]
+    [graphden.input.rows :as rows]
+    [graphden.packages.records.ids :as ids]))
+
+
+(def ports [:envelope :preferred :secondary :fallback])
+
+
+(defn operand-id
+  [selector port]
+  (migration/derived-id :callback-envelope-operand selector port))
+
+
+(defn- canonical-id
+  [value]
+  (when (string? value)
+    (let [id (parse-uuid value)]
+      (when (= value (str id)) id))))
+
+
+(defn- literal
+  [value]
+  {:expression-kind "value" :value-present true :value value})
+
+
+(defn- projection
+  [scope path]
+  {:expression-kind "projection" :value-present false
+   :projection-scope-path scope :projection-path path})
+
+
+(defn- selector-address?
+  [{:keys [id fn-id scope-path target-path expression-kind ref-fn-id]} owner]
+  (and (= owner fn-id)
+       (= "ref" expression-kind)
+       (= callback-map/selector-id ref-fn-id)
+       (seq scope-path)
+       (= id (migration/derived-id :callback-envelope-lookup owner scope-path target-path))))
+
+
+(defn- encode-key
+  [value]
+  (cond
+    (uuid? value) ["uuid" (str value)]
+    (simple-keyword? value) ["keyword" (name value)]))
+
+
+(defn- decode-key
+  [value]
+  (when (and (vector? value) (= 2 (count value)) (string? (second value)))
+    (let [[kind text] value]
+      (case kind
+        "uuid" (canonical-id text)
+        "keyword" (when (rows/public-name? text) (keyword text))
+        nil))))
+
+
+(defn- generated-operands
+  [{:keys [members fields]} owner [writer _ carrier locals] selector [preferred secondary fallback]]
+  (let [[member & extra] (get members carrier)
+        field (migration/derived-id :callback-envelope-field owner writer)
+        id (:id selector)
+        scope (:scope-path selector)]
+    (when (and (= carrier (migration/derived-id :callback-envelope-input owner writer))
+               (empty? extra) (= [carrier field] ((juxt :fn-id :slot-id) member))
+               (= "arg" (get-in fields [field :name]))
+               (selector-address? selector owner) (locals id)
+               (every? #(locals (operand-id id %)) ports))
+      (mapv (fn [port payload]
+              (merge (select-keys selector [:fn-id :author-id :author-label])
+                     {:id (operand-id id port)
+                      :scope-path (conj scope id)
+                      :target-path [(ids/slot-id callback-map/selector-id port)]}
+                     payload))
+            ports [(projection [] [field]) (literal preferred) (literal secondary) fallback]))))
+
+
+(defn- fallback-expression
+  [scope encoded]
+  (if (nil? encoded)
+    (literal nil)
+    (when (and (vector? encoded) (= 2 (count encoded)))
+      (let [[prefix field] encoded]
+        (when (and (nat-int? prefix) (< prefix (count scope)))
+          (when-let [field (canonical-id field)]
+            (projection (subvec scope 0 prefix) [field])))))))
+
+
+(defn- decode-selector
+  [{:keys [bindings] :as view} owner receipts encoded]
+  (when (and (vector? encoded) (= 4 (count encoded)))
+    (let [[id preferred secondary fallback] encoded
+          id (canonical-id id)
+          selector (some-> (get bindings id) rows/normalize)
+          [receipt & extra] (get receipts id)
+          first-key (decode-key preferred)
+          second-key (decode-key secondary)
+          [_ _ _ locals] receipt]
+      (when (and receipt (empty? extra) first-key (or (nil? secondary) second-key)
+                 (every? #(locals (operand-id id %)) ports))
+        (if selector
+          (when-let [expression (fallback-expression (:scope-path selector) fallback)]
+            (generated-operands view owner receipt selector [first-key second-key expression]))
+          ;; Before the selector's historical birth, its operands are absent too.
+          (when (and (or (nil? fallback)
+                         (and (vector? fallback) (= 2 (count fallback))
+                              (nat-int? (first fallback)) (< (first fallback) 128)
+                              (canonical-id (second fallback))))
+                     (not-any? #(contains? bindings (operand-id id %)) ports))
+            []))))))
+
+
+(defn encode-selector
+  "Prove the generated rows can be reconstructed from their stored selector."
+  [{:keys [bindings] :as view} owner receipt selector]
+  (let [[_ _ _ locals] receipt
+        id (:id selector)]
+    (when (and (locals id) (selector-address? selector owner))
+      (let [operands (mapv #(get bindings (operand-id id %)) ports)
+            [_ preferred secondary fallback] operands
+            preferred-key (encode-key (:value preferred))
+            secondary-key (encode-key (:value secondary))
+            source (:projection-scope-path fallback)
+            [field & extra] (:projection-path fallback)
+            scope (:scope-path selector)
+            prefix (count source)
+            fallback-key (when (and (= "projection" (:expression-kind fallback))
+                                    (uuid? field) (empty? extra)
+                                    (< prefix (count scope))
+                                    (= source (subvec scope 0 prefix)))
+                           [prefix (str field)])
+            encoded [(str id) preferred-key secondary-key fallback-key]]
+        ;; Compare complete rows so independently authored metadata is retained.
+        (when (= operands (decode-selector view owner {id [receipt]} encoded))
+          encoded)))))
+
+
+(defn expand
+  "Rehydrate only operands of physical selectors already authorized in this view."
+  [view]
+  (reduce-kv
+    (fn [view owner {:keys [constraint] :as row}]
+      (if-not (callback-map/packed? row)
+        view
+        (let [encoded (get constraint 2)
+              claims (callback-map/entries row)
+              reject! #(context/reject! :invalid-callback-envelope {:fn-id owner})]
+          (when-not (and (vector? encoded) (seq encoded)
+                         (seq claims) (= (count claims) (count (second constraint)))
+                         (<= (* 4 (count encoded)) (transduce (map (comp count #(nth % 3))) + 0 claims)))
+            (reject!))
+          (let [references (into #{} (keep (comp canonical-id first)) (filter vector? encoded))
+                _ (when-not (= (count encoded) (count references)) (reject!))
+                receipts (reduce (fn [index [_ _ _ locals :as claim]]
+                                   (reduce #(update %1 %2 (fnil conj []) claim) index (filter locals references)))
+                                 {} claims)
+                bindings (reduce (fn [bindings item]
+                                   (if-let [operands (decode-selector view owner receipts item)]
+                                     (reduce (fn [bindings {:keys [id] :as operand}]
+                                               (when (contains? bindings id) (reject!))
+                                               (assoc bindings id operand))
+                                             bindings operands)
+                                     (reject!)))
+                                 (:bindings view) encoded)]
+            (-> view
+                (assoc :bindings bindings)
+                (assoc-in [:fns owner] (callback-map/unpack row)))))))
+    view (:fns view)))

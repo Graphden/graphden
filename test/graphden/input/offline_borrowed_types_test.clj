@@ -39,6 +39,44 @@
     (is (= [projection] (:input-binding adjusted)))))
 
 
+(deftest archived-record-membership-copies-retain-the-precise-domain
+  (let [record-id (random-uuid)
+        owner (random-uuid)
+        branch (random-uuid)
+        field (random-uuid)
+        physical (ids/primitive-fn-id :sequence)
+        member {:id (random-uuid) :fn-id record-id :slot-id field :position 0}
+        record {:id record-id :parent-ids []}
+        child {:id owner :parent-ids [record-id]}
+        stamp (fn [id-key revision row]
+                (assoc row id-key (:id row) :id (random-uuid) :branch-id branch
+                           :change-id (random-uuid) :change-revision revision))
+        record-version (stamp :fn-id 3 record)
+        member-version (stamp :fn-slot-id 3 member)
+        source {:branch [{:id branch}]
+                :fn [record child]
+                :slot [{:id field :name "rows" :type-fn-id physical}]
+                :fn-slot [member]
+                :fn-slot-version [member-version]
+                :fn-version [record-version (stamp :fn-id 5 child)]}
+        type [:list :jsonb]
+        constraint [receipt/tag [[(str field) (str physical) (str (:id member)) 0 type]]]
+        authored (-> (migration/plan source)
+                     (update-in [:changes :fn] conj (assoc record :constraint constraint))
+                     (update-in [:changes :fn-version] conj (assoc record-version :constraint constraint)))
+        revised (offline-types/attach-record-field-copies source authored)
+        copy-id (migration/derived-id :membership owner (:id member))
+        expected [{:field-id field :type-id physical :membership-id copy-id :position 0 :type type}]]
+    (doseq [kind [:fn :fn-version]]
+      (is (= expected (receipt/entries (get-in revised [:additions kind 0 :constraint])))))
+    (is (= revised (offline-types/attach-record-field-copies source revised)))
+    (is (= authored
+           (offline-types/attach-record-field-copies
+             (assoc-in source [:fn-slot-version 0 :change-revision] 6) authored)))
+    (let [changed (assoc-in authored [:additions :fn-slot-version 0 :id] (random-uuid))]
+      (is (= changed (offline-types/attach-record-field-copies source changed))))))
+
+
 (deftest borrowed-domain-retains-the-original-fk-and-stamped-membership
   (let [owner (random-uuid) field (random-uuid) physical (ids/primitive-fn-id :any)
         branch (random-uuid) type [:union :jsonb :uuid]

@@ -621,3 +621,69 @@
           (update-in [:additions :fn] (partial attach :id))
           (update-in [:additions :fn-version] (partial attach :fn-id))))
     plan))
+
+
+(defn attach-record-field-copies
+  "Carry a published record field's precise domain through its original
+   versioned membership copies in callable input descriptors."
+  [source {:keys [mapping changes additions] :as plan}]
+  (let [[root & siblings] (:branch source)
+        branch (:id root)]
+    (if (and (uuid? branch) (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source)))
+      (let [source-members (into {} (map (juxt :id identity)) (:fn-slot source))
+            physical-types (into {} (map (juxt :id :type-fn-id)) (:slot source))
+            source-versions (group-by :fn-slot-id (:fn-slot-version source))
+            copy-versions (group-by :fn-slot-id (:fn-slot-version additions))
+            record-versions (group-by :fn-id (:fn-version changes))
+            descriptor-versions (group-by :fn-id (:fn-version additions))
+            descriptor-receipts (into {} (map (juxt :id :constraint)) (:fn additions))
+            member-shape [:fn-id :slot-id :position :input-default]
+            verified (into {}
+                           (mapcat (fn [{:keys [id constraint] :as row}]
+                                     (when (and (receipt/receipt? constraint)
+                                                (= receipt/tag (first constraint))
+                                                (empty? (:parent-ids row))
+                                                (not-any? row [:base-fn-id :element-fn-id :input-type-fn-id :return-type-fn-id :org-id])
+                                                (seq (record-versions id))
+                                                (every? #(= constraint (:constraint %)) (record-versions id)))
+                                       (map #(vector (:membership-id %) (assoc % :record id))
+                                            (receipt/entries constraint)))))
+                           (:fn changes))
+            candidates
+            (into {}
+                  (keep (fn [{:keys [id fn-id slot-id] :as member}]
+                          (let [{origin :id record :fn-id} (get-in mapping [:memberships id])
+                                {:keys [field-id type-id type position] record-id :record} (verified origin)
+                                original (source-members origin)
+                                owner (get-in mapping [:input-types fn-id])
+                                versions (descriptor-versions fn-id)
+                                existing (descriptor-receipts fn-id)]
+                            (when (and original (= record record-id (:fn-id original))
+                                       (= field-id slot-id (:slot-id original))
+                                       (= type-id (physical-types field-id)) (uuid? owner)
+                                       (= id (migration/derived-id :membership owner origin))
+                                       (= position (:position original) (:position member))
+                                       (= (:input-default original) (:input-default member))
+                                       (or (nil? existing) (receipt/receipt? existing))
+                                       (not-any? #(= slot-id (:field-id %)) (receipt/entries existing))
+                                       (seq versions)
+                                       (every? #(and (= branch (:branch-id %)) (pos-int? (:change-revision %))
+                                                     (= existing (:constraint %))) versions)
+                                       (let [cutoff (reduce min (map :change-revision versions))]
+                                         (and (immutable-born-row? original (source-versions origin) branch cutoff member-shape)
+                                              (immutable-born-row? member (copy-versions id) branch cutoff member-shape)
+                                              (let [stamp (juxt :branch-id :change-id :change-revision :created-at
+                                                                :author-id :author-label)
+                                                    old (source-versions origin)
+                                                    copies (copy-versions id)]
+                                                (and (= (count old) (count copies))
+                                                     (= (into {} (map (fn [version]
+                                                                       [(migration/derived-id :membership-version owner (:id version))
+                                                                        (stamp version)])) old)
+                                                        (into {} (map (juxt :id stamp)) copies))))))
+                                       (not (history/resolve-token type)))
+                              [id [slot-id {:type type :physical type-id :declared-input? true}]]))))
+                  (:fn-slot additions))]
+        (attach-aliases plan (into {} (vals candidates))
+                        {:fields-only? true :field-member? #(contains? candidates (:id %))}))
+      plan)))

@@ -250,7 +250,9 @@
 (defn- source-plan
   [source package-names]
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
-    (let [plan (callback-maps/compact-selectors source (package-plan source package-names))
+    (let [plan (->> (package-plan source package-names)
+                    (types/attach-record-field-copies source)
+                    (callback-maps/compact-selectors source))
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

@@ -29,6 +29,7 @@
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
     [graphden.input.parsed-record-proof :as parsed-record]
+    [graphden.input.query-operands :as query-operands]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.record-write :as record-write]
     [graphden.input.recursion-abi :as recursion]
@@ -739,6 +740,29 @@
   (into {} (map (fn [name] [[(ids/slot-id equal-id name)] name])) (keys equal-args)))
 
 
+(defn- optional-uuid-comparison-read
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (equal-fields path) (= [:union :null [:list :uuid]] expected)
+             (list-domain/native? analysis scopes scope equal-id equal-args :bool #{}))
+    (let [vec-id (ids/fn-id "core.collections" :vec)
+          get-id (ids/fn-id "core.collections" :get)
+          producer (list-domain/value-scope analysis expressions address)
+          coll [producer [(ids/slot-id vec-id :coll)]]]
+      (when (and (list-domain/native? analysis scopes producer vec-id '{:coll [:list a]} '[:list a] #{})
+                 (= [:list :any] (get-in analysis [:scopes (second producer) :signature :return])))
+        (when-let [{:keys [child item-paths operands tail-address]}
+                   (list-domain/generated-argument-list analysis expressions scopes coll 'a [:list :any])]
+          (let [[item & others] operands
+                getter (list-domain/value-scope analysis expressions [child (item-paths item)])
+                key (get expressions [getter [(ids/slot-id get-id :key)]])]
+            (when (and item (empty? others) (= [:literal []] ((juxt :op :value) (expressions tail-address)))
+                       (= [:literal :id] ((juxt :op :value) key))
+                       (list-domain/native? analysis scopes getter get-id
+                                            '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                                              :key :any :default :any} :any #{}))
+              (mapped-records/->ComputedElements [:union :null :uuid]))))))))
+
+
 (defn- dynamic-first-result?
   [analysis expressions scopes address input]
   (when (= :any (get-in input [:reference :actual-type]))
@@ -1098,6 +1122,9 @@
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (routed-reference-index-read analysis expressions address expected-type))
+                      (when (empty? additional-types)
+                        (or (optional-uuid-comparison-read analysis expressions scopes address expected-type)
+                            (query-operands/read-type analysis expressions scopes address expected-type)))
                       (when (empty? additional-types)
                         (selected-keyword-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)

@@ -8,7 +8,9 @@
     [graphden.packages.records.ids :as ids])
   (:import
     (java.io
-      ByteArrayInputStream)))
+      ByteArrayInputStream)
+    (org.postgresql.util
+      PGobject)))
 
 
 (defn- frame
@@ -62,6 +64,23 @@
       (is (= ["left"] @computed))
       (is (= {:value [:value :text "right"]} (memo/invocation-input-key callback right)))
       (is (= ["left" "right"] @computed)))
+    (is (not-any? realized? (vals (:cells model))))))
+
+
+(deftest raw-postgres-json-columns-have-immutable-keys
+  (let [scope [:root []]
+        address [scope [:row]]
+        model (frame {address {:op :supplied :type :any}} {scope {:row [:row]}})
+        json (fn [type value] (doto (PGobject.) (.setType type) (.setValue value)))
+        key (fn [row] ((memo/scope-key-reader (assoc model :supplied {address row})) scope))
+        value (json "jsonb" "{}")
+        original (key {:result value})]
+    (.setValue value "[]")
+    (is (= original (key {:result (json "jsonb" "{}")})))
+    (is (not= original (key {:result value})))
+    (is (not= original (key {:result (json "json" "{}")})))
+    (is (thrown? clojure.lang.ExceptionInfo (key {:result [(json "jsonb" "{}")]})))
+    (is (thrown? clojure.lang.ExceptionInfo (key {:result (json "other" "{}")})))
     (is (not-any? realized? (vals (:cells model))))))
 
 

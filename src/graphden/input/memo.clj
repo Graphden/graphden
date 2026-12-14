@@ -18,7 +18,9 @@
     (java.util
       IdentityHashMap)
     (org.httpkit.server
-      AsyncChannel)))
+      AsyncChannel)
+    (org.postgresql.util
+      PGobject)))
 
 
 (defn- inside?
@@ -171,6 +173,25 @@
     (input-keys scope)))
 
 
+(defn- postgres-json?
+  [value]
+  (and (= PGobject (class value)) (contains? #{"json" "jsonb"} (.getType ^PGobject value))))
+
+
+(defn- postgres-json-row-key
+  [row]
+  (let [literal? (:hiccup-raw-string shapes/runtime-predicates)]
+    (when (and (map? row) (capture/bounded-value? row (some-fn literal? postgres-json?)))
+      (let [json-columns (into {} (keep (fn [[key value]]
+                                          (when (postgres-json? value)
+                                            [key [(.getType ^PGobject value) (.getValue ^PGobject value)]]))) row)
+            other-columns (apply dissoc row (keys json-columns))]
+        ;; Compare snapshots of direct JDBC columns without using a mutable
+        ;; PGobject as a key or admitting opaque values nested in the row.
+        (when (and (seq json-columns) (capture/bounded-value? other-columns literal?))
+          [other-columns json-columns])))))
+
+
 (defn scope-key-reader
   "Return a function that computes keys for scopes as they are invoked.
    For target S, local computations use authored binding identity plus their
@@ -204,7 +225,8 @@
                                 (= :read op) (let [source-key (token anchor source)]
                                                (cond
                                                  (seq memo-read-checks) [::checked-read type source-key memo-read-checks]
-                                                 (= :value (first source-key)) [:value type (last source-key)]
+                                                 (#{:value ::postgres-json-row} (first source-key))
+                                                 [(first source-key) type (last source-key)]
                                                  (#{::host-input ::host-read} (first source-key))
                                                  [::host-read type source-key (get-in ir [:value-obligations address])
                                                   (get-in ir [:container-obligations address])]
@@ -287,10 +309,13 @@
                                 (and (= :supplied op) (contains? dictionaries address)
                                      (map? known) (get cells address))
                                 [:cell type (get cells address)]
-                                :else (ir/reject! :opaque-input-key-required {:address address}))]
+                                :else (if-let [row-key (when (= :supplied op) (postgres-json-row-key known))]
+                                        [::postgres-json-row type row-key]
+                                        (ir/reject! :opaque-input-key-required {:address address})))]
                     (vswap! result assoc memo-address value)
                     value))))
-            (key-for [scope]
+            (key-for
+              [scope]
               (let [key (arguments scope scope)]
                 (if invocation-key [invocation-key key] key)))]
       (fn [scope]

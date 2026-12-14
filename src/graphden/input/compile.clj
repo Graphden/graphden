@@ -18,6 +18,7 @@
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
+    [graphden.input.stored-request-program :as request-program]
     [graphden.input.stored-value-program :as value-program]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
@@ -47,7 +48,7 @@
 
 
 (defn- compile-frame
-  [analysis {:keys [context implementations detached-closures?]}]
+  [analysis {:keys [context implementations detached-closures? prepared-request-carrier]}]
   (let [plan (ir/lower-checked analysis {:snapshot-id (:snapshot-id context)
                                          :target-names (update-vals (:fns context) :name)
                                          :declarations (:fns context)
@@ -56,6 +57,7 @@
                                          :scoped-references (:source-scoped-references context)
                                          :implementations implementations
                                          :compile-cells? true
+                                         :prepared-request-carrier prepared-request-carrier
                                          :detached-closures? detached-closures?})
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-stored-record-keys plan)
@@ -123,14 +125,21 @@
                                                             :infer-signature check/infer-input-signature})}))
 
 
+(defn- compile-stored-frame
+  [ctx owner trusted prepared-request-carrier]
+  (let [{:keys [analysis implementations]} (analyze-stored ctx owner trusted)]
+    {:analysis analysis
+     :invoke (compile-named analysis {:context ctx :implementations implementations
+                                      :detached-closures? true
+                                      :prepared-request-carrier prepared-request-carrier})}))
+
+
 (defn compile-stored
   "Prepare one authorized branch-resolved input snapshot for named invocation.
    trusted maps base UUIDs to native implementations and frozen signatures.
    The returned closure still uses the ordinary executor entrypoint."
   [ctx owner trusted]
-  (let [{:keys [analysis implementations]} (analyze-stored ctx owner trusted)]
-    {:analysis analysis
-     :invoke (compile-named analysis {:context ctx :implementations implementations :detached-closures? true})}))
+  (compile-stored-frame ctx owner trusted nil))
 
 
 (defn compile-boot-stored
@@ -144,5 +153,10 @@
                                          :argument :type-expr
                                          :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
                                         compile-stored))
-        prepared (or reused {:context frozen :trusted trusted})]
-    (assoc (compile-stored (:context prepared) owner (:trusted prepared)) :trusted trusted)))
+        prepared (or reused
+                     (request-program/prepare frozen owner trusted compile-stored-frame)
+                     {:context frozen :trusted trusted})
+        compiled (compile-stored (:context prepared) owner (:trusted prepared))
+        leaked? (when-let [field (:private-field prepared)]
+                  (some #(= field (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes]))))]
+    (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))

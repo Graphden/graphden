@@ -1504,7 +1504,8 @@
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
-        dictionary-carriers (raw-ring/dictionary-carriers expressions closures)
+        dictionary-carriers (cond-> (raw-ring/dictionary-carriers expressions closures)
+                              (::prepared-request-carrier analysis) (conj (::prepared-request-carrier analysis)))
         dictionary-selections (into #{} (filter #(raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers %))
                                     (keys expressions))
         raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes dictionary-carriers)
@@ -2631,7 +2632,8 @@
    closures and obligations fail closed. Only the JVM compiler opts into
    cell lowering and allocates the checked cells after preparing validators."
   [analysis {:keys [snapshot-id implementations target-names declarations detached-closures?
-                    original-projections scoped-references input-bindings compile-cells?]}]
+                    original-projections scoped-references input-bindings compile-cells?
+                    prepared-request-carrier]}]
   (checked-plan! analysis snapshot-id)
   (let [input-bindings (update-vals input-bindings rows/normalize)
         analysis (assoc analysis ::dependencies (group-by :from (:dependencies analysis)))
@@ -2684,6 +2686,16 @@
                                   (cond-> (assoc-in result [address ::hof/contracts] contracts)
                                     cell (assoc-in [address ::callback-input/entry-cell] cell))))
                               closures specializations)
+          analysis (if prepared-request-carrier
+                     (let [field (get-in analysis [:public-input :routes [:arg]])
+                           cell (expressions prepared-request-carrier)]
+                       (when-not (and compile-cells? (= root (first prepared-request-carrier))
+                                      (= [:input-field true prepared-request-carrier]
+                                         ((juxt :kind :whole-bindable? :address) field))
+                                      (= [:supplied [:map :any :any]] ((juxt :op :type) cell)))
+                         (reject! :invalid-prepared-request-carrier {}))
+                       (assoc analysis ::prepared-request-carrier prepared-request-carrier))
+                     analysis)
           expressions (lookup-abi/single-list-inputs analysis expressions scopes closures)
           expressions (collection-results/filter-parameters analysis expressions scopes closures)
           scopes (callback-input/with-every-boundaries analysis expressions scopes closures)

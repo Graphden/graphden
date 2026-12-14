@@ -1597,6 +1597,7 @@
         typed (runtimes (assoc-in source [(dec (count source)) :return-type] :text)
                         root execution/compile-package natives)]
     (is (contains? (get-in analysis [:scopes [] :signature :effects]) :time))
+    (is (= :any (get-in analysis [:scopes [] :signature :return])))
     (is (= :text (get-in typed [:analysis :scopes [] :signature :return])))
     (doseq [invoke [legacy canonical (:canonical typed)] failed [false true]]
       (reset! events [])

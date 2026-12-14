@@ -24,6 +24,15 @@
       consumer)))
 
 
+(defn declared-result-type
+  "Use the checked final step to verify an explicit return declaration."
+  [native bindings-info]
+  (when (= :do (:name (list-consumer native)))
+    (let [{:keys [address list-elements]} (:steps bindings-info)]
+      (when (and address (vector? list-elements))
+        (:type (peek list-elements))))))
+
+
 (defn- results-covered?
   [expressions edge producer tail return-type]
   (let [operands (get-in producer [:generated-list :operands])

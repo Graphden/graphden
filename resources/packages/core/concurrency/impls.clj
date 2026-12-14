@@ -27,14 +27,6 @@
     (last forced)))
 
 
-(defn- do-return-rule
-  [bindings-info default-return]
-  (let [{:keys [address list-elements]} (:steps bindings-info)]
-    (or (when (and address (vector? list-elements))
-          (:type (peek list-elements)))
-        default-return)))
-
-
 ;; =============================================================================
 ;; :sleep — Thread/sleep. Honors interrupt so a sleeping loop body
 ;; sees the parent :future's stopper without delay.
@@ -396,10 +388,8 @@
   ;; `:coalesce`/…). With the flag AND `taint-with-secret-if-tainted`
   ;; now scanning `:elem-types`, a `:do` whose `:steps` list carries a
   ;; `[:secret …]` element is typed `[:secret :any]` → redacted.
-  ;; Even when a checked closed sequence establishes the last step's type,
-  ;; conservatively propagate taint from every step.
-  {:do {:impl do-fn :lazy-seq-args #{:steps} :taint-propagate? true
-        :return-type-rule do-return-rule :local-type-rules #{:return-type-rule}}
+  ;; Propagate taint from any step, even when the last step is unmarked.
+  {:do {:impl do-fn :lazy-seq-args #{:steps} :taint-propagate? true}
    :sleep sleep-fn
    :sleep-until-ms sleep-until-ms-fn
    :future future-fn

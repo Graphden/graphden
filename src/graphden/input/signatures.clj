@@ -8,6 +8,7 @@
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.list-operand-reads :as operand-reads]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
@@ -574,12 +575,15 @@
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)
         checked-primary (when projected [scope [(ids/slot-id coalesce-id :value)]])
+        sequence-return (when (:return-type declaration)
+                          (lazy-list/declared-result-type implementation (:bindings-info facts)))
         _ (check-rule-type! root-entry (:bindings-info facts))
         result (infer-signature
-                 (assoc facts :fn-id (:fn-id node)
-                        :root-entry inferred-entry :coalesce-primary-read checked-primary
-                        :signature-view (frozen-view ctx graph base-fn-id root-entry)
-                        :declaration declaration))
+                 (cond-> (assoc facts :fn-id (:fn-id node)
+                                :root-entry inferred-entry :coalesce-primary-read checked-primary
+                                :signature-view (frozen-view ctx graph base-fn-id root-entry)
+                                :declaration declaration)
+                   sequence-return (assoc :static-return sequence-return)))
         optional (or (optional-identity-input graph scope implementation node declaration result)
                      (optional-get/input graph scope implementation node declaration))
         signature (-> result

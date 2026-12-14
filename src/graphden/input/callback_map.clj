@@ -235,6 +235,11 @@
         [:ref-owner-bindings :ref-owner-list-items :resolver-owner-bindings :_ref-owner-item-owner-live]))
 
 
+(def ^:private reference-owner-queries
+  (into #{} (map #(ids/fn-id "web.crud" %))
+        [:_ref-owner-bind-owner-index :_resolver-owner-bind-owner-index :_ref-owner-item-owner-fn-index]))
+
+
 (defn- reference-index-reader?
   [{:keys [id fn-id scope-path target-path] :as row}]
   (when (reference-index-owners fn-id)
@@ -244,11 +249,19 @@
                                        (ids/binding-id fn-id field) scope-path target-path))))))
 
 
+(defn- reference-owner-ids-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (when (reference-owner-queries fn-id)
+    (and (= [(ids/slot-id (ids/fn-id "web.crud" :_owner-fn-ids-empty?) :owner-fn-ids)]
+            (forwarding-source row))
+         (= id (migration/derived-id :archived-reference-query-owner-ids fn-id scope-path target-path)))))
+
+
 (defn branch-reader?
   "Recognize an exact generated read or default in versioned queries."
   [{:keys [id fn-id scope-path target-path] :as row}]
   (and (seq scope-path)
-       (or (branch-default-reader? row) (reference-index-reader? row)
+       (or (branch-default-reader? row) (reference-index-reader? row) (reference-owner-ids-reader? row)
            (and (forwarding-source row)
                 (some #(= id (migration/derived-id % fn-id scope-path target-path)) (branch-reader-kinds fn-id))))))
 

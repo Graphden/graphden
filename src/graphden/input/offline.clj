@@ -253,8 +253,9 @@
                owner-queries (reference-owners/replay-query-owner-ids source indexed original)
                target-queries (reference-owners/replay-query-targets source owner-queries original trusted)
                dispatch (parser-wrappers/replay-form-dispatch source target-queries original)
-               delete-ports (delete-guards/replay source dispatch original)]
-           (callback-maps/replay-branch-forwarding source delete-ports)))
+               delete-ports (delete-guards/replay source dispatch original)
+               delete-request (callback-maps/replay-delete-request source delete-ports)]
+           (callback-maps/replay-branch-forwarding source delete-request)))
       inherited)))
 
 

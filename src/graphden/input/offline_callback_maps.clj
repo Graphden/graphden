@@ -1062,6 +1062,84 @@
       plan)))
 
 
+(defn- delete-request-reads
+  [{:keys [functions stored-fields rows members] :as context} target receipt]
+  (let [[edge _ carrier locals] receipt
+        extractor (ids/fn-id "web.crud" :_delete-parsed-extracted)
+        field (ids/slot-id (ids/fn-id "web.crud" :extract-entity-params) :request)
+        alias (stored-fields field)
+        original (:source-slot-id alias)
+        original-field (stored-fields original)
+        arg (get-in members [carrier 0 :slot-id])
+        refs (into #{} (comp (filter #(= extractor (:ref-fn-id %))) (map :id)) (vals rows))
+        view (callback-storage/expand {:fns (select-keys functions [target])
+                                       :bindings rows :members members :fields stored-fields})
+        donors (filter #(and (= [target selector [original]] ((juxt :fn-id :ref-fn-id :target-path) %))
+                             (locals (:id %))) (vals rows))
+        prefix (fn [{:keys [scope-path]}]
+                 (when-let [offset (first (keep-indexed (fn [i id] (when (refs id) i)) scope-path))]
+                   (subvec scope-path 0 (inc offset))))
+        groups (dissoc (group-by prefix donors) nil)
+        preferred [:request original]
+        encoded [["keyword" "request"] ["uuid" (str original)] nil]]
+    (when (and edge (uuid? arg) (uuid? original) (seq groups)
+               (= "request" (:name alias) (:name original-field))
+               (true? (:required alias)) (false? (:required original-field))
+               (= (:type-fn-id alias) (:type-fn-id original-field))
+               (= refs (into #{} (map peek) (keys groups)))
+               (every? (fn [[scope readers]]
+                         (and (empty? (local-writers context target [scope [field]]))
+                              (every? (fn [reader]
+                                        (when-let [choice (callback-storage/encode-selector view target receipt reader)]
+                                          (= encoded (subvec choice 1))))
+                                      readers))) groups))
+      (into [] (mapcat #(ordered-lookup target arg [% [field]] preferred {:expression-kind "value" :value-present true :value nil}))
+            (sort (keys groups))))))
+
+
+(defn replay-delete-request
+  "Carry the verified request lookup through the delete parser's typed alias."
+  [source plan]
+  (if-let [branch (original-branch source)]
+    (let [context (route-context source plan branch)
+          target (ids/fn-id "web.crud" :delete-entity-handler)
+          declaration (get-in context [:functions target])
+          [[binding owner carrier locals forwarded :as receipt] & others] (callback-map/entries declaration)
+          edge (get-in context [:source-rows binding])
+          stamp (when (= [owner handler target] ((juxt :fn-id :slot-id :ref-fn-id) edge))
+                  (stable-binding context edge))
+          rows (when (and stamp (empty? others)
+                          (= 1 (count (filter #(= target (:id %)) (get-in plan [:changes :fn])))
+                             (count (filter #(= target (:fn-id %)) (get-in plan [:changes :fn-version])))))
+                 (delete-request-reads context target receipt))]
+      (if (seq rows)
+        (let [receipt (callback-map/declaration binding owner carrier (into locals (map :id) rows) forwarded)
+              stored (assoc declaration :constraint receipt)
+              packed? (callback-map/packed? declaration)
+              selectors (filterv #(= selector (:ref-fn-id %)) rows)
+              view {:members (:members context) :fields (:stored-fields context)
+                    :bindings (into (:rows context) (map (juxt :id identity)) rows)}
+              encoded (when packed?
+                        (mapv #(callback-storage/encode-selector view target (first (callback-map/entries stored)) %) selectors))
+              constraint (:constraint (if packed?
+                                        (callback-map/pack stored (into (get-in declaration [:constraint 2]) encoded))
+                                        stored))
+              physical (if packed? selectors rows)
+              attach (fn [id-key row] (cond-> row (= target (id-key row)) (assoc :constraint constraint)))]
+          (if (and (not-any? (comp (:rows context) :id) rows)
+                   (or (not packed?) (every? some? encoded)))
+            (-> plan
+                (update-in [:changes :fn] #(mapv (partial attach :id) %))
+                (update-in [:changes :fn-version] #(mapv (partial attach :fn-id) %))
+                (update-in [:mapping :binding-origins] into
+                           (map (fn [{:keys [fn-id scope-path target-path id]}]
+                                  [[[fn-id scope-path] target-path] id]) physical))
+                (add-rows {:input-binding physical} stamp))
+            plan))
+        plan))
+    plan))
+
+
 (defn- relocated-lexical-writers
   [original before after]
   (into {}

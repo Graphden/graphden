@@ -105,6 +105,16 @@
          declared)))
 
 
+(defn- matching-bindings?
+  [declared archived actual]
+  (let [shapes #(into {} (map (juxt :id binding-shape)) %)
+        published (shapes declared)
+        prior (shapes archived)
+        stored (shapes actual)]
+    (and (= (set (keys published)) (set (keys stored)))
+         (every? (fn [[id shape]] (or (= shape (published id)) (= shape (prior id)))) stored))))
+
+
 (defn- canonical-factory?
   "Follow authored edges from the route up to its detached method. Reject
    additional original bindings or middleware, including inherited changes."
@@ -137,7 +147,9 @@
                             (= (mapv keyword (:lambda-params raw)) (mapv keyword (:lambda-params fn-row)))
                             (= (set (map member-shape members)) (set (map member-shape old-members)))
                             (every? #(= (slot-shape %) (slot-shape (get-in graph [:slot-map (:id %)]))) fields)
-                            (= (set (map binding-shape (archived-bindings declared fields definition (:name->id prepared)))) (set (map binding-shape actual)))
+                            (matching-bindings? declared
+                                                (archived-bindings declared fields definition (:name->id prepared))
+                                                actual)
                             (= (set (map item-shape items)) (set (map item-shape old-items))))))
             (recur (into (disj pending owner) (remove (conj seen owner)) children) (conj seen owner))))
         (contains? seen (ids/fn-id "web.ring-adapter" :auth-required-middleware))))))

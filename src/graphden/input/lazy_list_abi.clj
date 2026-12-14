@@ -63,16 +63,21 @@
 
 
 (defn- steps-covered?
-  [analysis child paths tail return-type]
-  (let [facts (get-in analysis [:scopes (second child) :signature :resolved-bindings])]
-    (and (= :any return-type) (= (set (keys paths)) (set (keys facts)))
+  [analysis child {:keys [argument-paths generated-list]} tail return-type]
+  (let [facts (get-in analysis [:scopes (second child) :signature :resolved-bindings])
+        last-step (peek (:operands generated-list))
+        last-type (get-in facts [last-step :type])
+        closed? (= {:op :literal :value []} (select-keys tail [:op :value]))]
+    (and (= (set (keys argument-paths)) (set (keys facts)))
          (every? (fn [[operand {:keys [address] :as fact}]]
-                   (and (= address [child (get paths operand)])
+                   (and (= address [child (get argument-paths operand)])
                         (every? #(and (:type %) (not (types/contains-marker? (:type %))))
                                 (tree-seq :list-elements :list-elements fact))))
                  facts)
-         (or (= :supplied (:op tail))
-             (= {:op :literal :value []} (select-keys tail [:op :value]))))))
+         ;; A supplied tail can change the last value. A sealed sequence
+         ;; returns the checked last operand after running all earlier steps.
+         (or (and (= :any return-type) (or closed? (= :supplied (:op tail))))
+             (and closed? last-type (not= :any last-type) (types/subtype? last-type return-type))))))
 
 
 (defn delayed-producer
@@ -93,7 +98,7 @@
                (fn? (:compile-delayed-list producer)) (checked-scope? analysis child producer)
                (generated-operands? field producer edge tail)
                (if (= :do name)
-                 (steps-covered? analysis child (:argument-paths producer) tail return-type)
+                 (steps-covered? analysis child producer tail return-type)
                  (results-covered? expressions edge producer tail return-type)))
       child)))
 

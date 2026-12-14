@@ -1567,13 +1567,15 @@
 
 
 (deftest do-forces-steps-in-order-and-stops-at-the-first-error
-  (let [wait (fn [name ms] {:namespace "ordered" :name name :parent :sleep :args {:ms {:value ms}}})
-        root (ids/fn-id "ordered" :three-steps)
+  ;; The injected native implementations close over this run's event log.
+  (let [module (str "ordered-" (random-uuid))
+        wait (fn [name ms] {:namespace module :name name :parent :sleep :args {:ms {:value ms}}})
+        root (ids/fn-id module :three-steps)
         base (declarations "packages/core/concurrency/fns.edn" #{:do :sleep})
         source (into base (concat (declarations "packages/core/logic/fns.edn" #{:const})
                                   [(wait :first-wait 0) (wait :second-wait 1)
-                                   {:namespace "ordered" :name :result :parent :const :args {:value {:value "done"}}}
-                                   {:namespace "ordered" :name :three-steps :parent :do
+                                   {:namespace module :name :result :parent :const :args {:value {:value "done"}}}
+                                   {:namespace module :name :three-steps :parent :do
                                     :args {:steps {:append [:first-wait :second-wait :result] :closed true}}}]))
         events (atom [])
         fail? (atom false)
@@ -1591,9 +1593,12 @@
         witness (atom nil)
         {:keys [legacy canonical analysis]} (with-redefs [lazy-list/delayed-producer
                                                           (fn [& args] (reset! witness args) (apply prove args))]
-                                              (runtimes source root execution/compile-package natives))]
+                                              (runtimes source root execution/compile-package natives))
+        typed (runtimes (assoc-in source [(dec (count source)) :return-type] :text)
+                        root execution/compile-package natives)]
     (is (contains? (get-in analysis [:scopes [] :signature :effects]) :time))
-    (doseq [invoke [legacy canonical] failed [false true]]
+    (is (= :text (get-in typed [:analysis :scopes [] :signature :return])))
+    (doseq [invoke [legacy canonical (:canonical typed)] failed [false true]]
       (reset! events [])
       (reset! fail? failed)
       (binding [executor/*effect-trace* (atom #{})]
@@ -1604,8 +1609,12 @@
     (let [[plan expressions scopes consumer reads] @witness
           child (prove plan expressions scopes consumer reads)
           operand (first (get-in scopes [child :generated-list :operands]))
-          path [:scopes (second child) :signature :resolved-bindings operand :type]]
+          path [:scopes (second child) :signature :resolved-bindings operand :type]
+          return-path [:scopes (second consumer) :signature :return]
+          tail [child (get-in scopes [child :argument-paths :tail])]]
       (is (some? child))
+      (is (nil? (prove (assoc-in plan return-path :int) expressions scopes consumer reads)))
+      (is (nil? (prove (assoc-in plan return-path :text) (assoc-in expressions [tail :op] :supplied) scopes consumer reads)))
       (is (nil? (prove (assoc-in plan path [:secret :text]) expressions scopes consumer reads)))
       (is (nil? (prove (assoc-in plan (conj (pop path) :list-elements) [{:type [:secret :text]}])
                        expressions scopes consumer reads)))

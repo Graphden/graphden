@@ -9,6 +9,7 @@
     [graphden.input.metadata :as metadata]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ambient-methods :as ambient]
+    [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-guarded-parser :as guarded]
     [graphden.input.offline-html-page :as projections]
@@ -549,7 +550,7 @@
                                                                    (ids/fn-id "app.editor" :_pv-validation) #{"parsed"})
                      confirmed (checked-plan preview #(preview-request/replay source preview history trusted))
                      gallery (checked-plan confirmed #(preview-cards/replay source confirmed history trusted))
-                     outcome (checked-plan gallery #(preview-cards/replay-outcome-return source gallery trusted prepared))]
+                     outcome (checked-plan gallery #(execution-inputs/replay-preview-row-return source gallery trusted prepared))]
                  (form-captures/replay-reference-group source outcome history trusted
                                                        (ids/fn-id "app.execution" :_partial-service-popover-body)
                                                        #{"branches" "enriched-services" "fn-id" "current-branch-id" "fn-name"}))

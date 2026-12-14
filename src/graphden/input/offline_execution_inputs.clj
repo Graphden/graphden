@@ -10,7 +10,8 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.parse :as parse]))
 
 
 (defn- argument-sites
@@ -269,3 +270,101 @@
                                 [repr :value caller]])]
       (replay-record source relayed history uses trusted))
     plan))
+
+
+(defn- only
+  [[one & more]]
+  (when-not more one))
+
+
+(defn- replay-row-return
+  [source plan trusted prepared outcome checked-owner prepare]
+  (let [execution (partial ids/fn-id "app.execution")
+        parent (execution :_execute-fn-row)
+        field (ids/slot-id (execution :_execute-apply) :fn-row)
+        writer-id (ids/binding-id outcome field)
+        writer (only (filter #(= writer-id (:id %)) (:binding source)))
+        child (:ref-fn-id writer)
+        returned (get-in prepared [:name->id :nullable-fn-row-shape])
+        definitions (filterv #(contains? #{outcome parent child} (:fn-id %)) (:fn-defs prepared))
+        [branch & more] (:branch source)
+        origins (get-in plan [:mapping :return-type-origins])]
+    (if (and (uuid? child) (uuid? returned) (= 3 (count definitions))
+             (= [outcome field] ((juxt :fn-id :slot-id) writer))
+             (nil? (:org-id writer)) (nil? (origins child))
+             branch (empty? more) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+      (let [parsed (parse/parse-prepared-module (assoc prepared :fn-defs definitions))
+            parsed-writer (only (filter #(= writer-id (:id %)) parsed))
+            parsed-parent (only (filter #(= parent (:id %)) parsed))
+            parsed-child (only (filter #(= child (:id %)) parsed))
+            index (ordinary/index-target source plan)
+            lineage (get-in index [:fns child :parent-ids])
+            versions (group-by :fn-id (:fn-version source))
+            [outer parent-version child-version type-version] (mapv (comp only versions) [outcome parent child returned])
+            event (only (filter #(= writer-id (:binding-id %)) (:binding-version source)))
+            stamps (juxt :branch-id :change-id :change-revision)
+            same-event? (and (every? some? [outer parent-version child-version type-version event])
+                             (every? (comp nil? :deleted-at) [outer parent-version child-version type-version event])
+                             (= (:id branch) (:branch-id event))
+                             (apply = (map stamps [outer parent-version child-version type-version event])))
+            row (get-in index [:by-id writer-id])
+            fields [:id :fn-id :slot-id :ref-fn-id]]
+        (if (and same-event?
+                 (= [parent] lineage (:parent-ids parsed-child))
+                 (= [outcome [] [field] child "ref"]
+                    ((juxt :fn-id :scope-path :target-path :ref-fn-id :expression-kind) row))
+                 (= returned (:return-type-fn-id parsed-parent) (:return-type-fn-id parent-version)
+                    (get-in index [:fns parent :return-type-fn-id]))
+                 (nil? (get-in index [:fns child :return-type-fn-id]))
+                 (nil? (:return-type-fn-id child-version))
+                 (= (mapv writer fields) (mapv parsed-writer fields))
+                 (= child (:ref-fn-id event))
+                 (some #(= child (:id %)) (get-in plan [:changes :fn]))
+                 (some #(= (:id child-version) (:id %)) (get-in plan [:changes :fn-version])))
+          (let [linked (assoc-in index [:fns child :return-type-fn-id] returned)
+                {:keys [analysis]} (prepare (view/collect-frozen checked-owner linked) checked-owner trusted)
+                attach (fn [id rows] (mapv #(cond-> % (= id (:id %)) (assoc :return-type-fn-id returned)) rows))]
+            (if (= :checked (:status analysis))
+              (-> plan
+                  (update-in [:changes :fn] (partial attach child))
+                  (update-in [:changes :fn-version] (partial attach (:id child-version)))
+                  (assoc-in [:mapping :return-type-origins child]
+                            {:source-type-fn-id nil :target-type-fn-id returned :source-versions {(:id child-version) nil}}))
+              plan))
+          plan))
+      plan)))
+
+
+(defn replay-preview-row-return
+  "Keep the declared fn row returned by the archived preview wrapper."
+  [source plan trusted prepared]
+  (let [preview (ids/fn-id "app.editor" :_pv-outcome)]
+    (replay-row-return source plan trusted prepared preview preview compile/compile-stored)))
+
+
+(defn replay-mcp-row-return
+  "Recover the declared fn row used in the original MCP execute fallback."
+  [source plan trusted prepared]
+  (let [owner (ids/fn-id "app.mcp" :_mcp-exec-run)
+        field (ids/slot-id (ids/fn-id "core.logic" :if) :else)
+        edge (only (filter #(= [owner field] ((juxt :fn-id :slot-id) %)) (:binding source)))
+        stamp (ordinary/archived-writer-stamp
+                {:branch (get-in source [:branch 0 :id])
+                 :writers (group-by :binding-id (:binding-version source))
+                 :functions (group-by :fn-id (:fn-version source))} edge)
+        fx (ids/fn-id "app.execution" :_execute-apply)
+        child (:ref-fn-id edge)
+        body (only (filter #(= child (:id %)) (:fn source)))
+        declarations (get prepared :fn-defs)
+        published (only (filter #(= owner (:fn-id %)) declarations))
+        branch-name (get-in published [:args :else])
+        branch-id (get-in prepared [:name->id branch-name])]
+    (if (and stamp (= :if (:parent published)) (= child branch-id)
+             (= [fx] (:parent-ids body)) (nil? (:org-id body)))
+      (try
+        (replay-row-return source plan trusted prepared child owner compile/analyze-stored)
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error))))
+      plan)))

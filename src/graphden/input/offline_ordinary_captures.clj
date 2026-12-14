@@ -676,6 +676,59 @@
     true))
 
 
+(defn- mcp-result-reader
+  [target envelope field graph owner writer]
+  (let [entries (surface/surface-entries owner graph)
+        supplied (surface/translate-arguments
+                   entries (zipmap (map :ext-name entries) (repeatedly #(Object.))))
+        observed (fn [args]
+                   (let [trace (routes/reference-reader-index graph owner writer args)]
+                     (when (:complete? trace)
+                       (into #{} (comp (filter #(= (:id writer) (:binding-id (key %)))) (mapcat val))
+                             (:readers-by-origin trace)))))
+        [reader & other :as original] (observed {})]
+    (when (and reader (empty? other)
+               (= [envelope envelope field :result 2 []]
+                  (mapv reader [:fn-id :item-owner :slot-id :name :item-position :callbacks]))
+               (exact-list-reader? target graph reader)
+               (= original (observed supplied) (observed (update-vals supplied (constantly nil)))))
+      original)))
+
+
+(defn replay-mcp-result-member
+  "Keep the original protected result input along the mounted tool inheritances."
+  [source plan history]
+  (let [mcp (partial ids/fn-id "app.mcp")
+        owner (mcp :_mcp-tool-ok)
+        envelope (mcp :_mcp-result-envelope)
+        field (ids/slot-id envelope :result)
+        writer (first (filter #(= (ids/binding-id owner field) (:id %)) (:binding source)))
+        dispatch (mcp :_mcp-dispatch)]
+    (if (= (mcp :_mcp-tool-result) (:ref-fn-id writer))
+      (let [target (index-target source plan)
+            [claim] (inherited-capture-claims source target history (partial mcp-result-reader target envelope field) [writer])
+            rows (filterv #(= [field] (:target-path %)) (get-in target [:bindings dispatch]))
+            bases (fn [{:keys [scope-path projection-scope-path projection-path expression-kind]}]
+                    (when (and (>= (count scope-path) 2) (= "projection" expression-kind)
+                               (= (pop scope-path) projection-scope-path) (= [field] projection-path)
+                               (= envelope (get-in target [:by-id (peek scope-path) :ref-fn-id])))
+                      (get-in target [:by-id (peek projection-scope-path) :ref-fn-id])))]
+        (if (and claim (= 12 (count rows) (count (:heirs claim)))
+                 (= (:heirs claim) (into #{} (map bases) rows)))
+          (or (install-group
+                source plan [(assoc claim :reads [])]
+                (fn [candidate]
+                  (try
+                    (let [canonical (assoc candidate :bindings (:by-id candidate))]
+                      (doseq [row rows] (inputs/validate-row! canonical row)))
+                    true
+                    (catch clojure.lang.ExceptionInfo error
+                      (if (= :input/invalid-row (:type (ex-data error))) false (throw error))))))
+              plan)
+          plan))
+      plan)))
+
+
 (defn replay-compatibility-reason
   "Recover both type mismatch values through their original list-value entry."
   [source plan {:keys [graph latest] :as history} trusted prepared]

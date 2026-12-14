@@ -282,8 +282,10 @@
                preview (rendered-page/replay-ui-preview source presentation original trusted)
                streams (rendered-page/replay-streams source preview original trusted)
                test-index (test-selection/replay-index source streams trusted)
-               defaults (parser-wrappers/replay-mounted-parser-defaults source test-index original trusted)]
-           (parser-wrappers/replay-mcp-request source defaults original)))
+               mcp-returns (execution-inputs/replay-mcp-row-return source test-index trusted (:prepared field-domains))
+               defaults (parser-wrappers/replay-mounted-parser-defaults source mcp-returns original trusted)
+               mcp-request (parser-wrappers/replay-mcp-request source defaults original)]
+           (ordinary-captures/replay-mcp-result-member source mcp-request original)))
       inherited)))
 
 

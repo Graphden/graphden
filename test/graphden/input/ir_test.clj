@@ -1150,11 +1150,20 @@
         proof #(materialized-record/proof {:scopes nodes} % natives obligation)
         receipt (proof lowered)
         check (materialized-record/build-check receipt)
+        relay [[owner []] [(random-uuid)]]
+        projected (assoc lowered relay {:op :read :source invocation :type expected})
+        relay-proof (assoc-in nodes [[] :bindings relay]
+                              {:expression {:kind :projection :scope (first invocation) :path (second invocation)}
+                               :reference {:mode :projection :source invocation}})
+        deferred #(#'ir/projected-zipmap-record-type {:scopes relay-proof} % natives relay expected)
         payload (lazy-seq (throw (ex-info "Unexpected realization" {})))]
     (is (= expected (:type receipt)))
     (is (identical? payload (:payload (check {:name "example" :payload payload}))))
     (is (thrown? clojure.lang.ExceptionInfo (:payload (check {:name "example" :payload false}))))
-    (is (nil? (proof (assoc lowered (address tail) {:op :supplied :type [:list domain]}))))))
+    (is (nil? (proof (assoc lowered (address tail) {:op :supplied :type [:list domain]}))))
+    (is (= expected (deferred projected)))
+    (is (nil? (deferred (assoc-in projected [relay :nil-when-absent?] true))))
+    (is (nil? (deferred (assoc projected (address tail) {:op :supplied :type [:list domain]}))))))
 
 
 (deftest prefixed-zipmap-keys-check-text-at-the-original-supplied-tail

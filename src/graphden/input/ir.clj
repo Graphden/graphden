@@ -1025,6 +1025,16 @@
             (assoc (mapped-records/->ComputedElements :keyword) :nullable? true)))))))
 
 
+(defn- projected-zipmap-record-type
+  "Keep a shallow check on a materialized zipmap record forwarded through stored projections."
+  [analysis expressions scopes address expected]
+  (when (and (validatable-record? expected) (every? validator/shallow-type? (vals expected)))
+    (when-let [source (checked-projection-source analysis expressions address expected #{})]
+      (when-let [producer (list-domain/value-scope analysis expressions source)]
+        (when (zipmap/closed-record-result? analysis expressions scopes producer expected)
+          expected)))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -1099,6 +1109,8 @@
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
+                      (when (empty? additional-types)
+                        (projected-zipmap-record-type analysis expressions scopes address expected-type))
                       (when (and (empty? additional-types) (types/union-type? expected-type))
                         (or (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type)
                             (zipmap/direct-lookup-read-type analysis expressions scopes address expected-type)))

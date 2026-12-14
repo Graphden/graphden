@@ -1090,6 +1090,38 @@
         [:_diff-source-branch :_source-branch :_target-branch]))
 
 
+(defn- positional-renderer-fallback
+  [{:keys [rows stored-fields source-rows input-versions function-versions] :as context}
+   owner prefix projection {:keys [id ref-fn-id] :as reader}]
+  (when (and (= owner (ids/fn-id "app.mcp" :_mcp-dispatch)) (= selector ref-fn-id)
+             (= (ids/fn-id "app.branches" :as-json-branch) (:fn-id projection))
+             (= :branch-row (:value (rows (callback-storage/operand-id id :secondary)))))
+    (when-let [fallback (late-physical-fallback rows reader :branch-row)]
+      (let [source (:projection-path fallback)
+            target (:projection-path projection)
+            [[alias-prefix alias] & duplicate] (local-writers context owner [prefix target])
+            original (source-rows (:id alias))
+            [version & later] (input-versions (:id fallback))
+            [owner-version & earlier] (function-versions owner)
+            [alias-version & alias-history] (function-versions (:fn-id alias))
+            replacement (assoc fallback :projection-path target)]
+        (when (and (= prefix alias-prefix (:projection-scope-path fallback)) (empty? duplicate)
+                   (= (ids/fn-id "app.branches" :_list-branches-as-json-item) (:fn-id alias) (:fn-id original))
+                   (= [target [] []] (mapv alias [:target-path :scope-path :projection-scope-path]))
+                   (= target [(:slot-id original)] [(get-in stored-fields [(peek source) :source-slot-id])])
+                   (= source (callback-map/forwarding-source alias))
+                   (stable-binding context original)
+                   version (empty? later) (nil? (:deleted-at version))
+                   owner-version (empty? earlier) (nil? (:deleted-at owner-version))
+                   alias-version (empty? alias-history) (nil? (:deleted-at alias-version))
+                   (= (:branch context) (:branch-id version) (:branch-id owner-version) (:branch-id alias-version))
+                   (= fallback (select-keys (assoc version :id (:id fallback)) (keys fallback)))
+                   (= {:address [prefix source]} (existing-origin context owner [prefix source])
+                      (existing-origin context owner [prefix target]))
+                   (callback-map/branch-fallback-matches? rows prefix projection replacement))
+          [(:id fallback) [prefix target]])))))
+
+
 (defn- renderer-input-relay
   [{:keys [rows stored-fields source-rows input-versions function-versions] :as context} owner prefix projection fallback]
   (when (and fallback (= (ids/fn-id "app.branches" :as-json-branch) (:fn-id projection)))
@@ -1170,7 +1202,8 @@
                                    (< (count prefix) (count scope-path)))
                           (if (callback-map/branch-fallback-matches? rows prefix projection fallback)
                             {:claim [fn-id [id (:id projection)]]}
-                            (if-let [move (renderer-fallback context fn-id prefix projection fallback)]
+                            (if-let [move (or (renderer-fallback context fn-id prefix projection fallback)
+                                              (positional-renderer-fallback context fn-id prefix projection row))]
                               {:claim [fn-id [id (:id projection)]] :move move}
                               (when-let [relay (renderer-input-relay context fn-id prefix projection fallback)]
                                 (assoc relay :claim [fn-id [id (:id projection)]]))))))))

@@ -182,6 +182,29 @@
                       '{:map [:map k v]} '[:list v] #{})))
 
 
+(defn merged-branch-list-type
+  "Keep the check on the realized merged-first list passed to merge post-commit."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [finish (ids/fn-id "app.branches" :merge-post-commit!)
+        commit (ids/fn-id "app.branches" :merge-branch!)
+        get-id (ids/fn-id "core.collections" :get)
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        ids {:source-branch-id :uuid :target-branch-id :uuid}]
+    (when (and (= [:list [:map :keyword :any]] expected (:expected-type bound) (get-in expressions [address :type]))
+               (= path [(ids/slot-id finish :merged-first)])
+               (domain/native? analysis scopes scope finish (assoc ids :merged-first expected) :null #{:db}))
+      (when-let [lookup (domain/value-scope analysis expressions address)]
+        (when (and (domain/native? analysis scopes lookup get-id
+                                   '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+                                   :any #{})
+                   (= [:literal :merged-first] ((juxt :op :value) (expressions [lookup [(ids/slot-id get-id :key)]])))
+                   (= [:literal []] ((juxt :op :value) (expressions [lookup [(ids/slot-id get-id :default)]]))))
+          (when-let [writer (domain/value-scope analysis expressions [lookup [(ids/slot-id get-id :coll)]])]
+            (when (domain/native? analysis scopes writer commit (assoc ids :resolutions [:union :null [:map :keyword :any]])
+                                  [:map :keyword :any] #{:db})
+              expected)))))))
+
+
 (defn- lookup-record-dictionary
   [analysis expressions scopes producer dictionary]
   (let [get-id (ids/fn-id "core.collections" :get)

@@ -135,6 +135,27 @@
   (boolean (closed-record-operands analysis expressions scopes scope type)))
 
 
+(defn case-clauses-read-type
+  "Keep each field's check when a case dispatches over a heterogeneous zipmap."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [case-id (ids/fn-id "core.logic" :case)
+        node (get-in analysis [:scopes (second scope)])
+        bound (get-in node [:bindings address])
+        actual (get-in bound [:reference :actual-type])
+        default [scope [(ids/slot-id case-id :default)]]
+        default-type (get-in node [:bindings default :reference :actual-type])]
+    (when (and (types/map-type? expected) (= :keyword (types/map-key expected))
+               (types/record-type? actual) (types/record-type? default-type)
+               (= expected (:expected-type bound) (get-in expressions [address :type]))
+               (some #{(types/map-val expected)} (vals actual))
+               (= path [(ids/slot-id case-id :clauses)])
+               (domain/native? analysis scopes scope case-id '{:value :any :clauses [:map a b] :default b} 'b #{})
+               (= (types/make-union (conj (vec (vals actual)) default-type)) (get-in node [:signature :return])))
+      (when-let [zip (domain/value-scope analysis expressions address)]
+        (when (closed-record-operands analysis expressions scopes zip actual)
+          actual)))))
+
+
 (defn- projected-operand-result
   [analysis expressions builder bound [[root uses] path :as address]]
   (let [{:keys [op source]} (get expressions address)

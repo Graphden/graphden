@@ -1138,6 +1138,9 @@
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
                             (list-domain/nullable-realized-list-type analysis expressions scopes address expected-type)
                             (collection-results/grouped-values-read-type analysis expressions scopes address expected-type)
+                            (collection-results/merged-branch-list-type analysis expressions scopes address expected-type)
+                            (when-let [case-clauses (zipmap/case-clauses-read-type analysis expressions scopes address expected-type)]
+                              (when (validatable-type? case-clauses) case-clauses))
                             (when-let [type (list-domain/vector-result-type analysis expressions scopes address expected-type)]
                               (when (validatable-type? type) type))
                             (when-let [type (conditional/invoked-record-result-type analysis expressions scopes address expected-type)]

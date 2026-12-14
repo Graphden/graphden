@@ -276,11 +276,12 @@
      (context/call-with-types
        ctx
        (fn []
-         (-> (scopes/analyze
-               fn-id
-               (fn [target scope overlays incoming]
-                 (analyze-input ctx target (assoc options :scope scope :additional-rows overlays :incoming incoming
-                                                  :defer-reference-checks? infer?))))
+         (-> (apply scopes/analyze
+                    fn-id
+                    (fn [target scope overlays incoming]
+                      (analyze-input ctx target (assoc options :scope scope :additional-rows overlays :incoming incoming
+                                                       :defer-reference-checks? infer?)))
+                    (when-let [partitions (:reference-partitions options)] [partitions]))
              (projections/prepare (:source-optional-renames ctx) ctx (:implementations options))
              (projections/apply-demands)
              (as-> graph (if infer?

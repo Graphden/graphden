@@ -18,7 +18,9 @@
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
+    [graphden.input.stored-reference-program :as reference-program]
     [graphden.input.stored-request-program :as request-program]
+    [graphden.input.stored-route-scopes :as route-scopes]
     [graphden.input.stored-value-program :as value-program]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
@@ -121,6 +123,7 @@
   (let [implementations (stored/resolve-closure ctx owner trusted)]
     {:implementations implementations
      :analysis (analysis/analyze-effective-input ctx owner {:implementations implementations
+                                                            :reference-partitions (::route-scopes/partitions ctx)
                                                             :check-expression check/check-input-binding
                                                             :infer-signature check/infer-input-signature})}))
 
@@ -146,6 +149,7 @@
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
   (let [trusted (stored/boot-native-roots base-implementations frozen)
+        partitions (route-scopes/partitions frozen owner)
         reused (when (contains? #{(ids/fn-id "app.routes" :api-value-form)
                                   (ids/fn-id "app.forms" :value-form-handler)} owner)
                  (value-program/prepare frozen owner trusted
@@ -153,10 +157,13 @@
                                          :argument :type-expr
                                          :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
                                         compile-stored))
-        prepared (or reused
-                     (request-program/prepare frozen owner trusted compile-stored-frame)
+        prepared (or reused (request-program/prepare frozen owner trusted compile-stored-frame)
                      {:context frozen :trusted trusted})
-        compiled (compile-stored (:context prepared) owner (:trusted prepared))
-        leaked? (when-let [field (:private-field prepared)]
-                  (some #(= field (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes]))))]
+        references (reference-program/prepare (:context prepared) owner (:trusted prepared) compile-stored-frame)
+        private-fields (cond-> (:private-fields references #{})
+                         (:private-field prepared) (conj (:private-field prepared)))
+        prepared (or references prepared)
+        compiled (compile-stored (cond-> (:context prepared) partitions (assoc ::route-scopes/partitions partitions))
+                                owner (:trusted prepared))
+        leaked? (some #(private-fields (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes])))]
     (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))

@@ -8,6 +8,7 @@
     [graphden.input.list-execution :as execution]
     [graphden.input.migration :as migration]
     [graphden.input.native-schema :as native]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -68,3 +69,33 @@
          :native-schema (native/schema base fields args return-type-fn-id return-type)
          :impl (execution/compile-arguments operands)
          :compile-delayed-list execution/compile-delayed-arguments}))))
+
+
+(defn- plain-binding?
+  [row]
+  (and (= [] (:scope-path row)) (= 1 (count (:target-path row)))
+       (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal :public-name]))))
+
+
+(defn bound-operands
+  "Resolve an authored ordered list argument and its installed operand rows."
+  [{:keys [fns] :as ctx} by-owner owner parent field]
+  (let [[row & others] (map rows/normalize (by-owner owner))
+        builder (:ref-fn-id row)
+        origin (when builder (receipt/parsed-origin ctx (get-in fns [builder :constraint])))]
+    (when (and (empty? others) (plain-binding? row) (= "ref" (:expression-kind row))
+               (= [parent] (get-in fns [owner :parent-ids]))
+               (= [field] (:target-path row))
+               (= [owner builder (:id row) field]
+                  ((juxt :owner-id :builder-id :binding-id :target-id) origin)))
+      (let [{:keys [argument-paths generated-list]} (implementation ctx builder)
+            items (mapv argument-paths (:operands generated-list))
+            tail (:tail argument-paths)
+            all-rows (mapv rows/normalize (by-owner builder))
+            by-path (group-by :target-path all-rows)
+            continuation (first (by-path tail))]
+        (when (and (every? plain-binding? all-rows) (every? #(= 1 (count %)) (vals by-path))
+                   (= (into (if continuation #{tail} #{}) items) (set (keys by-path)))
+                   (or (and (nil? continuation) (:append-only? generated-list))
+                       (= ["value" true []] ((juxt :expression-kind :value-present :value) continuation))))
+          {:constructor-binding (:id row) :operands (mapv #(first (by-path %)) items)})))))

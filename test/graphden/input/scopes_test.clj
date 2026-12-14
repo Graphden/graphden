@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
+    [graphden.input.scopes :as scopes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -33,6 +34,23 @@
            (set (:required-addresses result))))
     (is (= [target target] (mapv :target-fn-id (:dependencies result))))
     (is (true? (get-in result [:coverage :recursive-availability])))))
+
+
+(deftest assembled-methods-retain-their-own-analysis-bound
+  (let [bindings (fn [target entries]
+                   (into {} (map (fn [id] [id {:binding-id id :expression {:kind :ref :fn-id target}
+                                               :reference {:mode :value}}])) entries))
+        inspect (fn [target _ _ _]
+                  {:bindings (case target
+                               :route (bindings :method [:get :put])
+                               :method (bindings :leaf (range 2100))
+                               {})})
+        walk (fn [paths]
+               (try (scopes/analyze :route inspect paths)
+                    (catch clojure.lang.ExceptionInfo error (ex-data error))))]
+    (is (= :reference-analysis-budget (:code (walk #{}))))
+    (is (= :reference-analysis-budget (:code (walk #{[:unrelated]}))))
+    (is (= 4203 (count (:scopes (walk #{[:get] [:put]})))))))
 
 
 (deftest scoped-binding-satisfies-only-its-reference-use-test

@@ -8,7 +8,6 @@
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
-    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
@@ -42,30 +41,10 @@
 
 (defn- items
   [view by-owner owner]
-  (let [[row & siblings] (map rows/normalize (by-owner owner))
-        declaration (get-in view [:fns owner])
-        builder (:ref-fn-id row)
-        origin (when builder (receipt/parsed-origin view (get-in view [:fns builder :constraint])))
-        expected (when origin ((juxt :owner-id :builder-id :binding-id :target-id) origin))]
-    (when-not (and (empty? siblings) (= "ref" (:expression-kind row)) (plain-row? row)
-                   (= [list-id] (:parent-ids declaration))
-                   (not-any? some? (map declaration [:base-fn-id :return-type-fn-id :constraint :lambda-params]))
-                   (= (ids/slot-id list-id :items) (peek (:target-path row)))
-                   (= expected [owner builder (:id row) (peek (:target-path row))]))
-      (reject! owner))
-    (let [{:keys [argument-paths generated-list]} (constructor/implementation view builder)
-          operands (mapv argument-paths (:operands generated-list))
-          tail (:tail argument-paths)
-          nested (mapv rows/normalize (by-owner builder))
-          by-path (group-by :target-path nested)
-          continuation (first (by-path tail))]
-      (when-not (and (every? plain-row? nested) (every? #(= 1 (count %)) (vals by-path))
-                     (= (into (if continuation #{tail} #{}) operands) (set (keys by-path)))
-                     (or (and (nil? continuation) (:append-only? generated-list))
-                         (= ["value" true []] (mapv continuation [:expression-kind :value-present :value]))))
-        (reject! owner))
-      {:constructor-binding (:id row)
-       :operands (mapv #(first (by-path %)) operands)})))
+  (let [declaration (get-in view [:fns owner])]
+    (or (when-not (some #(some? (get declaration %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params])
+          (constructor/bound-operands view by-owner owner list-id (ids/slot-id list-id :items)))
+        (reject! owner))))
 
 
 (defn topology

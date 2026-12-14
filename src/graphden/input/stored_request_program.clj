@@ -19,7 +19,8 @@
 
 (def ^:private routes
   {(ids/fn-id "app.routes" :entity-create) [(ids/fn-id "web.crud" :create-entity-handler) 20]
-   (ids/fn-id "app.routes" :entity-update) [(ids/fn-id "web.crud" :update-entity-handler) 58]})
+   (ids/fn-id "app.routes" :entity-update) [(ids/fn-id "web.crud" :update-entity-handler) 58]
+   (ids/fn-id "app.routes" :entity-by-id) [(ids/fn-id "web.crud" :update-entity-handler) 58]})
 
 
 (defn- selector-profile

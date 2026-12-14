@@ -1,6 +1,7 @@
 (ns graphden.input.route-mounts
   "Ordered route mount occurrences from the branch's stored V2 constructors."
   (:require
+    [clojure.set :as set]
     [graphden.editor.root-binding :as editor]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
@@ -13,11 +14,15 @@
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
     [graphden.packages.owned :as owned]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.tenancy.context :as tenancy]))
 
 
 (def ^:private list-id (ids/fn-id "core.collections" :list))
 (def ^:private editor-route (ids/fn-id "app.routes" :editor))
+(def ^:private stock-application (ids/fn-id "app.server" :_app-ring-response))
+(def ^:private stock-router (ids/fn-id "app.server" :_router))
+(def ^:private stock-query (ids/fn-id "storage.pg" :pg-query))
 (def ^:private router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-ring-response) :func))
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
@@ -264,6 +269,17 @@
              {} routes))
 
 
+(defn- invoke-server-transport
+  [ctx invoke inputs]
+  (runtime/check-cancel!)
+  (let [request-effects runtime/*allowed-effects*
+        configured-effects (:allowed-effects ctx)]
+    (binding [runtime/*allowed-effects* (if (and request-effects configured-effects)
+                                          (set/intersection request-effects configured-effects)
+                                          (or request-effects configured-effects))]
+      (invoke inputs ctx))))
+
+
 (defn- compile-application
   [ctx storage authorize! handler {:keys [router] :as router-options}]
   (let [router-id (ids/binding-id handler router-port)
@@ -280,6 +296,9 @@
         execution (context/build-context (dissoc frozen :snapshot-id :detached-bindings))
         {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution handler)
         prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage backend authorize!) backend)
+        stock? (and (= [stock-application stock-router stock-query] [handler router backend])
+                    (nil? tenancy/*current-principal*) (tenancy/current-platform-tier?)
+                    (every? owned/owned-fn-id? [handler router backend]))
         backend-context (assoc ctx ::runtime/named-root [backend (:invoke prepared)])
         query (runtime/make-single-arg-callable backend-context backend)
         envelope-backend (when (and (owned/owned-fn-id? handler) (owned/owned-fn-id? backend)) query)
@@ -291,7 +310,11 @@
         request-keys #{:request-method :uri :query-string :headers :body :async-channel}
         _ (when-not (and (map? request-type) (= request-keys (set (keys request-type)))) (reject! handler))
         bindings (backend-inputs query nil (:public-input analysis))
-        compiled (assoc ctx ::runtime/named-root [handler invoke])]
+        run (if stock?
+              ;; Dispatch enters the checked application graph in the request's
+              ;; context. A subsequent user function execution keeps its guard.
+              (partial invoke-server-transport ctx invoke)
+              (partial runtime/execute (assoc ctx ::runtime/named-root [handler invoke]) handler))]
     (fn []
       (let [ring (build-router)]
         (with-meta
@@ -299,7 +322,7 @@
             (let [envelope (merge {:query-string nil :body nil :async-channel nil} (select-keys request request-keys))
                   inputs (-> bindings (assoc-in router-path ring) (assoc-in request-path envelope))]
               (binding [*application-request* envelope]
-                (runtime/execute compiled handler inputs))))
+                (run inputs))))
           (meta ring))))))
 
 

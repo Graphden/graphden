@@ -1,9 +1,31 @@
 (ns graphden.input.route-mounts-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile-runtime :as runtime]
     [graphden.input.route-mounts :as mounts]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
+
+
+(deftest stock-transport-retains-the-request-execution-policy
+  (let [target (random-uuid)
+        checked (atom [])
+        deny! (fn [_ id]
+                (swap! checked conj id)
+                (throw (ex-info "Denied user execution" {:type :authz/forbidden})))
+        context {:execute-guard deny! :allowed-effects #{:db :raw-sql}}
+        inputs {:request :value}]
+    (binding [runtime/*allowed-effects* #{:db :network}]
+      (is (= [inputs #{:db}]
+             (#'mounts/invoke-server-transport context
+                                              (fn [value _] [value runtime/*allowed-effects*])
+                                              inputs)))
+      (is (empty? @checked))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Denied user execution"
+            (#'mounts/invoke-server-transport context
+                                             (fn [value ctx] (runtime/execute ctx target value))
+                                             inputs)))
+      (is (= [target] @checked)))))
 
 
 (defn- checked-handler

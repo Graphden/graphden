@@ -230,11 +230,25 @@
        (nil-branch-default? row)))
 
 
+(def ^:private reference-index-owners
+  (into #{} (map #(ids/fn-id "web.crud" %))
+        [:ref-owner-bindings :ref-owner-list-items :resolver-owner-bindings :_ref-owner-item-owner-live]))
+
+
+(defn- reference-index-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (when (reference-index-owners fn-id)
+    (when-let [[field :as source] (forwarding-source row)]
+      (and (= source target-path)
+           (= id (migration/derived-id :archived-ordinary-lexical-reader
+                                       (ids/binding-id fn-id field) scope-path target-path))))))
+
+
 (defn branch-reader?
-  "Recognize an exact generated read or default in branch resolution."
+  "Recognize an exact generated read or default in versioned queries."
   [{:keys [id fn-id scope-path target-path] :as row}]
   (and (seq scope-path)
-       (or (branch-default-reader? row)
+       (or (branch-default-reader? row) (reference-index-reader? row)
            (and (forwarding-source row)
                 (some #(= id (migration/derived-id % fn-id scope-path target-path)) (branch-reader-kinds fn-id))))))
 

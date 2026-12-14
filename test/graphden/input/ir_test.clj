@@ -49,6 +49,41 @@
     (is (not (check analysis (assoc-in expressions [source :type] :any) body)))))
 
 
+(deftest routed-reference-index-checks-require-the-original-input-and-value-edge
+  (let [[owner invocation reader field target relay] (repeatedly 6 random-uuid)
+        scope [owner []]
+        source [scope [field]]
+        child [owner [invocation]]
+        reader-scope [owner [reader]]
+        address [reader-scope [field]]
+        relayed [reader-scope [relay]]
+        analysis {:input-routes [{:from address :source source :role :capture :via reader}]
+                  :scopes {[] {:bindings {source {:binding-id invocation
+                                                 :expression {:kind :ref :fn-id target}
+                                                 :reference {:mode :value}}}}
+                           [invocation] {:fn-id target}}}
+        expressions {source {:op :invoke :scope child :target-id target :binding-id invocation}
+                     address {:op :read :source source}}
+        check #'ir/routed-reference-index-read
+        dictionary [:map :uuid :any]
+        ids [:list :uuid]
+        dict-expressions (assoc-in expressions [address :type] dictionary)
+        list-expressions (assoc-in expressions [address :type] ids)]
+    (is (= dictionary (check analysis dict-expressions address dictionary)))
+    (is (= ids (mapped/computed-list-type (check analysis list-expressions address ids))))
+    (let [projection {:expression {:kind :projection :scope reader-scope :path [field]}
+                      :expected-type ids
+                      :reference {:mode :projection :source address :actual-type ids}}
+          checked (assoc-in analysis [:scopes [reader] :bindings relayed] projection)
+          expressions (assoc list-expressions relayed {:op :read :source address :type ids})]
+      (is (= ids (mapped/computed-list-type (check checked expressions relayed ids))))
+      (is (nil? (check analysis expressions relayed ids))))
+    (is (nil? (check (assoc-in analysis [:input-routes 0 :via] invocation) dict-expressions address dictionary)))
+    (is (nil? (check (assoc-in analysis [:scopes [] :bindings source :reference :mode] :identity)
+                     list-expressions address ids)))
+    (is (nil? (check analysis (assoc-in dict-expressions [address :nil-when-absent?] true) address dictionary)))))
+
+
 (deftest projected-defaults-read-one-cell-on-demand
   (let [root [:root []]
         child [:root [:producer]]

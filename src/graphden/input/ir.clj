@@ -282,6 +282,21 @@
                (types/list-type? actual) (types/subtype? actual expected))
           (mapped-records/->ComputedElements :jsonb)
 
+          (and (= expected actual (:expected-type binding)) (types/list-type? expected)
+               (validator/shallow-type? (types/list-elem expected))
+               (or (native-argument? analysis address "core.logic" :if :then)
+                   (native-argument? analysis address "core.logic" :if :else))
+               (validatable-type? expected))
+          (mapped-records/->ComputedElements (types/list-elem expected))
+
+          (and (= [:map :uuid :any] expected (:expected-type binding))
+               (types/map-type? actual) (types/list-type? (types/map-val actual))
+               (list-domain/native? analysis scopes source (ids/fn-id "core.hof" :group-by)
+                                    '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
+                                    '[:map b [:list a]] #{})
+               (validatable-type? expected))
+          expected
+
           ;; These checks inspect keys without realizing any dictionary values.
           (and (= expected (:expected-type binding))
                (or (= actual expected) (= #{:null actual} (set (types/union-members expected))))
@@ -888,6 +903,28 @@
         (when (lookup-with-empty-list-default? analysis expressions scopes source)
           (mapped-records/->ComputedElements element))))))
 
+(defn- routed-reference-index-read
+  [analysis expressions address expected]
+  (when (#{[:list :uuid] [:map :uuid :any]} expected)
+    (loop [[scope path :as at] address seen #{}]
+      (let [{:keys [op source type nil-when-absent?]} (expressions at)]
+        (when (and (= :read op) (= expected type) (not nil-when-absent?) (not (seen at)))
+          (if (= scope (first source))
+            (let [{:keys [expression reference expected-type]} (get-in analysis [:scopes (second scope) :bindings at])]
+              (when (and (= {:kind :projection :scope scope :path (second source)} expression)
+                         (= [:projection source expected] ((juxt :mode :source :actual-type) reference))
+                         (= expected expected-type))
+                (recur source (conj seen at))))
+            (when (and (= path (second source)) (ancestor-scope? (first source) scope)
+                       (some (fn [route]
+                               (and (= [at source (peek (second scope))] ((juxt :from :source :via) route))
+                                    (#{:dependency-input :capture} (:role route))))
+                             (:input-routes analysis))
+                       (list-domain/value-scope analysis expressions source))
+              (if (types/list-type? expected)
+                (mapped-records/->ComputedElements :uuid)
+                expected))))))))
+
 
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
@@ -1014,6 +1051,8 @@
                       (supplied-read-type (get expressions address) expected-type)
                       (when (empty? additional-types)
                         (projected-checked-read-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (routed-reference-index-read analysis expressions address expected-type))
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)

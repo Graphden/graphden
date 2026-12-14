@@ -38,6 +38,7 @@
     [graphden.input.offline-preview-cards :as preview-cards]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
+    [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
@@ -246,8 +247,9 @@
                named (form-captures/replay-empty-inputs source refinements original trusted)
                counted (execution-inputs/replay-signed-counts source named original trusted)
                copied (types/attach-record-field-copies source counted)
-               resolved (version-resolution/replay source copied original trusted)]
-           (callback-maps/replay-branch-forwarding source resolved)))
+               resolved (version-resolution/replay source copied original trusted)
+               indexed (reference-owners/replay source resolved original trusted)]
+           (callback-maps/replay-branch-forwarding source indexed)))
       inherited)))
 
 

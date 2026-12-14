@@ -180,6 +180,14 @@
                  (= expected (get-in graph [:scopes (second scope) :signature :return])))
         expected)
 
+      (and (= :invoke op) (= [:list :uuid] expected type)
+           (= (ids/fn-id "storage.branches" :current-branch-chain)
+              (get-in graph [:scopes (second scope) :fn-id])))
+      (let [step-address [scope [(ids/slot-id fix-id :step)]]]
+        (when (and (get-in closures [step-address :recursive-parameters?])
+                   (step? (get-in scopes [scope :root-entry]) step-address graph))
+          expected))
+
       (and (= :invoke op) (types/list-type? expected) (= expected type) (zipmap-paths (second address)))
       (when (and (contains? (::state-constructors graph) (second (first address)))
                  (= zipmap-id (get-in scopes [(first address) :base-fn-id]))

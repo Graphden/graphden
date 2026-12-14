@@ -185,12 +185,21 @@
   [{:keys [graph] :as context} child request-readers name-readers cutoff]
   (let [label (some #(get-in graph [:binding-by-fn-slot [% name-slot]]) (lookups/inheritance-chain* child graph))
         version (when label (stable-version context label))
-        marker (Object.)
-        trace (template-trace graph child {:request marker})]
-    (and version (string? (:value label)) (:value-present label) (<= (:change-revision version) cutoff)
-         (= #{:request} (:accepted (surface/surface-names child graph)))
-         (:complete? trace) (= request-readers (marker-readers trace marker))
-         (= name-readers (name-reads graph child label))
+        accepted (:accepted (surface/surface-names child graph))
+        forwarded? (and (= #{:request :param-name} accepted)
+                        (false? (:value-present label))
+                        (not-any? some? (map label [:value :ref-fn-id :type-override-fn-id :resolver-fn-id
+                                                    :required :terminal :list-append :list-closed])))
+        request-marker (Object.)
+        name-marker (Object.)
+        args (cond-> {:request request-marker} forwarded? (assoc :param-name name-marker))
+        trace (template-trace graph child args)]
+    (and version (<= (:change-revision version) cutoff)
+         (:complete? trace) (= request-readers (marker-readers trace request-marker))
+         (if forwarded?
+           (= name-readers (marker-readers trace name-marker))
+           (and (= #{:request} accepted) (:value-present label) (string? (:value label))
+                (= name-readers (name-reads graph child label))))
          (stable-frames? context (map first (:original-frames trace)) cutoff))))
 
 

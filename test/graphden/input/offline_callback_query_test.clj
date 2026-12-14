@@ -1,11 +1,38 @@
 (ns graphden.input.offline-callback-query-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.migration :as migration]
     [graphden.input.offline-callback-maps :as maps]
+    [graphden.input.offline-query :as query]
     [graphden.input.offline-query-key :as query-key]
     [graphden.packages.records.ids :as ids]))
+
+
+(deftest a-query-template-child-can-forward-its-checked-parameter-name
+  (let [[child branch binding] (repeatedly 3 random-uuid)
+        name-slot (ids/slot-id (ids/fn-id "web.crud" :query-param) :param-name)
+        writer {:id binding :fn-id child :slot-id name-slot :value-present false}
+        request-reader {:name :request :slot-id (random-uuid)}
+        name-reader {:name :param-name :slot-id (random-uuid)}
+        context (fn [row]
+                  {:graph {:fn-map {child {:id child :parent-ids []}}
+                           :binding-by-fn-slot {[child name-slot] row}}
+                   :root branch :history {child 1}
+                   :versions {binding [(assoc row :branch-id branch :change-revision 1)]}})
+        trace (fn [reader]
+                (fn [_ _ {:keys [request param-name]}]
+                  {:complete? true :original-frames [[child]]
+                   :reads [{:reader request-reader :origin {:kind :supplied :value request}}
+                           {:reader reader :origin {:kind :supplied :value param-name}}]}))
+        checked? (fn [row reader]
+                   (with-redefs-fn {#'surface/surface-names (constantly {:accepted #{:request :param-name}})
+                                    #'query/template-trace (trace reader)}
+                     #(#'query/template-child? (context row) child #{request-reader} #{name-reader} 1)))]
+    (is (checked? writer name-reader))
+    (is (not (checked? writer (assoc name-reader :slot-id (random-uuid)))))
+    (is (not (checked? (assoc writer :type-override-fn-id (random-uuid)) name-reader)))))
 
 
 (deftest version-relays-yield-only-to-their-exact-callback-fallback

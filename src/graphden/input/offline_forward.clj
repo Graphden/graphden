@@ -106,6 +106,19 @@
        (get-in domains [:fields (:id source) :canonical?])))
 
 
+(defn- scalar-native-reader
+  [{:keys [fields native-ids] :as domains} scalars stored field]
+  (let [source (stored (:source-slot-id field))
+        native (stored (:source-slot-id source))
+        domain (fields (:id native))]
+    (when (and (list-field? domains scalars field source)
+               (= (ids/primitive-fn-id :any) (:type-fn-id native))
+               (= (:org-id source) (:org-id native))
+               (nil? (:source-slot-id native)) (:canonical? domain)
+               (native-ids (get-in domain [:membership :fn-id])))
+      {:source (:id source) :native (:id native)})))
+
+
 (defn- collection-field?
   [{:keys [fields native-ids]} stored field]
   (let [source (stored (:source-slot-id field))
@@ -360,6 +373,7 @@
                                         (when (list-field? domains scalars field (fields (:source-slot-id field))) id))) fields))
         nested-fields (into {} (keep (fn [[id field]]
                                        (when-let [receiver (or (nested-receiver domains fields field)
+                                                               (scalar-native-reader domains scalars fields field)
                                                                (when native-reader-paths? (native-receiver domains fields field)))]
                                          [id receiver]))) fields)
         candidates (filter (fn [{:keys [fn-id slot-id]}]

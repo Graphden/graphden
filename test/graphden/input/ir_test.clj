@@ -28,27 +28,53 @@
         child [owner [callback-id]]
         source [scope [source-id]]
         target [child [field]]
-        native (ids/fn-id "core.system" :try)
-        body [scope [(ids/slot-id native :body)]]
-        rescue [scope [(ids/slot-id native :on-throw)]]
+        native (ids/fn-id "core.hof" :filter)
+        body [scope [(ids/slot-id native :pred)]]
+        collection [scope [(ids/slot-id native :coll)]]
         type [:union :keyword :text [:list :any] [:map :keyword :any]]
         aliases {:id field :type type :type-id (ids/fn-id "core.refinements" :type-expression) :required false}
-        signature {:base-fn-id native :root-entry {:namespace "core.system" :name :try :fn-id native
-                                                   :args '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
-                                                   :return '[:union a b] :effects #{}}
-                   :argument-paths {:body (second body) :on-throw (second rescue)}}
+        signature {:base-fn-id native :root-entry {:namespace "core.hof" :name :filter :fn-id native
+                                                   :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                                   :return '[:list a] :effects #{}}
+                   :argument-paths {:pred (second body) :coll (second collection)}}
         analysis {:scopes {[] {:signature-source signature}
                            [callback-id] {:configured-contract {:fields [aliases]}}}}
         expressions {source {:op :invoke :type type}
                      target {:op :supplied :type type :default-source source}}
         check #(#'ir/immediate-default-reader? %1 %2 %3 target)]
     (is (check analysis expressions body))
-    (is (not (check analysis expressions rescue)))
+    (is (not (check analysis expressions collection)))
     (is (not (check (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db}) expressions body)))
     (is (not (check (assoc-in analysis [:scopes [callback-id] :configured-contract :fields 0 :required] true)
                     expressions body)))
     (is (not (check analysis (assoc-in expressions [target :default] nil) body)))
     (is (not (check analysis (assoc-in expressions [source :type] :any) body)))))
+
+
+(deftest external-capture-follows-only-a-checked-synchronous-callback
+  (let [[owner binding-id field callback] (repeatedly 4 random-uuid)
+        parent [owner []]
+        inner [owner [binding-id]]
+        target [inner [field]]]
+    (doseq [[namespace native arm args returned]
+            [["core.system" :try :body '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} '[:union a b]]
+             ["core.system" :try :on-throw '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} '[:union a b]]
+             ["core.hof" :map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]]]
+      (let [id (ids/fn-id namespace native)
+            argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+            signature {:base-fn-id id :argument-paths argument-paths
+                       :root-entry {:namespace namespace :name native :fn-id id :effects #{} :args args :return returned}}
+            address [parent (argument-paths arm)]
+            routes {[:handler arm] {:kind :reference-inputs :reference-mode :graph-callable
+                                    :result-address address :input-scope inner
+                                    :target-fn-id callback :reference-binding-id binding-id}}
+            expressions {address {:op :closure :scope inner :target-id callback :binding-id binding-id}}
+            analysis {:scopes {[] {:signature-source signature}}
+                      :closures {address {:external-captures [{:target target :value-path []}]}}}
+            follow #(#'ir/external-reader-scope % routes expressions [:handler] [:handler arm :payload] parent target)]
+        (is (= inner (follow analysis)))
+        (is (nil? (follow (assoc-in analysis [:closures address :external-captures] []))))
+        (is (nil? (follow (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db}))))))))
 
 
 (deftest routed-reference-index-checks-require-the-original-input-and-value-edge

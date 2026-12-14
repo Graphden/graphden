@@ -2256,18 +2256,32 @@
   [analysis expressions [scope path] [target-scope target-path :as target]]
   (let [field (descriptor/find-node (get-in analysis [:scopes (second target-scope) :configured-contract]) target-path)
         native (get-in analysis [:scopes (second scope) :signature-source])
-        try-id (ids/fn-id "core.system" :try)
         filter-id (ids/fn-id "core.hof" :filter)]
     (and (= 1 (count target-path)) (false? (:required field))
          (type-expression/type-expression-field? field) (computed-type-default? expressions target)
-         (or (and (= [(ids/slot-id try-id :body)] path)
-                  (list-domain/native-source? native try-id
+         (= [(ids/slot-id filter-id :pred)] path)
+         (list-domain/native-source? native filter-id
+                                     '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                     '[:list a] #{}))))
+
+
+(defn- synchronous-callback-argument?
+  "These native calls consume their callbacks before returning. The eager
+   map consumes its sequence inside the caller's effect and frame scope."
+  [analysis [scope path]]
+  (let [native (get-in analysis [:scopes (second scope) :signature-source])]
+    (case (get-in native [:root-entry :name])
+      :try (let [id (ids/fn-id "core.system" :try)]
+             (and (or (= [(ids/slot-id id :body)] path) (= [(ids/slot-id id :on-throw)] path))
+                  (list-domain/native-source? native id
                                               '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
-                                              '[:union a b] #{}))
-             (and (= [(ids/slot-id filter-id :pred)] path)
-                  (list-domain/native-source? native filter-id
-                                              '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
-                                              '[:list a] #{}))))))
+                                              '[:union a b] #{})))
+      :map (let [id (ids/fn-id "core.hof" :map)]
+             (and (= [(ids/slot-id id :func)] path)
+                  (list-domain/native-source? native id
+                                              '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                                              '[:list b] #{})))
+      false)))
 
 
 (defn- external-reader-scope
@@ -2281,7 +2295,8 @@
                   through? (case reference-mode
                              :value (= :invoke (:op edge))
                              :graph-callable (and (= :closure (:op edge))
-                                                  (or (optional-list-tail? analysis expressions target)
+                                                  (or (synchronous-callback-argument? analysis result-address)
+                                                      (optional-list-tail? analysis expressions target)
                                                       (immediate-default-reader? analysis expressions result-address target))
                                                   (some #{{:target target :value-path (subvec leaf-path (inc depth))}}
                                                         (get-in analysis [:closures result-address :external-captures])))

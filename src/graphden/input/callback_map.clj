@@ -77,6 +77,22 @@
     (into [] (keep receipt-entry) (second constraint))))
 
 
+(defn with-receipt-index
+  "Parse occurrence receipts once for the current immutable declarations."
+  [{:keys [fns] :as ctx}]
+  (assoc ctx ::receipts {:source fns
+                         :by-owner (into {} (keep (fn [[owner row]]
+                                                   (when-let [claims (seq (entries row))]
+                                                     [owner claims]))) fns)}))
+
+
+(defn- owner-entries
+  [{:keys [fns] {:keys [source by-owner]} ::receipts} owner]
+  (if (and by-owner (identical? fns source))
+    (get by-owner owner)
+    (entries (get fns owner))))
+
+
 (defn packed?
   [{:keys [constraint]}]
   (and (vector? constraint) (= packed-tag (first constraint))))
@@ -135,7 +151,7 @@
 
 (defn occurrence
   [ctx target [root uses] {:keys [binding-id expected-type address origin-fn-id] :as incoming} contract]
-  (let [claims (entries (get-in ctx [:fns target]))
+  (let [claims (owner-entries ctx target)
         row (some-> (get-in ctx [:bindings binding-id]) rows/normalize)
         use? (and (= :graph-callable (get-in incoming [:reference :mode]))
                   (expected-dictionary? (reference/expected-callable expected-type))
@@ -273,7 +289,7 @@
         prefix (:scope-path stored)
         [[binding owner _ locals forwarded :as receipt] & more]
         (filter (fn [[edge _ _ local]] (and (= edge (peek origin-use-path)) (local id)))
-                (entries (get-in ctx [:fns origin-fn-id])))
+                (owner-entries ctx origin-fn-id))
         binding-at #(some-> (get-in ctx [:bindings %]) rows/normalize)
         handler (binding-at binding)
         via (binding-at query-via)
@@ -340,7 +356,7 @@
   (when (or (selector? row) (= "projection" (:expression-kind row)))
     (let [[claim & others] (filter (fn [[binding _ _ _ forwarded]]
                                      (and (= binding (peek origin-use-path)) (contains? forwarded id)))
-                                   (entries (get-in ctx [:fns origin-fn-id])))]
+                                   (owner-entries ctx origin-fn-id))]
       (when (and claim (empty? others))
         (when-let [{:keys [scope-path target-path] :as stored} (covered-row ctx path row)]
           (let [[binding owner _ _ forwarded] claim
@@ -387,21 +403,20 @@
 (defn parameters
   [ctx {:keys [binding-id target-fn-id]} original declarations expected]
   (let [row (some-> (get-in ctx [:bindings binding-id]) rows/normalize)
-        {:keys [origin-field-id type kind]} (get declarations :arg)
-        target (get-in ctx [:fns target-fn-id])]
+        {:keys [origin-field-id type kind]} (get declarations :arg)]
     (when (and (expected-dictionary? expected) (= "ref" (:expression-kind row))
                (= target-fn-id (:ref-fn-id row)) (= domain type) (= :input-field kind)
                (vector? original) (< 1 (count original)) (every? simple-keyword? original)
                (some (fn [[binding owner carrier]]
                        (and (= binding-id binding) (= (:fn-id row) owner)
                             (some #(= origin-field-id (:slot-id %)) (get-in ctx [:members carrier]))))
-                     (entries target)))
+                     (owner-entries ctx target-fn-id)))
       original)))
 
 
 (defn private-source-record
   "Resolve only the authorized selector's own projection into its envelope."
-  [{:keys [fns bindings members fields]} {:keys [fn-id id projection-scope-path projection-path]}]
+  [{:keys [bindings members fields] :as ctx} {:keys [fn-id id projection-scope-path projection-path]}]
   (when (and (= [] projection-scope-path) (= 1 (count projection-path)))
     (let [[field] projection-path
           candidates (into #{}
@@ -414,7 +429,7 @@
                                                 (= field (:slot-id member)) (empty? more)
                                                 (= "arg" (get-in fields [field :name])))
                                        carrier))))
-                           (entries (get fns fn-id)))]
+                           (owner-entries ctx fn-id))]
       (when (= 1 (count candidates)) (first candidates)))))
 
 
@@ -446,7 +461,7 @@
                  (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path)))
         (let [binding (peek (:origin-use-path row))
               [claim & extra] (filter (fn [[edge _ _ locals]] (and (= binding edge) (locals id)))
-                                      (entries (get-in ctx [:fns fn-id])))
+                                      (owner-entries ctx fn-id))
               [_ owner carrier locals] claim
               edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
           (when (and claim (empty? extra)

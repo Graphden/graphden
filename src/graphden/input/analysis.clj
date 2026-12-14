@@ -134,7 +134,9 @@
    (context/call-with-types
      ctx
      (fn []
-       (let [{:keys [contract bindings declaration-order]} (inheritance/declared-view ctx fn-id)
+       (let [{:keys [contract bindings declaration-order]} (if-let [read-declaration (::read-declaration ctx)]
+                                                             (read-declaration fn-id)
+                                                             (inheritance/declared-view ctx fn-id))
              scope (or scope [fn-id []])
              {:keys [contract excluded]} (callback-map/occurrence ctx fn-id scope incoming contract)
              ;; Constructor parameters are optional at invocation, while the schema
@@ -267,7 +269,9 @@
    (let [infer? (some? (:infer-signature options))
          ctx (native/execution-context ctx (:implementations options))
          ctx (inheritance/with-binding-index
-               (if infer? (inference/with-root-signatures ctx (:implementations options)) ctx))]
+               (if infer? (inference/with-root-signatures ctx (:implementations options)) ctx))
+         ctx (callback-map/with-receipt-index ctx)
+         ctx (assoc ctx ::read-declaration (memoize (partial inheritance/declared-view ctx)))]
      (context/call-with-types
        ctx
        (fn []

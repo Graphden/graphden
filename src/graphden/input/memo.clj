@@ -220,9 +220,11 @@
   "Find the key for a checked read in the current request frame."
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (execution-lookup/input-key frame scope)
-      (when-let [[address identity] (get-in ir [::branch-operations scope])]
+      (when-let [[address identity carrier] (get-in ir [::branch-operations scope])]
         (when-let [request (cells address)]
-          [::branch-operation request identity]))
+          (cond-> [::branch-operation request identity]
+            carrier (conj (or (cells carrier)
+                              (ir/reject! :callback-outside-invocation {:scope scope}))))))
       (when-let [address (get-in ir [::test-runs scope])]
         (when-let [request (cells address)]
           [::test-run request]))

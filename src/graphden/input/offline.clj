@@ -44,6 +44,7 @@
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
+    [graphden.input.offline-test-selection :as test-selection]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
@@ -279,8 +280,9 @@
                                     (callback-maps/replay-branch-forwarding source)))
                presentation (inheritance-presentation/replay source branch-rows original trusted)
                preview (rendered-page/replay-ui-preview source presentation original trusted)
-               streams (rendered-page/replay-streams source preview original trusted)]
-           (parser-wrappers/replay-mounted-parser-defaults source streams original trusted)))
+               streams (rendered-page/replay-streams source preview original trusted)
+               test-index (test-selection/replay-index source streams trusted)]
+           (parser-wrappers/replay-mounted-parser-defaults source test-index original trusted)))
       inherited)))
 
 

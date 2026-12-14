@@ -36,6 +36,7 @@
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
     [graphden.input.surface :as surface]
+    [graphden.input.test-selection-abi :as test-selection]
     [graphden.input.try-result :as try-result]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.input.variables :as variables]
@@ -1191,6 +1192,8 @@
                       (host/read-type expected-type)
                       (callback-input/read-type (::callback-input/domains analysis) address expected-type)
                       (callback-input/every-read-type scopes address expected-type)
+                      (when (empty? additional-types)
+                        (test-selection/raw-selection-read-type analysis expressions scopes address expected-type))
                       (when (and (#{:literal :invoke} op) (empty? additional-types))
                         (or (stored-list-read analysis expressions scopes address expected-type)
                             (shallow-invocation-read analysis expressions scopes address expected-type))))))]

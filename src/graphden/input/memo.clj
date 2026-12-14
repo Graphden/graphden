@@ -12,6 +12,7 @@
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
+    [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
@@ -166,9 +167,11 @@
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis) (branch-merge/operations-for-request plan analysis))
+        test-runs (test-run/reads plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
                (seq history-reads) (assoc ::history-reads history-reads)
-               (seq branch-operations) (assoc ::branch-operations branch-operations))]
+               (seq branch-operations) (assoc ::branch-operations branch-operations)
+               (seq test-runs) (assoc ::test-runs test-runs))]
     (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
@@ -210,6 +213,9 @@
       (when-let [[address identity] (get-in ir [::branch-operations scope])]
         (when-let [request (cells address)]
           [::branch-operation request identity]))
+      (when-let [address (get-in ir [::test-runs scope])]
+        (when-let [request (cells address)]
+          [::test-run request]))
       (when-let [address (get-in ir [::history-reads scope])]
         (when-let [request (cells address)]
           [::history-read request]))

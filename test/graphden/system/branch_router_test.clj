@@ -145,6 +145,55 @@
   (br/->BranchRouter nil default-id (atom (or handlers {})) :stub-fn-id))
 
 
+(deftest cold-stock-branch-authorizes-again-after-server-preparation
+  (doseq [[change expected-status] [[:none 200] [:revoke 403] [:retarget 409]]]
+    (let [subject {:user-id (random-uuid) :org "test-org"}
+          principal (atom subject)
+          resolved (atom feature-id)
+          scopes (atom [])
+          charges (atom 0)
+          calls (atom 0)
+          builds (atom 0)
+          limiter (fn [_] (= 1 (swap! charges inc)))
+          inherited-memo (atom {})
+          scope (fn [_ _ serve]
+                  (swap! scopes conj resolution/*merges-memo*)
+                  (if (tenancy/admit-org-request! limiter "test-org")
+                    (binding [tenancy/*current-principal* @principal]
+                      (tenancy/with-org "test-org" (serve)))
+                    {:status 429}))
+          router (assoc (fake-router nil) :prepare-ring true :base-ctx {:request-scope scope})
+          request {:uri "/api/entities/fn/test" :headers {"x-graphden-branch" "feature"}}]
+      (binding [br/*resolve-branch-id-override* (stub-resolutions {"feature" feature-id})
+                br/*resolve-uncached-override* (fn [_ _] @resolved)
+                resolution/*merges-memo* inherited-memo
+                br/*build-entry-override*
+                (fn [_ id]
+                  (is (= feature-id id))
+                  (is (nil? resolution/*merges-memo*))
+                  (let [state (atom nil)]
+                    (prepared/install! state
+                                       (fn []
+                                         (swap! builds inc)
+                                         (is (nil? tenancy/*current-principal*))
+                                         (is (tenancy/current-platform-tier?))
+                                         (case change
+                                           :revoke (reset! principal nil)
+                                           :retarget (reset! resolved (random-uuid))
+                                           nil)
+                                         (fn [_]
+                                           (swap! calls inc)
+                                           (is (= subject tenancy/*current-principal*))
+                                           (is vs/*enforce-require-merge?*)
+                                           {:status 200})))
+                    {:ctx {:prepared-ring state}}))]
+        (is (= expected-status (:status (br/dispatch router request))))
+        (is (= 1 @charges @builds))
+        (is (= (if (= :none change) 1 0) @calls))
+        (is (= 2 (count (set @scopes))))
+        (is (not-any? #(identical? inherited-memo %) @scopes))))))
+
+
 (deftest dispatch-binds-the-epoch-bump-log
   ;; The http-server adapter binds the request bump log; a caller that
   ;; drives `dispatch` directly (every integration test) used to run

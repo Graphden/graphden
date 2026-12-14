@@ -52,6 +52,14 @@
     (if (and pending (not healing?)) (rebuild! state) handler)))
 
 
+(defn available-handler
+  "Read the generation that can serve immediately. An epoch heal may keep
+   serving its previous handler while the server refreshes it."
+  [state]
+  (let [{:keys [pending healing? handler]} @state]
+    (when (or (nil? pending) healing?) handler)))
+
+
 (defn install!
   "Install a lightweight dispatcher before preparation. The branch must be
    visible to invalidations by the time its first snapshot is opened."

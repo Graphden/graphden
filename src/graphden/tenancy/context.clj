@@ -40,6 +40,28 @@
   *current-org*)
 
 
+(def ^:dynamic ^:private *admitted-org-requests* nil)
+
+
+(defn with-org-request-admission
+  "Share rate admission across authorization passes for one HTTP request."
+  [f]
+  (binding [*admitted-org-requests* (volatile! #{})]
+    (f)))
+
+
+(defn admit-org-request!
+  "Charge an org limiter once for an admitted request. Authorization still
+   runs on each entry into its request scope."
+  [limiter org]
+  (let [admissions *admitted-org-requests*
+        key [limiter org]]
+    (or (and admissions (contains? @admissions key))
+        (when (limiter org)
+          (when admissions (vswap! admissions conj key))
+          true))))
+
+
 (defonce list-tenant-app-routes-fn
   ;; Ownership of the existing addon callback lives in core so graph views
   ;; and the Apps panel can read the same authorized org-scoped registry.

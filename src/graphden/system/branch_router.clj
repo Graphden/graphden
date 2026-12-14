@@ -41,6 +41,7 @@
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.system.branch-router.request :as br-req]
     [graphden.system.route-collection :as rc]
+    [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.merge :as vmerge]
     [graphden.versioning.storage.resolution :as vres]))
@@ -579,12 +580,8 @@
               (cache/invalidate! router bid))))))))
 
 
-(defn- cached-entry
-  "The cached `{:ctx :handler}` entry for `branch-id`, building lazily
-   on miss. Falls back to the default-branch entry when `branch-id` is
-   nil or matches the default. Records the access via `touch!` on
-   cache hits so the LRU eviction sees the freshest order, and sweeps
-   idle entries (`evict-idle-ctxs!`) on the way."
+(defn- read-cached-entry!
+  "Read and touch the cached entry after the usual epoch and idle checks."
   [{:keys [default-branch-id handlers] :as router} branch-id]
   (router-epoch/validate-graph-epoch! router)
   (evict-idle-ctxs! router)
@@ -592,7 +589,14 @@
         cached (get @handlers effective)]
     (when (and cached (not= effective default-branch-id))
       (touch! handlers effective))
-    (or cached (build-and-cache! router effective))))
+    cached))
+
+
+(defn- cached-entry
+  "Get the branch cache entry, building it on a miss."
+  [router branch-id]
+  (or (read-cached-entry! router branch-id)
+      (build-and-cache! router (or branch-id (:default-branch-id router)))))
 
 
 (defn entry-for
@@ -969,6 +973,101 @@
             (dispatch* router request))))
 
 
+(defn- run-in-request-scope
+  [ctx request f]
+  (let [run #(binding [vs/*enforce-require-merge?* true] (f))]
+    (vres/call-with-merges-memo
+      (fn []
+        (if-let [scope (:request-scope ctx)]
+          (scope ctx request run)
+          (authoring-principal/with-standalone-request ctx request run))))))
+
+
+(defn- unknown-branch-response
+  [request branch-ref]
+  (if (br-req/document-navigation? request)
+    {:status 302
+     :headers {"Location" (br-req/uri-without-branch request) "Cache-Control" "no-store"}
+     :body ""}
+    {:status 400
+     :headers {"Content-Type" "application/json"}
+     :body (json/generate-string {:ok false :error (str "Unknown branch: " branch-ref)})}))
+
+
+(defn- run-entry
+  [{:keys [ctx handler]} request]
+  (recheck/call-with-ctx-slices ctx #(handler request)))
+
+
+(defn- available-entry!
+  [router branch-id]
+  (when-let [{:keys [ctx] :as entry} (read-cached-entry! router branch-id)]
+    (when-let [handler (some-> (:prepared-ring ctx) prepared/available-handler)]
+      (assoc entry :handler handler))))
+
+
+(defn- request-subject
+  []
+  [(tenancy/current-org) tenancy/*current-principal*])
+
+
+(def ^:private preparation-header "X-Graphden-Branch-Preparation")
+
+
+(defn- route-branch-request
+  [router request pending]
+  (let [branch-ref (br-req/extract-branch-ref request)
+        branch-id (resolve-branch-id router branch-ref)]
+    (if (or (nil? branch-ref) (some? branch-id))
+      (if pending
+        (if-let [entry (available-entry! router branch-id)]
+          (run-entry entry request)
+          (let [receipt (str (random-uuid))]
+            (vreset! pending {:branch-id (or branch-id (:default-branch-id router))
+                              :branch-ref branch-ref :subject (request-subject) :receipt receipt})
+            {:status 204 :headers {preparation-header receipt} :body ""}))
+        (run-entry (entry-for router branch-id) request))
+      (unknown-branch-response request branch-ref))))
+
+
+(defn- resume-branch-request
+  [router request {:keys [branch-id branch-ref subject]}]
+  ;; The first authorization scope and its merge memo have closed. Build
+  ;; with the server's own authority, then authorize the original request
+  ;; again before any branch handler runs.
+  (when-let [entry (cached-entry router branch-id)]
+    (prepared/current! (get-in entry [:ctx :prepared-ring])))
+  (run-in-request-scope
+    (:base-ctx router) request
+    (fn []
+      (if (= subject (request-subject))
+        (let [resolved (if branch-ref (resolve-branch-id-uncached router branch-ref) (:default-branch-id router))]
+          (cond
+            (nil? resolved) (unknown-branch-response request branch-ref)
+            (not= branch-id resolved) {:status 409 :body "Branch changed during preparation"}
+            :else (if-let [entry (available-entry! router branch-id)]
+                    (run-entry entry request)
+                    {:status 503 :headers {"Retry-After" "1"} :body "Branch preparation is pending"})))
+        {:status 403 :body "Forbidden"}))))
+
+
+(defn- dispatch-scoped-request
+  [{:keys [base-ctx prepare-ring] :as router} request]
+  (let [pending (when (and prepare-ring (:request-scope base-ctx)) (volatile! nil))
+        run #(or (rc/dispatch-first request) (route-branch-request router request pending))]
+    (if pending
+      (binding [vres/*merges-memo* nil]
+        (tenancy/with-org-request-admission
+          (fn []
+            (let [response (run-in-request-scope base-ctx request run)
+                  deferred @pending]
+              (if (and deferred (= 204 (:status response))
+                       (= (:receipt deferred) (get-in response [:headers preparation-header])))
+                (resume-branch-request router request deferred)
+                response)))))
+      (run-in-request-scope base-ctx request run))))
+
+
 (defn- dispatch*
   [router request]
   (let [base-ctx (:base-ctx router)
@@ -1008,87 +1107,7 @@
         app-router (:app-router base-ctx)
         app-resp (or fleet-resp
                      (when app-router (app-router base-ctx request)))]
-    (or app-resp
-        ;; Branch resolution runs INSIDE the request-scope (§4): `:branch` is
-        ;; org-scoped, so `*current-org*` must be bound when resolve-branch-id
-        ;; reads it — otherwise a tenant's own branch is invisible at resolution
-        ;; (→ a spurious 400) and the org cache key would be wrong. So the whole
-        ;; resolve → handler chain is the request-scope's thunk. The branch ctx
-        ;; itself stays org-agnostic (Design B) — keyed by branch-id alone.
-        (let [request-scope (:request-scope base-ctx)
-              run (fn []
-                    ;; Arm merge-only branch protection for the whole request
-                    ;; write path (editor CRUD + bundle import both flow
-                    ;; through here). Off outside a request — boot's package
-                    ;; sync writes to main through VersionedStorage but never
-                    ;; through dispatch, so it is never gated; merge writes
-                    ;; go straight to base-storage version tables, so they are
-                    ;; exempt structurally. See `vs/*enforce-require-merge?*`.
-                    (binding [vs/*enforce-require-merge?* true]
-                      ;; Route-collection seam (docs/TENANCY_SEAM.md
-                      ;; § Route-collection seam): consult
-                      ;; every installed fall-through router FIRST, INSIDE the
-                      ;; request-scope so `*current-org*` is bound — the tenancy
-                      ;; org-admin panels (grants/users/…) AND the optional
-                      ;; registry (`/api/packages/installed` reads org/branch-
-                      ;; scoped pins) need the same org binding branch resolution
-                      ;; does. A matched path returns a response; no match (or an
-                      ;; empty collection → no optional package installed) falls
-                      ;; through to the branch-resolution chain. Branch-agnostic
-                      ;; by design: the branch ref is irrelevant to these paths.
-                      (or (rc/dispatch-first request)
-                          (let [branch-ref (br-req/extract-branch-ref request)
-                                branch-id (resolve-branch-id router branch-ref)]
-                            (cond
-                              (or (nil? branch-ref) (some? branch-id))
-                              ;; Bind the target branch's rich-types slice for
-                              ;; the WHOLE request: type-checks on writes,
-                              ;; /api/types reads and effect-gate lookups all
-                              ;; land on the branch's own view. Falls back to
-                              ;; the ambient override (test isolation) for
-                              ;; ctxs built before this tagging existed.
-                              ;; ONE entry lookup — handler and ctx must come
-                              ;; from the same generation (an invalidation
-                              ;; between two lookups could pair an old handler
-                              ;; with a new ctx), and validate-graph-epoch!
-                              ;; need not run twice per request.
-                              (let [entry (entry-for router branch-id)]
-                                (recheck/call-with-ctx-slices (:ctx entry)
-                                                              #((:handler entry) request)))
-
-                              ;; A PAGE load naming a branch that is gone (merged
-                              ;; and deleted elsewhere, or by this user's own tour
-                              ;; cleanup in another tab) used to answer 400 — and
-                              ;; since the 400 replaced the HTML, the editor never
-                              ;; booted: no scripts, no explanation, nothing to
-                              ;; click. Send the navigation to the same URL without
-                              ;; the stale `?branch=` instead; the editor loads on
-                              ;; the default branch and the user is back in
-                              ;; business. API/XHR callers still get the 400 below,
-                              ;; which is what they can act on.
-                              (br-req/document-navigation? request)
-                              {:status 302
-                               :headers {"Location" (br-req/uri-without-branch request)
-                                         "Cache-Control" "no-store"}
-                               :body ""}
-
-                              :else
-                              {:status 400
-                               :headers {"Content-Type" "application/json"}
-                               ;; JSON-encode — `branch-ref` is user-controlled
-                               ;; (X-Graphden-Branch header / ?branch=), so a raw
-                               ;; string-concat let a `"` inject arbitrary keys
-                               ;; into the response envelope.
-                               :body (json/generate-string
-                                       {:ok false
-                                        :error (str "Unknown branch: " branch-ref)})})))))]
-          ;; One merge-record memo per request: every resolved read in the
-          ;; request shares the chain's `branch-merge` rows (`vres/*merges-memo*`).
-          (vres/call-with-merges-memo
-            (fn []
-              (if request-scope
-                (request-scope base-ctx request run)
-                (authoring-principal/with-standalone-request base-ctx request run))))))))
+    (or app-resp (dispatch-scoped-request router request))))
 
 
 ;; =============================================================================

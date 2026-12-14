@@ -1762,7 +1762,15 @@
     (is (not (fits? actual (assoc expected 2 'w))))
     (is (not (fits? actual (assoc expected 2 [:secret (nth actual 2)]))))
     (is (not (fits? (assoc actual 3 #{:io}) (assoc expected 3 #{}))))
-    (is (not (fits? actual (assoc expected 4 #{:browser-main}))))))
+    (is (not (fits? actual (assoc expected 4 #{:browser-main})))))
+  (let [actual '[:fn {:item :any} [:list a] #{} #{:jvm-server}]
+        expected '[:fn {:item :jsonb} [:list a] :any :unknown]
+        fits? #(reference/checked-closure-subtype? %1 %2 true)]
+    (is (fits? actual expected))
+    (is (not (fits? (assoc actual 1 {:item :text}) expected)))
+    (is (not (fits? actual (assoc expected 1 {:item 'a}))))
+    (is (not (fits? actual (assoc expected 2 '[:list b]))))
+    (is (not (fits? (assoc actual 3 #{:db}) (assoc expected 3 #{}))))))
 
 
 (deftest only-verified-unary-collection-callback-fields-are-positional

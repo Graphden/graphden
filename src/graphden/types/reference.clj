@@ -16,11 +16,17 @@
    binder. A proved unary positional call can rename its single parameter."
   [actual expected positional-unary?]
   (and (types/fn-type? actual) (types/fn-type? expected)
-       ;; Equal scoped argument and result expressions stay equal under every
-       ;; substitution. The ordinary subtype check still bounds effects and targets.
-       (or (and (or (= (types/fn-args actual) (types/fn-args expected))
-                    (and positional-unary? (= 1 (count (types/fn-args expected)))
-                         (= (vals (types/fn-args actual)) (vals (types/fn-args expected)))))
+       ;; Equal scoped result expressions stay equal under every substitution.
+       ;; Concrete arguments can be compared contravariantly without deciding
+       ;; any variables in that result. Effects and targets still use subtyping.
+       (or (and (let [actual-args (types/fn-args actual)
+                      expected-args (types/fn-args expected)]
+                  (or (= actual-args expected-args)
+                      (and positional-unary? (= 1 (count expected-args))
+                           (= (vals actual-args) (vals expected-args)))
+                      (and (= (set (keys actual-args)) (set (keys expected-args)))
+                           (not-any? #(types/type-any? types/type-var? %)
+                                     (concat (vals actual-args) (vals expected-args))))))
                 (or (= (types/fn-ret actual) (types/fn-ret expected)) (= :any (types/fn-ret expected))))
            (not-any? #(types/type-any? types/type-var? %) [actual expected]))
        (types/subtype? actual expected)))

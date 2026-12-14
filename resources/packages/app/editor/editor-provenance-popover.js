@@ -1,19 +1,6 @@
-// Editor Provenance Popover — click-driven popover anchored to the `↳`
-// provenance badge on an arg-overlay's type-chip. Surfaces the FULL
-// narrowing chain (declaration → ancestor overrides → ref-return →
-// effective slot type) as a clickable breadcrumb so the reader can
-// answer "where did THIS type constraint come from?" without opening
-// the inline `▸/▾` type-expand panel and scrolling past structural
-// detail.
-//
-// Reuses `slotTypeProvenance` (editor-literal-types.js) for data and
-// `appendResolutionSection` (editor-overlay-type-expand.js) for
-// rendering — passing `onNavigate: selectFn` so each ancestor /
-// source-fn name renders as a clickable link.
-//
-// Globals consumed: anchorBelowClamped, installPopoverDismiss
-// (editor-popover-base.js), slotTypeProvenance, appendResolutionSection,
-// selectFn.
+// Shared dialog for server-rendered type diagnostics. Occupied structured
+// inputs expose their checked type. Legacy slot badges expose narrowing
+// tiers, and return-type badges explain the applied rule.
 
 let provenancePopoverEl = null;
 let provenancePopoverAnchor = null;
@@ -42,7 +29,6 @@ function ensureProvenancePopoverEl() {
   const el = document.createElement('div');
   el.className = 'provenance-popover';
   el.setAttribute('role', 'dialog');
-  el.setAttribute('aria-label', 'Type narrowing provenance');
   document.body.appendChild(el);
   provenancePopoverEl = el;
   return el;
@@ -139,15 +125,19 @@ function attachAndShow(anchorEl) {
 // values / Slot-effect-bound sections all ship from the partial.
 // JS only attaches click handlers to `[data-explainer-close]` +
 // `a[data-fn-id]`.
-async function showProvenancePopover(arg, anchorEl) {
+async function showProvenancePopover(arg, anchorEl, structured) {
   if (!arg || !anchorEl) return;
   const bindingId = arg['binding-id'];
   const itemId = arg['item-id'];
   // Server partial requires a binding to read from DB. Skip when
   // there's no binding-id (matches the original `!prov?.winner` bail).
   if (!bindingId) return;
-  const params = new URLSearchParams({ 'binding-id': bindingId });
-  if (itemId) params.set('item-id', itemId);
+  if (structured && (!structured.fnId || !arg['version-id'] || !structured.isCurrent())) return;
+  const params = new URLSearchParams(structured
+    ? { 'fn-id': structured.fnId, 'input-binding-id': bindingId, 'version-id': arg['version-id'] }
+    : { 'binding-id': bindingId });
+  if (!structured && itemId) params.set('item-id', itemId);
+  if (structured && provenancePopoverVisible()) hideProvenancePopover();
   const req = _provenanceBegin('slot|' + params.toString());
   if (req == null) return;   // that very answer is already on its way
   let html;
@@ -158,17 +148,13 @@ async function showProvenancePopover(arg, anchorEl) {
     html = null;
   }
   if (!_provenanceLive(req) || html == null) return;   // dismissed / superseded / failed
-  // Server returns the popover shell unconditionally. When there's no
-  // narrowing chain to show (`:_provenance-some?` false), the resolved-
-  // via section degrades to a hidden span — the popover would be just
-  // a header. Skip showing in that case (same UX the original "bail
-  // on `!prov?.winner`" gave).
+  if (structured && (!structured.isCurrent() || !document.body.contains(anchorEl))) return;
   const probe = document.createElement('div');
   probe.innerHTML = html;
-  const anyTier = probe.querySelector('.type-inline-resolution-tier');
-  if (!anyTier) return;
+  if (!probe.querySelector(structured ? '[data-checked-input-type]' : '.type-inline-resolution-tier')) return;
 
   const el = ensureProvenancePopoverEl();
+  el.setAttribute('aria-label', structured ? 'Checked input type' : 'Type narrowing provenance');
   el.innerHTML = html;
   bindExplainerCloseAndFnLinks(el, hideProvenancePopover); // editor-mismatch-explainer.js
   attachAndShow(anchorEl);
@@ -209,6 +195,7 @@ async function showReturnTypeRulePopover(fnId, anchorEl) {
   if (!probe.querySelector('.provenance-popover-intro')) return;
 
   const el = ensureProvenancePopoverEl();
+  el.setAttribute('aria-label', 'Type rule');
   el.innerHTML = html;
   bindExplainerCloseAndFnLinks(el, hideProvenancePopover); // editor-mismatch-explainer.js
   attachAndShow(anchorEl);

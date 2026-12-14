@@ -1,5 +1,6 @@
 (ns graphden.packages.app.structured-input-api.impls
   (:require
+    [graphden.crud.structured-input :as input]
     [graphden.crud.structured-input-http :as input-http]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.defbase :refer [defbase]]))
@@ -17,6 +18,13 @@
   (input-http/mcp-dispatch ctx request command))
 
 
+(defbase _structured-binding-type
+  [fn-id binding-id version-id]
+  (runtime/record-effect! :db)
+  (input/checked-binding-type ctx fn-id binding-id version-id))
+
+
 (def impls
-  {:_structured-input-command {:impl _structured-input-command :taint-propagate? true}
+  {:_structured-binding-type {:impl _structured-binding-type :taint-propagate? true}
+   :_structured-input-command {:impl _structured-input-command :taint-propagate? true}
    :_structured-input-mcp-command {:impl _structured-input-mcp-command :taint-propagate? true}})

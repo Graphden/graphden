@@ -27,6 +27,11 @@ Object.defineProperty(MiniElement.prototype, 'innerHTML', {
   set(v) {
     this._html = v;
     this.textContent = '';
+    if (/data-checked-input-type/.test(v)) {
+      const code = new MiniElement('code');
+      code.setAttribute('data-checked-input-type', '1');
+      this.appendChild(code);
+    }
     // the provenance probe looks for a resolution tier
     if (/tier/.test(v)) {
       const t = new MiniElement('div');
@@ -39,12 +44,13 @@ Object.defineProperty(MiniElement.prototype, 'innerHTML', {
 function boot() {
   const doc = createDocument();
   const pending = [];
+  const urls = [];
   const ctx = vm.createContext({
     console, Promise, URLSearchParams,
     document: doc,
     installPopoverDismiss() {},
     anchorBelowClamped() {},
-    authFetch: () => new Promise((r) => pending.push(r)),
+    authFetch: (url) => { urls.push(url); return new Promise((r) => pending.push(r)); },
   });
   ctx.window = ctx;
   for (const f of ['editor-mismatch-explainer.js', 'editor-provenance-popover.js']) {
@@ -52,13 +58,43 @@ function boot() {
   }
   const answer = (i, html) => pending[i]({ ok: true, text: async () => html });
   const escape = () => doc.dispatch('keydown', { key: 'Escape' });
-  return { ctx, doc, pending, answer, escape };
+  return { ctx, doc, pending, answer, escape, urls };
 }
 
 const visible = (doc, cls) => !!doc.querySelector('.' + cls)?.classList.contains('visible');
 
 (async () => {
   const arg = { 'binding-id': 'b1' };
+  {
+    const t = boot();
+    const anchor = t.doc.createElement('button');
+    t.doc.body.appendChild(anchor);
+    const field = { ...arg, 'version-id': 'v1' };
+    let current = true;
+    const show = () => t.ctx.showProvenancePopover(field, anchor, {fnId: 'owner', isCurrent: () => current});
+    const html = '<code data-checked-input-type="1">:text</code>';
+    const stale = show();
+    assert(t.urls[0] === '/partials/provenance?fn-id=owner&input-binding-id=b1&version-id=v1', 'scope by owner, input and version');
+    current = false;
+    t.answer(0, html);
+    await stale;
+    assert(!visible(t.doc, 'provenance-popover'), 'skip stale structured input');
+    current = true;
+    const legacy = show();
+    t.answer(1, '<p>tier</p>');
+    await legacy;
+    assert(!visible(t.doc, 'provenance-popover'), 'reject legacy tier for a structured input');
+    const live = show();
+    t.answer(2, html);
+    await live;
+    assert(visible(t.doc, 'provenance-popover'), 'show verified input type without legacy tiers');
+    assert(anchor.getAttribute('aria-expanded') === 'true', 'checked type trigger reports expanded state');
+    const recheck = show();
+    assert(!visible(t.doc, 'provenance-popover'), 'close the previous result while rechecking');
+    t.answer(3, '<span hidden></span>');
+    await recheck;
+    assert(!visible(t.doc, 'provenance-popover'), 'a stale version leaves the previous result closed');
+  }
   for (const [fn, cls, html] of [['showMismatchExplainer', 'mismatch-explainer', '<p>why</p>'],
                                  ['showProvenancePopover', 'provenance-popover', '<p>tier</p>']]) {
     console.log(' ' + fn + ': Escape during the fetch → the answer is dropped');

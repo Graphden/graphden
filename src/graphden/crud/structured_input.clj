@@ -297,3 +297,13 @@
                                      :storage-error/candidate-limit :storage-error/bounded-query-unsupported)
          {:status :unavailable}
          (throw error))))))
+
+
+(defn checked-binding-type
+  "Return only the checked type of a currently visible, version-matched editor binding."
+  [ctx owner binding-id version-id]
+  (when (every? uuid? [owner binding-id version-id])
+    (let [{:keys [status occupied]} (read-input (:storage ctx) owner true ctx)
+          [field & more] (filter #(= binding-id (:binding-id %)) occupied)]
+      (when (and (= :available status) (empty? more) (= version-id (:version-id field)))
+        (:type field)))))

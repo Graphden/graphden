@@ -780,11 +780,52 @@
    :parent :render-hiccup
    :args {:hiccup :_partial-provenance-fragment}}
 
+  {:name :_partial-input-binding-id
+   :parent :query-param
+   :args {:request {:as :request} :param-name {:value "input-binding-id"}}}
+
+  {:name :_partial-checked-input-type
+   :parent :_structured-binding-type
+   :args {:fn-id :fn-id-param
+          :binding-id {:parent :parse-uuid :args {:string :_partial-input-binding-id}}
+          :version-id {:parent :parse-uuid
+                       :args {:string {:parent :query-param
+                                       :args {:request {:as :request} :param-name {:value "version-id"}}}}}}}
+
+  {:name :_checked-input-type-content
+   :parent :hiccup
+   :args {:tag {:value "div"}
+          :attrs {:value {:class "provenance-popover-content"}}
+          :children [{:value [:div {:class "provenance-popover-header"}
+                              [:span {:class "provenance-popover-title"} "Checked input type"]
+                              [:button {:type "button" :class "provenance-popover-close"
+                                        :data-explainer-close "1" :aria-label "Close input type"} "×"]]}
+                     {:value [:p {:class "provenance-popover-intro"}
+                              "The current binding version passed the check for this input type."]}
+                     {:parent :hiccup
+                      :args {:tag {:value "code"}
+                             :attrs {:value {:class "type-inline-resolution-type" :data-checked-input-type "1"}}
+                             :children [{:parent :to-str :args {:value {:as :checked-type}}}]}}]}}
+
+  {:name :_checked-input-type-fragment
+   :parent :if
+   :args {:test {:parent :some? :args {:value {:as :checked-type}}}
+          :then :_checked-input-type-content
+          :else :hidden-span}}
+
+  {:name :_partial-input-type-html
+   :parent :render-hiccup
+   :args {:hiccup {:parent :_checked-input-type-fragment
+                   :args {:checked-type :_partial-checked-input-type}}}}
+
   {:name :_partial-provenance-handler
    :lambda-params [:request]
-   :description "Ring handler for `GET /partials/provenance?binding-id=X[&item-id=Y]` — returns the provenance popover hiccup as `text/html`. STEP 1 of the JS→graph migration: header + the shared `_provenance-section`. Steps 2-3 will add Allowed-values (closed-enum refinement member list) and Slot-effect-bound (`[:fn …]` eff constraint) sections."
+   :description "GET /partials/provenance renders the checked type for a versioned input-binding-id or the narrowing chain for a legacy binding-id."
    :parent :html-ok-response
-   :args {:body :_partial-provenance-html}}
+   :args {:body {:parent :if
+                 :args {:test {:parent :some? :args {:value :_partial-input-binding-id}}
+                        :then :_partial-input-type-html
+                        :else :_partial-provenance-html}}}}
 
   ;; ---------------------------------------------------------------------
   ;; return-type-rule popover ("Type rule") — the `↳` badge on a

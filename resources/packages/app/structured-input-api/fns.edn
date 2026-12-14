@@ -13,6 +13,14 @@
    :return-type :keyword-map
    :effects #{:db}}
 
+  {:name :_structured-binding-type
+   :description "Checked type of an occupied input visible to the editor on this branch. Nil for stale or inaccessible bindings."
+   :args {:fn-id {:type :nullable-uuid}
+          :binding-id {:type :nullable-uuid}
+          :version-id {:type :nullable-uuid}}
+   :return-type [:union :null :type-expression]
+   :effects #{:db}}
+
   {:name :_structured-input-preview-handler
    :lambda-params [:request]
    :parent :json-envelope-response

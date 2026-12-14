@@ -9,6 +9,7 @@
     [graphden.packages.records.ids :as record-ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
+    [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.golden-app :as golden]))
 
 
@@ -54,6 +55,21 @@
           (:fns (decode response)))))
 
 
+(defn- input-type-response
+  [app token owner id version]
+  (router/dispatch app
+                   {:request-method :get :uri "/partials/provenance"
+                    :query-string (str "fn-id=" owner "&input-binding-id=" id "&version-id=" version)
+                    :headers (cond-> {} token (assoc "authorization" (str "Bearer " token)))}))
+
+
+(defn- check-hidden-type
+  [app token owner id version]
+  (let [{:keys [status body]} (input-type-response app token owner id version)]
+    (is (= 200 status))
+    (is (not (re-find #"data-checked-input-type|:text|original" body)))))
+
+
 (defn- prepare!
   [app token command]
   (let [response (send-command app token "preview" command)]
@@ -92,9 +108,25 @@
           (is (= 1 (count occupied-fields)))
           (is (= {:path (:path create) :type "text" :binding-id id :edit-value "original"}
                  (dissoc occupied :version-id)))
-          (is (parse-uuid (:version-id occupied)))
-          (binding [access/*offline?* false]
-            (is (not (contains? (input-view app token owner) :occupied)))))
+          (let [version (:version-id occupied)
+                {:keys [status body]} (input-type-response app token owner id version)]
+            (is (parse-uuid version))
+            (is (= 200 status))
+            (is (re-find #"data-checked-input-type" body))
+            (is (re-find #">:text</code>" body))
+            (is (not (re-find #"original|type-inline-resolution-tier" body)))
+            (is (= 401 (:status (input-type-response app nil owner id version))))
+            (check-hidden-type app token owner (random-uuid) version)
+            (check-hidden-type app token owner "bad-id" version)
+            (let [input (:input-type-fn-id (sp/read-entity storage :fn owner))]
+              (check-hidden-type app token input id version)
+              (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
+                (tenancy/install-browser-source-policy!
+                  (fn [_] (fn [row & _] (when (= input (:id row)) (throw (ex-info "Denied" {:type :authz/forbidden}))))))
+                (check-hidden-type app token owner id version)))
+            (binding [access/*offline?* false]
+              (is (not (contains? (input-view app token owner) :occupied)))
+              (check-hidden-type app token owner id version))))
         (let [prepared (prepare! app token edit)
               version (:expected-version prepared)
               wrong-action (merge removal (select-keys prepared [:expected-version :expected-state]))]
@@ -103,6 +135,7 @@
           (is (= 200 (:status (send-command app token "apply" prepared))))
           (is (= 409 (:status (send-command app token "apply" prepared))))
           (is (= "revised" (:value (sp/read-entity storage :input-binding (parse-uuid id)))))
+          (check-hidden-type app token owner id version)
           (is (not= version (get-in (input-view app token owner) [:occupied 0 :version-id]))))
         (let [prepared (prepare! app token removal)]
           (is (= 200 (:status (send-command app token "apply" prepared))))

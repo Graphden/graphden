@@ -631,9 +631,15 @@ function appendStructuredInputAction(row, target, action, verb, field) {
   button.className = 'arg-type-chip';
   button.textContent = verb;
   button.setAttribute('aria-label', verb + ' ' + field.path.join('.'));
+  if (action === 'type') {
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-expanded', 'false');
+  }
   button.addEventListener('click', event => {
     event.stopPropagation();
-    if (target.isCurrent()) openStructuredInputPopover(button, target, action, field);
+    if (!target.isCurrent()) return;
+    if (action === 'type') showProvenancePopover(field, button, target);
+    else openStructuredInputPopover(button, target, action, field);
   });
   row.insertBefore(button, row.querySelector('.type-inline-child'));
 }
@@ -664,6 +670,7 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
     if (!Array.isArray(field.path) || !field.path.length || !field['binding-id'] || !field['version-id'] || field.type == null) continue;
     const label = field.path.join('.');
     const row = buildInlineTypeRow(label, field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
+    appendStructuredInputAction(row, structuredBind, 'type', 'Recheck type', field);
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field.path});
     if (field['has-scoped-bindings']) {
       const state = document.createElement('span');

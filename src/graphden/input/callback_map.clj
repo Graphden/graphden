@@ -203,6 +203,73 @@
        (= id (migration/derived-id :form-data-reader fn-id scope-path (first target-path)))))
 
 
+(def ^:private branch-reader-kinds
+  (into {(ids/fn-id "storage.branches" :branch-chain) [:branch-initial-reader]}
+        (map (fn [[owner kinds]] [(ids/fn-id "storage.versioned" owner) kinds]))
+        {:resolve-versioned-rows [:archived-version-resolver-input]
+         :_rv-mapped-rows [:archived-version-resolver-callback-input :archived-version-resolver-index-read]
+         :_rv-resolved-version-for-eid [:archived-version-resolver-index-read]
+         :resolve-fn-rows [:archived-version-query-input]
+         :resolve-binding-rows [:archived-version-query-input]
+         :resolve-binding-list-item-rows [:archived-version-query-input]}))
+
+
+(defn- nil-branch-default?
+  [{:keys [expression-kind value-present value] :as row}]
+  (and (= "value" expression-kind) (true? value-present) (nil? value)
+       (not-any? some? (map row [:type-override-fn-id :required :description :terminal
+                                :public-name :resolver-fn-id :ref-fn-id :org-id
+                                :projection-path :projection-scope-path]))))
+
+
+(defn- branch-default-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (and (= fn-id (ids/fn-id "storage.branches" :branch-chain))
+       (= target-path [(ids/slot-id (ids/fn-id "core.collections" :get) :default)])
+       (= id (migration/derived-id :branch-native-default fn-id scope-path target-path))
+       (nil-branch-default? row)))
+
+
+(defn branch-reader?
+  "Recognize an exact generated read or default in branch resolution."
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (and (seq scope-path)
+       (or (branch-default-reader? row)
+           (and (forwarding-source row)
+                (some #(= id (migration/derived-id % fn-id scope-path target-path)) (branch-reader-kinds fn-id))))))
+
+
+(defn- version-resolver-source
+  [bindings relative-scope {:keys [fn-id target-path projection-path]}]
+  (let [mapper (ids/fn-id "storage.versioned" :_rv-mapped-rows)
+        resolver (ids/fn-id "storage.versioned" :resolve-versioned-rows)]
+    (when (and (= mapper fn-id) (= target-path projection-path) (seq relative-scope))
+      (let [edge (peek relative-scope)
+            row (some-> (get bindings edge) rows/normalize)
+            link-id (migration/derived-id :archived-version-resolver-input resolver [edge] projection-path)
+            link (some-> (get bindings link-id) rows/normalize)]
+        (when (and (= [resolver [] "ref" mapper] ((juxt :fn-id :scope-path :expression-kind :ref-fn-id) row))
+                   (= [link-id resolver [edge] projection-path]
+                      ((juxt :id :fn-id :scope-path :target-path) link))
+                   (forwarding-source link))
+          [(pop relative-scope) (:projection-path link)])))))
+
+
+(defn branch-fallback-matches?
+  "Match the original nil or lexical source at this exact branch read."
+  [bindings relative-scope stored fallback]
+  (when (branch-reader? stored)
+    (if (branch-default-reader? stored)
+      (nil-branch-default? fallback)
+      (and (= "projection" (:expression-kind fallback))
+           (false? (:value-present fallback))
+           (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
+                                         :terminal :public-name :ref-fn-id :resolver-fn-id :value]))
+           (let [source ((juxt :projection-scope-path :projection-path) fallback)]
+             (or (= source [relative-scope (:projection-path stored)])
+                 (= source (version-resolver-source bindings relative-scope stored))))))))
+
+
 (defn lexical-reader?
   "Recognize a projection emitted for a relocated root writer or its public input."
   [{:keys [bindings fields]} {:keys [id fn-id scope-path target-path] :as row}]
@@ -370,6 +437,27 @@
               (forwarded id))))))))
 
 
+(defn- branch-fallback?
+  [ctx replacement old stored]
+  (when (branch-reader? stored)
+    (let [id (:id replacement)
+          reader (some-> (get-in ctx [:bindings id]) rows/normalize)
+          fallback (cond
+                     (original-capture? reader) reader
+                     (selector? reader)
+                     (let [fallback-id (migration/derived-id :callback-envelope-operand id :fallback)
+                           operand (some-> (get-in ctx [:bindings fallback-id]) rows/normalize)]
+                       (when (= [(:fn-id reader) (conj (:scope-path reader) id) [(ids/slot-id selector-id :fallback)]]
+                                ((juxt :fn-id :scope-path :target-path) operand))
+                         operand)))
+          old-scope (:origin-use-path old)
+          prefix (:origin-use-path replacement)
+          offset (count prefix)]
+      (and fallback (< offset (count old-scope))
+           (= prefix (subvec old-scope 0 offset))
+           (branch-fallback-matches? (:bindings ctx) (subvec old-scope offset) stored fallback)))))
+
+
 (defn with-forwarding
   "Use the certified callback read at its exact inherited forwarding address."
   [ctx [_ path] local]
@@ -383,12 +471,14 @@
                                   (when-let [projection (claims id)]
                                     (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
                                           stored (when (= projection (:id old)) (covered-row ctx path old))
-                                          lexical? (lexical-reader? ctx stored)]
+                                          lexical? (lexical-reader? ctx stored)
+                                          branch? (branch-fallback? ctx replacement old stored)]
                                       (when (and (= projection (:id old)) (empty? extra)
                                                  (vector? (:origin-use-path old))
                                                  (or lexical? (generated-forwarding? stored)
+                                                     branch?
                                                      (query-reader (:fields ctx) stored))
-                                                 (or lexical? (selector? replacement) (form-data-reader? stored))
+                                                 (or lexical? branch? (selector? replacement) (form-data-reader? stored))
                                                  (or (< (count origin-use-path) (count (:origin-use-path old)))
                                                      (and (= origin-use-path (:origin-use-path old))
                                                           (action-result-reader? stored)

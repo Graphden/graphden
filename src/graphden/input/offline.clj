@@ -245,8 +245,9 @@
                refinements (form-captures/replay-refinement-values source private-values original trusted)
                named (form-captures/replay-empty-inputs source refinements original trusted)
                counted (execution-inputs/replay-signed-counts source named original trusted)
-               copied (types/attach-record-field-copies source counted)]
-           (version-resolution/replay source copied original trusted)))
+               copied (types/attach-record-field-copies source counted)
+               resolved (version-resolution/replay source copied original trusted)]
+           (callback-maps/replay-branch-forwarding source resolved)))
       inherited)))
 
 

@@ -8,6 +8,72 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(deftest version-relays-yield-only-to-their-exact-callback-fallback
+  (let [[parent edge callback nested use carrier field branch] (repeatedly 8 random-uuid)
+        owner (ids/fn-id "storage.versioned" :resolve-fn-rows)
+        relay-id (migration/derived-id :archived-version-query-input owner [use] [field])
+        selector-id (migration/derived-id :callback-envelope-lookup callback [nested use] [field])
+        fallback-id (migration/derived-id :callback-envelope-operand selector-id :fallback)
+        relay {:id relay-id :fn-id owner :scope-path [use] :target-path [field]
+               :expression-kind "projection" :value-present false
+               :projection-path [branch] :projection-scope-path []}
+        selector {:id selector-id :fn-id callback :scope-path [nested use] :target-path [field]
+                  :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
+        fallback {:id fallback-id :fn-id callback :scope-path [nested use selector-id]
+                  :target-path [(ids/slot-id callback-map/selector-id :fallback)]
+                  :expression-kind "projection" :value-present false
+                  :projection-path [branch] :projection-scope-path [nested]}
+        handler {:id edge :fn-id parent :scope-path [] :expression-kind "ref" :ref-fn-id callback
+                 :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
+        constraint (callback-map/declaration edge parent carrier #{selector-id fallback-id} {selector-id relay-id})
+        ctx {:bindings {edge handler selector-id selector fallback-id fallback relay-id relay}
+             :fns {callback {:constraint constraint}}}
+        at-use (fn [row prefix] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path prefix))
+        replacement (at-use selector [edge])
+        rows [(at-use relay [edge nested]) replacement]
+        choose #(callback-map/with-forwarding % [parent [edge nested use]] rows)]
+    (is (= [replacement] (choose ctx)))
+    (is (= rows (choose (assoc-in ctx [:bindings fallback-id :projection-path] [(random-uuid)]))))
+    (is (= rows (choose (assoc-in ctx [:bindings fallback-id :type-override-fn-id] (random-uuid)))))
+    (is (= rows (choose (assoc-in ctx [:bindings fallback-id :projection-scope-path] []))))))
+
+
+(deftest only-the-generated-nil-branch-default-matches-the-nil-fallback
+  (let [owner (ids/fn-id "storage.branches" :branch-chain)
+        path [(ids/slot-id (ids/fn-id "core.collections" :get) :default)]
+        scope [(random-uuid)]
+        fallback {:expression-kind "value" :value-present true :value nil}
+        row (merge fallback {:id (migration/derived-id :branch-native-default owner scope path)
+                             :fn-id owner :scope-path scope :target-path path})
+        matches? #(callback-map/branch-fallback-matches? {} scope %1 %2)]
+    (is (matches? row fallback))
+    (is (not (matches? row (assoc fallback :value false))))
+    (is (not (matches? row (assoc fallback :value-present false))))
+    (is (not (matches? (assoc row :id (random-uuid)) fallback)))
+    (is (not (matches? (assoc row :value []) fallback)))))
+
+
+(deftest mapper-captures-follow-only-their-version-resolver-relay
+  (let [[edge caller use local outward] (repeatedly 5 random-uuid)
+        mapper (ids/fn-id "storage.versioned" :_rv-mapped-rows)
+        resolver (ids/fn-id "storage.versioned" :resolve-versioned-rows)
+        fallback {:expression-kind "projection" :value-present false
+                  :projection-path [outward] :projection-scope-path [caller]}
+        reader (assoc fallback :id (migration/derived-id :archived-version-resolver-callback-input mapper [use] [local])
+                               :fn-id mapper :scope-path [use] :target-path [local]
+                               :projection-path [local] :projection-scope-path [])
+        link-id (migration/derived-id :archived-version-resolver-input resolver [edge] [local])
+        link (assoc fallback :id link-id :fn-id resolver :scope-path [edge] :target-path [local] :projection-scope-path [])
+        source {:id edge :fn-id resolver :scope-path [] :target-path [(random-uuid)]
+                :expression-kind "ref" :ref-fn-id mapper :value-present false}
+        bindings {edge source link-id link}
+        matches? #(callback-map/branch-fallback-matches? % [caller edge] reader fallback)]
+    (is (matches? bindings))
+    (is (not (matches? (dissoc bindings link-id))))
+    (is (not (matches? (assoc-in bindings [edge :ref-fn-id] (random-uuid)))))
+    (is (not (matches? (assoc-in bindings [link-id :projection-path] [(random-uuid)]))))))
+
+
 (deftest preserve-the-order-of-authenticated-query-keys
   (doseq [named? [false true]]
     (let [[parent edge callback nested use carrier field] (repeatedly 7 random-uuid)

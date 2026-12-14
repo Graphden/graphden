@@ -964,14 +964,15 @@
 
 
 (defn- late-physical-fallback
-  [rows {:keys [id target-path] :as row}]
+  [rows {:keys [id target-path] :as row} & [alternate]]
   (if (callback-map/original-capture? row)
     (rows id)
     (let [[preferred secondary fallback]
           (map #(rows (migration/derived-id :callback-envelope-operand id %)) [:preferred :secondary :fallback])]
       (when (and (= "value" (:expression-kind preferred) (:expression-kind secondary))
                  (true? (:value-present preferred)) (true? (:value-present secondary))
-                 (= target-path [(:value preferred)]) (nil? (:value secondary)))
+                 (= target-path [(:value preferred)])
+                 (or (nil? (:value secondary)) (= alternate (:value secondary))))
         fallback))))
 
 
@@ -1030,6 +1031,31 @@
                                       (or (= selector (:ref-fn-id %)) (callback-map/original-capture? %))))
                         (keep #(when-let [claim (late-form-selection context form-ids %)]
                                  [(:fn-id %) claim])))]
+        (install-forwarding-claims plan claims))
+      plan)))
+
+
+(defn replay-branch-forwarding
+  "Certify callback readers whose fallback is the branch relay's source."
+  [source plan]
+  (let [relays (filter callback-map/branch-reader? (get-in plan [:additions :input-binding]))]
+    (if (seq relays)
+      (let [{:keys [rows] :as context} (planned-source-context source plan)
+            targets (into #{} (map :target-path) relays)
+            ids (into #{} (map :id) relays)
+            claims
+            (keep (fn [{:keys [id fn-id scope-path target-path ref-fn-id] :as row}]
+                    (when (and (or (= selector ref-fn-id) (callback-map/original-capture? row))
+                               (targets target-path))
+                      (let [[[prefix projection] & extra] (remove #(= id (:id (second %)))
+                                                                  (local-writers context fn-id [scope-path target-path]))
+                            name (get-in context [:stored-fields (first target-path) :name])
+                            fallback (late-physical-fallback rows row (when (string? name) (keyword name)))]
+                        (when (and (empty? extra) (ids (:id projection))
+                                   (< (count prefix) (count scope-path))
+                                   (callback-map/branch-fallback-matches? rows prefix projection fallback))
+                          [fn-id [id (:id projection)]]))))
+                  (get-in plan [:additions :input-binding]))]
         (install-forwarding-claims plan claims))
       plan)))
 

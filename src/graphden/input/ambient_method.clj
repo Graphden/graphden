@@ -12,6 +12,7 @@
    [(ids/fn-id "app.layout" :_layout-api-handler)
     (ids/fn-id "app.layout" :_layout-read-json-body)]})
 (def request-keys #{:request-method :uri :query-string :headers :body :async-channel})
+(def ^:private primitive-rows (into {} (map (juxt :id identity)) (ids/boot-primitive-records)))
 
 
 (defn constraint
@@ -47,13 +48,15 @@
 
 (defn factory-hash
   "Pin the authorized detached method and its middleware's executable data.
-   Descriptions, timestamps and database row ordering do not affect the seal."
+   An authorized primitive identity denotes the shipped primitive row."
   [{:keys [fns fields members bindings]} owner]
-  (let [columns (fn [keys rows] (map #(select-keys % keys) rows))]
+  (let [columns (fn [keys rows] (map #(select-keys % keys) rows))
+        canonical-fn (fn [{:keys [id] :as row}]
+                       (if (= {:id id} row) (get primitive-rows id row) row))]
     (migration/fingerprint
       {:fn (columns [:id :name :namespace-id :parent-ids :input-type-fn-id :base-fn-id :return-type-fn-id
                      :element-fn-id :expects-effects :constraint :lambda-params :org-id]
-                    (vals (update fns owner dissoc :constraint)))
+                    (map canonical-fn (vals (update fns owner dissoc :constraint))))
        :slot (columns [:id :name :type-fn-id :required :source-slot-id :org-id] (vals fields))
        :fn-slot (columns [:id :fn-id :slot-id :position :input-default :org-id] (mapcat val members))
        :input-binding (columns [:id :fn-id :scope-path :target-path :expression-kind :value :value-present :ref-fn-id

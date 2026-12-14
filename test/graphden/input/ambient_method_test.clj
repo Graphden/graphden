@@ -46,3 +46,14 @@
     (is (= (seal view) (seal (update view :fns #(into {} (reverse %))))))
     (is (not= (seal view) (seal (assoc-in view [:members input 0 :position] 1))))
     (is (not= (seal view) (seal (assoc-in view [:fns owner :parent-ids] []))))))
+
+
+(deftest a-catalog-primitive-identity-keeps-the-installed-middleware-seal
+  (let [owner (random-uuid)
+        primitive (ids/primitive-fn-id :text)
+        installed (some #(when (= primitive (:id %)) %) (ids/boot-primitive-records))
+        view {:fns {owner {:id owner :return-type-fn-id primitive} primitive installed}}
+        seal #(method/factory-hash % owner)]
+    (is (= (seal view) (seal (assoc-in view [:fns primitive] {:id primitive}))))
+    (is (not= (seal view) (seal (assoc-in view [:fns primitive :constraint] "changed type"))))
+    (is (not= (seal view) (seal (assoc-in view [:fns primitive] {:id (random-uuid)}))))))

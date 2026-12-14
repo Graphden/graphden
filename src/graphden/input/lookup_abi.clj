@@ -191,13 +191,17 @@
          (= path (:target-path row)) (= "ref" (:expression-kind row))
          (= (:ref-fn-id row) (get-in input [:expression :fn-id])) (nil? (:type-override-fn-id row))
          (lookup-arm? first-choice :get-in)
-         (let [second-choice (child first-choice :default)]
-           (and (lookup-arm? second-choice :get)
-                (when-let [fallback (child second-choice :default)]
-                  (let [entry (get-in scopes [fallback :root-entry])]
-                    (and (= [:union :null :text] (get-in analysis [:scopes (second fallback) :signature :return]))
-                         (domain/native? analysis scopes fallback (:fn-id entry) (:args entry)
-                                         [:union :null :text] #{})))))))))
+         (let [second-choice (child first-choice :default)
+               fallback (child second-choice :default)
+               entry (get-in scopes [fallback :root-entry])
+               nullable-text [:union :null :text]]
+           (and (= nullable-text (get-in analysis [:scopes (second fallback) :signature :return]))
+                (domain/native? analysis scopes fallback (:fn-id entry) (:args entry) nullable-text #{})
+                (or (lookup-arm? second-choice :get)
+                    ;; Closed Ring query paths use get-in for both key representations.
+                    (and (= (ids/fn-id "web.crud" :_query-param-raw) (:fn-id entry))
+                         (= {:query-string nullable-text :param-name :text} (:args entry))
+                         (lookup-arm? second-choice :get-in))))))))
 
 
 (defn json-field?

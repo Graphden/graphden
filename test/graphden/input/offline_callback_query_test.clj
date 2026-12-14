@@ -7,6 +7,7 @@
     [graphden.input.offline-callback-maps :as maps]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-key :as query-key]
+    [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -68,6 +69,31 @@
     (is (checked? writer name-reader))
     (is (not (checked? writer (assoc name-reader :slot-id (random-uuid)))))
     (is (not (checked? (assoc writer :type-override-fn-id (random-uuid)) name-reader)))))
+
+
+(deftest a-form-query-child-keeps-the-literal-name-at-every-reader
+  (let [[child branch binding] (repeatedly 3 random-uuid)
+        name-slot (ids/slot-id (ids/fn-id "web.crud" :query-param) :param-name)
+        writer {:id binding :fn-id child :slot-id name-slot :value-present true :value "version"}
+        request-reader {:name :request :slot-id (random-uuid)}
+        readers (into #{} (repeatedly 4 #(hash-map :name :param-name :slot-id (random-uuid) :callbacks [])))
+        context {:graph {:fn-map {child {:id child :parent-ids []}}
+                         :binding-by-fn-slot {[child name-slot] writer}}
+                 :root branch :history {child 1}
+                 :versions {binding [(assoc writer :branch-id branch :change-revision 1)]}}
+        trace (fn [_ _ {:keys [request]}]
+                {:complete? true :original-frames [[child]]
+                 :reads [{:reader request-reader :origin {:kind :supplied :value request}}]})
+        checked? (fn [observed origin]
+                   (with-redefs-fn {#'surface/surface-names (constantly {:accepted #{:request}})
+                                    #'query/template-trace trace
+                                    #'routes/literal-reader-index (constantly {:complete? true
+                                                                               :readers-by-origin {{:binding-id origin} observed}})}
+                     #(#'query/template-child? context child #{request-reader} readers 1)))]
+    (is (checked? readers binding))
+    (is (not (checked? (disj readers (first readers)) binding)))
+    (is (not (checked? (conj (disj readers (first readers)) (assoc (first readers) :slot-id (random-uuid))) binding)))
+    (is (not (checked? readers (random-uuid))))))
 
 
 (deftest version-relays-yield-only-to-their-exact-callback-fallback

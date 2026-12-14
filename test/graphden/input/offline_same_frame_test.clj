@@ -25,6 +25,27 @@
             (assoc rows :branch [{:id branch}]) [:fn :fn-slot :binding])))
 
 
+(deftest inherited-callback-compares-the-physical-allocation
+  (let [[parent child target callback-field value-field] (repeatedly 5 random-uuid)
+        callback-id (ids/binding-id parent callback-field)
+        callback {:id callback-id :fn-id parent :slot-id callback-field :ref-fn-id target}
+        value {:id (ids/binding-id parent value-field) :fn-id parent :slot-id value-field}
+        original {:fn-map {parent {:id parent} child {:id child :parent-ids [parent]}}
+                  :binding-by-fn-slot {[parent callback-field] callback [parent value-field] value}}
+        trace (fn [graph caller _]
+                (let [{:keys [id ref-fn-id]} (or (get-in graph [:binding-by-fn-slot [caller callback-field]]) callback)]
+                  #{{:uses [id] :callbacks [[caller callback-field ref-fn-id id]]}}))
+        observed (partial #'ordinary/inherited-reader-trace trace)
+        replaced (assoc-in original [:binding-by-fn-slot [child callback-field]]
+                           (assoc callback :id (ids/binding-id child callback-field) :fn-id child))
+        overridden (assoc-in original [:binding-by-fn-slot [child value-field]]
+                             (assoc value :id (ids/binding-id child value-field) :fn-id child))]
+    (is (= #{{:uses [callback-id] :callbacks [[parent callback-field target callback-id]]}}
+           (observed original parent value) (observed original child value)))
+    (is (not= (observed original child value) (observed replaced child value)))
+    (is (nil? (observed overridden child value)))))
+
+
 (deftest original-same-frame-writer-keeps-the-physical-native-reader
   (let [module "test.local-source"
         id (partial ids/fn-id module)

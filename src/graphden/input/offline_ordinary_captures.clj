@@ -139,6 +139,33 @@
           readers)))))
 
 
+(defn- archived-callback-binding
+  [graph [caller field target id]]
+  (let [{:keys [fn-id] :as row} (lookups/closest-binding-for-slot caller field graph)]
+    (when (and (uuid? fn-id) (uuid? field) (uuid? target)
+               (= id (:id row) (ids/binding-id fn-id field))
+               (= target (:ref-fn-id row)))
+      row)))
+
+
+(defn- inherited-reader-trace
+  "Compare callback frames by their physical declaring binding after
+   checking the effective writer of the captured value."
+  [trace graph owner writer]
+  (when (= writer (lookups/closest-binding-for-slot owner (:slot-id writer) graph))
+    (when-let [readers (trace graph owner writer)]
+      (into #{}
+            (map (fn [reader]
+                   (update reader :callbacks
+                           (fn [callbacks]
+                             (mapv (fn [callback]
+                                     (if-let [row (archived-callback-binding graph callback)]
+                                       (assoc callback 0 (:fn-id row))
+                                       callback))
+                                   callbacks)))))
+            readers))))
+
+
 (defn inherited-capture-claims
   "Prove the archived writer and custom reader modes throughout its inheritance."
   [source target {:keys [graph latest] :as history} trace writers & [initializer-proof?]]
@@ -159,12 +186,12 @@
               (when-let [claim (recovered target history original stamps list-uses occupied trace writer initializer-proof?)]
                 (let [children (get heirs fn-id #{})
                       effective (lookups/closest-binding-for-slot fn-id slot-id original)
-                      original-readers (trace original fn-id effective)]
-                  (when (every? (fn [child]
-                                  (let [inherited (lookups/closest-binding-for-slot child slot-id original)]
-                                    (and (= inherited effective)
-                                         (revisions/same-readers? history child effective original-readers trace))))
-                                children)
+                      inherited-trace (partial inherited-reader-trace trace)
+                      original-readers (inherited-trace original fn-id effective)]
+                  (when (and (some? original-readers)
+                             (every? (fn [child]
+                                       (revisions/same-readers? history child effective original-readers inherited-trace))
+                                     children))
                     (assoc claim :heirs children)))))
             writers))))
 
@@ -512,11 +539,10 @@
 (defn- unary-hof-reader?
   [graph {:keys [callbacks]}]
   (or (empty? callbacks)
-      (let [[[owner field target id] & rest] callbacks
+      (let [[[owner field target :as callback] & rest] callbacks
             root (:id (lookups/root-fn owner (:fn-map graph) graph))
-            row (get-in graph [:binding-by-fn-slot [owner field]])]
-        (when (and (empty? rest) (= field (unary-hof-fields root))
-                   (= id (:id row) (ids/binding-id owner field)) (= target (:ref-fn-id row)))
+            row (archived-callback-binding graph callback)]
+        (when (and row (empty? rest) (= field (unary-hof-fields root)))
           (let [[edge & others] (filter #(= row (::bindings/origin (meta %)))
                                         (bindings/collect-bindings owner graph))]
             (and edge (empty? others) (:is-fn edge) (not (:produces-callable? edge))
@@ -534,8 +560,8 @@
   "Recognize archived unary captures distinct from the callback parameter."
   []
   (let [positional (memoize
-                     (fn [graph [owner field]]
-                       (let [row (get-in graph [:binding-by-fn-slot [owner field]])
+                     (fn [graph [owner :as callback]]
+                       (let [row (archived-callback-binding graph callback)
                              entry (some #(when (= row (::bindings/origin (meta %))) %)
                                          (bindings/collect-bindings owner graph))]
                          (routes/callback-parameter-readers graph owner entry))))]

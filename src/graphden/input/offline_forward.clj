@@ -40,6 +40,13 @@
           (select-keys right [:name :type-fn-id :required :org-id]))))
 
 
+(def ^:private middleware-route-method
+  (let [route (ids/fn-id "app.common" :route-with-middleware)]
+    [route (ids/slot-id route :method)
+     (ids/slot-id (ids/fn-id "app.common" :method-map) :method)
+     (ids/slot-id (ids/fn-id "core.collections" :assoc) :key)]))
+
+
 (defn- direct-edge
   [graph owner source]
   (let [frame (eager/resolved-frame owner graph)
@@ -329,6 +336,10 @@
               (single-forward ctx member alias src (:name field) versions birth list?))
             (when (and (or receiver (and (not direct?) ((:scalars ctx) (:type-fn-id field))))
                        (or (and receiver (= (:source receiver) (:native receiver)))
+                           ;; Route graphs can also contain a method field in a request
+                           ;; or a JSON-RPC payload. Prove the original physical reader
+                           ;; in every route before emitting the shared projection.
+                           (and receiver (= middleware-route-method [owner alias src (:native receiver)]))
                            (every? #(unique-reachable-field? graph % (:name field) alias src) (descendants owner))))
               (mapv (fn [{:keys [scope lineages] :as trail}]
                       (cond-> (merge (projection member alias [scope [src]] scope src versions) trail)

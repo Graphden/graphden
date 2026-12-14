@@ -126,7 +126,7 @@
         ctx {:bindings (into {edge handler} (map (juxt :id identity)) selector)
              :fns {callback {:constraint (callback-map/declaration edge parent carrier (set (map :id selector)) {})}}
              :members {carrier [{:slot-id envelope}]}
-             :fields {envelope {:name "arg"}}}
+             :fields {envelope {:name "arg"} field {:name "storage-query"}}}
         reader (assoc (first selector) :origin-fn-id callback :origin-use-path [edge] :scope-path [])
         scope [parent [edge use]]
         expected [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]
@@ -140,6 +140,14 @@
            (:mode (callback-map/classify-reference selected [:fn {:hsql :jsonb} :any #{} :unknown] native))))
     (is (not (callback-map/host-selector? ctx [parent [use]] reader)))
     (is (not (callback-map/host-selector? (assoc-in ctx [:bindings fallback :value] false) scope reader)))
+    (let [preferred (migration/derived-id :callback-envelope-operand id :preferred)
+          secondary (migration/derived-id :callback-envelope-operand id :secondary)
+          physical-first (-> ctx
+                             (assoc-in [:bindings preferred :value] field)
+                             (assoc-in [:bindings secondary :value] :storage-query))]
+      (is (true? (callback-map/host-selector? physical-first scope reader)))
+      (is (not (callback-map/host-selector? (assoc-in physical-first [:bindings secondary :value] :other) scope reader)))
+      (is (not (callback-map/host-selector? (assoc-in physical-first [:bindings preferred :value] (random-uuid)) scope reader))))
     (let [projected (update-in ctx [:bindings fallback] assoc :expression-kind "projection" :value-present false
                                :projection-scope-path [] :projection-path [field])
           secondary (migration/derived-id :callback-envelope-operand id :secondary)]

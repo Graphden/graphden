@@ -599,7 +599,10 @@
                          (selector-literal? secondary #(or (nil? %) (simple-keyword? %) (uuid? %)))
                          (or (= "projection" (:expression-kind fallback))
                              (selector-literal? fallback nil?)))
-                {:host? (and (selector-literal? secondary #(or (nil? %) (uuid? %)))
+                {:host? (and (or (selector-literal? secondary #(or (nil? %) (uuid? %)))
+                                 (and (= target-path [(:value preferred)])
+                                      (= (get-in ctx [:fields (first target-path) :name])
+                                         (when (simple-keyword? (:value secondary)) (name (:value secondary))))))
                              (selector-literal? fallback nil?))
                  :scoped-fallback? (= "projection" (:expression-kind fallback))}))))))))
 

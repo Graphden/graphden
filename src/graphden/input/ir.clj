@@ -619,6 +619,10 @@
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
       (hiccup-tail-type analysis address expected op)
       (generated-merge-read analysis address expected op)
+      (when (and (= :invoke op) (= expected (hiccup-children-type analysis address))
+                 (= {:mode :value :actual-type expected}
+                    (select-keys (get-in analysis [:scopes scope :bindings address :reference]) [:mode :actual-type])))
+        (mapped-records/->ComputedElements (types/list-elem expected)))
       (cond
         (and (types/set-predicate-signature expected)
              (or (#{:supplied :read} op)

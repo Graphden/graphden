@@ -161,6 +161,22 @@
                      {producer (update abi :root-entry dissoc :materialized-result?)})))))
 
 
+(deftest computed-hiccup-children-keep-a-lazy-element-check
+  (let [owner (random-uuid)
+        native (ids/fn-id "web.html" :hiccup)
+        path [(ids/slot-id native :children)]
+        address [[owner []] path]
+        expected [:list [:union :null :text [:list :any]]]
+        analysis {:scopes {[] {:declared-contract {:fields [{:id (first path) :type expected}]}
+                               :signature-source {:base-fn-id native :argument-paths {:children path}
+                                                  :root-entry {:fn-id native :namespace "web.html" :name :hiccup
+                                                               :args {:children [:list :hiccup-node]}}}
+                               :bindings {address {:reference {:mode :value :actual-type expected}}}}}}
+        check #(#'ir/field-read-type % address expected :invoke)]
+    (is (= expected (mapped/computed-list-type (check analysis))))
+    (is (= expected (check (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] [:list :any]))))))
+
+
 (deftest captured-request-keeps-extra-keys-at-the-native-nested-lookup
   (let [[owner invocation request key-param] (repeatedly 4 random-uuid)
         root [owner []]

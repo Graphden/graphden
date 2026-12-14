@@ -72,6 +72,12 @@
 (def ^:private field-revisions
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
+   (field "web.crud" :closed-enum-of :expected)
+   {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
+    :after [:union :null :type-expression]}
+   (field "web.crud" :fn-type-bound-effects :expected)
+   {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
+    :after [:union :null :type-expression]}
    first-collection {:before '[:list a] :after '[:union :null [:list a]]}
    (field "core.collections" :sort :coll)
    {:before '[:list a] :after '[:union [:list a] [:set a]]
@@ -261,10 +267,9 @@
 
 (defn logical-body
   [revision]
-  (if (= ring-request (:before-id revision))
-    [:union :null [nominal/tag (str ring-request)]]
+  (if (#{ring-request (ids/fn-id "core.refinements" :type-expression)} (:before-id revision))
+    [:union :null [nominal/tag (str (:before-id revision))]]
     (condp = (:id revision)
-      subtype-candidate [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :type-expression))]]
       present-names [:set [nominal/tag (str (ids/fn-id "core.refinements" :nullable-text))]]
       response-envelope [:union :null [nominal/tag (str (ids/fn-id "core.refinements" :keyword-map))]]
       form-body [:union :null :text]

@@ -197,7 +197,8 @@
   (let [{:keys [name namespace fn-id args return effects]} (get-in scopes [scope :root-entry])]
     (and (or (and (= namespace "core.logic") (#{:nil? :some? :equal? :coalesce} name))
              (and (= namespace "core.strings") (= :pr-str name))
-             (and (= namespace "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?} name)))
+             (and (= namespace "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?
+                                              :closed-enum-of :fn-type-bound-effects} name)))
          (= #{} effects)
          (some #{path} (vals (get-in scopes [scope :argument-paths])))
          (domain/native? analysis scopes scope (ids/fn-id namespace name) args return #{}))))

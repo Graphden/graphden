@@ -2,6 +2,7 @@
   "Keep raw test selection inputs at the native operations that consume them."
   (:require
     [graphden.input.list-read-domain :as domain]
+    [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
@@ -50,8 +51,11 @@
                  (domain/native? analysis scopes scope coalesce-id
                                  '{:value [:union :null a] :default b} '[:union a b] #{}) :value)]
       (when role
-        (let [[reads raw] (projection-chain analysis expressions [scope (get-in scopes [scope :argument-paths role])])
+        (let [[reads terminal] (projection-chain analysis expressions [scope (get-in scopes [scope :argument-paths role])])
+              fallback (when terminal (raw-ring/callback-field-fallback analysis expressions scopes terminal))
+              raw (if fallback (second (projection-chain analysis expressions fallback)) terminal)
               target (:target-id (expressions raw))]
-          (when (and (contains? reads address) (getters target) (owned/owned-fn-id? target)
+          (when (and (or (contains? reads address) (and fallback (= terminal address)))
+                     (getters target) (owned/owned-fn-id? target)
                      (request-field-read? analysis expressions scopes raw :fn-ids))
             :any))))))

@@ -508,6 +508,41 @@
           nil)))))
 
 
+(defn- projected-materialized-record-read-type
+  "Validate a record at its typed consumer after following its stored projections."
+  [analysis expressions scopes address expected]
+  (when (and (= :read (get-in expressions [address :op]))
+             (= expected (get-in expressions [address :type]))
+             (validatable-record? expected))
+    (let [permitted #{:any expected}]
+      (loop [[scope :as at] address seen #{}]
+        (when-not (seen at)
+          (let [{:keys [op source type] :as cell} (expressions at)
+                [source-scope field] source
+                {:keys [expression reference expected-type]}
+                (get-in analysis [:scopes (second scope) :bindings at])]
+            (case op
+              :read
+              (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope))
+                         (= {:kind :projection :scope source-scope :path field} expression)
+                         (= :projection (:mode reference)) (= source (:source reference))
+                         (every? permitted [type expected-type (:actual-type reference)])
+                         (not-any? cell [:nil-when-absent? :presence-source])
+                         (not-any? reference [:nil-when-absent? :presence-source]))
+                (recur source (conj seen at)))
+
+              :invoke
+              (when (and (permitted type) (permitted expected-type) (= expected (:actual-type reference)))
+                (when-let [producer (list-domain/value-scope analysis expressions at)]
+                  (let [operand [producer [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]]
+                    (when (and (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+                               (or (= expected (constant-record-type analysis expressions scopes operand))
+                                   (zipmap/closed-record-result? analysis expressions scopes producer expected)))
+                      expected))))
+
+              nil)))))))
+
+
 (defn- jsonb-scalar-union?
   [type]
   (let [arms (set (types/union-members type))]
@@ -1174,6 +1209,8 @@
                       (when (empty? additional-types)
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
+                        (projected-materialized-record-read-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
                         (routed-reference-index-read analysis expressions address expected-type))
                       (when (empty? additional-types)
                         (or (optional-uuid-comparison-read analysis expressions scopes address expected-type)
@@ -1632,6 +1669,30 @@
            (dictionary-selections (checked-projection-source analysis expressions address type #{}))))))
 
 
+(defn- callback-selected-record
+  "Validate a selector result whose original fallback is a checked record."
+  [analysis expressions scopes callback-records {:keys [address trigger expected-type additional-types] :as obligation}]
+  (when (and (= :container-materialization trigger) (empty? additional-types)
+             (= expected-type (:type (expressions address)))
+             (validatable-record? expected-type))
+    (when-let [[scope :as fallback] (raw-ring/callback-field-fallback analysis expressions scopes address)]
+      (let [{:keys [op source] :as cell} (expressions fallback)
+            [source-scope field] source
+            {bound-type :expected-type :keys [expression reference]}
+            (get-in analysis [:scopes (second scope) :bindings fallback])
+            origin (expressions source)]
+        (when (and (= :read op) (= :any bound-type (:type cell))
+                   (= :projection (:mode reference)) (= source (:source reference))
+                   (= {:kind :projection :scope source-scope :path field} expression)
+                   (ancestor-scope? source-scope scope)
+                   (not-any? cell [:nil-when-absent? :presence-source])
+                   (not-any? reference [:nil-when-absent? :presence-source])
+                   (= expected-type (:type origin) (:actual-type reference)))
+          (or (when (and (= :record (:op origin)) (contains? callback-records source))
+                (materialized-record/->Fields expected-type))
+              (materialized-record/proof analysis expressions scopes (assoc obligation :address source))))))))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
@@ -1639,17 +1700,20 @@
                               (::prepared-request-carrier analysis) (conj (::prepared-request-carrier analysis)))
         dictionary-selections (into #{} (filter #(raw-ring/dictionary-selection? analysis expressions scopes dictionary-carriers %))
                                     (keys expressions))
+        analysis (assoc analysis ::raw-ring/dictionary-selections dictionary-selections)
         raw-ring-reads (raw-ring/opaque-container-reads analysis expressions scopes dictionary-carriers)
+        callback-records (into #{} (mapcat :record-addresses) (vals closures))
         native-records (into {} (keep (fn [{:keys [kind address] :as obligation}]
                                         (when (= :container-type kind)
-                                          (when-let [receipt (materialized-record/proof analysis expressions scopes obligation)]
+                                          (when-let [receipt (or (materialized-record/proof analysis expressions scopes obligation)
+                                                                 (callback-selected-record analysis expressions scopes
+                                                                                           callback-records obligation))]
                                             [address receipt])))) obligations)
         unconsumed (unconsumed-record-members analysis expressions scopes closures)
         inherited (inherited-value-checks analysis expressions scopes closures obligations)
         sources (into {} (vals inherited))
         host-reads (projected-host-inputs analysis expressions closures obligations)
         host-inputs (into {} (map (juxt :source identity)) (vals host-reads))
-        callback-records (into #{} (mapcat :record-addresses) (vals closures))
         whole (into callback-records
                     (comp (filter #(and (= :input-field (:kind %)) (:whole-bindable? %))) (map :address))
                     (vals (get-in analysis [:public-input :routes])))]

@@ -79,6 +79,18 @@
         (and (= :read op) (contains? carriers source))))))
 
 
+(defn callback-field-fallback
+  "Locate the stored fallback of a proved callback selector for a physical field."
+  [analysis expressions scopes address]
+  (when (contains? (::dictionary-selections analysis) address)
+    (let [field (peek (second address))
+          scope (:scope (expressions address))
+          preferred (expressions (argument scopes scope :preferred))
+          secondary (expressions (argument scopes scope :secondary))]
+      (when (and (uuid? field) (literal? preferred field) (literal? secondary nil))
+        (argument scopes scope :fallback)))))
+
+
 (defn dictionary-read-memo-types
   "Give native reads of an authenticated dictionary the same key across scopes.
    The private lookup binders remain distinct in analysis and validation."

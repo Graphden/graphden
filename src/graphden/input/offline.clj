@@ -257,11 +257,15 @@
                delete-ports (delete-guards/replay source dispatch original)
                delete-request (callback-maps/replay-delete-request source delete-ports)
                forwarded (callback-maps/replay-branch-forwarding source delete-request)
+               trace-inputs (forward/replay-native-reader-paths
+                              source forwarded with-schema
+                              {:lists list-result :domains field-domains
+                               :owners #{(ids/fn-id "app.execution" :execute-trace-rows)}})
                editor-callbacks (positional-callbacks/replay
-                                  source forwarded original trusted
+                                  source trace-inputs original trusted
                                   (conj (mapv (partial ids/fn-id "app.routes")
                                               [:partial-provenance :partial-mismatch-explainer
-                                               :partial-type-name-datalist])
+                                               :partial-type-name-datalist :partial-execute-trace])
                                         (ids/fn-id "app.forms" :slot-type-provenance)))]
            (inheritance-presentation/replay source editor-callbacks original trusted)))
       inherited)))

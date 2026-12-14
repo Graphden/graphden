@@ -10,6 +10,7 @@
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
+    [graphden.input.offline-forward :as forward]
     [graphden.input.offline-forward-paths :as paths]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
@@ -38,6 +39,30 @@
     (is (proven? (proof current) 10))
     (is (false? (proven? (proof changed) 10)))
     (is (false? (proven? (proof current) 30)))))
+
+
+(deftest late-forwarding-keeps-the-rename-diagnostic-when-the-address-is-occupied
+  (let [[owner membership alias source use] (repeatedly 5 random-uuid)
+        snapshot {:slot [{:id alias :source-slot-id source}]
+                  :fn-slot [{:id membership :fn-id owner :slot-id alias}]}
+        issue {:code :rename-projection-required :entity :fn :id owner}
+        plan {:exceptions [issue]
+              :additions {:input-binding [] :input-binding-version []}
+              :mapping {:binding-origins {}}}
+        row {:id (random-uuid) :fn-id owner :scope-path [use] :target-path [source]
+             :expression-kind "projection" :projection-scope-path [] :projection-path [alias]}
+        version (assoc row :id (random-uuid) :input-binding-id (:id row))
+        claim {:membership membership :row row :versions [version] :owners #{owner}}
+        replay #(forward/replay-native-reader-paths snapshot % identity {:owners #{owner}})]
+    (with-redefs [forward/claims (constantly [claim])]
+      (let [updated (replay plan)
+            occupied (assoc-in plan [:additions :input-binding] [(assoc row :id (random-uuid))])]
+        (is (= [] (:exceptions updated)))
+        (is (= [row] (get-in updated [:additions :input-binding])))
+        (is (= [version] (get-in updated [:additions :input-binding-version])))
+        (is (= (:id row) (get-in updated [:mapping :binding-origins [[owner [use]] [source]]])))
+        (is (= updated (replay updated)))
+        (is (= occupied (replay occupied)))))))
 
 
 (deftest one-computed-input-feeds-both-typed-readers

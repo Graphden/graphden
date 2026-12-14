@@ -140,6 +140,16 @@
       {:source (:id source) :native (:id native)})))
 
 
+(defn- native-receiver
+  [{:keys [fields native-ids]} stored field]
+  (let [source-id (:source-slot-id field)
+        source (stored source-id)
+        domain (fields source-id)]
+    (when (and (same-field? field source) (:canonical? domain)
+               (native-ids (get-in domain [:membership :fn-id])))
+      {:source source-id :native source-id})))
+
+
 (defn- trace
   [graph owner entries supplied marker alias source {:keys [edge target native revision]}]
   (let [indexer (if revision routes/forwarding-origin-index routes/origin-cell-index)
@@ -330,7 +340,7 @@
 (defn claims
   "Forward original public fields only along proven native reader paths
    in the declaring frame and every descendant."
-  [source with-schema & [{:keys [lists domains]}]]
+  [source with-schema & [{:keys [lists domains owners native-reader-paths?]}]]
   (let [[root & more] (:branch source)
         fields (into {} (map (juxt :id identity)) (:slot source))
         scalars (scalar-types source)
@@ -338,12 +348,15 @@
                       (into #{} (keep (fn [[id field]]
                                         (when (list-field? domains scalars field (fields (:source-slot-id field))) id))) fields))
         nested-fields (into {} (keep (fn [[id field]]
-                                       (when-let [receiver (nested-receiver domains fields field)] [id receiver]))) fields)
-        candidates (filter (fn [{:keys [slot-id]}]
+                                       (when-let [receiver (or (nested-receiver domains fields field)
+                                                               (when native-reader-paths? (native-receiver domains fields field)))]
+                                         [id receiver]))) fields)
+        candidates (filter (fn [{:keys [fn-id slot-id]}]
                              (let [field (fields slot-id)]
-                               (or (contains? nested-fields slot-id) (contains? list-fields slot-id)
-                                   (collection-field? domains fields field)
-                                   (same-field? field (fields (:source-slot-id field)))))) (:fn-slot source))]
+                               (and (or (nil? owners) (owners fn-id))
+                                    (or (contains? nested-fields slot-id) (contains? list-fields slot-id)
+                                        (collection-field? domains fields field)
+                                        (same-field? field (fields (:source-slot-id field))))))) (:fn-slot source))]
     (when (and (seq candidates) (uuid? (:id root)) (nil? (:base-branch-id root)) (empty? more) (empty? (:branch-merge source)))
       (let [graph (assoc (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
                                                  :bindings (:binding source) :list-items (:binding-list-item source)})
@@ -401,3 +414,36 @@
                       {:code :forwarded-input-address-conflict :entity :fn :id (:fn-id row)})]
       (update plan :exceptions into conflicts))
     plan))
+
+
+(defn replay-native-reader-paths
+  "Add complete forwarding paths to an already migrated native receiver."
+  [source plan with-schema options]
+  (let [pending (into #{} (keep (fn [{:keys [code id]}]
+                                  (when (and (= :rename-projection-required code) ((:owners options) id)) id)))
+                      (:exceptions plan))]
+    (if (seq pending)
+      (let [forwards (claims source with-schema (assoc options :owners pending :native-reader-paths? true))
+            fields (into #{} (keep #(when (:source-slot-id %) (:id %))) (:slot source))
+            members (group-by :fn-id (filter #(fields (:slot-id %)) (:fn-slot source)))
+            fulfilled (into #{} (keep (fn [[owner entries]]
+                                        (when (= (set (map :id (members owner))) (set (map :membership entries))) owner)))
+                            (group-by #(get-in % [:row :fn-id]) forwards))
+            complete (filterv #(fulfilled (get-in % [:row :fn-id])) forwards)
+            rows (mapv :row complete)
+            versions (mapcat :versions complete)
+            old-version-ids (into #{} (map :id) (get-in plan [:additions :input-binding-version]))]
+        (if (and (seq rows) (= (count versions) (count (set (map :id versions))))
+                 (not-any? (comp old-version-ids :id) versions))
+          (let [candidate (-> plan
+                              (update-in [:additions :input-binding] into rows)
+                              (update-in [:additions :input-binding-version] into versions)
+                              (update-in [:mapping :binding-origins]
+                                         into (map (fn [{:keys [fn-id scope-path target-path id]}]
+                                                     [[[fn-id scope-path] target-path] id]) rows))
+                              (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                              (not (and (= :rename-projection-required code) (fulfilled id)))) %)))
+                verified (verify-addresses candidate complete)]
+            (if (= (:exceptions candidate) (:exceptions verified)) verified plan))
+          plan))
+      plan)))

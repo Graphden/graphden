@@ -98,7 +98,8 @@
 
 (defn- lexical-callable
   [frame address target-id ctx]
-  (let [{:keys [scope parameters raw-envelope-parameters detachable? external-addresses literal-addresses original-mapped-callback?] :as plan}
+  (let [{:keys [scope parameters raw-envelope-parameters detachable? external-addresses literal-addresses
+                original-mapped-callback? invocation-local-memo?] :as plan}
         (get-in frame [:ir :closures address])
         ;; Keep only the cells and presence of checked supplied leaves and
         ;; root literals. A detached invocation owns its lifetime and memo.
@@ -117,7 +118,9 @@
               ;; The native fix state can contain deferred values. Capture its
               ;; identity for this callback without inspecting its fields.
               input-sources (merge (opaque-callback-cells plan supplied) input-sources)
-              parent (when active? (assoc frame ::callback-group group))
+              parent (when active?
+                       (cond-> (assoc frame ::callback-group group)
+                         invocation-local-memo? (assoc :invocation-local-memo? true)))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
               local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent external ctx)]
           ;; Filter returns the original item. Its whole flat parameter must
@@ -175,9 +178,10 @@
                   ;; Independent resolver bindings must run their own effects.
                   (invoke-scope frame scope ctx)
                   (eager/invoke-compiled
-                    {:target-id target-id :name name
+                    {:target-id target-id :name name :invocation-local-memo? (:invocation-local-memo? frame)
                      :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
-                     :input-key (memo/invocation-input-key frame scope)}
+                     :input-key (when-not (:invocation-local-memo? frame)
+                                  (memo/invocation-input-key frame scope))}
                     #(invoke-scope frame scope %) ctx))))))
 
 
@@ -226,12 +230,15 @@
           frame {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
                  :input-sources (into (:input-sources inherited {}) input-sources)
                  :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
+                 :invocation-local-memo? (:invocation-local-memo? parent)
                  :lifetime (if parent (:lifetime parent)
                                (when (seq (:closures ir))
                                  {:thread (Thread/currentThread) :open? (volatile! true)}))}
-          frame (assoc frame :input-keys (if parent
-                                          (memo/scope-key-reader frame)
-                                          (memo/scope-keys frame)))]
+          frame (if (:invocation-local-memo? frame)
+                  frame
+                  (assoc frame :input-keys (if parent
+                                            (memo/scope-key-reader frame)
+                                            (memo/scope-keys frame))))]
       (vreset! frozen frame)
       frame)))
 

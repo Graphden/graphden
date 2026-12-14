@@ -2505,6 +2505,21 @@
         (:target (first call-sites))))))
 
 
+(defn- local-cohort-selector?
+  "The native cohort operator eagerly consumes a pure selector and returns data."
+  [analysis scopes [scope path] callable-type]
+  (let [id (ids/fn-id "web.crud" :_project-graph-cohort)
+        input {:cohort {:rows [:list {:id :uuid :name [:union :null :text]
+                                     :namespace-id [:union :null :uuid] :description [:union :null :text]}]
+                        :paths [:map :uuid :text] :limit [:refine :int [:>= 0]]}}
+        result {:ids [:list :uuid] :truncated? :bool}]
+    (and (= [(ids/slot-id id :selector)] path)
+         (= #{} (types/fn-effects callable-type))
+         (list-domain/native? analysis scopes scope id
+                              {:selector [:fn input result #{} :unknown] :namespaces? :bool :capped? :bool}
+                              {:fns [:list [:map :keyword :any]] :truncated? :bool} #{:db}))))
+
+
 (defn- closure-plans
   [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
@@ -2615,6 +2630,8 @@
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-argument (assoc :opaque-argument opaque-argument)
+                                (local-cohort-selector? analysis scopes address callable-type)
+                                (assoc :invocation-local-memo? true)
                                 raw-method? (assoc :raw-ring-method? true)
                                 returned-method? (assoc :returned-route-method? true)
                                 detachable? (assoc :detachable? true))]))))

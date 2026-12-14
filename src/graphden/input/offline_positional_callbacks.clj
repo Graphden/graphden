@@ -3,6 +3,7 @@
   (:require
     [clojure.set :as set]
     [graphden.executor.compile.bindings :as bindings]
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.descriptor :as descriptor]
@@ -13,7 +14,8 @@
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
-    [graphden.input.source-env-routes :as routes]))
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn- index-rows
@@ -241,3 +243,172 @@
                        (throw error)))))
             plan (sort roots))
     plan))
+
+
+(defn- boolean-readers
+  [graph owner field value]
+  (let [trace (routes/origin-cell-index graph owner {field value})]
+    (when (:complete? trace)
+      (into #{} (keep (fn [{:keys [reader origin]}]
+                        (when (= [:supplied field value] (mapv origin [:kind :input-key :value]))
+                          reader)))
+            (:reads trace)))))
+
+
+(defn- search-readers
+  [graph owner writer]
+  (let [cohort (original-ports graph owner writer)
+        query (:readers (routes/supplied-reader-ownership graph owner :q))
+        descriptions (boolean-readers graph owner :descriptions? true)]
+    (when (and (= :cohort (:parameter cohort)) (seq (:readers cohort)) (seq query) (seq descriptions)
+               (= descriptions (boolean-readers graph owner :descriptions? false)))
+      {:cohort (:readers cohort) :options {:q query :descriptions? descriptions}})))
+
+
+(defn- plain-relay?
+  [row source]
+  (and row
+       (= ["projection" [] source false]
+          (mapv row [:expression-kind :projection-scope-path :projection-path :value-present]))
+       (not-any? some? (map row [:org-id :type-override-fn-id :required :description
+                                :terminal :public-name :resolver-fn-id :ref-fn-id :value]))))
+
+
+(defn- existing-relay
+  [{:keys [by-id bindings fns members]} [scope path :as address]]
+  (or (some (fn [n]
+              (let [callee (:ref-fn-id (by-id (nth scope (dec n))))
+                    input (get-in fns [callee :input-type-fn-id])
+                    suffix (subvec scope n)
+                    [row & others] (filter #(= [suffix path] (mapv % [:scope-path :target-path]))
+                                           (bindings callee))]
+                (when (and (empty? others) (plain-relay? (dissoc row :type-override-fn-id) path)
+                           (some #(= path [(:slot-id %)]) (members input)))
+                  [(subvec scope 0 n) path])))
+            (range 1 (count scope)))
+      address))
+
+
+(defn- cohort-addresses
+  [{:keys [bindings]} uses readers]
+  (into #{}
+        (mapcat (fn [{:keys [reader ports]}]
+                  (let [{:keys [fn-id slot-id] path :uses} reader]
+                    (for [port ports
+                          :when (or (= slot-id port)
+                                    (not-any? #(and (= [[] [port]] (mapv % [:scope-path :target-path]))
+                                                    (plain-relay? (dissoc % :type-override-fn-id) [slot-id]))
+                                              (bindings fn-id)))]
+                      (scoped/replay-address uses [path [port]])))))
+        readers))
+
+
+(defn- archived-search-copy
+  [{:keys [stamps archived rows versions]} target raw-paths
+   {:keys [fn-id id scope-path target-path projection-path] :as row}]
+  (let [field (first projection-path)]
+    (when (and (contains? (raw-paths field) (existing-relay target [scope-path target-path]))
+               (plain-relay? row [field]) (= row (get-in target [:by-id id]))
+               (not (rows id)))
+      (let [writer (archived (ids/binding-id fn-id field))]
+        (when-let [stamp (ordinary/archived-writer-stamp stamps writer)]
+          (when (and (= id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) scope-path target-path))
+                     (= [(ordinary/projection-version stamp row)] (versions id)))
+            id))))))
+
+
+(defn- search-projections
+  [{:keys [id]} owner field addresses]
+  (mapv (fn [[scope path]]
+          {:id (migration/derived-id :archived-cohort-input id owner scope path)
+           :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+           :value-present false :projection-scope-path [] :projection-path [field]})
+        (sort addresses)))
+
+
+(defn- install-search-cohort
+  [source plan target stamp environments owner selector heirs readers]
+  (let [{:keys [cohort options]} readers
+        {:keys [uses] :as context} environments
+        input (get-in target [:fns selector :input-type-fn-id])
+        position (inc (reduce max -1 (keep :position (get-in target [:members input]))))
+        field (ids/slot-id selector :cohort)
+        slot {:id field :name "cohort" :type-fn-id (ids/fn-id "web.crud" :_graph-cohort-shape) :required true}
+        member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position position}
+        version (assoc (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+                       :id (migration/derived-id :archived-cohort-member-version (:id member) (:id stamp))
+                       :fn-slot-id (:id member))
+        version (merge member version)
+        raw-paths (into {} (map (fn [[name readers]]
+                                 [(ids/slot-id owner name)
+                                  (into #{} (map #(scoped/replay-address uses [(:uses %) [(:slot-id %)]])) readers)]))
+                        options)
+        paths (update-vals raw-paths #(into #{} (map (partial existing-relay target)) %))
+        copies (into #{} (comp (mapcat (:bindings target))
+                               (keep (partial archived-search-copy context target paths))) heirs)
+        inherited (into [] (mapcat (fn [[option paths]]
+                                     (search-projections stamp owner option paths)))
+                        paths)
+        projections (into inherited (search-projections stamp selector field (cohort-addresses target uses cohort)))]
+    (when (and (uuid? input) (contains? (:fns target) (:type-fn-id slot))
+               (not (contains? (:fields target) field)) (seq projections))
+      (let [candidate (-> plan
+                          (update-in [:additions :input-binding] #(filterv (complement (comp copies :id)) %))
+                          (update-in [:additions :input-binding-version]
+                                     #(filterv (complement (comp copies :input-binding-id)) %))
+                          (update-in [:mapping :binding-origins] #(into {} (remove (comp copies val)) %))
+                          (update-in [:additions :slot] conj slot)
+                          (update-in [:additions :fn-slot] conj member)
+                          (update-in [:additions :fn-slot-version] conj version))
+            indexed (ordinary/index-target source candidate)
+            installed (reduce #(ordinary/append-archived-projection %1 indexed stamp %2) candidate projections)]
+        (when (= (count projections) (- (count (get-in installed [:additions :input-binding]))
+                                       (count (get-in candidate [:additions :input-binding]))))
+          installed)))))
+
+
+(defn replay-search-cohort
+  "Restore the stock search selector's positional cohort and its captured inputs."
+  [source plan {:keys [graph latest] :as history} trusted]
+  (let [owner (ids/fn-id "web.crud" :graph-search)
+        native (ids/fn-id "web.crud" :_project-graph-cohort)
+        port (ids/slot-id native :selector)
+        original (when graph (graph latest))
+        writer (get-in original [:binding-by-fn-slot [owner port]])
+        selector (:ref-fn-id writer)
+        branch (get-in source [:branch 0 :id])
+        stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                :functions (group-by :fn-id (:fn-version source))}
+        selector-versions (get-in stamps [:functions selector])
+        signature (get-in trusted [native :signature])]
+    (or
+     (when (and (= [native] (get-in original [:fn-map owner :parent-ids]))
+                (= selector (ids/fn-id "web.crud" :_search-selection))
+                (= #{:db} (:effects signature))
+                (= #{:cohort} (set (keys (get-in signature [:args :selector 1]))))
+                (= #{} (get-in signature [:args :selector 3]))
+                (= 1 (count selector-versions)))
+       (when-let [stamp (ordinary/archived-writer-stamp stamps writer)]
+         (when (= (mapv stamp [:branch-id :change-id :change-revision])
+                  (mapv (first selector-versions) [:branch-id :change-id :change-revision]))
+           (when-let [readers (search-readers original owner writer)]
+             (when (revisions/same-readers? history owner writer readers search-readers)
+               (let [target (ordinary/index-target source plan)
+                     heirs (into #{} (keep (fn [{:keys [id]}]
+                                             (when (some #{owner} (rest (lookups/inheritance-chain* id original))) id)))
+                                 (:fn source))
+                     lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                     context {:stamps stamps :archived (index-rows (:binding source))
+                              :rows (into #{} (map :id) (:input-binding source))
+                              :versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+                              :uses (scoped/list-uses source (:by-id target) lists branch)}]
+                 (when-let [candidate (install-search-cohort source plan target stamp context owner selector heirs readers)]
+                   (let [indexed (ordinary/index-target source candidate)]
+                     (try
+                       (doseq [root (conj heirs owner selector)]
+                         (compile/compile-stored (view/collect-frozen root indexed) root trusted))
+                       candidate
+                       (catch clojure.lang.ExceptionInfo error
+                         (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                           (throw error))))))))))))
+     plan)))

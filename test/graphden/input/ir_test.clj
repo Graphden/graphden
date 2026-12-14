@@ -22,6 +22,30 @@
     [graphden.types.validator :as validator]))
 
 
+(deftest only-the-checked-pure-cohort-selector-uses-local-memoization
+  (let [id (ids/fn-id "web.crud" :_project-graph-cohort)
+        scope [(random-uuid) []]
+        cohort {:rows [:list {:id :uuid :name [:union :null :text]
+                              :namespace-id [:union :null :uuid] :description [:union :null :text]}]
+                :paths [:map :uuid :text] :limit [:refine :int [:>= 0]]}
+        pure [:fn {:cohort cohort} {:ids [:list :uuid] :truncated? :bool} #{} :unknown]
+        args {:selector pure :namespaces? :bool :capped? :bool}
+        abi {:base-fn-id id
+             :root-entry {:fn-id id :namespace "web.crud" :name :_project-graph-cohort
+                          :args args :return {:fns [:list [:map :keyword :any]] :truncated? :bool}
+                          :effects #{:db}}
+             :argument-paths (into {} (map (fn [name] [name [(ids/slot-id id name)]])) (keys args))}
+        analysis {:scopes {[] {:signature-source abi}}}
+        proved? (fn [model path callable]
+                  (#'ir/local-cohort-selector? model {scope abi} [scope path] callable))
+        selector [(ids/slot-id id :selector)]]
+    (is (proved? analysis selector pure))
+    (is (not (proved? analysis selector (assoc pure 3 #{:db}))))
+    (is (not (proved? analysis [(ids/slot-id id :namespaces?)] pure)))
+    (is (not (proved? (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
+                      selector pure)))))
+
+
 (deftest type-defaults-cross-only-the-checked-immediate-callback-argument
   (let [[owner callback-id field source-id] (repeatedly 4 random-uuid)
         scope [owner []]

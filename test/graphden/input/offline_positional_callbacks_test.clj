@@ -1,7 +1,35 @@
 (ns graphden.input.offline-positional-callbacks-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.offline-positional-callbacks :as positional]))
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-positional-callbacks :as positional]
+    [graphden.packages.records.ids :as ids]))
+
+
+(deftest a-search-capture-replaces-only-a-reproducible-generated-copy
+  (let [[owner input reader edge branch change version] (repeatedly 7 random-uuid)
+        writer (ids/binding-id owner input)
+        origin {:id writer :fn-id owner :slot-id input :value-present true :value false}
+        stamp {:id version :branch-id branch :change-id change :change-revision 3
+               :created-at java.time.Instant/EPOCH}
+        birth (merge origin stamp {:binding-id writer})
+        id (migration/derived-id :archived-ordinary-lexical-reader writer [edge] [reader])
+        row {:id id :fn-id owner :scope-path [edge] :target-path [reader]
+             :expression-kind "projection" :value-present false
+             :projection-scope-path [] :projection-path [input]}
+        opts {:stamps {:branch branch :writers {writer [birth]}
+                       :functions {owner [(assoc stamp :fn-id owner)]}}
+              :archived {writer origin} :rows #{}
+              :versions {id [(ordinary/projection-version birth row)]}}
+        target {:by-id {id row} :bindings {owner [row]}}
+        covered {input #{[[edge] [reader]]}}
+        copied #'positional/archived-search-copy]
+    (is (= id (copied opts target covered row)))
+    (is (nil? (copied opts target {} row)))
+    (is (nil? (copied (assoc opts :rows #{id}) target covered row)))
+    (is (nil? (copied (assoc-in opts [:versions id 0 :change-revision] 4) target covered row)))
+    (is (nil? (copied opts target covered (assoc row :required false))))))
 
 
 (deftest record-callback-replays-one-whole-port-only-for-complete-matching-leaves

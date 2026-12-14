@@ -123,3 +123,63 @@
               (proof #{:db} (-> graph
                                 (assoc-in [:scopes [use-id] :bindings input :expression :path] [argument-field])
                                 (assoc-in [:scopes [use-id] :bindings input :reference :source] address)))))))
+
+
+(deftest contains-narrows-a-nullable-map-only-in-the-guarded-branch
+  (let [root (random-uuid)
+        [test-edge branch-edge test-read branch-read] (repeatedly 4 random-uuid)
+        [source left-alias right-alias] (mapv #(vector [root []] [%]) (repeatedly 3 random-uuid))
+        conditional-id (ids/fn-id "core.logic" :if)
+        predicate-id (ids/fn-id "core.collections" :contains?)
+        const-id (ids/fn-id "core.logic" :const)
+        dictionary [:map :keyword :any]
+        nullable [:union :null dictionary]
+        native (fn [module name args result]
+                 (let [id (ids/fn-id module name)]
+                   {:base-fn-id id
+                    :root-entry {:fn-id id :namespace module :name name :args args :return result :effects #{}}
+                    :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
+        address (fn [path id field] [[root path] [(ids/slot-id id field)]])
+        test-port (address [] conditional-id :test)
+        then-port (address [] conditional-id :then)
+        test-input (address [test-edge] predicate-id :coll)
+        consumer-input [[root [branch-edge]] [(random-uuid)]]
+        binding (fn [address edge target]
+                  {:address address :binding-id edge :expression {:kind :ref :fn-id target}
+                   :reference {:mode :value :actual-type nullable}})
+        reference (fn [{:keys [address binding-id expression]}]
+                    {:from address :to [root (conj (get-in address [0 1]) binding-id)] :binding-id binding-id
+                     :target-fn-id (:fn-id expression) :mode :value})
+        test-binding (binding test-port test-edge predicate-id)
+        then-binding (binding then-port branch-edge (random-uuid))
+        guard-read (binding test-input test-read const-id)
+        selected (assoc (binding consumer-input branch-read const-id) :expected-type dictionary)
+        projection (fn [[scope path :as source]]
+                     {:expression {:kind :projection :scope scope :path path}
+                      :reference {:mode :projection :source source :actual-type nullable}})
+        const-scope (fn [path alias]
+                      {:fn-id const-id :signature {:effects #{:db}}
+                       :signature-source (native "core.logic" :const '{:value a} 'a)
+                       :bindings {(address path const-id :value) (projection alias)}})
+        graph {:fn-id root
+               :scopes {[] {:fn-id conditional-id :declaration-order [conditional-id]
+                            :signature-source (native "core.logic" :if '{:test :any :then a :else b} '[:union a b])
+                            :bindings {test-port test-binding then-port then-binding
+                                       left-alias (projection source) right-alias (projection source)}}
+                        [test-edge] {:fn-id predicate-id :declaration-order [predicate-id]
+                                     :signature-source (native "core.collections" :contains?
+                                                               '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any}
+                                                               :bool)
+                                     :bindings {test-input guard-read}}
+                        [branch-edge] {:fn-id (get-in then-binding [:expression :fn-id])
+                                       :bindings {consumer-input selected}}
+                        [test-edge test-read] (const-scope [test-edge test-read] left-alias)
+                        [branch-edge branch-read] (const-scope [branch-edge branch-read] right-alias)}
+               :dependencies (mapv reference [test-binding then-binding guard-read selected])}
+        proof #(conditional/selected-read-type % nil [branch-edge] selected)]
+    (is (= dictionary (proof graph)))
+    (is (nil? (proof (assoc-in graph [:scopes [] :bindings right-alias]
+                              (projection [[root []] [(random-uuid)]])))))
+    (is (nil? (proof (update-in graph [:scopes [] :bindings] dissoc then-port))))
+    (is (nil? (proof (assoc-in graph [:scopes [test-edge test-read] :signature-source :root-entry :effects] #{:db}))))
+    (is (nil? (proof (assoc-in graph [:scopes [] :bindings right-alias :reference :nil-when-absent?] true))))))

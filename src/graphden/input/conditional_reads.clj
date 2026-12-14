@@ -96,6 +96,7 @@
   {:first ["core.collections" '{:coll [:union :null [:list a]]} '[:union :null a]]
    :rest ["core.collections" '{:coll [:union :null [:list a]]} '[:list a]]
    :get ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]
+   :contains? ["core.collections" '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool]
    :assoc ["core.collections" '{:map [:union :null [:map a :any]] :key :any :value :any} :any]
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
    :some? ["core.logic" '{:value a} :bool]
@@ -276,9 +277,10 @@
 
 
 (defn- pure-read
-  [captured-effects graph implementations path binding]
+  [captured-effects graph implementations path binding & [capture-origin]]
   (when-let [entry (selector-child graph path binding)]
-    (let [remaining (volatile! 256)]
+    (let [remaining (volatile! 256)
+          capture-origin (or capture-origin identity)]
       (letfn [(at
                 [[scope :as address] seen]
                 (when (and (pos? (vswap! remaining dec)) (not (seen address)))
@@ -292,7 +294,7 @@
                         (if (and (<= (count entry) (count source-path))
                                  (= entry (subvec source-path 0 (count entry))))
                           (at source seen)
-                          [:captured source]))
+                          [:captured (capture-origin source)]))
                       :value
                       (when-let [use (selector-child graph path binding)]
                         (when-let [result (call use seen)]
@@ -394,6 +396,23 @@
       expected-type)))
 
 
+(defn- guarded-map-read-type
+  [graph implementations path {:keys [expected-type reference] :as binding}]
+  (let [arms (set (types/union-members (:actual-type reference)))
+        dictionary (first (disj arms :null))]
+    (when (and (= :value (:mode reference))
+               (= #{:null dictionary} arms)
+               (types/map-type? dictionary)
+               (types/map-type? expected-type))
+      (let [origin #(or (projection-origin graph %) %)
+            read #(pure-read #{:db} graph implementations %1 %2 origin)]
+        (when-let [reader (read path binding)]
+          (when (find-positive-guard graph implementations path :contains?
+                                     (fn [guard predicate]
+                                       (= reader (read guard (selector-binding graph predicate guard :contains? :coll)))))
+            dictionary))))))
+
+
 (defn- guarded-type-expression
   [graph implementations path {:keys [expected-type reference] :as binding}]
   (when (and (= :value (:mode reference))
@@ -408,6 +427,7 @@
   (or (selected-scalar-type graph implementations path binding)
       (guarded-vector-type graph implementations path binding)
       (guarded-dictionary-type graph implementations path binding)
+      (guarded-map-read-type graph implementations path binding)
       (guarded-type-expression graph implementations path binding)))
 
 
@@ -429,6 +449,7 @@
                      (if-let [type (or (when test (selected-scalar-type evidence implementations path binding))
                                        (guarded-vector-type evidence implementations path binding)
                                        (guarded-dictionary-type evidence implementations path binding)
+                                       (guarded-map-read-type evidence implementations path binding)
                                        (guarded-type-expression evidence implementations path binding))]
                        (let [g (assoc-in g [:scopes path :bindings address :selected-read-type] type)]
                          (if (and (= [:list :any] type) (vector-assoc-operand? evidence implementations path address))

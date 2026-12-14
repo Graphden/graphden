@@ -10,6 +10,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.mcp-upsert-memo :as mcp-upsert]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
     [graphden.input.test-run-memo :as test-run]
@@ -166,7 +167,9 @@
         history-anchors (history-request-anchors plan analysis)
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
-        branch-operations (or (branch-diff/reads plan analysis) (branch-merge/operations-for-request plan analysis))
+        branch-operations (or (branch-diff/reads plan analysis)
+                              (branch-merge/operations-for-request plan analysis)
+                              (mcp-upsert/operations-for-request plan analysis))
         test-runs (test-run/reads plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
                (seq history-reads) (assoc ::history-reads history-reads)

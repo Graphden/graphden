@@ -248,6 +248,85 @@
   (migration/derived-id :query-request-field owner))
 
 
+(defn- open-query-path
+  [{:keys [graph] :as context} owner readers revision]
+  (let [paths (mapv (fn [reader]
+                      (when-let [trail (paths/trail context owner reader revision)]
+                        (let [[prefix [query-step]] (split-with #(not= [query] (get-in graph [:fn-map (:ref-fn-id %) :parent-ids])) trail)]
+                          (when query-step (mapv :id (conj (vec prefix) query-step))))))
+                    readers)
+        [path & others] (distinct paths)]
+    (when (and (seq path) (empty? others)) path)))
+
+
+(defn- same-template-readers?
+  [path matching template]
+  (let [length (count path)]
+    (and (every? #(= path (vec (take length (:uses %)))) matching)
+         (= template (into #{} (map #(update % :uses (fn [uses] (subvec uses length)))) matching)))))
+
+
+(defn- open-wrapper-claim
+  [{:keys [graph root function-versions] :as context} owner descendants]
+  (let [[stamp & later] (function-versions owner)
+        cutoff (:change-revision stamp)
+        request (Object.)
+        label (Object.)
+        arguments {:request request :param-name label}
+        trace (template-trace graph owner arguments)
+        requests (marker-readers trace request)
+        labels (marker-readers trace label)
+        template (template-trace graph query arguments)]
+    (when (and stamp (empty? later) (= root (:branch-id stamp)) (nil? (:deleted-at stamp))
+               (pos-int? cutoff) (:complete? trace) (:complete? template)
+               (= #{:request :param-name} (:accepted (surface/surface-names owner graph)))
+               (= 3 (count requests) (count labels))
+               (stable-frames? context (map first (:original-frames trace)) cutoff)
+               (every? #(template-child? context % requests labels cutoff) descendants))
+      (when-let [path (open-query-path context owner (concat requests labels) cutoff)]
+        (when (and (same-template-readers? path requests (marker-readers template request))
+                   (same-template-readers? path labels (marker-readers template label)))
+          {:path path :stamp stamp})))))
+
+
+(defn- replay-open-query-wrapper
+  [{:keys [graph] :as context} plan]
+  (let [owner (ids/fn-id "app.marketplace" :_mkq-param)
+        input (:id (migration/input-type-record {:id owner}))
+        field (request-field-id owner)
+        request-record (migration/derived-id :query-request-type request-type)
+        additions (:additions plan)
+        declared (some #(when (= input (:id %)) %) (:fn additions))
+        existing (filterv #(= input (:fn-id %)) (:fn-slot additions))]
+    (if (and declared (some #(= request-record (:id %)) (:fn additions))
+             (not-any? #(#{name-slot field} (:slot-id %)) existing))
+      (let [descendants (filterv #(and (not= owner %) (some #{owner} (lookups/inheritance-chain* % graph)))
+                                 (keys (:fn-map graph)))]
+        (if-let [{:keys [path stamp]} (when (seq descendants) (open-wrapper-claim context owner descendants))]
+          (let [position (inc (reduce max -1 (map :position existing)))
+                slot {:id field :name "request" :type-fn-id request-record :required false}
+                members [{:id (ids/fn-slot-id input field) :fn-id input :slot-id field
+                          :position position :input-default {:value nil}}
+                         {:id (ids/fn-slot-id input name-slot) :fn-id input :slot-id name-slot :position (inc position)}]
+                projections [(projection owner [[] field] [path [request-slot]])
+                             (projection owner [[] name-slot] [path [name-slot]])]
+                addressed (set (map (juxt :fn-id :scope-path :target-path) projections))
+                writers (mapv #(get-in graph [:binding-by-fn-slot [% name-slot]]) descendants)
+                originals (set (map :id writers))]
+            (if (and (every? #(and (:value-present %) (string? (:value %))) writers)
+                     (not-any? #(and (:expression-kind %) (addressed ((juxt :fn-id :scope-path :target-path) %)))
+                               (:input-binding additions)))
+              (-> plan
+                  (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                  (not (and (= :cross-reference-input code) (originals id)))) %))
+                  (update :additions #(merge-with into % {:slot [slot] :fn-slot members :input-binding projections
+                                                          :fn-slot-version (mapv (fn [row] (stamped row :fn-slot-id stamp)) members)
+                                                          :input-binding-version (mapv (fn [row] (stamped row :input-binding-id stamp)) projections)})))
+              plan))
+          plan))
+      plan)))
+
+
 (defn- query-rows
   [{:keys [addresses members fields template?]} {:keys [fn-id id]}
    {:keys [port requests labels owners bound-requests writer-version]}]
@@ -338,24 +417,28 @@
                                           (when-let [claim (query-rows context writer proof)]
                                             [(:id writer) claim])))))
                               (group-by :fn-id candidates))))]
-        (if (seq claims)
-          (let [ordered (map val (sort-by key claims))
-                {:keys [input-type writer-version]} (apply min-key (comp :change-revision :writer-version) ordered)
-                additions (apply merge-with into (map :rows ordered))
-                relocations (into {} (mapcat :relocations) ordered)
-                relocate (fn [id-key row]
-                           (if-let [port (relocations (id-key row))]
-                             (assoc row :target-path port) row))]
-            (-> plan
-                (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                (not (and (= :cross-reference-input code) (relocations id)))) %))
-                (update-in [:additions :input-binding] #(mapv (partial relocate :id) %))
-                (update-in [:additions :input-binding-version] #(mapv (partial relocate :input-binding-id) %))
-                (update-in [:additions :fn] conj (assoc input-type :parent-ids []))
-                (update-in [:additions :fn-version] conj (stamped input-type :fn-id writer-version))
-                (update :additions #(merge-with into % additions))
-                (update-in [:mapping :binding-origins]
-                           #(into {} (map (fn [[[scope _ :as address] id]]
-                                            [(if-let [port (relocations id)] [scope port] address) id])) %))))
-          plan))
+        (let [finished
+                (if (seq claims)
+                  (let [ordered (map val (sort-by key claims))
+                        {:keys [input-type writer-version]} (apply min-key (comp :change-revision :writer-version) ordered)
+                        additions (apply merge-with into (map :rows ordered))
+                        relocations (into {} (mapcat :relocations) ordered)
+                        relocate (fn [id-key row]
+                                   (if-let [port (relocations (id-key row))]
+                                     (assoc row :target-path port) row))]
+                    (-> plan
+                        (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                        (not (and (= :cross-reference-input code) (relocations id)))) %))
+                        (update-in [:additions :input-binding] #(mapv (partial relocate :id) %))
+                        (update-in [:additions :input-binding-version] #(mapv (partial relocate :input-binding-id) %))
+                        (update-in [:additions :fn] conj (assoc input-type :parent-ids []))
+                        (update-in [:additions :fn-version] conj (stamped input-type :fn-id writer-version))
+                        (update :additions #(merge-with into % additions))
+                        (update-in [:mapping :binding-origins]
+                                   #(into {} (map (fn [[[scope _ :as address] id]]
+                                                    [(if-let [port (relocations id)] [scope port] address) id])) %))))
+                  plan)]
+          (if template
+            (with-schema #(replay-open-query-wrapper context finished))
+            finished)))
       plan)))

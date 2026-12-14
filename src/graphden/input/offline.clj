@@ -105,8 +105,10 @@
 
 
 (defn- install-scoped-writers
-  [source plan packages with-schema history field-domains forwards reader-history]
-  (let [cross-references (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+  [source plan packages with-schema history field-domains forwards reader-history reserved-writers]
+  (let [cross-references (into #{} (keep (fn [{:keys [code id]}]
+                                           (when (and (= :cross-reference-input code) (not (reserved-writers id))) id)))
+                               (:exceptions plan))
         {:keys [addresses additions borrowed-types implicit-members]}
         (scoped/replay source plan cross-references packages with-schema history
                        (:fields field-domains) forwards (:prepared field-domains) reader-history)]
@@ -131,10 +133,8 @@
 
 
 (defn- package-plan
-  [source package-names]
-  (let [packages (when (seq package-names) (loader/load-packages package-names))
-        with-schema (scoped/original-schema packages)
-        field-domains (when packages (types/package-fields packages source))
+  [source packages with-schema reader-history reserved-writers]
+  (let [field-domains (when packages (types/package-fields packages source))
         structural-aliases (when field-domains (types/structural-aliases field-domains source))
         form-aliases (select-keys structural-aliases annotations/form-parser-fields)
         structural-aliases (apply dissoc structural-aliases annotations/form-parser-fields)
@@ -149,7 +149,6 @@
         forwards (forward/claims source with-schema {:lists list-result :domains field-domains})
         aliases (reference-alias/claims source (:prepared field-domains) with-schema)
         history (frames/original-history source forward/history)
-        reader-history (scoped/original-revisions source packages)
         replacements (when (and field-domains history)
                        (native-links/claims source field-domains with-schema history))
         plan (-> (migration/plan canonical structural-aliases forwards aliases replacements)
@@ -162,7 +161,7 @@
         ;; Query bindings can be dependencies of the scoped callback writers.
         plan (query/replay source plan with-schema history)
         plan (annotations/replay source plan field-domains with-schema history)
-        scoped-writers #(install-scoped-writers source % packages with-schema history field-domains forwards reader-history)
+        scoped-writers #(install-scoped-writers source % packages with-schema history field-domains forwards reader-history reserved-writers)
         verified (forward/verify-addresses (scoped-writers plan) forwards)
         annotated (annotations/replay source verified field-domains with-schema history)
         request-wrappers (parser-wrappers/replay source annotated with-schema history)
@@ -278,7 +277,17 @@
 (defn- source-plan
   [source package-names]
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
-    (let [plan (callback-maps/compact-selectors source (package-plan source package-names))
+    (let [packages (when (seq package-names) (loader/load-packages package-names))
+          with-schema (scoped/original-schema packages)
+          reader-history (scoped/original-revisions source packages)
+          reserved (or (when packages (with-schema #(rendered-page/pending-writers source @reader-history))) #{})
+          build #(package-plan source packages with-schema reader-history %)
+          candidate (build reserved)
+          ;; If the family cannot be installed atomically, keep the general
+          ;; replay available for any writers it can independently prove.
+          fallback? (some (fn [{:keys [code id]}] (and (= :cross-reference-input code) (reserved id)))
+                          (:exceptions candidate))
+          plan (callback-maps/compact-selectors source (if fallback? (build #{}) candidate))
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

@@ -636,6 +636,30 @@
     (throw (ex-info "Public HTML option differs from its original positional input" {:type :input/unsupported-html-option}))))
 
 
+(defn- installed-concat-operand?
+  [target {:keys [fn-slot] :as expected}]
+  (let [owners (set (map :id (:fn expected)))
+        contracts (set (map :fn-id fn-slot))
+        selectors {:fn (comp owners :id)
+                   :slot (comp (set (map :id (:slot expected))) :id)
+                   :fn-slot (comp contracts :fn-id)
+                   :fn-version (comp owners :fn-id)
+                   :fn-slot-version (comp contracts :fn-id)}
+        project (fn [kind rows]
+                  (if (#{:fn-version :fn-slot-version} kind)
+                    ;; Installed versions have their own IDs and write timestamps.
+                    (mapv #(dissoc % :id :created-at) rows)
+                    rows))]
+    (and (not-any? (comp owners :fn-id) (concat (:input-binding target) (:input-binding-version target)))
+         (every? (fn [[kind rows]]
+                   (let [actual (filterv (selectors kind) (get target kind))
+                         normalized #(into #{} (map (fn [row] (into {} (remove (comp nil? val)) row)))
+                                           (project kind %))]
+                     (and (= (count rows) (count actual))
+                          (migration/same-edn? (normalized rows) (normalized actual)))))
+                 expected))))
+
+
 (defn- add-concat-operand
   "Materialize the packaged native declaration in the archived collections namespace."
   [source plan definition]
@@ -667,9 +691,12 @@
                                    (= (ids/primitive-fn-id :any) (:type-fn-id slot))
                                    (= "core.collections" (:namespace definition))
                                    (= [:list :any] (:return-type definition))
-                                   (= false (:required slot)) (empty? others) (empty? extra)
-                                   (not-any? occupied (mapcat #(map :id %) (vals additions)))))
-    (update plan :additions #(merge-with into % additions))))
+                                   (= false (:required slot)) (empty? others) (empty? extra)))
+    (if (not-any? occupied (mapcat #(map :id %) (vals additions)))
+      (update plan :additions #(merge-with into % additions))
+      (do
+        (require-option-evidence! (installed-concat-operand? target additions))
+        plan))))
 
 
 (defn- literal-element-instances

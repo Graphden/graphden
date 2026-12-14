@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as html]
     [graphden.input.offline-rendered-page :as rendered]
     [graphden.packages.records.ids :as ids]))
 
@@ -51,3 +52,29 @@
     (is (nil? (replay (assoc-in plan [:additions :fn-slot-version 0 :change-revision] 2))))
     (is (nil? (replay (assoc-in plan [:mapping :binding-origins [[preview []] [(transferred :title)]]] (random-uuid)))))
     (is (nil? (replay (update plan :exceptions pop))))))
+
+
+(deftest general-replay-defers-only-a-complete-archived-html-family
+  (let [renderer (ids/fn-id "app.page" :html-page-rendered)
+        preview (ids/fn-id "app.editor" :_pv-page-html)
+        render (ids/fn-id "web.html" :render-hiccup)
+        hiccup (ids/slot-id render :hiccup)
+        inner (random-uuid)
+        direct (into #{preview} (repeatedly 5 random-uuid))
+        options (into {} (map (fn [key] [key {:field (random-uuid)}])) [:title :head :body :scripts])
+        writer (fn [owner field] {:id (ids/binding-id owner field) :fn-id owner :slot-id field})
+        rows (into [(writer inner (get-in options [:body :field]))]
+                   (for [owner direct {:keys [field]} (vals options)] (writer owner field)))
+        branch (random-uuid)
+        stamp {:branch-id branch :change-id (random-uuid) :change-revision 1}
+        source {:branch [{:id branch}]
+                :binding (conj rows (assoc (writer renderer hiccup) :ref-fn-id inner))
+                :binding-version (mapv #(assoc (merge stamp %) :binding-id (:id %)) rows)
+                :fn-version (mapv #(assoc stamp :fn-id %) (conj direct inner))}
+        graph (constantly {:children-by-fn {renderer direct preview (repeatedly 3 random-uuid)}})
+        history {:graph graph :latest 2 :cuts (sorted-set 1 2) :births {renderer 1}}]
+    (with-redefs [html/original-options (constantly options)]
+      (is (= (set (map :id rows)) (rendered/pending-writers source history)))
+      (is (nil? (rendered/pending-writers (assoc-in source [:binding-version 0 :value] "changed") history)))
+      (is (nil? (rendered/pending-writers (update source :binding rest) history)))
+      (is (nil? (rendered/pending-writers (assoc-in source [:branch 0 :base-branch-id] (random-uuid)) history))))))

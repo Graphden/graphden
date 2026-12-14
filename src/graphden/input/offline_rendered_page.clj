@@ -63,6 +63,39 @@
                  branches))))
 
 
+(defn- family-writers
+  [{:keys [inner direct]} options]
+  (into #{(ids/binding-id inner (get-in options [:body :field]))}
+        (for [owner direct {:keys [field]} (vals options)] (ids/binding-id owner field))))
+
+
+(defn pending-writers
+  "Keep the original writers of one HTML family available for joint replay.
+   Replay verifies every historical reader and the resulting stored graph."
+  [source {:keys [graph latest cuts births] :as history}]
+  (let [[branch & other] (:branch source)]
+    (when (and graph branch (empty? other) (nil? (:base-branch-id branch)) (empty? (:branch-merge source))
+               (contains? cuts latest))
+      (let [original (graph latest)
+            edge (some #(when (= via (:id %)) %) (:binding source))
+            inner (:ref-fn-id edge)
+            direct (set (get-in original [:children-by-fn rendered]))
+            branches (set (get-in original [:children-by-fn preview]))
+            family {:inner inner :direct direct :branches branches}
+            birth (births rendered)]
+        (when (and (uuid? inner) birth (= [rendered (ids/slot-id render :hiccup)] ((juxt :fn-id :slot-id) edge))
+                   (= 6 (count direct)) (direct preview) (= 3 (count branches)))
+          (when-let [options (html/original-options history)]
+            (let [ids (family-writers family options)
+                  writers (filter #(ids (:id %)) (:binding source))
+                  history-rows {:branch (:id branch) :writers (group-by :binding-id (:binding-version source))
+                                :functions (group-by :fn-id (:fn-version source))}]
+              (when (and (= 25 (count writers) (count ids))
+                         (= ids (set (map :id writers)))
+                         (every? #(= birth (:change-revision (ordinary/archived-writer-stamp history-rows %))) writers))
+                ids))))))))
+
+
 (defn- stable-writers?
   [source plan target owners stamp]
   (let [subset (fn [kind] (filter #(owners (:fn-id %)) (source kind)))
@@ -140,7 +173,7 @@
 
 
 (defn- amend
-  [plan target options {:keys [inner direct stamp order]}]
+  [plan target options {:keys [inner direct stamp order] :as family}]
   (let [input (get-in target [:fns rendered :input-type-fn-id])
         nested (get-in target [:fns inner :input-type-fn-id])
         public (into {} (map (fn [[_ {:keys [field]}]] [field (migration/derived-id :public-html-field field)])) options)
@@ -171,8 +204,7 @@
                       (assoc :expression-kind "projection" :projection-scope-path [] :projection-path [(renamed slot)]))
                     row)))
         shifted (filter #(not= % (adapt %)) (mapcat (:bindings target) (conj direct inner)))
-        expected (into #{(ids/binding-id inner (get-in options [:body :field]))}
-                       (for [owner direct slot (keys public)] (ids/binding-id owner slot)))
+        expected (family-writers family options)
         origins (get-in plan [:mapping :binding-origins])
         issues (into #{{:code :rename-projection-required :entity :fn :id inner}
                        {:code :rename-projection-required :entity :fn :id preview}}

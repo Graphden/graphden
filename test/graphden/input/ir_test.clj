@@ -84,6 +84,39 @@
     (is (nil? (check analysis (assoc-in dict-expressions [address :nil-when-absent?] true) address dictionary)))))
 
 
+(deftest captured-request-keeps-extra-keys-at-the-native-nested-lookup
+  (let [[owner invocation request key-param] (repeatedly 4 random-uuid)
+        root [owner []]
+        scope [owner [invocation]]
+        get-in-id (ids/fn-id "core.collections" :get-in)
+        paths (into {} (map (fn [port] [port [(ids/slot-id get-in-id port)]])) [:map :path :default])
+        address [scope (:map paths)]
+        source [root [request]]
+        domain {:uri :text}
+        native {:base-fn-id get-in-id :argument-paths paths
+                :root-entry {:fn-id get-in-id :namespace "core.collections" :name :get-in
+                             :args '{:map [:union :null [:map a :any]]
+                                     :path [:list [:union :int :keyword :text]] :default :any}
+                             :return :any :effects #{}}}
+        args {:expression {:kind :projection :scope root :path [request]}
+              :reference {:mode :projection :source source}}
+        analysis {:scopes {[] {:bindings {source {:expression {:kind :ref}
+                                                  :reference {:mode :value}}}}
+                           [invocation] {:signature-source native :bindings {address args}}}}
+        expressions {source {:op :invoke :type domain} address {:op :read :source source :type domain}}
+        obligation {:kind :container-type :trigger :container-materialization :address address
+                    :expected-type [:union :null [:map (variables/type-in-scope scope 'a) :any]]}
+        check #'ir/selected-request-map?]
+    (is (check analysis expressions {scope native} #{source} obligation))
+    (is (not (check analysis expressions {scope native} #{} obligation)))
+    (is (not (check analysis expressions {scope native} #{source}
+                    (assoc obligation :expected-type [:union :null [:map :text :any]]))))
+    (is (not (check analysis (assoc-in expressions [address :source] [root [key-param]])
+                    {scope native} #{source} obligation)))
+    (let [request {:uri "/api/entities/fn" :path-params {:type "fn"}}]
+      (is (identical? request ((validator/build domain) request))))))
+
+
 (deftest projected-defaults-read-one-cell-on-demand
   (let [root [:root []]
         child [:root [:producer]]

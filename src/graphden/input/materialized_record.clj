@@ -5,6 +5,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mapped-sequence :as mapped]
+    [graphden.input.mcp-rebranch-request :as mcp-rebranch]
     [graphden.input.metadata :as metadata]
     [graphden.input.runtime :as input]
     [graphden.input.type-expression-abi :as type-expression]
@@ -14,7 +15,8 @@
     [graphden.types.validator :as validator]))
 
 
-(defrecord Fields [type])
+(defrecord Fields
+  [type])
 
 
 (defn- checked-callable-source?
@@ -169,6 +171,7 @@
         (let [decoded-choice (conditional-decoded-fields analysis expressions scopes invocation producer expected-type)]
           (when (or (seq decoded-choice)
                     (checked-result? analysis expressions scopes invocation producer expected-type)
+                    (and (= invocation address) (mcp-rebranch/materialized? analysis expressions scopes address expected-type))
                     (and (= invocation address) (every? plain-field? (vals expected-type))
                          (pinned-identity? analysis expressions scopes address producer expected-type)))
             (try

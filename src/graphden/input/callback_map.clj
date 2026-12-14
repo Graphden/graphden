@@ -263,11 +263,19 @@
     (= id (migration/derived-id :archived-reference-query-target fn-id scope-path target-path))))
 
 
+(defn- branch-row-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (let [template (ids/fn-id "app.branches" :as-json-branch)]
+    (and (= template fn-id)
+         (= [(ids/slot-id template :branch-row)] (forwarding-source row))
+         (= id (migration/derived-id :branch-row-reader template scope-path (first target-path))))))
+
+
 (defn branch-reader?
-  "Recognize an exact generated read or default in versioned queries."
+  "Recognize a generated branch read, including a versioned query default."
   [{:keys [id fn-id scope-path target-path] :as row}]
   (and (seq scope-path)
-       (or (branch-default-reader? row) (reference-index-reader? row)
+       (or (branch-row-reader? row) (branch-default-reader? row) (reference-index-reader? row)
            (reference-owner-ids-reader? row) (reference-query-target-reader? row)
            (and (forwarding-source row)
                 (some #(= id (migration/derived-id % fn-id scope-path target-path)) (branch-reader-kinds fn-id))))))
@@ -315,6 +323,21 @@
            (#{"ref" "value"} (:expression-kind writer))
            (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :public-name]))
            (= id (migration/derived-id :archived-ordinary-lexical-reader writer-id scope-path target-path))))))
+
+
+(defn cohort-reader?
+  "Recognize a projection of the stock search selector's positional cohort."
+  [bindings {:keys [id fn-id scope-path target-path] :as row}]
+  (let [owner (ids/fn-id "web.crud" :graph-search)
+        port (ids/slot-id (ids/fn-id "web.crud" :_project-graph-cohort) :selector)
+        writer-id (ids/binding-id owner port)
+        writer (some-> (get bindings writer-id) rows/normalize)
+        selector (ids/fn-id "web.crud" :_search-selection)]
+    (and writer (= selector fn-id) (seq scope-path)
+         (= [owner [] [port] "ref" selector]
+            (mapv writer [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+         (= [(ids/slot-id selector :cohort)] (forwarding-source row))
+         (= id (migration/derived-id :archived-cohort-input writer-id selector scope-path target-path)))))
 
 
 (defn lexical-reader?
@@ -488,8 +511,8 @@
   [ctx replacement old stored]
   (let [bindings (:bindings ctx)
         branch? (branch-reader? stored)
-        ordinary? (ordinary-lexical-reader? bindings stored)]
-    (when (or branch? ordinary?)
+        lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored))]
+    (when (or branch? lexical?)
       (let [id (:id replacement)
             reader (some-> (get bindings id) rows/normalize)
             fallback (cond
@@ -506,7 +529,7 @@
         (when (and fallback (< offset (count old-scope)) (= prefix (subvec old-scope 0 offset)))
           (let [scope (subvec old-scope offset)]
             (or (and branch? (branch-fallback-matches? bindings scope stored fallback))
-                (and ordinary?
+                (and lexical?
                      (= [scope (:projection-path stored) "projection" false]
                         (mapv fallback [:projection-scope-path :projection-path :expression-kind :value-present]))
                      (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description

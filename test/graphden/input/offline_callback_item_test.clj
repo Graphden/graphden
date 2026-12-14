@@ -9,6 +9,27 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(deftest dictionary-lookup-retains-the-original-positional-fallback
+  (let [[writer owner parameter-port target edge leaf field reader duplicate] (repeatedly 9 random-uuid)
+        context {:graph {:fn-map {target {:id target :parent-ids []}}}
+                 :functions {target {:input-type-fn-id target}}
+                 :fields {target #{field}}
+                 :stored-fields {field {:name "item"} duplicate {:name "item"}}
+                 :by-port {}
+                 :rows {edge {:id edge :ref-fn-id target}}}
+        fallback {:kind :positional :edge [owner parameter-port target edge] :uses [writer]
+                  :parameter :item}
+        address [[edge leaf] [reader]]
+        prove #'maps/dictionary-fallback]
+    (is (= {:expression-kind "projection" :value-present false
+            :projection-scope-path [edge] :projection-path [field]}
+           (prove context writer owner address fallback)))
+    (is (nil? (prove context writer owner [[leaf] [reader]] fallback)))
+    (is (nil? (prove context writer owner address (assoc fallback :uses [leaf]))))
+    (is (nil? (prove (update-in context [:fields target] conj duplicate)
+                     writer owner address fallback)))))
+
+
 (deftest repeated-callback-reads-borrow-one-input-membership
   (let [[owner input slot writer referent branch change first-use second-use] (repeatedly 9 random-uuid)
         original {:id writer :fn-id owner :slot-id slot :ref-fn-id referent}

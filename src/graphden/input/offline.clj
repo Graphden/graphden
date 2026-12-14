@@ -268,7 +268,14 @@
                                                :partial-type-name-datalist :partial-execute-trace])
                                         (ids/fn-id "app.forms" :slot-type-provenance)))
                search (positional-callbacks/replay-search-cohort source editor-callbacks original trusted)
-               presentation (inheritance-presentation/replay source search original trusted)
+               searched (if (identical? editor-callbacks search) search
+                            (callback-maps/replay source search with-schema
+                                                  (get-in packages [:base-fn-defs :_callback-envelope-value])
+                                                  #{(ids/fn-id "app.mcp" :mcp-route)}))
+               branch-rows (annotations/replay-branch-row-input source searched field-domains with-schema history)
+               branch-rows (if (identical? searched branch-rows) searched
+                               (callback-maps/replay-branch-forwarding source branch-rows))
+               presentation (inheritance-presentation/replay source branch-rows original trusted)
                preview (rendered-page/replay-ui-preview source presentation original trusted)
                streams (rendered-page/replay-streams source preview original trusted)]
            (parser-wrappers/replay-mounted-parser-defaults source streams original trusted)))

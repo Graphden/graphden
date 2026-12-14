@@ -318,9 +318,9 @@
 
 
 (defn- search-projections
-  [{:keys [id]} owner field addresses]
+  [{:keys [binding-id]} owner field addresses]
   (mapv (fn [[scope path]]
-          {:id (migration/derived-id :archived-cohort-input id owner scope path)
+          {:id (migration/derived-id :archived-cohort-input binding-id owner scope path)
            :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
            :value-present false :projection-scope-path [] :projection-path [field]})
         (sort addresses)))

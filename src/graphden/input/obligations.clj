@@ -5,6 +5,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
+    [graphden.input.list-read-domain :as list-domain]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
@@ -124,12 +125,34 @@
                             (= #{:null field} (set (types/union-members expected))))))) narrow)))
 
 
+(defn- projected-unary-check-implies?
+  "Native call passes a scalar regardless of the projected callable's parameter
+   name. Its declared result guard can also cover a broader inferred return."
+  [graph [scope path :as address] narrow broad]
+  (when (and (host/host-contract? narrow) (host/host-contract? broad)
+             (= 1 (count (types/fn-args narrow)))
+             (= [:arg] (keys (types/fn-args broad)))
+             (= (vals (types/fn-args narrow)) (vals (types/fn-args broad))))
+    (let [node (get-in graph [:scopes (second scope)])
+          source (:signature-source node)
+          binding (get-in node [:bindings address])
+          reference (:reference binding)
+          call-id (ids/fn-id "core.system" :call)]
+      (and (list-domain/native-source? source call-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+           (= path (get-in source [:argument-paths :func]))
+           (= :projection (:mode reference))
+           (= narrow (:expected-type binding) (:actual-type reference))
+           (check-implies? (types/fn-ret narrow) (types/fn-ret broad))
+           (host/read-type narrow)))))
+
+
 (defn- check-subsumes?
   [graph {:keys [trigger address]} narrow broad]
   (or (check-implies? narrow broad)
       (and (= :container-materialization trigger) (non-null-record-check? narrow broad))
       ;; Both validators check sequential? without reading any elements.
       (and (= :field-read trigger) (untyped-list-types narrow) (untyped-list-types broad))
+      (and (= :field-read trigger) (projected-unary-check-implies? graph address narrow broad))
       (when (and (types/union-type? broad)
                  (or (= :field-read trigger)
                      (and (= :container-materialization trigger) (types/record-type? narrow))))

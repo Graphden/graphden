@@ -210,12 +210,31 @@
        :projection-scope-path scope :projection-path path})))
 
 
+(defn- dictionary-fallback
+  [{:keys [graph list-uses stored-fields] :as context} writer owner [scope :as address] original]
+  (or (read-fallback context writer owner original)
+      (let [{:keys [kind edge uses parameter]} original]
+        (when (and (= :positional kind) (= writer (first uses)) (= 4 (count edge)))
+          (let [[_ _ target original-edge] edge
+                [prefix] (scoped/replay-address list-uses [(conj (subvec uses 1) original-edge) []])
+                [field & others] (filter #(= (name parameter)
+                                            (or (get-in graph [:slot-map % :name]) (:name (stored-fields %))))
+                                         (slots-at context target))
+                source [prefix [field]]]
+            (when (and field (empty? others) (= original-edge (peek prefix))
+                       (= target (frame-at context owner prefix))
+                       (<= (count prefix) (count scope)) (= prefix (subvec scope 0 (count prefix)))
+                       (not= address source) (empty? (local-writers context owner source)))
+              {:expression-kind "projection" :value-present false
+               :projection-scope-path prefix :projection-path [field]}))))))
+
+
 (defn- plain-dictionary-projections
   [context writer owner envelope reads]
   (let [raw (filter :keys reads)
         rows (mapv (fn [{:keys [reader keys fallback]}]
                      (when-let [address (some->> (reader-address context writer owner reader) (open-address context owner))]
-                       (when-let [default (read-fallback context writer owner fallback)]
+                       (when-let [default (dictionary-fallback context writer owner address fallback)]
                          (ordered-lookup owner envelope address keys default))))
                    raw)]
     (when (and (seq rows) (every? seq rows))
@@ -323,7 +342,8 @@
                                       (query-key/ordered-label? query-label (second address) (:keys claim))))
                              (not (protected address)) (not (intermediates address))
                              (or query (callback-map/generated-forwarding? (rows projection))
-                                 (callback-map/ordinary-lexical-reader? rows (rows projection)))
+                                 (callback-map/ordinary-lexical-reader? rows (rows projection))
+                                 (callback-map/cohort-reader? rows (rows projection)))
                              (every? (partial matching-selection? claim) others))
                     (when-let [{:keys [address projection edges claims parts]}
                                (query-key/scoped-selection context owner address projection)]
@@ -347,7 +367,7 @@
                          (if keys
                            (when-let [trace (forwarding-path context owner physical)]
                              (let [original fallback
-                                   fallback (read-fallback context writer owner original)]
+                                   fallback (dictionary-fallback context writer owner physical original)]
                                (when-let [claim (fallback-claim context owner fallback)]
                                  (when (or (nil? (:writer trace))
                                            (and (= (:writer trace) (:binding-id original))
@@ -360,9 +380,9 @@
         protected (into #{} (mapcat :protected) claims)]
     (when (and (seq raw) (every? some? claims))
       (let [groups (for [[address [claim & others :as group]] (group-by :address raw)]
-                     (if (and (not-any? :writer group) (every? (partial matching-selection? claim) others))
-                       (when-not (protected address)
-                         {:rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))})
+                     (if (and (not-any? :writer group) (not (protected address))
+                              (every? (partial matching-selection? claim) others))
+                       {:rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))}
                        (split-forwarded-selection context owner envelope protected group)))]
         (when (every? some? groups)
           (apply merge-with into groups))))))
@@ -376,7 +396,8 @@
                              reaches (when (and physical (nil? keys))
                                        (:address (existing-origin context owner physical)))]
                          {:address address :reaches reaches :keys keys :item? (some? (:item-id reader))
-                          :fallback (when keys (read-fallback context writer owner fallback))}))
+                          :fallback (when (and keys address)
+                                      (dictionary-fallback context writer owner address fallback))}))
                      reads)
         raw (filter :keys claims)
         groups (group-by :address (filter :address claims))
@@ -904,25 +925,27 @@
 
 (defn replay
   "Install complete, original dictionary callback routes after physical input migration."
-  [source plan with-schema selector-declaration]
-  (let [branch (original-branch source)
-        possible (unresolved-handlers source plan)]
-    (if (and selector-declaration branch (seq possible))
-      (let [by-target (group-by :ref-fn-id (:binding source))
-            single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target))) by-target)
-            base (assoc (route-context source plan branch)
-                        :selector-declaration selector-declaration
-                        :stable-targets single)]
-        (with-schema
-          #(first
-             (reduce (fn [[current context :as state] row]
-                       (if-let [accepted (candidate @context row)]
-                         (let [updated (install current @context accepted)]
-                           [updated (delay (merge base (planned-source-context source updated)))])
-                         state))
-                     [plan (delay base)]
-                     (sort-by :id (filter (comp single :ref-fn-id) possible))))))
-      plan)))
+  ([source plan with-schema selector-declaration]
+   (replay source plan with-schema selector-declaration (constantly true)))
+  ([source plan with-schema selector-declaration owners]
+   (let [branch (original-branch source)
+         possible (filter (comp owners :fn-id) (unresolved-handlers source plan))]
+     (if (and selector-declaration branch (seq possible))
+       (let [by-target (group-by :ref-fn-id (:binding source))
+             single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target))) by-target)
+             base (assoc (route-context source plan branch)
+                         :selector-declaration selector-declaration
+                         :stable-targets single)]
+         (with-schema
+           #(first
+              (reduce (fn [[current context :as state] row]
+                        (if-let [accepted (candidate @context row)]
+                          (let [updated (install current @context accepted)]
+                            [updated (delay (merge base (planned-source-context source updated)))])
+                          state))
+                      [plan (delay base)]
+                      (sort-by :id (filter (comp single :ref-fn-id) possible))))))
+       plan))))
 
 
 (defn- query-view

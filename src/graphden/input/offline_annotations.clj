@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.legacy-lookup-reads :as legacy-lookups]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as paths]
@@ -482,10 +483,78 @@
         [field (subvec steps 0 (inc index))]))))
 
 
+(defn- template-alias-pin
+  [{:keys [graph birth] :as ctx} template field trails emitted {:keys [id fn-id] :as pin}]
+  (let [[member & others] (filter #(= field (get-in graph [:slot-map (:slot-id %) :source-slot-id]))
+                                  (get-in graph [:fn-slots-by-fn fn-id]))
+        alias (:slot-id member)
+        slot (get-in graph [:slot-map alias])
+        row (emitted id)]
+    (when (and member (empty? others) (some #{template} (rest (lookups/inheritance-chain* fn-id graph)))
+               (= (:type-fn-id slot) (get-in graph [:slot-map field :type-fn-id]))
+               (false? (:required slot))
+               (plain-form-pin? ctx field pin row)
+               (false? (:value-present pin)))
+      (let [name (keyword (:name slot))
+            readers (:readers (routes/supplied-reader-ownership graph fn-id name))
+            observed (into #{} (map (fn [reader] [(:slot-id reader) (paths/trail ctx fn-id reader (birth fn-id))])) readers)]
+        (when (and (seq trails) (= (count readers) (count trails)) (= trails observed))
+          {:writer id :owner fn-id :field alias :membership (:id member)})))))
+
+
+(defn- attach-template-aliases
+  [plan aliases]
+  (let [project (fn [writer-key row]
+                  (if-let [field (get-in aliases [(writer-key row) :field])]
+                    (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [field])
+                    row))]
+    (-> plan
+        (update-in [:additions :input-binding] #(mapv (partial project :id) %))
+        (update-in [:additions :input-binding-version] #(mapv (partial project :input-binding-id) %))
+        (update-in [:mapping :proved-rename-memberships]
+                   #(into (or % #{}) (map :membership) (vals aliases))))))
+
+
+(defn- drop-equivalent-template-captures
+  "An authenticated alias makes the inherited projection read the same cell
+   as a local callback capture. Remove only generated, unreferenced copies."
+  [ctx plan by-id aliases projections]
+  (let [versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        captures (into #{}
+                       (keep (fn [[{:keys [writer owner field]} {:keys [row]}]]
+                               (let [{:keys [scope-path target-path]} row
+                                     id (migration/derived-id :callback-envelope-original-read owner scope-path target-path)
+                                     capture (by-id id)
+                                     [version & later] (versions id)
+                                     alias-version (first (get-in ctx [:versions writer]))]
+                                 (when (and row (callback-map/original-capture? capture)
+                                            (= [[] [field]] (mapv capture [:projection-scope-path :projection-path]))
+                                            (not (get-in ctx [:bindings-by-id id]))
+                                            (not (contains? (:existing-input-ids ctx) id))
+                                            version (empty? later) (= (:root ctx) (:branch-id version))
+                                            (nil? (:deleted-at version)) (pos-int? (:change-revision version))
+                                            (<= (:change-revision alias-version) (:change-revision version))
+                                            (= capture (select-keys (assoc version :id id) (keys capture))))
+                                   id))))
+                       (for [alias (vals aliases) projection projections] [alias projection]))
+        paths (juxt :scope-path :target-path :projection-scope-path :projection-path)]
+    (if (and (seq captures)
+             (not-any? #(some captures (mapcat identity (paths %)))
+                       (concat (get-in plan [:additions :input-binding])
+                               (get-in plan [:additions :input-binding-version])))
+             (not-any? #(some captures (tree-seq coll? seq (:constraint %)))
+                       (concat (get-in plan [:changes :fn]) (get-in plan [:additions :fn]))))
+      (-> plan
+          (update-in [:additions :input-binding] #(filterv (complement (comp captures :id)) %))
+          (update-in [:additions :input-binding-version] #(filterv (complement (comp captures :input-binding-id)) %))
+          (update-in [:mapping :binding-origins] #(into {} (remove (comp captures val)) %)))
+      plan)))
+
+
 (defn- install-template-input
   [{:keys [graph descendants declarations paths] :as ctx} plan
    {:keys [template argument annotation? physical-type source-field readers reader-count projection-kind
-           follow-projections? form-pins? literal-pins? relay]}]
+           follow-projections? form-pins? literal-pins? renamed-pins? relay]}]
   (let [field (ids/slot-id template argument)
         owner (get-in graph [:fn-map template])
         declaration (declarations template)
@@ -501,19 +570,25 @@
             lineage (fn [id] (lookups/inheritance-chain* id graph))
             pin (fn [id] (some #(get-in graph [:binding-by-fn-slot [% field]]) (lineage id)))
             pins (into #{} (keep pin) owners)
-            by-id (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))]
+            by-id (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
+            aliases (when renamed-pins?
+                      (into {} (comp (keep (partial template-alias-pin ctx template field trails by-id))
+                                     (map (juxt :writer identity))) pins))]
         (if (and (= reader-count (count trails))
                  (= readers (into #{} (map first) trails))
                  (every? (comp seq second) trails)
-                 (every? #(compatible-template-pin? ctx field % (by-id (:id %)) form-pins? literal-pins?) pins)
+                 (every? #(or (contains? aliases (:id %))
+                              (compatible-template-pin? ctx field % (by-id (:id %)) form-pins? literal-pins?)) pins)
                  (every? (fn [id]
                            (let [row (pin id)]
-                             (= trails (if (and (or form-pins? literal-pins?) (:value-present row))
-                                         (literal-template-trails ctx id row)
-                                         (named-reader-trails ctx id row field readers)))))
+                             (or (and (= id (:fn-id row)) (contains? aliases (:id row)))
+                                 (= trails (if (and (or form-pins? literal-pins?) (:value-present row))
+                                             (literal-template-trails ctx id row)
+                                             (named-reader-trails ctx id row field readers))))))
                          (remove #{template} owners)))
-          (let [lineages (into #{} (mapcat lineage) owners)
-                proved (get-in plan [:mapping :proved-rename-memberships] #{})
+          (let [adapted (if (seq aliases) (attach-template-aliases plan aliases) plan)
+                lineages (into #{} (mapcat lineage) owners)
+                proved (get-in adapted [:mapping :proved-rename-memberships] #{})
                 renamed (into #{} (filter (fn [id]
                                             (every? (fn [member]
                                                       (let [slot (:slot-id member)]
@@ -536,10 +611,15 @@
                                          :lineages (into [lineages] (map #(set (lineage (:ref-fn-id %)))) steps)})))
                                   (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))
                 [member & others] (filter #(= field (:slot-id %)) (get-in graph [:fn-slots-by-fn template]))
-                projected (install-template-projections plan lineages stamps projections renamed)]
-            (cond-> projected
-              (and member (empty? others) (not (identical? plan projected)))
-              (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:id member))))
+                adapted (if (seq aliases)
+                          (drop-equivalent-template-captures ctx adapted by-id aliases projections)
+                          adapted)
+                projected (install-template-projections adapted lineages stamps projections renamed)]
+            (if (identical? adapted projected)
+              plan
+              (cond-> projected
+                (and member (empty? others))
+                (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:id member)))))
           plan))
       plan)))
 
@@ -871,6 +951,7 @@
      :reference-users (group-by :ref-fn-id (:binding source))
      :list-targets (into #{} (keep :ref-fn-id) (:binding-list-item source))
      :bindings-by-id (into {} (map (juxt :id identity)) (:binding source))
+     :existing-input-ids (into #{} (map :id) (:input-binding source))
      :list-uses (scoped/list-uses source emitted installed-lists (:id root))
      :list-rows emitted}))
 
@@ -892,6 +973,28 @@
                                     :physical-type (ids/fn-id "core.refinements" :nullable-text)
                                     :source-field reader :readers #{reader}
                                     :projection-kind :branch-reference-reader :follow-projections? true})))
+      plan)))
+
+
+(defn replay-branch-row-input
+  "Restore the branch serializer's row input and the original aliases of its descendants."
+  [source plan {:keys [prepared] :as field-domains} with-schema history]
+  (let [[root & siblings] (:branch source)
+        module "app.branches"
+        template (ids/fn-id module :as-json-branch)
+        reader (ids/slot-id (ids/fn-id module :_branch-row-id) :branch-row)]
+    (if (and prepared history root (empty? siblings) (nil? (:base-branch-id root))
+             (empty? (:branch-merge source)) (some (comp #{template} :id) (:fn source)))
+      (let [emitted (into {} (map (juxt :id identity)) (get-in plan [:additions :input-binding]))
+            ctx (source-context source emitted #{template} root field-domains history)]
+        (with-schema
+          #(let [observed (:readers (routes/supplied-reader-ownership (:graph ctx) template :branch-row))]
+             (install-template-input ctx plan
+                                     {:template template :argument :branch-row :reader-count 16
+                                      :annotation? (fn [arg] (= :nullable-keyword-map (:type arg)))
+                                      :physical-type (ids/fn-id "core.refinements" :nullable-keyword-map)
+                                      :source-field reader :readers (into #{} (map :slot-id) observed)
+                                      :projection-kind :branch-row-reader :renamed-pins? true}))))
       plan)))
 
 

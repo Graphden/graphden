@@ -196,7 +196,14 @@
       (when (= 1 (count maps))
         (cond
           (and merge? (= #{:null} (disj arms (first maps))))
-          [:list [:union :null [:map :any :any]]]
+          (let [map-type [:union :null [:map :any :any]]
+                builder (when (= :invoke op)
+                          (some (fn [{:keys [from to mode]}]
+                                  (when (and (= address from) (= :value mode)) to))
+                                (:dependencies analysis)))]
+            (if (get-in analysis [:scopes (second builder) :signature-source :generated-list])
+              (mapped-records/->ComputedElements map-type)
+              [:list map-type]))
           (and (not outer-list?) (= #{:null [:list :any]} (disj arms (first maps)))
                (or (native-argument? analysis address "core.collections" :get :coll)
                    (native-argument? analysis address "core.collections" :conj :coll)
@@ -217,8 +224,13 @@
         actual (get-in binding [:reference :actual-type])
         gradual? (and (= :invoke op) (contains? #{:any :jsonb} actual)
                       (types/map-type? dictionary) (= :any (types/map-val dictionary)))
+        ;; Stored record producers can retain text keys until the consumer's
+        ;; boundary. Native merge preserves both key representations.
+        record-keys? (and (= :invoke op) (types/record-type? actual)
+                          (= [:map :keyword :any] dictionary))
         map-arm? #(or (#{:null :empty-map} %) (types/map-type? %) (types/record-type? %))]
-    (when (and (= 1 (count maps)) (or gradual? (open-key-map? dictionary) (open-key-union-map? analysis dictionary))
+    (when (and (= 1 (count maps))
+               (or gradual? record-keys? (open-key-map? dictionary) (open-key-union-map? analysis dictionary))
                (= #{:null dictionary} (set (types/union-members element)))
                (or tail?
                    (and (= :invoke op) (= :value (get-in binding [:reference :mode]))
@@ -229,7 +241,8 @@
                          (get-in analysis [:scopes (second (first from)) :signature-source :root-entry :args]))
                       (= [:map :any :any]
                          (get-in analysis [:scopes (second (first from)) :signature-source :root-entry :return])))))
-      (let [element [:union :null [:map :any :any]]]
+      (let [key-type (if record-keys? [:union :keyword :text] :any)
+            element [:union :null [:map key-type :any]]]
         (if tail? [:list element] element)))))
 
 

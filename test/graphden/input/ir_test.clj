@@ -120,6 +120,25 @@
     (is (nil? (check (assoc-in analysis [:graphden.input.ir/input-bindings id :scope-path] [invocation]))))))
 
 
+(deftest merge-checks-generated-maps-as-the-elements-are-demanded
+  (let [[owner edge] (repeatedly 2 random-uuid)
+        scope [owner []]
+        child [owner [edge]]
+        merge-id (ids/fn-id "core.collections" :merge)
+        path [(ids/slot-id merge-id :maps)]
+        address [scope path]
+        analysis {:dependencies [{:from address :to child :mode :value}]
+                  :scopes {[] {:signature-source {:base-fn-id merge-id
+                                                 :root-entry {:fn-id merge-id :namespace "core.collections" :name :merge}
+                                                 :argument-paths {:maps path}}}
+                           [edge] {:signature-source {:generated-list {:owner-id owner}}}}}
+        type '[:list [:union :null [:map a :any]]]
+        checked [:list [:union :null [:map :any :any]]]
+        read-type #'ir/open-map-read]
+    (is (= checked (mapped/computed-list-type (read-type analysis address type :invoke))))
+    (is (= checked (read-type (dissoc analysis :dependencies) address type :invoke)))))
+
+
 (deftest captured-request-keeps-extra-keys-at-the-native-nested-lookup
   (let [[owner invocation request key-param] (repeatedly 4 random-uuid)
         root [owner []]
@@ -1747,6 +1766,12 @@
                            [use] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
                                   :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
     (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))
+    (let [record-analysis (assoc-in analysis [:scopes [use] :bindings address :reference :actual-type]
+                                   {:get :any :middleware [:list :any]})
+          check (#'ir/field-read-type record-analysis address expected :invoke)]
+      (is (= [:union :null [:map [:union :keyword :text] :any]] check))
+      (is (= {"get" {} :middleware []} ((validator/build check) {"get" {} :middleware []})))
+      (is (thrown? clojure.lang.ExceptionInfo ((validator/build check) {42 {}}))))
     (is (= expected (#'ir/field-read-type (assoc-in analysis [:scopes [] :signature-source :base-fn-id] root)
                                          address expected :invoke)))))
 

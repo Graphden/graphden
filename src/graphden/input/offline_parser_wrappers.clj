@@ -1,9 +1,10 @@
 (ns graphden.input.offline-parser-wrappers
-  "Recover the single public request of wrappers around the migrated JSON parser."
+  "Recover original inputs of wrappers around the migrated request parsers."
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
@@ -180,3 +181,88 @@
              (some #(= request (:id %)) (get-in plan [:additions :slot])))
       (install source plan with-schema @history (:id root))
       plan)))
+
+
+(def ^:private form-dispatch (ids/fn-id "web.crud" :_create-entity-data-or-error))
+(def ^:private form-attempt (ids/fn-id "web.crud" :_create-entity-data-attempt))
+(def ^:private form-parsers
+  (into #{} (map #(ids/fn-id "web.crud" %))
+        [:parse-fn-from-form :parse-ns-from-form :parse-slot-from-form :parse-fn-slot-from-form
+         :parse-binding-from-form :parse-binding-list-item-from-form :parse-service-create-from-form]))
+
+
+(defn- dispatch-readers
+  [writer graph]
+  (let [row (get-in graph [:binding-by-fn-slot [form-dispatch (:slot-id writer)]])]
+    (when (and (= (:id writer) (:id row))
+               (= #{:request} (:accepted (surface/surface-names form-dispatch graph))))
+      (let [entries (surface/surface-entries form-dispatch graph)
+            supplied (fn [value] (surface/translate-arguments entries {:request value}))
+            observe (fn [arguments]
+                      (let [{:keys [complete? readers-by-origin]}
+                            (routes/reference-reader-index graph form-dispatch row arguments)]
+                        (when complete?
+                          (into #{} (comp (filter (fn [[origin]] (= (:id writer) (:binding-id origin))))
+                                         (mapcat val))
+                                readers-by-origin))))
+            readers (observe {})]
+        (when (and (seq readers) (= readers (observe (supplied (Object.))) (observe (supplied nil))))
+          readers)))))
+
+
+(defn- dispatch-projection
+  [index graph list-uses form-port [[body clause :as path] _]]
+  (let [wrapper (get-in index [:by-id clause :ref-fn-id])
+        [parser & others] (get-in graph [:fn-map wrapper :parent-ids])
+        input (get-in index [:fns wrapper :input-type-fn-id])
+        [member & duplicate] (filter #(= "form-data" (get-in index [:fields (:slot-id %) :name])) (get-in index [:members input]))
+        field (:slot-id member)
+        original (get-in graph [:binding-by-fn-slot [wrapper field]])]
+    (when (and (= form-attempt (get-in index [:by-id body :ref-fn-id]))
+               (form-parsers parser) (empty? others) (empty? duplicate) (uuid? field)
+               (= (:id original) (ids/binding-id wrapper field))
+               (not-any? some? (map original [:ref-fn-id :type-override-fn-id :resolver-fn-id :value :required :terminal]))
+               (not (:value-present original)))
+      (let [[scope target] (scoped/replay-address list-uses [path [field]])]
+        [parser {:id (migration/derived-id :archived-form-dispatch-input form-dispatch scope target)
+                 :fn-id form-dispatch :scope-path scope :target-path target
+                 :expression-kind "projection" :value-present false
+                 :projection-scope-path [] :projection-path [form-port]}]))))
+
+
+(defn- install-dispatch
+  [source plan current branch stamp edge readers]
+  (let [index (ordinary/index-target source plan)
+        lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+        list-uses (scoped/list-uses source (:by-id index) lists branch)
+        groups (group-by #(subvec (:uses %) 0 2) readers)
+        projections (mapv (partial dispatch-projection index current list-uses (:slot-id edge)) (sort-by key groups))]
+    (when (and (= (count form-parsers) (count projections))
+               (= form-parsers (set (map first projections))))
+      (reduce (fn [out [_ row]]
+                (let [added (ordinary/append-archived-projection out index stamp row)]
+                  (if (identical? added out) (reduced nil) added)))
+              plan projections))))
+
+
+(defn replay-form-dispatch
+  "Give each lazy parser the original computed form inside the try body."
+  [source plan {:keys [graph latest cuts]}]
+  (let [[branch & siblings] (:branch source)]
+    (or (when (and graph latest (uuid? (:id branch)) (empty? siblings) (nil? (:base-branch-id branch))
+                   (empty? (:branch-merge source)))
+          (let [current (graph latest)
+                [edge & others] (filter #(and (= (ids/fn-id "web.crud" :_create-form-data) (:ref-fn-id %))
+                                               (= "form-data" (get-in current [:slot-map (:slot-id %) :name])))
+                                         (get-in current [:bindings-by-fn form-dispatch]))
+                stamp (ordinary/archived-writer-stamp
+                        {:branch (:id branch) :writers (group-by :binding-id (:binding-version source))
+                         :functions (group-by :fn-id (:fn-version source))}
+                        edge)]
+            (when (and stamp (empty? others))
+              (let [observe (partial dispatch-readers edge)
+                    readers (observe current)]
+                (when (and (seq readers) (every? #(<= 2 (count (:uses %))) readers)
+                           (every? #(= readers (observe (graph %))) (subseq cuts >= (:change-revision stamp) < latest)))
+                  (install-dispatch source plan current (:id branch) stamp edge readers))))))
+        plan)))

@@ -250,8 +250,9 @@
                resolved (version-resolution/replay source copied original trusted)
                indexed (reference-owners/replay source resolved original trusted)
                owner-queries (reference-owners/replay-query-owner-ids source indexed original)
-               target-queries (reference-owners/replay-query-targets source owner-queries original trusted)]
-           (callback-maps/replay-branch-forwarding source target-queries)))
+               target-queries (reference-owners/replay-query-targets source owner-queries original trusted)
+               dispatch (parser-wrappers/replay-form-dispatch source target-queries original)]
+           (callback-maps/replay-branch-forwarding source dispatch)))
       inherited)))
 
 

@@ -893,7 +893,7 @@
           (let [expression (get expressions source)]
             (case (:op expression)
               :invoke (let [type (:type expression)]
-                        (when (contains? #{domain expected} type)
+                        (when (or (= type domain) (= type expected))
                           (stored-list-read analysis expressions scopes source type)))
               :supplied (when (or (supplied-read-type expression domain)
                                   (supplied-read-type expression expected))

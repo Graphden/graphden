@@ -308,10 +308,13 @@
                                                   :reference {:mode :projection :source source}}}}
                            [writer] {:fn-id target :signature {:return list-type}
                                      :signature-source {:root-entry {:args {}}}}}}
-        check #(get (#'ir/projected-stored-list-read % expressions {} reader optional-list) :type)]
-    (is (= :text (check analysis)))
-    (is (nil? (check (assoc-in analysis [:scopes [writer] :signature :return] [:list :int]))))
-    (is (nil? (check (assoc-in analysis [:scopes [] :bindings reader :reference :source] reader))))))
+        check (fn [graph expected]
+                (let [cells (assoc-in expressions [reader :type] expected)]
+                  (get (#'ir/projected-stored-list-read graph cells {} reader expected) :type)))]
+    (doseq [expected [list-type optional-list]]
+      (is (= :text (check analysis expected)))
+      (is (nil? (check (assoc-in analysis [:scopes [writer] :signature :return] [:list :int]) expected)))
+      (is (nil? (check (assoc-in analysis [:scopes [] :bindings reader :reference :source] reader) expected))))))
 
 
 (deftest stored-path-vectors-retain-their-shallow-element-contract

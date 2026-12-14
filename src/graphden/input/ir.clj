@@ -914,16 +914,28 @@
 
 
 (defn- lookup-with-empty-list-default?
-  [analysis expressions scopes address]
-  (when-let [producer (list-domain/value-scope analysis expressions address)]
-    (let [get-id (ids/fn-id "core.collections" :get)
-          args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
-          fields (get-in scopes [producer :argument-paths])
-          fallback (get expressions [producer (:default fields)])]
-      (and (list-domain/native? analysis scopes producer get-id args :any #{})
-           (= :literal (get-in expressions [[producer (:key fields)] :op]))
-           (keyword? (get-in expressions [[producer (:key fields)] :value]))
-           fallback (= [:literal []] ((juxt :op :value) fallback))))))
+  ([analysis expressions scopes address]
+   (lookup-with-empty-list-default? analysis expressions scopes address keyword?))
+  ([analysis expressions scopes address key?]
+   (when-let [producer (list-domain/value-scope analysis expressions address)]
+     (let [get-id (ids/fn-id "core.collections" :get)
+           args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+           fields (get-in scopes [producer :argument-paths])
+           fallback (get expressions [producer (:default fields)])]
+       (and (list-domain/native? analysis scopes producer get-id args :any #{})
+            (= :literal (get-in expressions [[producer (:key fields)] :op]))
+            (key? (get-in expressions [[producer (:key fields)] :value]))
+            fallback (= [:literal []] ((juxt :op :value) fallback)))))))
+
+
+(defn- vec-effects-read-type
+  [analysis expressions scopes address expected]
+  ;; The archived popover coerces the registry's effect set or its empty
+  ;; vector fallback before sorting. The native vec accepts both values.
+  (when (and (= [:list :any] expected)
+             (native-argument? analysis address "core.collections" :vec :coll)
+             (lookup-with-empty-list-default? analysis expressions scopes address #{:effects}))
+    [:union [:list :any] [:set :any]]))
 
 
 (defn- lookup-list-read
@@ -1095,6 +1107,8 @@
                       (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)
                         (merge-in-map-read-type analysis expressions scopes closures address expected-type))
+                      (when (empty? additional-types)
+                        (vec-effects-read-type analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)

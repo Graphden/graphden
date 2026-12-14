@@ -2,6 +2,7 @@
   "Keep MCP upsert's branch resolution and sync outcome on the original request."
   (:require
     [graphden.input.list-read-domain :as domain]
+    [graphden.input.mcp-upsert-guard :as guard]
     [graphden.input.migration :as migration]
     [graphden.input.scoped-program-memo :as scoped]
     [graphden.packages.owned :as owned]
@@ -56,7 +57,7 @@
 
 
 (defn- request-program
-  [plan analysis creators anchor operation scope]
+  [plan analysis creators anchor approved? scope]
   (let [local (filter (comp (partial inside? scope) first key) (:expressions plan))
         outside? #(and % (not (inside? scope (first %))))
         external (into #{} (comp (map (comp :source val)) (filter outside?)) local)]
@@ -67,8 +68,33 @@
       (let [relative (reduce (fn [expressions [address {:keys [source]}]]
                                (if (external source) (assoc-in expressions [address :source] anchor) expressions))
                              (:expressions plan) local)]
-        (scoped/program analysis (assoc plan :expressions relative) scope #{anchor} creators
-                        (partial approved-effects? analysis plan operation))))))
+        (scoped/program analysis (assoc plan :expressions relative) scope #{anchor} creators approved?)))))
+
+
+(defn- calls
+  [expressions]
+  (filter #(#{:invoke :closure} (:op (val %))) expressions))
+
+
+(defn- creators
+  [calls]
+  (update-vals (group-by (comp :scope val) calls) #(mapv key %)))
+
+
+(defn decoded-bundle-mismatch
+  "Return the first decoded operand whose vector guard reads a different program."
+  [{:keys [scopes expressions] :as plan} analysis]
+  (when-let [bindings (seq (::guard/decoded-vectors analysis))]
+    (let [creators (creators (calls expressions))
+          pure? (fn [local]
+                  (every? (fn [scope]
+                            (and (= #{} (get-in scopes [scope :root-entry :effects]))
+                                 (not (indirect (get-in scopes [scope :base-fn-id])))))
+                          local))]
+      (some (fn [[address {:keys [anchor parsers]}]]
+              (let [[guarded loaded] (mapv (partial request-program plan analysis creators anchor pure?) parsers)]
+                (when-not (and guarded (= guarded loaded)) address)))
+            bindings))))
 
 
 (defn- operation-keys
@@ -76,7 +102,8 @@
   (let [region (first anchor)
         uses (into [] (comp (map (comp :scope val)) (filter (partial inside? region))) (groups operation))]
     (when (= expected (count uses))
-      (let [programs (mapv (partial request-program plan analysis creators anchor operation) uses)]
+      (let [programs (mapv (partial request-program plan analysis creators anchor
+                                   (partial approved-effects? analysis plan operation)) uses)]
         (when (and (every? some? programs) (apply = programs))
           (let [identity (Object.)]
             (map #(vector % [anchor identity]) uses)))))))
@@ -86,13 +113,14 @@
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
   (when (and (#{tool route} fn-id) (every? owned/owned-fn-id? [fn-id tool branch outcome]))
-    (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
-          creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+    (let [calls (calls expressions)
+          creators (creators calls)
           groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) calls))]
       (into {}
             (mapcat (fn [[path node]]
                       (let [anchor [[fn-id path] [request]]]
                         (when (and (= tool (:fn-id node)) (= :supplied (:op (expressions anchor))))
-                          (mapcat (partial operation-keys plan analysis creators anchor groups)
-                                  [[branch 4] [outcome 3]])))))
+                          (let [entries (into [] (mapcat (partial operation-keys plan analysis creators anchor groups))
+                                              [[branch 4] [outcome 3]])]
+                            (when (= 7 (count entries)) entries))))))
             scopes))))

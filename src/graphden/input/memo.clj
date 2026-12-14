@@ -10,6 +10,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.mcp-upsert-memo :as mcp-upsert]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.runtime :as input]
@@ -170,6 +171,12 @@
         branch-operations (or (branch-diff/reads plan analysis)
                               (branch-merge/operations-for-request plan analysis)
                               (mcp-upsert/operations-for-request plan analysis))
+        _ (doseq [[address [test selected]] (::mcp-guard/required analysis)]
+            (let [key (get branch-operations test)]
+              (when-not (and key (= key (get branch-operations selected)))
+                (ir/reject! :guarded-branch-sharing-required {:address address}))))
+        _ (when-let [address (mcp-upsert/decoded-bundle-mismatch plan analysis)]
+            (ir/reject! :decoded-bundle-program-required {:address address}))
         test-runs (test-run/reads plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
                (seq history-reads) (assoc ::history-reads history-reads)

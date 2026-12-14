@@ -14,6 +14,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.mapped-sequence :as mapped-records]
     [graphden.input.materialized-record :as materialized-record]
+    [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.memo :as memo]
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
@@ -44,6 +45,7 @@
                           (type-expression/build-check %)
                           (host/build-check %)
                           (validator/build (or (callback-input/every-read-type scopes address %)
+                                               (mcp-guard/definition-map-type analysis scopes address %)
                                                (generic/read-type analysis scopes address %) %))) (distinct types))]
     (fn [value]
       (reduce (fn [checked check] (check checked)) value checks))))

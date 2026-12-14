@@ -10,6 +10,7 @@
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.execution-trace-abi :as execution-trace]
     [graphden.input.generic-runtime :as generic]
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
@@ -1087,7 +1088,9 @@
                             (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
-                  (or (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
+                  (or (when (empty? additional-types)
+                        (execution-trace/mcp-read-type analysis expressions scopes address expected-type))
+                      (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
                             (when (types/record-type? expected-type)

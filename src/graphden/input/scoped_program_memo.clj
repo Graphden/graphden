@@ -1,6 +1,8 @@
 (ns graphden.input.scoped-program-memo
   "Compare scoped checked programs before sharing their original results."
-  (:require [clojure.walk :as walk]))
+  (:require
+    [clojure.walk :as walk]
+    [graphden.types.core :as types]))
 
 
 (defn- inside?
@@ -18,6 +20,25 @@
                   (assoc paths scope (conj prefix port))
                   (reduced nil)))))
           {} (sort-by (comp count second) local)))
+
+
+(defn- supplied-value-binders
+  "Give private supplied cells equivalent value binders at the same relative addresses."
+  [code]
+  (let [names (volatile! {})
+        normalize (fn [sort variable]
+                    (if (= :value sort)
+                      (or (get @names variable)
+                          (let [name (symbol (str "supplied-" (count @names)))]
+                            (vswap! names assoc variable name)
+                            name))
+                      variable))]
+    (reduce (fn [code [address {:keys [type]}]]
+              (assoc-in code [address :type] (types/freshen-with type normalize)))
+            code (sort-by (comp pr-str key)
+                          (filter (fn [[_ {:keys [op type]}]]
+                                    (and (= :supplied op) (types/type-var? type)))
+                                  code)))))
 
 
 (defn program
@@ -47,16 +68,17 @@
                        (merge (normalize (cond-> expr (not= :supplied op) (dissoc :type))) data)))
               native (fn [scope]
                        (let [entry (select-keys (scopes scope) [:impl :base-fn-id :name :argument-paths :delayed-list?
-                                                               :root-entry :resolver-id :record-constructor? :generated-list])]
+                                                                :root-entry :resolver-id :record-constructor? :generated-list])]
                          (cond-> entry (and (:delayed-list? entry) (:generated-list entry)) (dissoc :impl))))
               layout (fn [frame]
                        (-> frame (update :scopes set) normalize
                            (update :presence-program #(sort-by pr-str %))))]
-          {:code (table nodes code)
+          {:code (supplied-value-binders (table nodes code))
            :native (into {} (map #(vector (paths %) (native %))) local)
            :closures (table closures #(normalize (dissoc % :type)))
-           :frames (into {} (keep (fn [scope] (when-let [frame (get frame-layouts scope)]
-                                               [(paths scope) (layout frame)]))) local)
+           :frames (into {} (keep (fn [scope]
+                                    (when-let [frame (get frame-layouts scope)]
+                                      [(paths scope) (layout frame)]))) local)
            :checks (table (:value-obligations plan) normalize)
            :containers (table (:container-obligations plan) normalize)
            :whole-inputs (table (:whole-record-inputs plan) normalize)

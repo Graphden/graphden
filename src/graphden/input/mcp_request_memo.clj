@@ -1,5 +1,5 @@
-(ns graphden.input.mcp-upsert-memo
-  "Keep MCP upsert's branch resolution and sync outcome on the original request."
+(ns graphden.input.mcp-request-memo
+  "Keep checked MCP operations on the original request."
   (:require
     [graphden.input.callback-map :as callback-map]
     [graphden.input.list-read-domain :as domain]
@@ -16,11 +16,21 @@
 (def ^:private dispatch (ids/fn-id "app.mcp" :_mcp-dispatch))
 (def ^:private branch (ids/fn-id "app.mcp" :_mcp-upsert-target-branch))
 (def ^:private outcome (ids/fn-id "app.mcp" :_mcp-upsert-outcome))
+(def ^:private execute-tool (ids/fn-id "app.mcp" :_mcp-tool-execute))
+(def ^:private execute-run (ids/fn-id "app.mcp" :_mcp-exec-run))
+(def ^:private execute-apply (ids/fn-id "app.execution" :_execute-apply))
+(def ^:private service-conflicts (ids/fn-id "app.execution" :_execute-svc-conflicts-raw))
+(def ^:private call-id (ids/fn-id "core.system" :call))
 (def ^:private request (migration/derived-id :json-request-field (ids/fn-id "web.crud" :parse-json-body)))
 (def ^:private by-id (ids/fn-id "app.branches" :_branch-by-id))
 (def ^:private by-name (ids/fn-id "app.branches" :_branch-by-name))
 (def ^:private sync-branch (ids/fn-id "storage.branches" :sync-fn-defs-branch!))
 (def ^:private indirect #{(ids/fn-id "core.system" :call) (ids/fn-id "core.system" :invoke)})
+
+
+(def ^:private execution-natives
+  #{execute-apply (ids/fn-id "app.execution" :resolve-fn)
+    (ids/fn-id "web.crud" :free-arg-slot-map) (ids/fn-id "storage.pg" :decode-row)})
 
 
 (defn- inside?
@@ -55,21 +65,20 @@
 
 
 (defn- carrier-selector?
-  [analysis {:keys [expressions scopes]} carrier {:keys [op target-id scope lexical-value-owner]}]
+  [analysis {:keys [expressions scopes]} carrier key {:keys [op target-id scope]}]
   (when (and carrier (= op :invoke) (= callback-map/selector-id target-id)
-             (= lexical-value-owner (first carrier))
              (domain/native? analysis scopes scope target-id
                              {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
     (let [argument #(get expressions [scope (get-in scopes [scope :argument-paths %])])
           literal #(select-keys (argument %) [:op :value])]
       (and (= {:op :read :source carrier} (select-keys (argument :envelope) [:op :source]))
-           (= {:op :literal :value :request} (literal :preferred))
+           (= {:op :literal :value key} (literal :preferred))
            (= :literal (:op (literal :secondary))) (uuid? (:value (literal :secondary)))
            (= {:op :literal :value nil} (literal :fallback))))))
 
 
 (defn- approved-effects?
-  [analysis {:keys [scopes]} operation local]
+  [analysis {:keys [scopes]} operation _ local]
   (let [effects (group-by #(get-in scopes [% :root-entry :effects]) local)
         db (group-by #(get-in scopes [% :base-fn-id]) (effects #{:db}))
         row [:union :null {:id :uuid :name :text :base-branch-id [:union :null :uuid]}]]
@@ -103,12 +112,43 @@
                                  (assoc expressions address (-> expression (assoc :source (anchors source))
                                                                 (dissoc :enclosing-projection)))
 
-                                 (carrier-selector? analysis plan carrier expression)
+                                 (and carrier (= (first carrier) (:lexical-value-owner expression))
+                                      (carrier-selector? analysis plan carrier :request expression))
                                  (update expressions address dissoc :lexical-value-owner)
 
                                  :else expressions))
                              (:expressions plan) local)]
         (scoped/program analysis (assoc plan :expressions relative) scope (set (vals anchors)) creators approved?)))))
+
+
+(defn- service-conflicts-read?
+  [analysis {:keys [expressions scopes] :as plan} carrier scope]
+  (let [field [(ids/slot-id call-id :func)]
+        address [scope field]
+        {:keys [op source]} (expressions address)
+        {:keys [expression reference]} (get-in analysis [:scopes (second scope) :bindings address])]
+    (and (= service-conflicts (get-in analysis [:scopes (second scope) :fn-id]))
+         (owned/owned-fn-id? service-conflicts)
+         (domain/native? analysis scopes scope call-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+         (= :read op) (= [:projection source] ((juxt :mode :source) reference))
+         (= {:kind :projection :scope (first source) :path (second source)} expression)
+         (carrier-selector? analysis plan carrier :storage-query (expressions source)))))
+
+
+(defn- approved-execution-effects?
+  [analysis {:keys [scopes] :as plan} _ carrier local]
+  (let [effects (group-by #(get-in scopes [% :root-entry :effects]) local)
+        database (effects #{:db})]
+    (and (every? #{#{} #{:db}} (keys effects))
+         (every? #(service-conflicts-read? analysis plan carrier %)
+                 (filter #(indirect (get-in scopes [% :base-fn-id])) local))
+         (= execution-natives (into #{} (map #(get-in scopes [% :base-fn-id])) database))
+         (= 1 (count (filter #(= execute-apply (get-in scopes [% :base-fn-id])) database)))
+         (every? (fn [scope]
+                   (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])]
+                     (and (execution-natives fn-id) (owned/owned-fn-id? fn-id)
+                          (domain/native? analysis scopes scope fn-id args return #{:db}))))
+                 database))))
 
 
 (defn- calls
@@ -139,12 +179,12 @@
 
 
 (defn- operation-keys
-  [plan analysis creators anchor carrier groups [operation expected]]
+  [plan analysis creators anchor carrier groups [operation expected approved?]]
   (let [region (first anchor)
         uses (into [] (comp (map (comp :scope val)) (filter (partial inside? region))) (groups operation))]
     (when (= expected (count uses))
       (let [programs (mapv (partial request-program plan analysis creators anchor carrier
-                                    (partial approved-effects? analysis plan operation)) uses)]
+                                    (partial approved? analysis plan operation carrier)) uses)]
         (when (and (every? some? programs) (apply = programs))
           (let [identity (Object.)]
             (map #(vector % (cond-> [anchor identity] carrier (conj carrier))) uses)))))))
@@ -153,17 +193,32 @@
 (defn operations-for-request
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
-  (when (and (#{tool route} fn-id) (every? owned/owned-fn-id? [fn-id tool branch outcome]))
+  (when (and (#{tool route} fn-id) (owned/owned-fn-id? fn-id))
     (let [calls (calls expressions)
           creators (creators calls)
           groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) calls))
           carrier (request-carrier plan analysis)]
       (into {}
             (mapcat (fn [[path node]]
-                      (let [anchor [[fn-id path] [request]]]
-                        (when (and (= tool (:fn-id node)) (= :supplied (:op (expressions anchor)))
-                                   (or (nil? carrier) (inside? (first carrier) (first anchor))))
-                          (let [entries (into [] (mapcat (partial operation-keys plan analysis creators anchor carrier groups))
-                                              [[branch 4] [outcome 3]])]
-                            (when (= 7 (count entries)) entries))))))
+                      (let [anchor [[fn-id path] [request]]
+                            owner (:fn-id node)
+                            operations (cond
+                                         (and (= tool owner) (every? owned/owned-fn-id? [tool branch outcome]))
+                                         [[branch 4 approved-effects?] [outcome 3 approved-effects?]]
+
+                                         (and (= execute-tool owner) (every? owned/owned-fn-id? [execute-tool execute-run])
+                                              (< 1 (count (filter (comp (partial inside? (first anchor)) :scope val)
+                                                                  (groups execute-run)))))
+                                         [[execute-run 3 approved-execution-effects?]])]
+                        (when (seq operations)
+                          (let [entries (when (and (= :supplied (:op (expressions anchor)))
+                                                   (or (nil? carrier) (inside? (first carrier) (first anchor))))
+                                          (into [] (mapcat (partial operation-keys plan analysis creators anchor carrier groups))
+                                                operations))]
+                            (if (= (reduce + (map second operations)) (count entries))
+                              entries
+                              (when (= execute-tool owner)
+                                (throw (ex-info "Cannot share the stored MCP execution"
+                                                {:type :input/compile-rejected :code :trace-execution-sharing-required
+                                                 :address anchor})))))))))
             scopes))))

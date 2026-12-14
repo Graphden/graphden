@@ -322,7 +322,8 @@
                                  (and (= :param-name query)
                                       (query-key/ordered-label? query-label (second address) (:keys claim))))
                              (not (protected address)) (not (intermediates address))
-                             (or query (callback-map/generated-forwarding? (rows projection)))
+                             (or query (callback-map/generated-forwarding? (rows projection))
+                                 (callback-map/ordinary-lexical-reader? rows (rows projection)))
                              (every? (partial matching-selection? claim) others))
                     (when-let [{:keys [address projection edges claims parts]}
                                (query-key/scoped-selection context owner address projection)]

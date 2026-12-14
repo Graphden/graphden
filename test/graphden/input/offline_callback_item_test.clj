@@ -239,6 +239,33 @@
     (is (= both (select-input (assoc-in ctx [:bindings old :required] true))))))
 
 
+(deftest a-fixed-callback-capture-covers-an-archived-writer-at-its-declared-port
+  (let [[parent callback edge step anchor owner field carrier] (repeatedly 8 random-uuid)
+        writer (ids/binding-id owner field)
+        old (migration/derived-id :archived-ordinary-lexical-reader writer [step] [field])
+        id (migration/derived-id :callback-envelope-original-read callback [anchor step] [field])
+        value {:id writer :fn-id owner :scope-path [] :target-path [field]
+               :expression-kind "value" :value-present true :value false}
+        projection {:id old :fn-id owner :scope-path [step] :target-path [field]
+                    :value-present false :expression-kind "projection"
+                    :projection-scope-path [] :projection-path [field]}
+        capture (assoc projection :id id :fn-id callback :scope-path [anchor step]
+                       :projection-scope-path [anchor])
+        handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
+                 :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
+        ctx {:bindings {edge handler old projection id capture writer value}
+             :fns {callback {:constraint (callback-map/declaration edge parent carrier #{id} {id old})}}}
+        overlay (fn [row uses] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path uses))
+        replacement (overlay capture [edge])
+        both [(overlay projection [edge anchor]) replacement]
+        select-input #(callback-map/with-forwarding % [parent [edge anchor step]] both)]
+    (is (= [replacement] (select-input ctx)))
+    (is (= both (select-input (update ctx :bindings dissoc writer))))
+    (is (= both (select-input (assoc-in ctx [:bindings writer :target-path] [anchor]))))
+    (is (= both (select-input (assoc-in ctx [:bindings id :projection-scope-path] []))))
+    (is (= both (select-input (assoc-in ctx [:bindings old :required] true))))))
+
+
 (deftest a-late-form-reader-can-follow-one-proven-relay-to-an-open-port
   (let [[owner outer inner field writer] (repeatedly 5 random-uuid)
         parser (ids/fn-id "web.crud" :parse-service-create-from-form)

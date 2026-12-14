@@ -304,6 +304,19 @@
                  (= source (version-resolver-source bindings relative-scope stored))))))))
 
 
+(defn ordinary-lexical-reader?
+  "Recognize a projection of an archived writer that kept its declared field."
+  [bindings {:keys [id fn-id scope-path target-path] :as row}]
+  (when-let [[field] (forwarding-source row)]
+    (let [writer (some-> (get bindings (ids/binding-id fn-id field)) rows/normalize)
+          writer-id (:id writer)]
+      (and writer (seq scope-path)
+           (= [fn-id [] [field]] (mapv writer [:fn-id :scope-path :target-path]))
+           (#{"ref" "value"} (:expression-kind writer))
+           (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :public-name]))
+           (= id (migration/derived-id :archived-ordinary-lexical-reader writer-id scope-path target-path))))))
+
+
 (defn lexical-reader?
   "Recognize a projection emitted for a relocated root writer or its public input."
   [{:keys [bindings fields]} {:keys [id fn-id scope-path target-path] :as row}]
@@ -471,25 +484,33 @@
               (forwarded id))))))))
 
 
-(defn- branch-fallback?
+(defn- archived-fallback?
   [ctx replacement old stored]
-  (when (branch-reader? stored)
-    (let [id (:id replacement)
-          reader (some-> (get-in ctx [:bindings id]) rows/normalize)
-          fallback (cond
-                     (original-capture? reader) reader
-                     (selector? reader)
-                     (let [fallback-id (migration/derived-id :callback-envelope-operand id :fallback)
-                           operand (some-> (get-in ctx [:bindings fallback-id]) rows/normalize)]
-                       (when (= [(:fn-id reader) (conj (:scope-path reader) id) [(ids/slot-id selector-id :fallback)]]
-                                ((juxt :fn-id :scope-path :target-path) operand))
-                         operand)))
-          old-scope (:origin-use-path old)
-          prefix (:origin-use-path replacement)
-          offset (count prefix)]
-      (and fallback (< offset (count old-scope))
-           (= prefix (subvec old-scope 0 offset))
-           (branch-fallback-matches? (:bindings ctx) (subvec old-scope offset) stored fallback)))))
+  (let [bindings (:bindings ctx)
+        branch? (branch-reader? stored)
+        ordinary? (ordinary-lexical-reader? bindings stored)]
+    (when (or branch? ordinary?)
+      (let [id (:id replacement)
+            reader (some-> (get bindings id) rows/normalize)
+            fallback (cond
+                       (original-capture? reader) reader
+                       (selector? reader)
+                       (let [fallback-id (migration/derived-id :callback-envelope-operand id :fallback)
+                             operand (some-> (get bindings fallback-id) rows/normalize)]
+                         (when (= [(:fn-id reader) (conj (:scope-path reader) id) [(ids/slot-id selector-id :fallback)]]
+                                  ((juxt :fn-id :scope-path :target-path) operand))
+                           operand)))
+            old-scope (:origin-use-path old)
+            prefix (:origin-use-path replacement)
+            offset (count prefix)]
+        (when (and fallback (< offset (count old-scope)) (= prefix (subvec old-scope 0 offset)))
+          (let [scope (subvec old-scope offset)]
+            (or (and branch? (branch-fallback-matches? bindings scope stored fallback))
+                (and ordinary?
+                     (= [scope (:projection-path stored) "projection" false]
+                        (mapv fallback [:projection-scope-path :projection-path :expression-kind :value-present]))
+                     (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
+                                                    :terminal :public-name :ref-fn-id :resolver-fn-id :value]))))))))))
 
 
 (defn with-forwarding
@@ -506,13 +527,13 @@
                                     (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
                                           stored (when (= projection (:id old)) (covered-row ctx path old))
                                           lexical? (lexical-reader? ctx stored)
-                                          branch? (branch-fallback? ctx replacement old stored)]
+                                          archived? (archived-fallback? ctx replacement old stored)]
                                       (when (and (= projection (:id old)) (empty? extra)
                                                  (vector? (:origin-use-path old))
                                                  (or lexical? (generated-forwarding? stored)
-                                                     branch?
+                                                     archived?
                                                      (query-reader (:fields ctx) stored))
-                                                 (or lexical? branch? (selector? replacement) (form-data-reader? stored))
+                                                 (or lexical? archived? (selector? replacement) (form-data-reader? stored))
                                                  (or (< (count origin-use-path) (count (:origin-use-path old)))
                                                      (and (= origin-use-path (:origin-use-path old))
                                                           (action-result-reader? stored)

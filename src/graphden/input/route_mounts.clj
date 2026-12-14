@@ -126,39 +126,44 @@
     (fn [] (route-values tree (fn [{:keys [path]}] ((factories path)))))))
 
 
-(defn- method-handler-abi
+(defn- method-handler-abis
   [{:keys [fn-id closures scopes]}]
   (when (owned/owned-fn-id? fn-id)
-    (let [[handler & others]
-          (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters]}]]
-                  (when (and (= owner fn-id) (= [method-handler-port] field)
-                             (method-envelope-parameters (set raw-envelope-parameters))
-                             (apply distinct? raw-envelope-parameters))
-                    (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
-                          target (:fn-id expression)]
-                      (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target))
-                        [target raw-envelope-parameters]))))
-                closures)]
-      (when (seq others) (reject! fn-id))
-      handler)))
+    (let [handlers (into []
+                         (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters]}]]
+                                 (when (and (= owner fn-id) (= [method-handler-port] field)
+                                            (method-envelope-parameters (set raw-envelope-parameters))
+                                            (apply distinct? raw-envelope-parameters))
+                                   (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
+                                         target (:fn-id expression)]
+                                     (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target))
+                                       [target raw-envelope-parameters])))))
+                         closures)]
+      (when-not (= (count handlers) (count (set handlers))) (reject! fn-id))
+      (seq handlers))))
 
 
 (defn- attach-method-envelope
-  [owner [target parameters] backend [path methods & children]]
-  (let [[[method key handler] & others]
-        (for [[method data] methods :when (map? data)
-              key [:handler "handler"]
-              :let [handler (get data key)
-                    {:graphden.executor/keys [fn-id lambda-params]} (meta handler)]
-              :when (and (fn? handler) (= target fn-id) (= parameters lambda-params))]
-          [method key handler])]
-    (when-not (and handler (empty? others)) (reject! owner))
-    (let [ring (with-meta (fn [_]
-                            (when-not *application-request* (reject! owner))
-                            (handler (cond-> {:request *application-request*}
-                                       (some #{:storage-query} parameters) (assoc :storage-query backend))))
-                 (meta handler))]
-      (into [path (assoc-in methods [method key] ring)] children))))
+  [owner handlers backend [path methods & children]]
+  (let [entries (group-by first
+                          (for [[method data] methods :when (map? data)
+                                key [:handler "handler"]
+                                :let [handler (get data key)
+                                      {:graphden.executor/keys [fn-id lambda-params]} (meta handler)]
+                                :when (fn? handler)]
+                            [[fn-id lambda-params] method key handler]))
+        mounted (reduce (fn [methods [_ parameters :as abi]]
+                          (let [[[_ method key handler] & others] (entries abi)]
+                            (when-not (and handler (empty? others)) (reject! owner))
+                            (assoc-in methods [method key]
+                                      (with-meta
+                                        (fn [_]
+                                          (when-not *application-request* (reject! owner))
+                                          (handler (cond-> {:request *application-request*}
+                                                     (some #{:storage-query} parameters) (assoc :storage-query backend))))
+                                        (meta handler)))))
+                        methods handlers)]
+    (into [path mounted] children)))
 
 
 (defn- ambient-factory
@@ -213,10 +218,10 @@
       (let [{:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
             inputs (bind-inputs occurrence (:public-input analysis))
             context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
-            handler (when backend (method-handler-abi analysis))
+            handlers (when backend (method-handler-abis analysis))
             factory #(runtime/execute context target inputs)]
-        (if handler
-          #(attach-method-envelope target handler backend (factory))
+        (if handlers
+          #(attach-method-envelope target handlers backend (factory))
           factory)))))
 
 

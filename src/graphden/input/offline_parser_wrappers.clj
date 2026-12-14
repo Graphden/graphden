@@ -130,10 +130,11 @@
                                     (when (and (= [request] target-path) expression-kind)
                                       (keep #(:ref-fn-id (row-ids %)) (butlast scope-path))))) rows)
         inherited (into #{} (mapcat :parent-ids) (:fn source))]
-    (when (:transport layout)
-      (with-schema
-        #(into {} (keep (fn [owner] (when-let [claim (wrapper-claim layout owner)] [owner claim])))
-               (remove (some-fn blocked inherited) (sort (candidate-owners graph source))))))))
+    {:layout layout
+     :claims (when (:transport layout)
+               (with-schema
+                 #(into {} (keep (fn [owner] (when-let [claim (wrapper-claim layout owner)] [owner claim])))
+                        (remove (some-fn blocked inherited) (sort (candidate-owners graph source))))))}))
 
 
 (defn- stamp-row
@@ -144,20 +145,23 @@
 
 (defn- install
   [source plan with-schema history root]
-  (let [claims (wrapper-claims source plan with-schema history root)
+  (let [{:keys [claims layout]} (wrapper-claims source plan with-schema history root)
         captured (into {} (map (fn [[owner {:keys [shape]}]] [owner shape])) claims)
         edges (into {} (keep (fn [{:keys [id ref-fn-id]}] (when ref-fn-id [id ref-fn-id]))) (get-in plan [:additions :input-binding]))
         base-members (group-by :fn-id (get-in plan [:additions :fn-slot]))]
     (reduce-kv
       (fn [plan owner {:keys [type-id shape stamp]}]
         (let [position (inc (reduce max -1 (keep :position (base-members type-id))))
-              shorten (fn [[scope path :as original]]
-                        (or (some (fn [n]
-                                    (let [callee (edges (nth scope (dec n)))]
-                                      (when (contains? (captured callee) [(subvec scope n) path])
-                                        [(subvec scope 0 n) path])))
-                                  (range 1 (count scope)))
-                            original))
+              shorten (fn [[scope path]]
+                        (let [scope (or (some (fn [n]
+                                                (let [callee (edges (nth scope (dec n)))]
+                                                  (when (contains? (captured callee) [(subvec scope n) path])
+                                                    (subvec scope 0 n))))
+                                              (range 1 (count scope)))
+                                        scope)
+                              existing (some #(when (projected-wrapper? layout scope path %) (subvec scope 0 %))
+                                             (range 1 (count scope)))]
+                          [(or existing scope) path]))
               requests (into #{} (map shorten) shape)
               member {:id (migration/derived-id :json-wrapper-member owner request)
                       :fn-id type-id :slot-id request :position position}

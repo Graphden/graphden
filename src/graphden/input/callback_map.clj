@@ -257,11 +257,18 @@
          (= id (migration/derived-id :archived-reference-query-owner-ids fn-id scope-path target-path)))))
 
 
+(defn- reference-query-target-reader?
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (when (and (reference-index-owners fn-id) (forwarding-source row))
+    (= id (migration/derived-id :archived-reference-query-target fn-id scope-path target-path))))
+
+
 (defn branch-reader?
   "Recognize an exact generated read or default in versioned queries."
   [{:keys [id fn-id scope-path target-path] :as row}]
   (and (seq scope-path)
-       (or (branch-default-reader? row) (reference-index-reader? row) (reference-owner-ids-reader? row)
+       (or (branch-default-reader? row) (reference-index-reader? row)
+           (reference-owner-ids-reader? row) (reference-query-target-reader? row)
            (and (forwarding-source row)
                 (some #(= id (migration/derived-id % fn-id scope-path target-path)) (branch-reader-kinds fn-id))))))
 

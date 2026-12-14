@@ -249,8 +249,9 @@
                copied (types/attach-record-field-copies source counted)
                resolved (version-resolution/replay source copied original trusted)
                indexed (reference-owners/replay source resolved original trusted)
-               owner-queries (reference-owners/replay-query-owner-ids source indexed original)]
-           (callback-maps/replay-branch-forwarding source owner-queries)))
+               owner-queries (reference-owners/replay-query-owner-ids source indexed original)
+               target-queries (reference-owners/replay-query-targets source owner-queries original trusted)]
+           (callback-maps/replay-branch-forwarding source target-queries)))
       inherited)))
 
 

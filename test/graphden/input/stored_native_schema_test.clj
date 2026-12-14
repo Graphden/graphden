@@ -18,7 +18,8 @@
     [graphden.schema.graph.schema :as schema]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.protocol.core :as sp]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (use-fixtures :each (fn [run] (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})] (run))))
@@ -66,6 +67,23 @@
 (defn- code
   [f]
   (try (f) (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))
+
+
+(deftest a-borrowed-nullable-id-retains-its-stored-domain
+  (let [[upstream upstream-type declaration field-id member] (repeatedly 5 random-uuid)
+        physical (ids/primitive-fn-id :any)
+        domain [:union :null :uuid]
+        field {:id field-id :name :target :type-id physical :type :any :required false}
+        constraint [receipt/tag [[(str field-id) (str physical) (str member) 0 domain]]]
+        ctx (native/execution-context
+              {:fns {upstream {:input-type-fn-id upstream-type} declaration {:constraint constraint}}}
+              {upstream {:native-schema (native/schema upstream [field] '{:target a} physical :bool)}})
+        contract {:type-id declaration :type {:target domain} :fields [(assoc field :type domain)]}]
+    (is (= contract (native/input-contract ctx contract)))
+    (is (= :native-field-schema-mismatch
+           (code #(native/input-contract (update-in ctx [:fns declaration] dissoc :constraint) contract))))
+    (is (= :native-field-schema-mismatch
+           (code #(native/input-contract (assoc-in ctx [:fns upstream :input-type-fn-id] declaration) contract))))))
 
 
 (deftest record-parent-contributes-input-without-competing-with-native-implementation

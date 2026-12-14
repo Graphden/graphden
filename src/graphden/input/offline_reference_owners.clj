@@ -2,10 +2,13 @@
   "Restore the version-aware reference readers' captured owner indexes."
   (:require
     [graphden.executor.compile.lookups :as lookups]
+   [graphden.executor.compile.surface :as surface]
+   [graphden.input.compile :as compile]
    [graphden.input.migration :as migration]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-ordinary-captures :as ordinary]
    [graphden.input.offline-scoped :as scoped]
+   [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]))
@@ -115,6 +118,130 @@
    :projection-path [source-field] :projection-scope-path []})
 
 
+(defn- query-source
+  [source plan {:keys [graph latest] :as history}]
+  (let [[branch & siblings] (:branch source)]
+    (when (and graph latest (uuid? (:id branch)) (empty? siblings) (nil? (:base-branch-id branch))
+               (empty? (:branch-merge source)))
+      (let [index (ordinary/index-target source plan)
+            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
+        {:index index :history history :original (graph latest)
+         :list-uses (scoped/list-uses source (:by-id index) lists (:id branch))
+         :stamps {:branch (:id branch) :writers (group-by :binding-id (:binding-version source))
+                  :functions (group-by :fn-id (:fn-version source))}}))))
+
+
+(defn- target-readers
+  [graph owner]
+  (when (= #{:target-fn-id} (:accepted (surface/surface-names owner graph)))
+    (let [readers (set (:readers (routes/supplied-reader-ownership graph owner :target-fn-id)))
+          absent (set (:readers (routes/absent-reader-ownership graph owner)))]
+      (when (every? absent readers) readers))))
+
+
+(defn- target-relays
+  [{:keys [index list-uses history stamps]} owner root-read-addresses field]
+  (let [positions (reduce (fn [out [scope path :as address]]
+                            (reduce (fn [out size]
+                                      (let [prefix (subvec scope 0 size)
+                                            suffix (subvec scope size)
+                                            callee (get-in index [:by-id (peek prefix) :ref-fn-id])]
+                                        (if callee
+                                          (update out [prefix callee] (fnil assoc {}) [suffix path] address)
+                                          out)))
+                                    out (range 1 (count scope))))
+                          {} root-read-addresses)]
+    (reduce-kv
+      (fn [relays [prefix callee] readers]
+        (let [declaration (get-in index [:fns callee :input-type-fn-id])
+              slots (get-in index [:members declaration])]
+          (if (and (not= owner callee) (some #(= field (:slot-id %)) slots))
+            (let [[stamp & later] (get-in stamps [:functions callee])
+                  original (when (and (empty? later) (= (:branch stamps) (:branch-id stamp)) (nil? (:deleted-at stamp)))
+                             (stable-readers history stamp #(target-readers % callee)))
+                  expected (into #{} (map (partial read-address list-uses)) original)
+                  existing (into #{} (keep (fn [{:keys [scope-path target-path] :as row}]
+                                            (when (and (= ["projection" [] [field] false]
+                                                          ((juxt :expression-kind :projection-scope-path :projection-path :value-present) row))
+                                                       (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal])))
+                                              [scope-path target-path])))
+                                 (get-in index [:bindings callee]))]
+              (if (and (seq original) (= (set (keys readers)) expected existing))
+                (reduce (fn [out address] (update out address (fnil conj []) [prefix [field]]))
+                        relays (vals readers))
+                relays))
+            relays)))
+      {} positions)))
+
+
+(defn- target-claim
+  [{:keys [index list-uses history stamps] :as data} graph owner]
+  (let [[stamp & later] (get-in stamps [:functions owner])
+        descriptor (get-in index [:fns owner :input-type-fn-id])
+        members (get-in index [:members descriptor])
+        entries (filterv #(= :target-fn-id (:ext-name %)) (surface/surface-entries owner graph))
+        where-field (:slot-id (first entries))
+        children (get-in graph [:children-by-fn owner])
+        target-field? #(= "target-fn-id" (get-in index [:fields (:slot-id %) :name]))
+        [child-member & more] (into [] (comp (map #(get-in index [:fns % :input-type-fn-id]))
+                                           (mapcat #(get-in index [:members %]))
+                                           (filter target-field?)) children)
+        field (:slot-id child-member)
+        original-type (get-in index [:fields where-field :type-fn-id])
+        physical (ids/primitive-fn-id :any)]
+    (when (and stamp (empty? later) (= (:branch stamps) (:branch-id stamp)) (nil? (:deleted-at stamp))
+               (uuid? descriptor) (= 1 (count entries)) (uuid? field) (empty? more)
+               (= "target-fn-id" (get-in index [:fields where-field :name]))
+               (= [:union :null :uuid] (get-in index [:fns original-type :constraint]))
+               (= physical (get-in index [:fields field :type-fn-id]))
+               (false? (get-in index [:fields field :required])) (nil? (:input-default child-member))
+               (not-any? target-field? members))
+      (when-let [readers (stable-readers history stamp #(target-readers % owner))]
+        (let [addresses (into #{} (map (partial read-address list-uses)) readers)
+              relay (target-relays data owner addresses where-field)
+              destinations (into #{} (map (fn [address]
+                                            (or (first (sort-by (comp count first) (relay address))) address)))
+                                 addresses)]
+          {:owner owner :stamp stamp :name "target-fn-id"
+           :child-member child-member :physical physical
+           :member {:id (ids/fn-slot-id descriptor field) :fn-id descriptor :slot-id field
+                    :input-default {:value nil}}
+           :position (inc (reduce max -1 (keep :position members)))
+           :reads (mapv (partial query-projection :archived-reference-query-target owner field)
+                        (sort destinations))})))))
+
+
+(defn- default-target-members
+  [index plan claims]
+  (let [children (mapv :child-member claims)
+        versions (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
+        members (into {} (map (juxt :id identity)) (get-in plan [:additions :fn-slot]))
+        physical-fields (into {} (map (fn [{:keys [physical member]}]
+                                        [(:slot-id member) {:type [:union :null :uuid] :physical physical}]))
+                              claims)
+        child-ids (set (map :id children))
+        typed-ids (into child-ids (map (comp :id :member)) claims)
+        stamp-keys [:branch-id :change-id :change-revision]
+        copy-keys [:fn-id :slot-id :position :input-default]
+        default-nil (fn [key rows]
+                      (mapv #(if (child-ids (key %)) (assoc % :input-default {:value nil}) %) rows))]
+    (when (every? (fn [{:keys [child-member stamp]}]
+                    (let [id (:id child-member)
+                          [version & later] (versions id)
+                          input (:fn-id child-member)
+                          existing (receipt/entries (get-in index [:fns input :constraint]))]
+                      (and (= child-member (members id)) version (empty? later) (nil? (:deleted-at version))
+                           (= (mapv stamp stamp-keys) (mapv version stamp-keys))
+                           (= (mapv child-member copy-keys) (mapv version copy-keys))
+                           (not-any? #(= (:slot-id child-member) (:field-id %)) existing))))
+                  claims)
+      (borrowed/attach
+        (-> plan
+            (update-in [:additions :fn-slot] (partial default-nil :id))
+            (update-in [:additions :fn-slot-version] (partial default-nil :fn-slot-id)))
+        (filter #(typed-ids (:id %)) (vals members)) physical-fields))))
+
+
 (defn- owner-id-query-read
   [{:keys [index list-uses history stamps]} original owner]
   (let [field (ids/slot-id (crud :_owner-fn-ids-empty?) :owner-fn-ids)
@@ -137,24 +264,39 @@
 
 (defn replay-query-owner-ids
   "Pass the original calculated owner IDs to the version-aware identity query."
-  [source plan {:keys [graph latest] :as history}]
-  (let [[branch & siblings] (:branch source)]
-    (if (and graph latest (uuid? (:id branch)) (empty? siblings) (nil? (:base-branch-id branch))
-             (empty? (:branch-merge source)))
-      (let [index (ordinary/index-target source plan)
-            original (graph latest)
-            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-            data {:index index :history history
-                  :list-uses (scoped/list-uses source (:by-id index) lists (:id branch))
-                  :stamps {:branch (:id branch) :writers (group-by :binding-id (:binding-version source))
-                           :functions (group-by :fn-id (:fn-version source))}}
-            reads (mapv (partial owner-id-query-read data original)
-                        (map crud [:_ref-owner-bind-owner-index :_resolver-owner-bind-owner-index
-                                   :_ref-owner-item-owner-fn-index]))]
-        (or (when (every? some? reads)
-              (reduce (fn [out [stamp row]]
-                        (let [added (ordinary/append-archived-projection out index stamp row)]
-                          (if (identical? added out) (reduced nil) added)))
-                      plan reads))
-            plan))
-      plan)))
+  [source plan history]
+  (or (when-let [{:keys [index original] :as data} (query-source source plan history)]
+        (let [reads (mapv (partial owner-id-query-read data original)
+                          (map crud [:_ref-owner-bind-owner-index :_resolver-owner-bind-owner-index
+                                     :_ref-owner-item-owner-fn-index]))]
+          (when (every? some? reads)
+            (reduce (fn [out [stamp row]]
+                      (let [added (ordinary/append-archived-projection out index stamp row)]
+                        (if (identical? added out) (reduced nil) added)))
+                    plan reads))))
+      plan))
+
+
+(defn- checked-target?
+  [index trusted owner]
+  (try
+    (let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen owner index) owner trusted)]
+      (= [[:target-fn-id false [:union :null :uuid]]]
+         (mapv (juxt :name :required :type) (get-in analysis [:public-input :root :fields]))))
+    (catch clojure.lang.ExceptionInfo error
+      (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        false
+        (throw error)))))
+
+
+(defn replay-query-targets
+  "Recover the original optional target for all three versioned reverse queries."
+  [source plan history trusted]
+  (or (when-let [{:keys [index original] :as data} (query-source source plan history)]
+        (let [claims (mapv (partial target-claim data original) (sort index-owners))]
+          (when (every? some? claims)
+            (when-let [declared (ordinary/install-group source plan claims (constantly true))]
+              (when-let [typed (default-target-members index declared claims)]
+                (when (every? (partial checked-target? (ordinary/index-target source typed) trusted) index-owners)
+                  typed))))))
+      plan))

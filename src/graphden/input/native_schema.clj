@@ -8,6 +8,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
+    [graphden.types.field-receipt :as receipt]
     [graphden.types.nominal :as nominal]))
 
 
@@ -82,21 +83,35 @@
       (types/union-type? structural) (assoc :alternatives (vec (types/union-members structural))))))
 
 
+(defn- borrowed-nullable-id?
+  [ctx contract field {:keys [type-id physical rich binder-owner]}]
+  (let [declaration (:type-id contract)
+        domain [:union :null :uuid]]
+    (and (uuid? declaration) (types/type-var? rich) (= :any physical)
+         (= type-id (ids/primitive-fn-id :any) (:type-id field))
+         (= domain (:type field))
+         (not= declaration (get-in ctx [:fns binder-owner :input-type-fn-id]))
+         (some #(= [(:id field) type-id domain] ((juxt :field-id :type-id :type) %))
+               (receipt/entries (get-in ctx [:fns declaration :constraint]))))))
+
+
 (defn input-contract
   "Apply the validated ABI field view to base and unchanged inherited fields."
   [ctx contract]
   (reduce (fn [contract field]
-            (if-let [{:keys [type-id physical rich]} (get-in ctx [::fields (:id field)])]
-              (do
-                (when-not (and (= type-id (:type-id field))
-                               (or (= physical (:type field))
-                                   ;; A published field revision can be present at the native owner
-                                   ;; while an inherited member still sees the same physical slot.
-                                   (and (= physical rich)
-                                        (= (:type (descriptor/resolve-descriptor ctx type-id))
-                                           (:type field)))))
-                  (context/reject! :native-field-schema-mismatch {:field-id (:id field)}))
-                (descriptor/update-node contract [(:id field)] #(rich-node % rich)))
+            (if-let [{:keys [type-id physical rich] :as abi} (get-in ctx [::fields (:id field)])]
+              (cond
+                (borrowed-nullable-id? ctx contract field abi)
+                contract
+
+                (and (= type-id (:type-id field))
+                     (or (= physical (:type field))
+                         ;; An inherited member can retain the original physical view of a revised native field.
+                         (and (= physical rich)
+                              (= (:type (descriptor/resolve-descriptor ctx type-id)) (:type field)))))
+                (descriptor/update-node contract [(:id field)] #(rich-node % rich))
+
+                :else (context/reject! :native-field-schema-mismatch {:field-id (:id field)}))
               contract)) contract (:fields contract)))
 
 

@@ -108,7 +108,7 @@
     (let [name (parse/normalize-ref ref name->id module)
           producer (get defs-by-name name)
           declared (when producer (some :return-type (reverse (ordered-ancestry producer defs-by-name))))]
-      (when-not (and producer (or (= :any declared) (= type declared)
+      (when-not (and producer (or (and (= :any declared) (not= :jsonb type)) (= type declared)
                                   (checked-position-operand? context producer declared target type form)))
         (reject! :list-reference-type-evidence-required)))))
 

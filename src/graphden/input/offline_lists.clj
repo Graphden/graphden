@@ -45,8 +45,50 @@
 (def ^:private item-shape [:binding-id :position :value :ref-fn-id :literal])
 
 
+(defn- mcp-json-item
+  [{:keys [graph prepared binding-versions owner-versions root-branch]} binding definition form]
+  (let [mcp (partial ids/fn-id "app.mcp")
+        {:keys [ref type] :as item} (get (source-list/items form) 2)
+        producer (get-in prepared [:name->id ref])
+        coalesce (ids/fn-id "core.logic" :coalesce)
+        lookup (ids/fn-id "core.collections" :get)
+        parser (ids/fn-id "web.crud" :parse-json-body)
+        stamp (juxt :branch-id :change-id :change-revision)
+        origin (stamp (earliest (binding-versions (:id binding))))
+        stable? (fn [versions columns row]
+                  (let [[version & later] (versions (:id row))]
+                    (and row version (empty? later) (nil? (:org-id row)) (nil? (:deleted-at version))
+                         (= root-branch (:branch-id version)) (= origin (stamp version))
+                         (migration/same-edn? (mapv row columns) (mapv version columns)))))
+        ref-row (fn [id] [false nil id])
+        literal-row (fn [value] [true value nil])
+        nodes [[producer coalesce {:value (ref-row (mcp :_mcp-exec-args)) :default (literal-row {})}]
+               [(mcp :_mcp-exec-args) lookup {:coll (ref-row (mcp :_mcp-tool-args)) :key (literal-row :args) :default (literal-row {})}]
+               [(mcp :_mcp-tool-args) lookup {:coll (ref-row (mcp :_mcp-params)) :key (literal-row :arguments) :default (literal-row {})}]
+               [(mcp :_mcp-params) lookup {:coll (ref-row (mcp :_mcp-body)) :key (literal-row :params) :default (literal-row {})}]
+               [(mcp :_mcp-body) parser {}]]
+        columns [:fn-id :slot-id :value-present :value :ref-fn-id :type-override-fn-id
+                 :list-append :list-closed :terminal :resolver-fn-id :required]]
+    (when (and (= :jsonb type) (= #{:ref :type} (set (keys item))) (keyword? ref) (uuid? producer)
+               (= [(:fn-id binding) (:namespace definition) (:parent definition)]
+                  [(mcp :_mcp-exec-parsed) "app.mcp" :execute-parsed-record])
+               (every? (fn [[owner parent args]]
+                         (let [fn-row (get-in graph [:fn-map owner])
+                               rows (get-in graph [:bindings-by-fn owner])]
+                           (and (= [parent] (:parent-ids fn-row))
+                                (nil? (:return-type-fn-id fn-row))
+                                (stable? owner-versions [:name :return-type-fn-id :constraint :lambda-params] fn-row)
+                                (= (count args) (count rows))
+                                (every? (fn [[port expected]]
+                                          (let [row (get-in graph [:binding-by-fn-slot [owner (ids/slot-id parent port)]])]
+                                            (and row (= expected (mapv row [:value-present :value :ref-fn-id]))
+                                                 (not-any? some? (map row (drop 5 columns)))
+                                                 (stable? binding-versions columns row)))) args)))) nodes))
+      true)))
+
+
 (defn- immutable-reference-types
-  [{:keys [definitions prepared graph namespaces item-versions binding-versions owner-versions root-branch]}
+  [{:keys [definitions prepared graph namespaces item-versions binding-versions owner-versions root-branch] :as context}
    {:keys [id fn-id slot-id] :as binding} items]
   (let [definition (definitions fn-id)
         module (:namespace definition)
@@ -67,7 +109,12 @@
                                               (= (mapv item item-shape) (mapv % item-shape))) history))))
                        items))
       (try
-        (source-list/check-reference-types! prepared module slot-id form)
+        (let [json-item? (mcp-json-item context binding definition form)
+              checked (fn [items] (update items 2 dissoc :type))]
+          (source-list/check-reference-types! prepared module slot-id
+                                              (cond (not json-item?) form
+                                                    (vector? form) (checked form)
+                                                    :else (update form :append checked))))
         (let [raw (mapv #(assoc (select-keys % (conj item-shape :id)) :kind :binding-list-item) items)
               original (builder/source-fragment (assoc (dissoc binding :org-id) :kind :binding) raw form
                                                 (source-list/field-names (:name->id prepared) module form))]

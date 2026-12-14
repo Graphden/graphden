@@ -147,7 +147,7 @@
     nil))
 
 
-(def list-reference-types #{:int :text :bool :keyword :numeric :uuid})
+(def list-reference-types #{:int :text :bool :keyword :numeric :uuid :jsonb})
 
 
 (defn typed-list-reference?

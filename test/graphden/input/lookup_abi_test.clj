@@ -222,7 +222,10 @@
                    [getter (:coll paths)] {:op :invoke :scope producer :target-id producer-id}}
         expressions (assoc arguments address {:op :read :source source} source {:op :invoke :scope getter :target-id native})
         scopes {getter abi producer facts}
-        analysis {:scopes {[] {:bindings {address {:reference {:mode :projection :source source} :expected-type type}}}
+        projection (fn [[owner path :as source]]
+                     {:reference {:mode :projection :source source} :expected-type type
+                      :expression {:kind :projection :scope owner :path path}})
+        analysis {:scopes {[] {:bindings {address (projection source)}}
                            (second getter) {:fn-id native :signature-source abi}
                            (second producer) {:fn-id producer-id :signature-source facts :signature {:return {:paths type}}}}}
         prove #(lookup/projected-dictionary-result analysis % scopes address type)]
@@ -233,7 +236,15 @@
                    (assoc-in expressions [address :source] [scope [(random-uuid)]])]]
       (is (nil? (prove drift))))
     (is (nil? (lookup/projected-dictionary-result (assoc-in analysis [:scopes (second producer) :signature :return] {:paths :text})
-                                                  expressions scopes address type)))))
+                                                  expressions scopes address type)))
+    (let [alias [scope [(random-uuid)]]
+          through-alias (-> analysis
+                            (assoc-in [:scopes [] :bindings address] (projection alias))
+                            (assoc-in [:scopes [] :bindings alias] (projection source)))
+          cells (-> expressions (assoc-in [address :source] alias) (assoc alias {:op :read :source source}))
+          check #(lookup/projected-dictionary-result through-alias % scopes address type)]
+      (is (= type (check cells)))
+      (is (nil? (check (assoc-in cells [alias :nil-when-absent?] true)))))))
 
 
 (deftest projected-dictionary-can-use-the-checked-lookup-result-of-a-jsonb-field

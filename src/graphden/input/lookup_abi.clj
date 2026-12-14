@@ -632,12 +632,26 @@
     (= (select-keys implementation abi-fields) (select-keys (:signature-source node) abi-fields))))
 
 
+(defn- dictionary-projection-source
+  [analysis expressions address expected]
+  (loop [at address seen #{}]
+    (let [{:keys [op source nil-when-absent?]} (get expressions at)
+          {:keys [expression reference expected-type]}
+          (get-in analysis [:scopes (second (first at)) :bindings at])]
+      (when (and (= :read op) (not (seen at)) (not nil-when-absent?)
+                 (= expected expected-type)
+                 (= [:projection source] ((juxt :mode :source) reference))
+                 (= {:kind :projection :scope (first source) :path (second source)} expression))
+        (if (= :read (get-in expressions [source :op]))
+          (recur source (conj seen at))
+          source)))))
+
+
 (defn projected-dictionary-result
   "Retain the declared dictionary check when a projected initializer reads
    this exact field from a typed native result and defaults to an empty map."
   [analysis expressions scopes address expected]
-  (let [{:keys [op source]} (get expressions address)
-        reader (get-in analysis [:scopes (second (first address)) :bindings address])
+  (let [source (dictionary-projection-source analysis expressions address expected)
         {read-op :op scope :scope target :target-id} (get expressions source)
         node (get-in analysis [:scopes (second scope)])
         {:keys [base-fn-id root-entry argument-paths]} (:signature-source node)
@@ -648,9 +662,7 @@
         native (:signature-source produced)
         result (get-in produced [:signature :return])
         id (ids/fn-id "core.collections" :get)]
-    (when (and (= :read op) (= source (get-in reader [:reference :source]))
-               (= :projection (get-in reader [:reference :mode])) (= expected (:expected-type reader))
-               (types/map-type? expected) (not (types/type-any? types/type-var? expected))
+    (when (and (types/map-type? expected) (not (types/type-any? types/type-var? expected))
                (= :invoke read-op coll-op) (= target (:fn-id node)) (verified-native? node (get scopes scope))
                (= id base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
                (= {:argument :coll :path [(ids/slot-id id :coll)]} (collection-argument root-entry 'a))

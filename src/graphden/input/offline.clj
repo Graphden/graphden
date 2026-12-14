@@ -23,6 +23,7 @@
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
+    [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
     [graphden.input.offline-inspector :as inspector]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
@@ -255,12 +256,14 @@
                dispatch (parser-wrappers/replay-form-dispatch source target-queries original)
                delete-ports (delete-guards/replay source dispatch original)
                delete-request (callback-maps/replay-delete-request source delete-ports)
-               forwarded (callback-maps/replay-branch-forwarding source delete-request)]
-           (positional-callbacks/replay source forwarded original trusted
-                                        (conj (mapv (partial ids/fn-id "app.routes")
-                                                    [:partial-provenance :partial-mismatch-explainer
-                                                     :partial-type-name-datalist])
-                                              (ids/fn-id "app.forms" :slot-type-provenance)))))
+               forwarded (callback-maps/replay-branch-forwarding source delete-request)
+               editor-callbacks (positional-callbacks/replay
+                                  source forwarded original trusted
+                                  (conj (mapv (partial ids/fn-id "app.routes")
+                                              [:partial-provenance :partial-mismatch-explainer
+                                               :partial-type-name-datalist])
+                                        (ids/fn-id "app.forms" :slot-type-provenance)))]
+           (inheritance-presentation/replay source editor-callbacks original trusted)))
       inherited)))
 
 

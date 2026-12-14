@@ -50,7 +50,8 @@
         dependents (reduce-kv (fn [result scope dependencies]
                                 (reduce #(update %1 %2 (fnil conj #{}) scope) result dependencies))
                               {} dependencies)
-        sorted-paths #(into (sorted-set-by (fn [a b] (compare (mapv str a) (mapv str b)))) %)]
+        scope-key (memoize #(mapv str %))
+        sorted-paths #(into (sorted-set-by (fn [a b] (compare (scope-key a) (scope-key b)))) %)]
     (loop [pending dependencies
            ready (sorted-paths (keep (fn [[scope dependencies]] (when (empty? dependencies) scope)) dependencies))
            result []]

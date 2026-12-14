@@ -128,6 +128,13 @@
 (def ^:private string-join-path [(ids/slot-id string-join-id :parts)])
 
 
+(defn- dependency-at
+  [{:keys [dependencies] ::surface/keys [dependency-indices]} address]
+  (if dependency-indices
+    (get dependencies (get dependency-indices address))
+    (some #(when (= address (:from %)) %) dependencies)))
+
+
 (defn- nonblank-join?
   [graph scope {:keys [base-fn-id root-entry argument-paths]}]
   (when (and (= string-join-id base-fn-id (:fn-id root-entry))
@@ -137,7 +144,7 @@
     (let [address [scope string-join-path]
           bound (get-in graph [:scopes (second scope) :bindings address])
           {:keys [binding-id origin-fn-id]} bound
-          {:keys [to target-fn-id mode]} (some #(when (= address (:from %)) %) (:dependencies graph))
+          {:keys [to target-fn-id mode]} (dependency-at graph address)
           node (get-in graph [:scopes (second to)])
           builder (:signature-source node)
           {:keys [owner-id operands]} (:generated-list builder)]
@@ -165,7 +172,7 @@
 (defn- reference-fact
   [graph {:keys [address expression reference dispatch-type expected-type] :as binding}]
   (let [mode (:mode reference)
-        target-scope (:to (first (filter #(= address (:from %)) (:dependencies graph))))
+        target-scope (:to (dependency-at graph address))
         target-node (get-in graph [:scopes (second target-scope)])
         signature (reference-signature graph target-scope expected-type)
         reference (cond

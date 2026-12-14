@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.structured-run :as structured-run]
     [graphden.executor.composition.core :as composition]
+    [graphden.executor.compile.surface :as surface]
     [graphden.executor.context :as context]
     [graphden.executor.interface :as executor]
     [graphden.executor.runtime :as runtime]
@@ -39,6 +40,27 @@
     (is (proven? (proof current) 10))
     (is (false? (proven? (proof changed) 10)))
     (is (false? (proven? (proof current) 30)))))
+
+
+(deftest nested-forwarding-can-follow-one-renamed-public-parameter
+  (let [[owner alias source native] (repeatedly 4 random-uuid)
+        input {:ext-name :outcome :slot-id source}
+        reader {:fn-id owner :slot-id source :uses [(random-uuid)] :callbacks []}
+        observe (fn [_ _ _ _ args _ _]
+                  {:readers #{reader}
+                   :origin (if (contains? args :outcome)
+                             {:kind :supplied :input-key source :value (:outcome args)}
+                             {:kind :absent})})
+        checked? (fn [entries]
+                   (with-redefs-fn {#'surface/surface-names (constantly {:accepted #{:outcome}})
+                                    #'surface/surface-entries (constantly entries)
+                                    #'paths/observations observe}
+                     #(seq (#'paths/reader-observations
+                             {:graph {} :nested-receiver {:source source :native native}}
+                             owner alias source :envelope true))))]
+    (is (checked? [input]))
+    (is (nil? (checked? [(assoc input :slot-id (random-uuid))])))
+    (is (nil? (checked? [input (assoc input :ext-name :other)])))))
 
 
 (deftest late-forwarding-keeps-the-rename-diagnostic-when-the-address-is-occupied

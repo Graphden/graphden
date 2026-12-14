@@ -175,17 +175,21 @@
 
 
 (defn- reader-observations
-  [{:keys [graph] :as ctx} owner alias source field declaring?]
+  [{:keys [graph nested-receiver] :as ctx} owner alias source field declaring?]
   (let [accepted (:accepted (surface/surface-names owner graph))
         entries (surface/surface-entries owner graph)
+        parameter (or (accepted field)
+                      (when nested-receiver
+                        (let [[entry & others] (filter #(= source (:slot-id %)) entries)]
+                          (when (empty? others) (accepted (:ext-name entry))))))
         marker (Object.)
         read #(observations ctx owner alias source % marker entries)]
-    (if (accepted field)
-      (free-observations read accepted entries field marker)
+    (if parameter
+      (free-observations read accepted entries parameter marker)
       (when-not declaring?
         (or (reference-observations ctx owner alias source entries accepted)
             (bound-data-observations ctx owner alias read accepted)
-            (when (:nested-receiver ctx)
+            (when nested-receiver
               (focused-literals ctx owner alias source entries accepted)))))))
 
 

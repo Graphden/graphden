@@ -47,9 +47,11 @@
               root (ids/fn-id "app.common.tests" :_t-get-route)
               method-map (ids/fn-id "app.common" :method-map)
               route (ids/fn-id "app.common" :route)
+              bare-type (ids/primitive-fn-id :any)
               alias (ids/slot-id method-map :handler)
               member (ids/fn-slot-id method-map alias)
               new-ctx #(context/create-context {:storage storage :base-fns implementations})]
+          (is (= "any" (get-in (sp/read-entities storage :fn [bare-type]) [bare-type :name])))
           (composition/write-records! storage records (loader/sync-namespaces! storage (set (map :namespace forms))))
           (let [before (calls-after-route-returns #(executor/execute-with-named-args (new-ctx) root {}))
                 requests (atom [])

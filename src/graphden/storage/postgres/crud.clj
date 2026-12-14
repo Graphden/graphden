@@ -490,16 +490,11 @@
                                                                          (read-plan/by-ids entity-name chunk)
                                                                          {:quoted true}))
                                                       (chunk-rows ids 1))
-                                         ;; Decode WITHOUT field-specs on purpose: the
-                                         ;; versioned-resolution + compile paths that call
-                                         ;; `read-entities` (versioning/storage/*) rely on the
-                                         ;; raw-shape base row, then overlay version data /
-                                         ;; re-decode themselves. Passing `fields` here (as
-                                         ;; `query-entities` does) double-processes jsonb and
-                                         ;; corrupts the compiled graph — 27 executor tests
-                                         ;; (record/list-type, :fix recursion, versioned-rows)
-                                         ;; break. `fields` is still used for ref-many below.
-                                         records (mapv codec/row->entity rows)
+                                         ;; Keep the raw JSONB shape for version overlays. Fn names
+                                         ;; still need their text spec so bare types such as "any"
+                                         ;; do not get decoded as value-kind enum keywords.
+                                         text-fields (when (= :fn entity-name) (select-keys fields [:name]))
+                                         records (mapv #(codec/row->entity % text-fields) rows)
                                          populated (if (and fields (junction/has-ref-many? fields))
                                                      (junction/populate-ref-many-fields ds entity-name records fields)
                                                      records)]

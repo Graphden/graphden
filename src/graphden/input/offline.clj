@@ -254,8 +254,10 @@
                target-queries (reference-owners/replay-query-targets source owner-queries original trusted)
                dispatch (parser-wrappers/replay-form-dispatch source target-queries original)
                delete-ports (delete-guards/replay source dispatch original)
-               delete-request (callback-maps/replay-delete-request source delete-ports)]
-           (callback-maps/replay-branch-forwarding source delete-request)))
+               delete-request (callback-maps/replay-delete-request source delete-ports)
+               forwarded (callback-maps/replay-branch-forwarding source delete-request)]
+           (positional/replay source forwarded original trusted
+                              (mapv (partial ids/fn-id "app.routes") [:partial-provenance :partial-mismatch-explainer]))))
       inherited)))
 
 

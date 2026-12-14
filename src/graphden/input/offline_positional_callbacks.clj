@@ -145,8 +145,12 @@
 
 
 (defn- callback-abis
-  [analysis]
-  (update-vals (:closures analysis) #(select-keys % [:parameters :call-sites :callable-type])))
+  ([analysis] (callback-abis analysis #{}))
+  ([analysis restored-readers]
+   (update-vals (:closures analysis)
+                #(cond-> (select-keys % [:parameters :call-sites :callable-type])
+                   (and (seq restored-readers) (seq (:call-sites %)))
+                   (update :call-sites (fn [sites] (filterv (complement (comp restored-readers :target)) sites)))))))
 
 
 (defn- no-captured-reader-left?
@@ -170,7 +174,9 @@
   (let [targets (into #{} (mapcat :removed) claims)]
     (and (= :checked (:status before) (:status after))
          (= (:dependencies before) (:dependencies after))
-         (= (callback-abis before) (callback-abis after))
+         ;; A proved positional read may also have been exposed to an outer
+         ;; callback. It now receives the argument from its checked projection.
+         (= (callback-abis before targets) (callback-abis after))
          (lexical/surviving-leaves-match? before after targets)
          (same-public-inputs? graph root after)
          (no-captured-reader-left? after targets)
@@ -181,6 +187,18 @@
                                      (get-in after [:scopes path :bindings address :expression])))
                                 targets)))
                  claims))))
+
+
+(defn- distinct-projections
+  [claims]
+  ;; Many mounted occurrences can prove the same physical writer and stamp.
+  ;; Retain every occurrence for verification and write that projection once.
+  (let [writes (into [] (distinct) (for [{:keys [rows stamp]} claims row rows] [stamp row]))
+        rows (mapv second writes)]
+    (when (and (seq rows) (= (count rows)
+                            (count (set (map :id rows)))
+                            (count (set (map (juxt :fn-id :scope-path :target-path) rows)))))
+      writes)))
 
 
 (defn- replay-root
@@ -199,14 +217,11 @@
         analyze #(:analysis (compile/analyze-stored (view/collect-frozen root (frozen-index %)) root trusted))
         before (analyze target)
         edges (set (map (juxt :binding-id :target-fn-id :to) (:dependencies before)))
-        claims (keep (partial proved-projections environment before edges) (:dependencies before))
-        writes (mapcat :rows claims)
-        live (set (map :id writes))]
-    (if (and (seq claims) (= (count live) (count writes))
-             (= (count writes) (count (set (map (juxt :fn-id :scope-path :target-path) writes)))))
-      (let [candidate (reduce (fn [p {:keys [rows stamp]}]
-                                (projections/install-projections p target rows [stamp]))
-                              plan claims)
+        claims (keep (partial proved-projections environment before edges) (:dependencies before))]
+    (if-let [writes (distinct-projections claims)]
+      (let [candidate (reduce (fn [p [stamp group]]
+                                (projections/install-projections p target (mapv second group) [stamp]))
+                              plan (sort-by (comp :id key) (group-by first writes)))
             after (analyze (migration/target-snapshot source candidate))]
         (if (verify original root before after claims)
           (assoc-in candidate [:mapping :positional-callback-captures root] (set (map :from claims)))

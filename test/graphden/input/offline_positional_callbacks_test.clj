@@ -51,3 +51,26 @@
     (is (= #{reader} (prove [[root [callback callee]] [item]] {})))
     (is (= #{reader renamed} (prove renamed {alias {:source-slot-id item}})))
     (is (= #{reader} (prove renamed {})))))
+
+
+(deftest repeated-occurrences-share-only-identical-stamped-projections
+  (let [[owner scope port id] (repeatedly 4 random-uuid)
+        row {:id id :fn-id owner :scope-path [scope] :target-path [port]}
+        stamp {:id (random-uuid)}
+        claim {:rows [row] :stamp stamp}
+        writes #'positional/distinct-projections]
+    (is (= [[stamp row]] (writes [claim claim])))
+    (is (nil? (writes [claim (assoc claim :stamp {:id (random-uuid)})])))
+    (is (nil? (writes [claim (assoc claim :rows [(assoc row :id (random-uuid))])])))))
+
+
+(deftest restored-inner-reader-is-removed-from-outer-callback-abi
+  (let [[closure outer restored] (repeatedly 3 random-uuid)
+        direct {:target outer :parameter :item :value-path []}
+        captured {:target restored :parameter :item :value-path []}
+        contract {:parameters [:item] :callable-type [:fn {:item :text} :text #{}]
+                  :call-sites [direct captured]}
+        analysis {:closures {closure contract}}]
+    (is (= {closure contract} (#'positional/callback-abis analysis)))
+    (is (= {closure (assoc contract :call-sites [direct])}
+           (#'positional/callback-abis analysis #{restored})))))

@@ -3,6 +3,7 @@
    computation provenance relative to one memoized target, never result values."
   (:require
     [graphden.input.capture :as capture]
+    [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
@@ -135,10 +136,11 @@
 
 
 (defn with-query-read-keys
-  "Keep one checked query per ID in the supplying request frame."
+  "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
   (let [entity-anchors (request-anchors closures)
-        execution-anchors (execution-request-anchors plan)]
+        execution-anchors (execution-request-anchors plan)
+        plan (execution-lookup/attach plan analysis)]
     (if (or (seq entity-anchors) (seq execution-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
@@ -164,13 +166,14 @@
 
 
 (defn invocation-input-key
-  "Use the live enclosing request cell for an already demanded entity read."
-  [{:keys [ir cells input-keys]} scope]
-  (if-let [{:keys [anchor id]} (get-in ir [:query-read-keys scope])]
-    (if-let [request (cells anchor)]
-      [::query-read request @(cells id)]
-      (ir/reject! :callback-outside-invocation {:scope scope}))
-    (input-keys scope)))
+  "Find the key for a checked read in the current request frame."
+  [{:keys [ir cells input-keys] :as frame} scope]
+  (or (execution-lookup/input-key frame scope)
+      (if-let [{:keys [anchor id]} (get-in ir [:query-read-keys scope])]
+        (if-let [request (cells anchor)]
+          [::query-read request @(cells id)]
+          (ir/reject! :callback-outside-invocation {:scope scope}))
+        (input-keys scope))))
 
 
 (defn- postgres-json?

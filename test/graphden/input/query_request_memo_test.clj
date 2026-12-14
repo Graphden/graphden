@@ -1,6 +1,7 @@
 (ns graphden.input.query-request-memo-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.memo :as memo]
     [graphden.packages.records.ids :as ids]))
 
@@ -49,3 +50,22 @@
                        (assoc-in plan [:expressions id :resolver-call?] true)]]
         (let [ir (memo/with-query-read-keys changed analysis)]
           (is (= :ordinary (key-for {:ir ir :input-keys {lookup :ordinary}}))))))))
+
+
+(deftest execute-lookups-share-a-fallback-only-when-the-selected-key-is-absent
+  (let [[first-lookup second-lookup anchor envelope selected] (repeatedly 5 random-uuid)
+        receipt {:anchor anchor :envelope envelope :selected-key selected}
+        untouched (fn [] (delay (throw (ex-info "Memo keys do not force request values" {}))))
+        frame {:ir {::execution-lookup/reads {first-lookup receipt second-lookup receipt}}
+               :cells {anchor (untouched) envelope (untouched)}
+               :supplied {envelope {}}
+               :input-keys {first-lookup :ordinary}}
+        key (memo/invocation-input-key frame first-lookup)]
+    (is (= key (memo/invocation-input-key frame second-lookup)))
+    (doseq [value [nil false]]
+      (is (= :ordinary (memo/invocation-input-key (assoc-in frame [:supplied envelope selected] value) first-lookup))))
+    (doseq [cell [anchor envelope]]
+      (is (not= key (memo/invocation-input-key (assoc-in frame [:cells cell] (untouched)) first-lookup))))
+    (is (not= key (memo/invocation-input-key
+                    (assoc-in frame [:ir ::execution-lookup/reads first-lookup :checks] [:jsonb]) first-lookup)))
+    (is (= :ordinary (memo/invocation-input-key (update-in frame [:cells] dissoc envelope) first-lookup)))))

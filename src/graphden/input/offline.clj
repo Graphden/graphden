@@ -47,6 +47,7 @@
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
+    [graphden.input.offline-version-resolution :as version-resolution]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
@@ -242,17 +243,17 @@
                private-refs (form-captures/replay-private-references source picked original trusted)
                private-values (form-captures/replay-remaining-private-values source private-refs original trusted)
                refinements (form-captures/replay-refinement-values source private-values original trusted)
-               named (form-captures/replay-empty-inputs source refinements original trusted)]
-           (execution-inputs/replay-signed-counts source named original trusted)))
+               named (form-captures/replay-empty-inputs source refinements original trusted)
+               counted (execution-inputs/replay-signed-counts source named original trusted)
+               copied (types/attach-record-field-copies source counted)]
+           (version-resolution/replay source copied original trusted)))
       inherited)))
 
 
 (defn- source-plan
   [source package-names]
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
-    (let [plan (->> (package-plan source package-names)
-                    (types/attach-record-field-copies source)
-                    (callback-maps/compact-selectors source))
+    (let [plan (callback-maps/compact-selectors source (package-plan source package-names))
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

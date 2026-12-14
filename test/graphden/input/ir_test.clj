@@ -10,6 +10,7 @@
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.lookup-abi :as lookup]
+    [graphden.input.mapped-sequence :as mapped]
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
@@ -1010,6 +1011,33 @@
     (is (identical? value (validator/validate! nullable value)))
     (is (nil? (validator/validate! nullable nil)))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! nullable {:key 1})))
+    (is (nil? (check (assoc-in analysis [:scopes [edge] :signature :return] :any) expression)))
+    (is (nil? (check analysis (assoc expression :binding-id (random-uuid)))))))
+
+
+(deftest optional-list-inputs-retain-the-computed-producers-nullability
+  (let [[owner edge target field] (repeatedly 4 random-uuid)
+        element [:union :null [:map :any :any]]
+        list-type [:list element]
+        nullable [:union :null list-type]
+        address [[owner []] [field]]
+        expression {:op :invoke :scope [owner [edge]] :binding-id edge :target-id target :type nullable}
+        analysis {:scopes {[] {:bindings {address {:binding-id edge
+                                                   :expression {:kind :ref :fn-id target}
+                                                   :expected-type nullable
+                                                   :reference {:mode :value :actual-type list-type}}}}
+                           [edge] {:fn-id target :signature {:return list-type}}}}
+        check (fn [model cell] (#'ir/shallow-invocation-read model {address cell} {} address nullable))
+        receipt (check analysis expression)
+        guard (mapped/build-check receipt)
+        value [{:id 1} nil]
+        tail (lazy-seq (list "invalid"))
+        streamed (guard (cons {:id 1} tail))]
+    (is (identical? value (guard value)))
+    (is (= {:id 1} (first streamed)))
+    (is (= [{:path [1] :code :type-mismatch}]
+           (try (second streamed) (catch clojure.lang.ExceptionInfo e (:errors (ex-data e))))))
+    (is (thrown? clojure.lang.ExceptionInfo (guard nil)))
     (is (nil? (check (assoc-in analysis [:scopes [edge] :signature :return] :any) expression)))
     (is (nil? (check analysis (assoc expression :binding-id (random-uuid)))))))
 

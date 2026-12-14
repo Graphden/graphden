@@ -260,7 +260,8 @@
     (let [binding (get-in analysis [:scopes (second scope) :bindings address])
           actual (get-in binding [:reference :actual-type])
           merge-id (ids/fn-id "core.collections" :merge)
-          optional-element (some-> (nullable-list-domain expected) types/list-elem)
+          optional-list (nullable-list-domain expected)
+          optional-element (some-> optional-list types/list-elem)
           source (list-domain/value-scope analysis expressions address)]
       (when (and source (= expected (get-in expressions [address :type]))
                  (= actual (get-in analysis [:scopes (second source) :signature :return])))
@@ -268,12 +269,18 @@
           (and (= expected actual) (types/union-type? expected)
                (validator/shallow-type? expected) (validatable-type? expected)) expected
 
-          ;; Validate an optional list at the read, retaining nil and the
-          ;; demand order of a computed sequence.
-          (and (= expected actual (:expected-type binding)) optional-element
+          ;; Validate elements as they are demanded. A verified non-null
+          ;; producer still has to return a list at an optional input.
+          (and (= expected (:expected-type binding)) optional-element
+               (or (= expected actual) (= optional-list actual))
                (validator/shallow-type? optional-element)
                (validatable-type? expected))
-          (assoc (mapped-records/->ComputedElements optional-element) :nullable? true)
+          (cond-> (mapped-records/->ComputedElements optional-element)
+            (= expected actual) (assoc :nullable? true))
+
+          (and (= [:list :jsonb] expected (:expected-type binding))
+               (types/list-type? actual) (types/subtype? actual expected))
+          (mapped-records/->ComputedElements :jsonb)
 
           ;; These checks inspect keys without realizing any dictionary values.
           (and (= expected (:expected-type binding))
@@ -818,7 +825,7 @@
 
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
-  (when-let [domain (nullable-list-domain expected)]
+  (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
     (when (= :read (get-in expressions [address :op]))
       (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
         ;; A declared root list remains an ordinary stored reference even

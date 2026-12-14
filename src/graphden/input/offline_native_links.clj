@@ -13,6 +13,8 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.sync :as sync]
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]
     [graphden.util.ns-path :as ns-path]))
 
 
@@ -51,26 +53,53 @@
           declarations)))
 
 
+(defn- checked-native-literal?
+  [{:keys [graph birth last-birth]} owner local native {:keys [value]}]
+  (let [type-id (get-in graph [:slot-map local :type-fn-id])
+        type-row (get-in graph [:fn-map type-id])
+        declared (get-in @registry/*rich-types-override* [:by-id type-id :name])
+        type (when declared (types/resolve-alias declared))
+        native-type (get-in graph [:slot-map native :type-fn-id])]
+    (when (and (types/refine-type? type) (keyword? (types/refine-base type))
+               (= native-type (:base-fn-id type-row) (ids/primitive-fn-id (types/refine-base type)))
+               (= (:constraint type-row) (types/refine-constraint type))
+               (<= (last-birth type-id Long/MAX_VALUE) (birth owner)))
+      (try
+        (validator/validate! type value)
+        true
+        (catch clojure.lang.ExceptionInfo error
+          (when-not (#{:execution-error/type-mismatch :types/unsupported-validator} (:type (ex-data error)))
+            (throw error))
+          false)))))
+
+
 (defn- bound-native-port?
-  [{:keys [graph versions birth branch]} owner local native name]
+  [{:keys [graph versions birth branch] :as context} owner local native name]
   (let [row (get-in graph [:binding-by-fn-slot [owner local]])
         [current version & later] (versions [owner local])
-        shape [:fn-id :slot-id :ref-fn-id :value-present :type-override-fn-id :resolver-fn-id
-               :required :terminal :list-append :list-closed]]
+        shape [:fn-id :slot-id :ref-fn-id :value :value-present :type-override-fn-id :resolver-fn-id
+               :required :terminal :list-append :list-closed]
+        reference? (and (uuid? (:ref-fn-id row)) (false? (:value-present row)))
+        literal? (and (true? (:value-present row)) (nil? (:ref-fn-id row)))]
     (when (and row (= row current) version (empty? later)
                (= (:id row) (:binding-id version)) (= branch (:branch-id version))
                (nil? (:deleted-at version)) (= (birth owner) (:change-revision version))
                (= (mapv row shape) (mapv version shape))
-               (uuid? (:ref-fn-id row)) (false? (:value-present row))
+               (or reference? (and literal? (checked-native-literal? context owner local native row)))
                (or (nil? (:type-override-fn-id row))
                    (= (:type-override-fn-id row)
                       (get-in graph [:slot-map local :type-fn-id])
                       (get-in graph [:slot-map native :type-fn-id])))
                (not-any? some? (map row [:resolver-fn-id :required :terminal :list-append :list-closed]))
                (not (contains? (:accepted (surface/surface-names owner graph)) name)))
-      (let [trace (routes/reference-reader-index graph owner row {})
-            [read & extra] (filter #(= (:id row) (get-in % [:origin :binding-id])) (:reads trace))
-            reader (:reader read)]
+      (let [trace (if reference?
+                    (routes/reference-reader-index graph owner row {})
+                    (routes/literal-reader-index graph owner row))
+            readers (if reference?
+                      (keep #(when (= (:id row) (get-in % [:origin :binding-id])) (:reader %)) (:reads trace))
+                      (mapcat (fn [[origin readers]] (when (= (:id row) (:binding-id origin)) readers))
+                              (:readers-by-origin trace)))
+            [reader & extra] readers]
         (and (:complete? trace) reader (empty? extra)
              (= [owner local [] [] nil] (mapv reader [:fn-id :slot-id :uses :callbacks :item-id]))
              (= #{native} (routes/native-reader-slots graph reader)))))))
@@ -118,7 +147,7 @@
                                   (reduce min (map :change-revision %))))
             context {:graph graph :branch (:id root) :versions (group-by (juxt :fn-id :slot-id)
                                                                          (concat (:binding raw) (:binding-version raw)))
-                     :birth birth}]
+                     :birth birth :last-birth @history}]
         (when (seq links)
           (with-schema
             #(into {}

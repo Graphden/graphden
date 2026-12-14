@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.ir :as ir]
     [graphden.input.lookup-abi :as lookup]
+    [graphden.input.mapped-sequence :as mapped]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.validator :as validator]))
@@ -56,6 +57,32 @@
   (let [id (ids/fn-id module n)]
     {:base-fn-id id :root-entry {:fn-id id :name n :namespace module :args fields :return result :effects #{}}
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
+
+
+(deftest optional-list-input-keeps-the-empty-native-map-enumeration
+  (let [[root binding field] (repeatedly 3 random-uuid)
+        scope [root [binding]]
+        address [[root []] [field]]
+        result [:list [:list :any]]
+        expected [:union :null result]
+        enumerator (native-source "core.collections" :vals '{:map [:map k v]} '[:list v])
+        reversed (native-source "core.collections" :reverse '{:coll [:list a]} '[:list a])
+        check (fn [source type]
+                (let [id (:base-fn-id source)
+                      bound {:binding-id binding :expected-type type
+                             :expression {:kind :ref :fn-id id}
+                             :reference {:mode :value :actual-type result}}
+                      analysis {:scopes {[] {:bindings {address bound}}
+                                         [binding] {:fn-id id :signature-source source :signature {:return result}}}}
+                      expressions {address {:op :invoke :scope scope :binding-id binding :target-id id :type type}}]
+                  (some-> (#'ir/shallow-invocation-read analysis expressions {scope source} address type)
+                          mapped/build-check)))
+        optional (check enumerator expected)]
+    (is (nil? (optional nil)))
+    (is (= [[1]] (optional [[1]])))
+    (is (thrown? clojure.lang.ExceptionInfo (optional [1])))
+    (is (thrown? clojure.lang.ExceptionInfo ((check reversed expected) nil)))
+    (is (nil? (check enumerator result)))))
 
 
 (deftest nested-lookups-keep-the-nil-default-of-a-forwarded-keyword-dictionary

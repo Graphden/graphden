@@ -96,6 +96,33 @@
         list-type))))
 
 
+(defn grouped-values-read-type
+  "Keep the outer map and bucket checks when vals reads a verified group-by result."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [vals-id (ids/fn-id "core.collections" :vals)
+        group-id (ids/fn-id "core.hof" :group-by)
+        bound (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (= [:map :any [:list :any]] expected (:expected-type bound)
+                  (get-in bound [:reference :actual-type]) (get-in expressions [address :type]))
+               (= path [(ids/slot-id vals-id :map)])
+               (domain/native? analysis scopes scope vals-id '{:map [:map k v]} '[:list v] #{}))
+      (when-let [producer (domain/value-scope analysis expressions address)]
+        (when (and (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+                   (domain/native? analysis scopes producer group-id
+                                   '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
+                                   '[:map b [:list a]] #{}))
+          expected)))))
+
+
+(defn empty-map-sequence-result?
+  "The native map enumerators return nil for an empty map."
+  [analysis scopes scope]
+  (or (domain/native? analysis scopes scope (ids/fn-id "core.collections" :keys)
+                      '{:map [:map k v]} '[:list k] #{})
+      (domain/native? analysis scopes scope (ids/fn-id "core.collections" :vals)
+                      '{:map [:map k v]} '[:list v] #{})))
+
+
 (defn- lookup-record-dictionary
   [analysis expressions scopes producer dictionary]
   (let [get-id (ids/fn-id "core.collections" :get)

@@ -284,14 +284,15 @@
           (and (= expected actual) (types/union-type? expected)
                (validator/shallow-type? expected) (validatable-type? expected)) expected
 
-          ;; Validate elements as they are demanded. A verified non-null
-          ;; producer still has to return a list at an optional input.
+          ;; Validate elements as they are demanded. Native keys and vals
+          ;; return nil on an empty map despite their declared list result.
           (and (= expected (:expected-type binding)) optional-element
                (or (= expected actual) (= optional-list actual))
                (validator/shallow-type? optional-element)
                (validatable-type? expected))
           (cond-> (mapped-records/->ComputedElements optional-element)
-            (= expected actual) (assoc :nullable? true))
+            (or (= expected actual) (collection-results/empty-map-sequence-result? analysis scopes source))
+            (assoc :nullable? true))
 
           (and (= [:list :jsonb] expected (:expected-type binding))
                (types/list-type? actual) (types/subtype? actual expected))
@@ -1136,6 +1137,7 @@
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
                             (list-domain/nullable-realized-list-type analysis expressions scopes address expected-type)
+                            (collection-results/grouped-values-read-type analysis expressions scopes address expected-type)
                             (when-let [type (list-domain/vector-result-type analysis expressions scopes address expected-type)]
                               (when (validatable-type? type) type))
                             (when-let [type (conditional/invoked-record-result-type analysis expressions scopes address expected-type)]

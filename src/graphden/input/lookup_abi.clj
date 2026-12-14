@@ -147,6 +147,17 @@
     (and (empty? (:metadata-proofs node)) (literal-default? default nil :null))))
 
 
+(defn boolean-field-lookup-type
+  "A boolean fallback applies to a missing key. A stored nil can still
+   reach an equality comparison."
+  [graph entry]
+  (when-let [{:keys [node default]} (field-lookup graph entry :any)]
+    (let [value (get-in default [:expression :value])]
+      (when (and (empty? (:metadata-proofs node)) (boolean? value)
+                 (literal-default? default value :bool))
+        [:union :null :bool]))))
+
+
 (defn- nil-default-lookup?
   [analysis expressions scopes reader kind]
   (let [{:keys [root-entry argument-paths]} (get scopes reader)

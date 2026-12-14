@@ -733,7 +733,9 @@
           peer-path [(ids/slot-id equal-id peer)]
           literal (get-in node [:bindings [scope peer-path]])
           variable (variables/type-in-scope scope 'a)
-          configured (:configured-contract node)]
+          configured (:configured-contract node)
+          input (get-in node [:bindings address])
+          boolean-read (when (= :bool expected) (lookup-abi/boolean-field-lookup-type analysis input))]
       (when (and (= :invoke (get-in expressions [address :op]))
                  (list-domain/native? analysis scopes scope equal-id equal-args :bool #{})
                  (empty? (:metadata-proofs node))
@@ -742,19 +744,18 @@
                     (types/resolve (:substitution analysis) variable))
                  (= {:mode :literal :actual-type expected} (:reference literal))
                  (= :value (get-in literal [:expression :kind]))
-                 (let [value (get-in literal [:expression :value])
-                       input (get-in node [:bindings address])]
+                 (let [value (get-in literal [:expression :value])]
                    (and (not (coll? value)) (= expected (literals/classify-literal value))
                         (if (= :keyword expected)
                           (or (lookup-abi/keyword-map-field? analysis input)
                               (dynamic-first-result? analysis expressions scopes address input))
-                          (or (lookup-abi/optional-field-lookup? analysis input)
+                          (or boolean-read (lookup-abi/optional-field-lookup? analysis input)
                               (and (= :text expected)
                                    (lookup-abi/coalesced-lookup? analysis expressions scopes address
                                                                  (get (::input-bindings analysis) (:binding-id input)))))))))
         ;; The literal constrains the comparison's shared variable. Its other
         ;; operand is the value of the authenticated dynamic lookup, including nil.
-        (get-in node [:bindings address :reference :actual-type])))))
+        (or boolean-read (get-in input [:reference :actual-type]))))))
 
 
 (defn- checked-stored-list-literal?

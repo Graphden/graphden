@@ -457,6 +457,12 @@
             read-type #(#'ir/literal-lookup-comparison-read-type % expressions scopes address domain)]
         (is (= :any (read-type typed)))
         (is (= [nil false 42 "known"] (mapv (validator/build (read-type typed)) [nil false 42 "known"])))
+        (when (= :bool domain)
+          (let [boolean-type (read-type (assoc-in typed [:scopes [picked] :bindings fallback] (literal :bool false)))
+                guard (validator/build boolean-type)]
+            (is (= [:union :null :bool] boolean-type))
+            (is (= [nil false true] (mapv guard [nil false true])))
+            (is (thrown? clojure.lang.ExceptionInfo (guard "not a boolean")))))
         (is (nil? (read-type (assoc-in typed [:scopes [picked] :bindings fallback] (literal :text "")))))
         (is (nil? (read-type (assoc-in typed [:scopes [] :metadata-proofs] {:proof {:address address}}))))
         (is (nil? (read-type (assoc-in typed [:scopes [] :bindings peer] (literal domain {:not-a-scalar value})))))))))

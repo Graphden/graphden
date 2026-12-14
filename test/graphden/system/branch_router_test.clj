@@ -25,6 +25,7 @@
     [graphden.crud.type-check :as type-check]
     [graphden.executor.context :as ctx]
     [graphden.executor.interface :as exec]
+    [graphden.executor.prepared-ring :as prepared]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.owned :as owned]
@@ -42,10 +43,32 @@
     [graphden.test-infra.schemas :as schemas]
     [graphden.types.core :as types]
     [graphden.types.diagnostics :as diag]
-    [graphden.versioning.storage.core :as vs]))
+    [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.resolution :as resolution]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
+
+
+(deftest cached-stock-ring-refreshes-when-main-is-outside-the-branch-chain-visible-to-the-writer
+  (let [main (random-uuid)
+        child (random-uuid)
+        unrelated (random-uuid)
+        dependency (random-uuid)
+        builds (atom 0)
+        state (atom nil)
+        router {:base-ctx {:storage (vs/->VersionedStorage (Object.) main)}
+                :default-branch-id main
+                :handlers (atom {child {:ctx {:stock-application-source (Object.) :prepared-ring state}}})}]
+    (prepared/install! state #(let [generation (swap! builds inc)]
+                                (with-meta (constantly generation) {::prepared/dependencies #{dependency}})))
+    (with-redefs [resolution/collect-branch-chain (fn [_ _] [child])]
+      (is (= 1 ((prepared/current! state) {})))
+      (br/invalidate-affected-ctxs! router unrelated #{dependency})
+      (br/invalidate-affected-ctxs! router main #{unrelated})
+      (is (= 1 ((prepared/current! state) {})))
+      (br/invalidate-affected-ctxs! router main #{dependency})
+      (is (= 2 ((prepared/current! state) {}))))))
 
 
 (deftest extract-branch-ref-header-wins

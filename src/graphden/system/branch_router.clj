@@ -100,6 +100,7 @@
       ;; must not retire the shared cache; the owning Integrant context does.
       (:checker-cache base-ctx) (assoc :checker-cache (:checker-cache base-ctx))
       (:source-manifest base-ctx) (assoc :source-manifest (:source-manifest base-ctx))
+      (:stock-source base-ctx) (assoc :stock-application-source (:stock-source base-ctx))
       ;; Privileged structural-read storage for THIS branch (§4 Design B): the
       ;; raw PG re-wrapped at branch-id, so `rebuild!` compiles every org's fns
       ;; in this executor's shard (isolation stays on the org-scoped `:storage`
@@ -680,7 +681,8 @@
    `main`, while a write on `main` is visible from every branch that
    doesn't override that fn. This is the same reachability question the
    resolver answers on read, so it uses the resolver's own (memoised)
-   chain walk.
+   chain walk. A prepared stock application also reads main when that
+   branch's own version chain is outside the writer's visible scope.
 
    Never BUILDS a ctx. A branch this pod has never served has no cached
    registry to go stale, and compiling one here would make an unrelated
@@ -694,15 +696,16 @@
 
    `seeds` nil ⇒ full clear on each affected ctx (the cross-cutting
    `:slot` / unknown-shape case)."
-  [{:keys [handlers base-ctx]} written-branch-id seeds]
+  [{:keys [handlers base-ctx default-branch-id]} written-branch-id seeds]
   (when-let [cached (and handlers written-branch-id base-ctx (seq @handlers))]
     (let [base-storage (vs/unwrap (:storage base-ctx))]
       (doseq [[branch-id entry] cached
               :when (not= branch-id written-branch-id)
               :let [branch-ctx (:ctx entry)]
               :when branch-ctx
-              :when (some #(= written-branch-id %)
-                          (vres/collect-branch-chain base-storage branch-id))]
+              :let [inherits? (some #{written-branch-id} (vres/collect-branch-chain base-storage branch-id))
+                    shared-stock? (and (= written-branch-id default-branch-id) (:stock-application-source branch-ctx))]
+              :when (or inherits? shared-stock?)]
         (try
           ;; Same three-way answer as `crud.entities/affected-fn-ids`: a non-empty
           ;; set delta-recompiles; `nil` means "unknown shape" and full-clears;
@@ -711,6 +714,7 @@
           ;; clear here, costing every cached sibling branch a whole-graph rebuild
           ;; on its next request.
           (cond
+            (not inherits?) (prepared/invalidate! branch-ctx seeds)
             (seq seeds) (do (ctx/invalidate-graph-cache! branch-ctx seeds)
                             ;; The child's rich-types slice learned nothing
                             ;; from a write it INHERITS — re-record the blast

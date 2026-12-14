@@ -93,3 +93,15 @@
               (reject!))
             (f snapshot (policy stock-source))))))
     (source/with-snapshot storage f)))
+
+
+(defn with-shared-application-snapshot
+  "Read the sealed main package graph for a branch on the same backend.
+   The caller keeps its own branch storage for executing the application."
+  [{:keys [storage] :as ctx} catalog f]
+  (let [installed (:storage catalog)]
+    (when-not (and (instance? StockSource catalog)
+                   (versioned/versioned-storage? storage)
+                   (identical? (versioned/unwrap storage) (versioned/unwrap installed)))
+      (reject!))
+    (with-snapshot (assoc ctx :storage installed :stock-source catalog) f)))

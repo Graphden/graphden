@@ -340,8 +340,10 @@
 (defn prepare-application
   "Prepare one branch's stored Ring handler and route tree in a shared source
    snapshot. Enter the compiled handler with the request and its mounted router."
-  [ctx handler router-options]
-  (let [build (stock-source/with-snapshot ctx
-                (fn [storage authorize!]
-                  (prepare-application-in-snapshot ctx storage authorize! handler router-options)))]
+  [{:keys [stock-application-source] :as ctx} handler {:keys [router] :as router-options}]
+  (let [compile (fn [storage authorize!]
+                  (prepare-application-in-snapshot ctx storage authorize! handler router-options))
+        build (if (and stock-application-source (= [stock-application stock-router] [handler router]))
+                (stock-source/with-shared-application-snapshot ctx stock-application-source compile)
+                (stock-source/with-snapshot ctx compile))]
     (build)))

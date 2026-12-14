@@ -31,6 +31,28 @@
       (is (= 1 @opened)))))
 
 
+(deftest stock-application-reads-main-for-another-branch-on-the-same-backend
+  (let [main (random-uuid)
+        child (random-uuid)
+        backend (Object.)
+        storage (versioned/->VersionedStorage backend main)
+        child-storage (versioned/->VersionedStorage backend child)
+        catalog (stock/bind-catalog storage {:branch main :fn [{:id (random-uuid)}]
+                                             :slot [] :fn-slot [] :input-binding []})
+        opened (atom [])
+        collect (fn [snapshot _] (versioned/current-branch-id snapshot))]
+    (with-redefs [source/with-read-snapshot (fn [storage f] (swap! opened conj storage) (f storage))
+                  sp/read-entity (fn [_ _ id] {:id id :name "main"})]
+      (is (= main (stock/with-shared-application-snapshot {:storage child-storage} catalog collect)))
+      (binding [tenancy/*current-principal* {:authenticated? true}]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable"
+              (stock/with-shared-application-snapshot {:storage child-storage} catalog collect))))
+      (let [other-storage (versioned/->VersionedStorage (Object.) child)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable"
+              (stock/with-shared-application-snapshot {:storage other-storage} catalog collect))))
+      (is (= [storage] @opened)))))
+
+
 (deftest stock-relationships-are-checked-before-their-targets-are-read
   (let [[branch root descriptor field target other] (repeatedly 6 random-uuid)
         storage {:branch-id branch}

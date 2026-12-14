@@ -256,9 +256,11 @@
                delete-ports (delete-guards/replay source dispatch original)
                delete-request (callback-maps/replay-delete-request source delete-ports)
                forwarded (callback-maps/replay-branch-forwarding source delete-request)]
-           (positional/replay source forwarded original trusted
-                              (mapv (partial ids/fn-id "app.routes")
-                                    [:partial-provenance :partial-mismatch-explainer :partial-type-name-datalist]))))
+           (positional-callbacks/replay source forwarded original trusted
+                                        (conj (mapv (partial ids/fn-id "app.routes")
+                                                    [:partial-provenance :partial-mismatch-explainer
+                                                     :partial-type-name-datalist])
+                                              (ids/fn-id "app.forms" :slot-type-provenance)))))
       inherited)))
 
 

@@ -1157,27 +1157,49 @@
                        (= [handler-owner handler [] nil] ((juxt :fn-id :slot-id :callbacks :item-id) reader))
                        (= [scope [handler]] (scoped/replay-address list-uses [(:uses reader) [handler]]))
                        (read-existed? context (:change-revision stamp) {:reader reader :fallback origin}))
-              scope)))))))
+              {:scope scope :target target
+               :inferred-nullary? (and (nil? parameters) (nil? (:org-id version))
+                                       (nil? (:org-id (functions target))))})))))))
+
+
+(defn- exclusive-nullary-targets
+  [source targets]
+  (let [references (group-by :ref-fn-id (concat (:binding source) (:binding-version source)))
+        other-uses (into #{}
+                         (concat (mapcat (juxt :ref-fn-id :resolver-fn-id)
+                                         (concat (:binding-list-item source) (:binding-list-item-version source)))
+                                 (keep :resolver-fn-id (concat (:binding source) (:binding-version source)))
+                                 (mapcat :parent-ids (concat (:fn source) (:fn-version source)))))]
+    (into #{} (keep (fn [[writer {:keys [target inferred-nullary?]}]]
+                      (when (and inferred-nullary? (not (other-uses target))
+                                 (= #{writer} (into #{} (map #(or (:binding-id %) (:id %))) (references target))))
+                        target))) targets)))
 
 
 (defn replay-positional
   "Replay a proven unary or nullary handler at its original route map
-   insertion. Keep the callable and reference version identities."
+   insertion. Persist the original nullary ABI for handlers used only there."
   [source plan with-schema & [reader-history]]
   (let [branch (original-branch source)
         possible (unresolved-handlers source plan)]
     (if (and branch (seq possible))
       (let [context (assoc (route-context source plan branch) :reader-history reader-history)
             targets (with-schema #(into {} (keep (fn [row]
-                                                   (when-let [scope (positional-route-scope context row)]
-                                                     [(:id row) scope]))) possible))
-            move (fn [id-key row] (if-let [scope (targets (id-key row))] (assoc row :scope-path scope) row))]
+                                                   (when-let [proof (positional-route-scope context row)]
+                                                     [(:id row) proof]))) possible))
+            nullaries (exclusive-nullary-targets source targets)
+            scope-of #(get-in targets [% :scope])
+            move (fn [id-key row] (if-let [scope (scope-of (id-key row))] (assoc row :scope-path scope) row))
+            declare (fn [id-key items]
+                      (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
         (-> plan
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= :cross-reference-input code) (targets id)))) %))
+            (cond-> (seq nullaries) (update-in [:changes :fn] (partial declare :id))
+                    (seq nullaries) (update-in [:changes :fn-version] (partial declare :fn-id)))
             (update-in [:additions :input-binding] #(mapv (partial move :id) %))
             (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
             (update-in [:mapping :binding-origins]
                        #(into {} (map (fn [[[[owner _] path :as address] id]]
-                                        [(if-let [scope (targets id)] [[owner scope] path] address) id])) %))))
+                                        [(if-let [scope (scope-of id)] [[owner scope] path] address) id])) %))))
       plan)))

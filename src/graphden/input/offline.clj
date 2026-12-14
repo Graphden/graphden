@@ -327,12 +327,15 @@
 (defn- editable-function-fields
   [plan entity rows]
   (let [origins (get-in plan [:mapping :return-type-origins])
+        nullaries (get-in plan [:mapping :inferred-nullary-handlers] #{})
+        owner (case entity :fn :id :fn-version :fn-id)
         return-ids (case entity
                      :fn (set (keys origins))
                      :fn-version (into #{} (mapcat (comp keys :source-versions)) (vals origins)))]
     (mapv (fn [row]
             (cond-> (select-keys row [:id :input-type-fn-id :constraint])
-              (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row)))) rows)))
+              (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row))
+              (nullaries (owner row)) (assoc :lambda-params (:lambda-params row)))) rows)))
 
 
 (defn- write-plan!

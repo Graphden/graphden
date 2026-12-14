@@ -26,6 +26,20 @@
      :binding [{:id binding :fn-id owner :slot-id field :value-present true :value {:ref nil :value false}}]}))
 
 
+(deftest persist-and-restore-only-proved-nullary-handler-parameters
+  (let [[handler version other] (repeatedly 3 random-uuid)
+        plan {:mapping {:inferred-nullary-handlers #{handler}}}
+        updates (partial #'offline/editable-function-fields plan)]
+    (is (= [{:id handler :lambda-params []} {:id other}]
+           (updates :fn [{:id handler :lambda-params []} {:id other :lambda-params ["request"]}])))
+    (is (= [{:id version :lambda-params []}]
+           (updates :fn-version [{:id version :fn-id handler :lambda-params []}])))
+    (is (= [{:id handler :lambda-params nil}]
+           (updates :fn [{:id handler}])))
+    (is (= [{:id version :lambda-params nil}]
+           (updates :fn-version [{:id version :fn-id handler :lambda-params nil}])))))
+
+
 (deftest edn-comparison-retains-representation-inside-maps
   (let [owner #uuid "28fb1167-ef10-42d0-86c0-c577ac882567"
         address [owner [:text]]

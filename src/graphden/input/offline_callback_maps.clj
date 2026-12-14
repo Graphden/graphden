@@ -1376,7 +1376,8 @@
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= :cross-reference-input code) (targets id)))) %))
             (cond-> (seq nullaries) (update-in [:changes :fn] (partial declare :id))
-                    (seq nullaries) (update-in [:changes :fn-version] (partial declare :fn-id)))
+                    (seq nullaries) (update-in [:changes :fn-version] (partial declare :fn-id))
+                    (seq nullaries) (update-in [:mapping :inferred-nullary-handlers] (fnil into #{}) nullaries))
             (update-in [:additions :input-binding] #(mapv (partial move :id) %))
             (update-in [:additions :input-binding-version] #(mapv (partial move :input-binding-id) %))
             (update-in [:mapping :binding-origins]

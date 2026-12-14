@@ -833,7 +833,7 @@
   {:name :_partial-fnv-exec-status-class
    :parent :str-join
    :args {:coll [{:value "fn-versions-execs-status fn-versions-execs-status-"}
-                 :_partial-fnv-exec-status]
+                 :_partial-eh-row-status-text]
           :separator {:value ""}}}
 
   {:name :_partial-fnv-exec-status-attrs
@@ -846,7 +846,7 @@
    :parent :hiccup
    :args {:tag {:value "span"}
           :attrs :_partial-fnv-exec-status-attrs
-          :children [:_partial-fnv-exec-status]}}
+          :children [:_partial-eh-row-status-text]}}
 
   {:name :_partial-fnv-exec-ts-span
    :parent :hiccup
@@ -888,7 +888,7 @@
    :args {:hiccup :_partial-fnv-exec-body}}
 
   {:name :_partial-fn-version-executions-handler
-   :lambda-params []
+   :lambda-params [:request]
    :description "Ring handler for `GET /partials/fn-version-executions?fn-version-id=X` — returns the executions sub-list as `text/html`. HTMX-driven from each fn-versions row's `hx-get`; no JS expansion code needed."
    :parent :html-ok-response
    :args {:body :_partial-fnv-exec-html}}

@@ -2434,8 +2434,9 @@
           records)))
 
 
-(def ^:private query-request-type-id
-  (migration/derived-id :query-request-type (ids/fn-id "web.ring-adapter" :ring-request-shape)))
+(def ^:private query-request-type-ids
+  (let [published (ids/fn-id "web.ring-adapter" :ring-request-shape)]
+    #{published (migration/derived-id :query-request-type published)}))
 
 
 (defn- enclosing-query-request
@@ -2451,7 +2452,7 @@
       (let [field (descriptor/find-node (get-in analysis [:scopes (second reader) :configured-contract]) fields)
             variants (when (types/union-type? type) (types/union-members type))]
         (when (and (= fields [(:id field)]) (uuid? (:id field)) (= :request (:name field))
-                   (= query-request-type-id (:type-id field)) (= type (:type field))
+                   (contains? query-request-type-ids (:type-id field)) (= type (:type field))
                    (= 2 (count variants)) (some #{:null} variants) (some types/record-type? variants))
           [target frame])))))
 

@@ -77,6 +77,29 @@
         (is (nil? (follow (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:db}))))))))
 
 
+(deftest nested-query-reader-keeps-the-enclosing-request-for-both-published-pins
+  (let [[owner handler callback reader field] (repeatedly 5 random-uuid)
+        frame [owner [handler]]
+        scope [owner [handler callback]]
+        target [[owner [handler callback reader]] [field]]
+        request-type [:union :null {:query-string [:union :null :text]}]
+        published (ids/fn-id "web.ring-adapter" :ring-request-shape)
+        migrated (migration/derived-id :query-request-type published)
+        analysis {:scopes {[handler callback reader]
+                           {:configured-contract {:fields [{:id field :name :request :type request-type}]}}}}
+        owners {target [{:frame frame :parameter :request :value-path []}]}
+        expressions {target {:op :supplied :type request-type}}
+        capture {:target target :value-path [:request]}
+        check (fn [id owners]
+                (#'ir/enclosing-query-request
+                  (assoc-in analysis [:scopes [handler callback reader] :configured-contract :fields 0 :type-id] id)
+                  owners expressions {} scope capture))]
+    (is (= [target frame] (check published owners)))
+    (is (= [target frame] (check migrated owners)))
+    (is (nil? (check (random-uuid) owners)))
+    (is (nil? (check published (update owners target conj {:frame frame :parameter :request :value-path []}))))))
+
+
 (deftest routed-reference-index-checks-require-the-original-input-and-value-edge
   (let [[owner invocation reader field target relay] (repeatedly 6 random-uuid)
         scope [owner []]

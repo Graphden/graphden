@@ -4,6 +4,7 @@
     [graphden.executor.browser-source :as source]
     [graphden.input.read-view :as view]
     [graphden.input.stock-source :as stock]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as versioned]))
@@ -51,6 +52,24 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable"
               (stock/with-shared-application-snapshot {:storage other-storage} catalog collect))))
       (is (= [storage] @opened)))))
+
+
+(deftest exact-public-deployment-setting-reader-remains-available-in-stock-application
+  (let [branch (random-uuid)
+        storage {:branch-id branch}
+        reader {:id (ids/fn-id "core.system" :deploy-config) :name "deploy-config" :branch-local? true :parent-ids []}
+        unrelated (assoc reader :id (random-uuid))
+        catalog {:branch branch :fn [reader unrelated] :slot [] :fn-slot [] :input-binding []}
+        ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)}
+        authorize (fn [row] (stock/with-snapshot ctx (fn [_ authorize!] (authorize! row))))]
+    (with-redefs [source/with-read-snapshot (fn [storage f] (f storage))
+                  sp/read-entity (fn [_ _ id] {:id id :name "main"})]
+      (is (nil? (authorize reader)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable" (authorize unrelated)))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable"
+            (authorize (assoc reader :return-type-fn-id (random-uuid)))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable"
+            (authorize (assoc reader :org-id "another-org")))))))
 
 
 (deftest stock-relationships-are-checked-before-their-targets-are-read

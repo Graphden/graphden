@@ -6,6 +6,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as versioned]))
@@ -54,11 +55,24 @@
   (every? #(and (tenancy/platform-tier? (:org-id %)) (not (:branch-local? %))) rows))
 
 
+(def ^:private deployment-setting-reader (ids/fn-id "core.system" :deploy-config))
+
+
+(defn- stock-owner?
+  [{:keys [id name org-id branch-local? parent-ids base-fn-id]}]
+  (and (tenancy/platform-tier? org-id)
+       (or (not branch-local?)
+           ;; This primitive reads the process's public boot snapshot. Its
+           ;; branch-local marker keeps deployment settings out of merges.
+           (and (= id deployment-setting-reader) (= "deploy-config" name)
+                (empty? parent-ids) (nil? base-fn-id)))))
+
+
 (defn- policy
   [{:keys [fns slots members bindings]}]
   (with-meta
     (fn [{:keys [id] :as row}]
-      (when-not (and (public-rows? [row]) (migration/same-edn? (fns id) (row-data :fn row)))
+      (when-not (and (stock-owner? row) (migration/same-edn? (fns id) (row-data :fn row)))
         (reject!))
       (when (contracts/bare-primitive-owner? row) :bare-type))
     {::view/verify-rows!

@@ -4,7 +4,8 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.offline-form-captures :as captures]
     [graphden.input.source-env-routes :as routes]
-    [graphden.input.source-origin-cells-test :as fixtures]))
+    [graphden.input.source-origin-cells-test :as fixtures]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest archived-reader-requires-the-actual-allocation-frame
@@ -18,7 +19,9 @@
       (is (routes/archived-reference-read? graph root {} [] writer reader))
       (is (not (routes/archived-reference-read? graph root {} [] (assoc writer :id (random-uuid)) reader)))
       (is (not (routes/archived-reference-read? graph root {} [(random-uuid)] writer reader)))
-      (is (not (routes/archived-reference-read? graph root {} [] writer (assoc reader :callbacks [[:other]])))))))
+      (is (not (routes/archived-reference-read? graph root {} [] writer (assoc reader :callbacks [[:other]]))))
+      (is (routes/archived-reference-read? graph (ids/fn-id "origin-cells" :inherited) {} [] writer reader))
+      (is (not (routes/archived-reference-read? graph (ids/fn-id "origin-cells" :shadowed) {} [] writer reader))))))
 
 
 (deftest keep-reference-groups-atomic

@@ -23,7 +23,9 @@
                {:name :a :parent :read :args {:value {:as :state} :state {:value nil}}}
                {:name :b :parent :read :args {:value {:as :state} :state {:value false}}}
                {:name :external :parent :read :args {:value {:as :external-state}}}
-               {:name :root :parent :pair :args {:left :a :right :b :third :a :extra :external :external-state :produce}}]
+               {:name :root :parent :pair :args {:left :a :right :b :third :a :extra :external :external-state :produce}}
+               {:name :inherited :parent :root}
+               {:name :shadowed :parent :root :args {:external-state :produce}}]
         prepared (parse/prepare-module (mapv #(assoc % :namespace "origin-cells") forms) {} {})
         rows (group-by :kind (parse/parse-prepared-module prepared))]
     {:prepared prepared :root (ids/fn-id "origin-cells" :root)

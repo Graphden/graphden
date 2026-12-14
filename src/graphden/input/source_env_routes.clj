@@ -522,14 +522,19 @@
   "Check every observation at one physical use of an archived deferred writer,
    preserving the allocation frame when a path runs in multiple callbacks."
   [graph root supplied prefix writer reader]
-  (let [path (into prefix (:uses reader))
+  ;; A descendant allocates its effective root binding in its own frame.
+  (let [allocation-owner (if (and (empty? prefix)
+                                  (= writer (lookups/closest-binding-for-slot root (:slot-id writer) graph)))
+                           root
+                           (:fn-id writer))
+        path (into prefix (:uses reader))
         trace (origin-index* graph root supplied {:mode :named} path false)
         observations (filter #(= [path (:slot-id reader)] ((juxt :uses :slot-id) (:reader %))) (:reads trace))]
     (and (:complete? trace) (seq observations)
          (every? (fn [{:keys [origin] site :reader}]
-                   (and (= [:writer :ref :deferred (:fn-id writer) (:id writer) (:slot-id writer) prefix]
+                   (and (= [:writer :ref :deferred allocation-owner (:id writer) (:slot-id writer) prefix]
                            (mapv origin [:kind :writer-kind :transport :fn-id :binding-id :slot-id :uses]))
-                        (contains? (:original-frames trace) [(:fn-id writer) prefix (:callbacks origin)])
+                        (contains? (:original-frames trace) [allocation-owner prefix (:callbacks origin)])
                         (= site (assoc reader :uses path :callbacks (into (:callbacks origin) (:callbacks reader))))))
                  observations))))
 

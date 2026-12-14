@@ -14,6 +14,7 @@
     [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
+    [graphden.input.offline-delete-guards :as delete-guards]
     [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-filter-predicates :as filter-predicates]
@@ -251,8 +252,9 @@
                indexed (reference-owners/replay source resolved original trusted)
                owner-queries (reference-owners/replay-query-owner-ids source indexed original)
                target-queries (reference-owners/replay-query-targets source owner-queries original trusted)
-               dispatch (parser-wrappers/replay-form-dispatch source target-queries original)]
-           (callback-maps/replay-branch-forwarding source dispatch)))
+               dispatch (parser-wrappers/replay-form-dispatch source target-queries original)
+               delete-ports (delete-guards/replay source dispatch original)]
+           (callback-maps/replay-branch-forwarding source delete-ports)))
       inherited)))
 
 

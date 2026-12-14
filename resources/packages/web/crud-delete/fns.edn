@@ -995,7 +995,7 @@
   {:name :_delete-apply-existing
    :description "Pre-read snapshot of the row about to be deleted. nil when no such row exists. The return-type stays the unrefined `:nullable-keyword-map` from `:get-entity` because the entity-type is dynamic (parsed from the URL) — every entity-type-shape alias would lie about non-matching callers."
    :parent :get-entity
-   :args {:entity-type :_delete-apply-entity-type-str
+   :args {:entity-type {:ref :_delete-apply-entity-type-str :type :text}
           :id :_delete-target-id}}
 
   {:name :_delete-apply-not-found?
@@ -1022,7 +1022,7 @@
 
   {:name :_delete-apply-do-delete
    :parent :delete-entity
-   :args {:entity-type :_delete-apply-entity-type-str
+   :args {:entity-type {:ref :_delete-apply-entity-type-str :type :text}
           :id :_delete-target-id}}
 
   {:name :_apply-ok-empty-response
@@ -1044,7 +1044,7 @@
   ;; builder both consume it.
   {:name :_delete-pkg-guard-reason
    :parent :pkg-delete-guard-reason
-   :args {:entity-type :_delete-apply-entity-type-str
+   :args {:entity-type {:ref :_delete-apply-entity-type-str :type :text}
           :row :_delete-apply-existing}}
 
   {:name :_delete-pkg-guard?

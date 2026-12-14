@@ -10,6 +10,24 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(deftest identical-inherited-projections-require-the-same-address-and-history
+  (let [[owner parent incoming retained through leaf source target] (repeatedly 8 random-uuid)
+        plain {:target-path [target] :projection-path [source] :expression-kind "projection" :value-present false}
+        row (assoc plain :id incoming :fn-id owner :scope-path [through leaf] :projection-scope-path [through])
+        inherited (assoc plain :id retained :fn-id parent :scope-path [leaf] :projection-scope-path [])
+        stamp {:change-id (random-uuid) :branch-id (random-uuid) :change-revision 1}
+        versions {incoming stamp retained stamp}
+        checked? (fn [proposed original persisted history]
+                   (with-redefs-fn {#'maps/local-writers (constantly [[[] proposed] [[through] original]])}
+                     #(#'maps/identical-inherited-projection {} persisted history proposed)))]
+    (is (checked? row inherited #{} versions))
+    (is (not (checked? row inherited #{retained} versions)))
+    (is (not (checked? row inherited #{} (assoc-in versions [retained :change-revision] 2))))
+    (is (not (checked? row (assoc inherited :projection-path [(random-uuid)]) #{} versions)))
+    (is (not (checked? (assoc row :projection-scope-path []) inherited #{} versions)))
+    (is (not (checked? row (assoc inherited :type-override-fn-id (random-uuid)) #{} versions)))))
+
+
 (deftest a-query-template-child-can-forward-its-checked-parameter-name
   (let [[child branch binding] (repeatedly 3 random-uuid)
         name-slot (ids/slot-id (ids/fn-id "web.crud" :query-param) :param-name)

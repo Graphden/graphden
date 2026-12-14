@@ -297,7 +297,9 @@
           ;; replay available for any writers it can independently prove.
           fallback? (some (fn [{:keys [code id]}] (and (= :cross-reference-input code) (reserved id)))
                           (:exceptions candidate))
-          plan (callback-maps/compact-selectors source (if fallback? (build #{}) candidate))
+          plan (->> (if fallback? (build #{}) candidate)
+                    (callback-maps/remove-redundant-callback-projections source)
+                    (callback-maps/compact-selectors source))
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

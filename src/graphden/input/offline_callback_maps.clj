@@ -1302,6 +1302,62 @@
         removed))))
 
 
+(defn- plain-archived-projection?
+  [row]
+  (and (= "projection" (:expression-kind row)) (false? (:value-present row))
+       (not-any? some? (map row [:value :ref-fn-id :resolver-fn-id :type-override-fn-id
+                                 :required :description :terminal :public-name]))))
+
+
+(defn- identical-inherited-projection
+  [context known? stamp {:keys [fn-id target-path scope-path projection-scope-path projection-path] :as row}]
+  (let [[[prefix inherited] & others] (remove (comp #{(:id row)} :id second)
+                                               (local-writers context fn-id [scope-path target-path]))
+        version (stamp (:id row))]
+    (and (empty? others) (seq prefix) (= projection-scope-path prefix)
+         (not (known? (:id inherited))) (not (callback-map/original-capture? inherited))
+         (plain-archived-projection? inherited) (= (:org-id row) (:org-id inherited))
+         (= [] (:projection-scope-path inherited)) (= projection-path (:projection-path inherited))
+         (= scope-path (into prefix (:scope-path inherited)))
+         version (= version (stamp (:id inherited))))))
+
+
+(defn remove-redundant-callback-projections
+  "Keep the inherited projection when a generated callback read has the same
+   physical destination and source after rebasing from its declaration."
+  [source plan]
+  (let [candidates (filter callback-map/original-capture? (get-in plan [:additions :input-binding]))]
+    (if-let [branch (when (seq candidates) (original-branch source))]
+      (let [{:keys [rows functions source-rows] :as context} (route-context source plan branch)
+            originals (into #{} (map :id) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
+            versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+            stamp (fn [id]
+                    (let [[version & later] (versions id)]
+                      (when (and version (empty? later) (= branch (:branch-id version))
+                                 (uuid? (:change-id version)) (pos-int? (:change-revision version)) (nil? (:deleted-at version)))
+                        (select-keys version [:branch-id :change-id :change-revision]))))
+            referenced (into #{} (mapcat #(concat (:scope-path %) (:projection-scope-path %))) (vals rows))
+            forwarded (into #{} (mapcat (fn [f] (mapcat (comp vals last) (callback-map/entries f)))) (vals functions))
+            removed (into #{}
+                          (keep (fn [{:keys [id fn-id] :as row}]
+                                  (let [[[edge _ _ local] & others] (callback-map/entries (functions fn-id))]
+                                    (when (and (empty? others) (contains? local id) (not (originals id))
+                                               (not (referenced id)) (not (forwarded id)) (plain-archived-projection? row)
+                                               (stable-binding context (source-rows edge))
+                                               (identical-inherited-projection context originals stamp row))
+                                      id)))) candidates)
+            discard #(mapv (fn [row] (callback-map/without-local-bindings row removed)) %)]
+        (if (seq removed)
+          (-> plan
+              (update-in [:additions :input-binding] #(filterv (complement (comp removed :id)) %))
+              (update-in [:additions :input-binding-version] #(filterv (complement (comp removed :input-binding-id)) %))
+              (update-in [:changes :fn] discard)
+              (update-in [:changes :fn-version] discard)
+              (update-in [:mapping :binding-origins] #(into {} (remove (comp removed val)) %)))
+          plan))
+      plan)))
+
+
 (defn replay-shared-execute-validation
   "Reuse the archived execute validation result in its rejection arm."
   [source plan]

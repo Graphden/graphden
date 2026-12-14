@@ -257,7 +257,8 @@
                delete-request (callback-maps/replay-delete-request source delete-ports)
                forwarded (callback-maps/replay-branch-forwarding source delete-request)]
            (positional/replay source forwarded original trusted
-                              (mapv (partial ids/fn-id "app.routes") [:partial-provenance :partial-mismatch-explainer]))))
+                              (mapv (partial ids/fn-id "app.routes")
+                                    [:partial-provenance :partial-mismatch-explainer :partial-type-name-datalist]))))
       inherited)))
 
 

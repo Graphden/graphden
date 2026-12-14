@@ -112,9 +112,15 @@
                 callback-scope (get-in closures [callback-address :scope])
                 optional [:union :null expected]
                 optional-analysis (assoc-in analysis [:scopes (second (first address)) :bindings address :expected-type] optional)
-                optional-expressions (assoc-in expressions [address :type] optional)]
+                optional-expressions (assoc-in expressions [address :type] optional)
+                read-as (fn [type]
+                          (mapped/read-check
+                            (assoc-in analysis [:scopes (second (first address)) :bindings address :expected-type] type)
+                            (assoc-in expressions [address :type] type) scopes closures address type))]
             (is (= (apply mapped/read-check args)
                    (mapped/read-check optional-analysis optional-expressions scopes closures address optional)))
+            (is (= (mapped/->ElementCheck [:map :keyword :any]) (read-as [:list [:map :keyword :any]])))
+            (is (nil? (read-as [:list [:map :text :any]])))
             (is (nil? (mapped/read-check
                         (assoc-in analysis [:scopes path :signature-source :root-entry :effects] #{:io})
                         expressions scopes closures address expected)))

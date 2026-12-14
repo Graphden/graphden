@@ -37,8 +37,8 @@
 
 
 (defn read-check
-  "Only a checked unary graph callback's exact element return authorizes this
-   mode. The native map ABI guarantees a realized LazySeq of callback results."
+  "Keep the checked element type of a native map or validate its results at
+   a shallow supertype. The native map realizes each callback result."
   [analysis expressions scopes closures address expected]
   (let [result (types/strip-null expected)
         element (when (types/list-type? result) (types/list-elem result))]
@@ -48,7 +48,9 @@
             callback-address [producer-scope (:func paths)]
             expression (get expressions callback-address)
             {callback-scope :scope :keys [type parameters call-sites] :as callback} (get closures callback-address)
-            original (get-in analysis [:closures callback-address])]
+            original (get-in analysis [:closures callback-address])
+            returned (types/fn-ret type)
+            produced [:list returned]]
         (when (and callback (= :closure (:op expression))
                    (= callback-scope (:scope expression))
                    (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
@@ -59,8 +61,11 @@
                             (= parameters (:parameters original))
                             (= (set parameters) (set (keys (types/fn-args (:callable-type original)))))
                             (= (set (map :address call-sites)) (set (map :target (:call-sites original))))))
-                   (= element (types/fn-ret type) (get-in analysis [:scopes (second callback-scope) :signature :return]))
-                   (checked-map-result? analysis expressions scopes address producer-scope expected result))
+                   (some? returned)
+                   (= returned (get-in analysis [:scopes (second callback-scope) :signature :return]))
+                   (or (= element returned)
+                       (and (validator/shallow-type? element) (types/subtype? returned element)))
+                   (checked-map-result? analysis expressions scopes address producer-scope expected produced))
           (->ElementCheck element))))))
 
 

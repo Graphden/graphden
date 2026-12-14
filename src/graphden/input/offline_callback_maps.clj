@@ -1123,6 +1123,28 @@
       plan)))
 
 
+(defn replay-execution-forwarding
+  "Keep the callback lookup over the same archived execution-input relay."
+  [source plan]
+  (let [rows (get-in plan [:additions :input-binding])
+        targets (into #{} (comp (filter callback-map/execution-input-reader?) (map :target-path)) rows)]
+    (if-let [branch (when (seq targets) (original-branch source))]
+      (let [{:keys [rows] :as context} (route-context source plan branch)
+            claims (keep (fn [{:keys [id fn-id scope-path target-path ref-fn-id] :as row}]
+                           (when (and (targets target-path)
+                                      (or (= selector ref-fn-id) (callback-map/original-capture? row)))
+                             (let [[[prefix projection] & extra] (remove #(= id (:id (second %)))
+                                                                         (local-writers context fn-id [scope-path target-path]))
+                                   fallback (late-physical-fallback rows row)]
+                               (when (and (empty? extra) (callback-map/execution-input-reader? projection)
+                                          (< (count prefix) (count scope-path))
+                                          (callback-map/exact-projection-fallback? prefix (:projection-path projection) fallback))
+                                 [fn-id [id (:id projection)]]))))
+                         (get-in plan [:additions :input-binding]))]
+        (install-forwarding-claims plan claims))
+      plan)))
+
+
 (defn- delete-request-reads
   [{:keys [functions stored-fields rows members] :as context} target receipt]
   (let [[edge _ carrier locals] receipt

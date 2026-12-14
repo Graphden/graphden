@@ -299,6 +299,7 @@
                           (:exceptions candidate))
           plan (->> (if fallback? (build #{}) candidate)
                     (callback-maps/remove-redundant-callback-projections source)
+                    (callback-maps/replay-execution-forwarding source)
                     (callback-maps/compact-selectors source))
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

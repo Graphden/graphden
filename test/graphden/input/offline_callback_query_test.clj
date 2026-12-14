@@ -28,6 +28,23 @@
     (is (not (checked? row (assoc inherited :type-override-fn-id (random-uuid)) #{} versions)))))
 
 
+(deftest an-execution-relay-only-yields-to-its-original-fallback
+  (let [[reader enclosing target other] (repeatedly 4 random-uuid)
+        owner (ids/fn-id "app.execution" :recent-failures)
+        source [(ids/slot-id owner :limit)]
+        row {:id (migration/derived-id :archived-execution-input-relay owner [reader] [target])
+             :fn-id owner :scope-path [reader] :target-path [target]
+             :expression-kind "projection" :value-present false
+             :projection-scope-path [] :projection-path source}
+        fallback (assoc row :projection-scope-path [enclosing])]
+    (is (callback-map/execution-input-reader? row))
+    (is (not (callback-map/execution-input-reader? (assoc row :id other))))
+    (is (not (callback-map/execution-input-reader? (assoc row :projection-path [other]))))
+    (is (callback-map/exact-projection-fallback? [enclosing] source fallback))
+    (is (not (callback-map/exact-projection-fallback? [other] source fallback)))
+    (is (not (callback-map/exact-projection-fallback? [enclosing] source (assoc fallback :required false))))))
+
+
 (deftest a-query-template-child-can-forward-its-checked-parameter-name
   (let [[child branch binding] (repeatedly 3 random-uuid)
         name-slot (ids/slot-id (ids/fn-id "web.crud" :query-param) :param-name)

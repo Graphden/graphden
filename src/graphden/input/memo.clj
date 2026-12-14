@@ -3,6 +3,7 @@
    computation provenance relative to one memoized target, never result values."
   (:require
     [graphden.input.capture :as capture]
+    [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
@@ -73,6 +74,9 @@
 (def ^:private entity-read (ids/fn-id "web.crud" :get-entity))
 (def ^:private execution-read (ids/fn-id "app.execution" :_execution-read-facts))
 (def ^:private execution-method (ids/fn-id "app.editor" :_partial-execute-result-handler))
+(def ^:private history-method (ids/fn-id "app.editor" :_partial-execute-history-handler))
+(def ^:private history-route (ids/fn-id "app.routes" :partial-execute-history))
+(def ^:private stats-read (ids/fn-id "app.execution" :fn-stats-raw))
 
 
 (def ^:private execution-result
@@ -113,6 +117,22 @@
         closures))
 
 
+(defn- history-request-anchors
+  [{:keys [closures expressions]} analysis]
+  (when (= history-route (:fn-id analysis))
+    (into {}
+          (keep (fn [[creator {:keys [scope call-sites parameters raw-envelope-parameters]}]]
+                  (let [[{:keys [name address value-path]} & others] call-sites
+                        expression (expressions creator)]
+                    (when (and (= [:closure history-method scope] ((juxt :op :target-id :scope) expression))
+                               (= scope (first address))
+                               (= [:arg] parameters) (= [:storage-query :fn-id :request] raw-envelope-parameters)
+                               (= :arg name) (empty? value-path) (empty? others)
+                               (= [:supplied [:map :any :any]] ((juxt :op :type) (expressions address))))
+                      [address address]))))
+          closures)))
+
+
 (defn- query-input-anchors
   [{:keys [expressions scopes]} anchors target]
   (letfn [(arguments
@@ -140,13 +160,26 @@
   [{:keys [closures expressions scopes] :as plan} analysis]
   (let [entity-anchors (request-anchors closures)
         execution-anchors (execution-request-anchors plan)
-        plan (execution-lookup/attach plan analysis)]
-    (if (or (seq entity-anchors) (seq execution-anchors))
+        history-anchors (history-request-anchors plan analysis)
+        history-reads (when (= 1 (count history-anchors))
+                        (execution-history/reads plan analysis (ffirst history-anchors)))
+        plan (cond-> (execution-lookup/attach plan analysis)
+               (seq history-reads) (assoc ::history-reads history-reads))]
+    (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
                               (let [entity [scope (:entity-type argument-paths)]
-                                    id [scope (:id argument-paths)]
+                                    stats? (and (seq history-anchors)
+                                                (list-domain/native? analysis scopes scope stats-read
+                                                                     {:fn-id [:union :null :uuid] :days :int}
+                                                                     {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}
+                                                                     #{:db}))
+                                    id [scope (if stats? (:fn-id argument-paths) (:id argument-paths))]
+                                    days [scope (:days argument-paths)]
                                     anchors (cond
+                                              (and stats? (= #{} (query-input-anchors plan history-anchors days)))
+                                              history-anchors
+
                                               (and (seq entity-anchors)
                                                    (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
                                                    (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
@@ -160,7 +193,8 @@
                                 (when anchors
                                   (let [[anchor & other] (query-input-anchors plan anchors id)]
                                     (when (and anchor (empty? other))
-                                      [scope {:anchor anchor :id id}]))))))
+                                      [scope (cond-> {:anchor anchor :id id}
+                                               stats? (assoc :days days))]))))))
                    scopes))
       plan)))
 
@@ -169,9 +203,13 @@
   "Find the key for a checked read in the current request frame."
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (execution-lookup/input-key frame scope)
-      (if-let [{:keys [anchor id]} (get-in ir [:query-read-keys scope])]
+      (when-let [address (get-in ir [::history-reads scope])]
+        (when-let [request (cells address)]
+          [::history-read request]))
+      (if-let [{:keys [anchor id days]} (get-in ir [:query-read-keys scope])]
         (if-let [request (cells anchor)]
-          [::query-read request @(cells id)]
+          (cond-> [::query-read request @(cells id)]
+            days (conj @(cells days)))
           (ir/reject! :callback-outside-invocation {:scope scope}))
         (input-keys scope))))
 

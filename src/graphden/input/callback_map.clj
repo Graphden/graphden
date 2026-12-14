@@ -312,6 +312,34 @@
                  (= source (version-resolver-source bindings relative-scope stored))))))))
 
 
+(def ^:private execution-relay-fields
+  (into {}
+        (map (fn [[namespace name fields]]
+               (let [owner (ids/fn-id namespace name)]
+                 [owner (into #{} (map #(ids/slot-id owner %)) fields)])))
+        [["app.execution" :_er-body [:exec]]
+         ["app.execution" :get-execution [:id]]
+         ["app.execution" :recent-failures [:limit]]
+         ["app.reprs" :render-value-repr [:fn-id :value]]]))
+
+
+(defn execution-input-reader?
+  "Recognize an archived execution-input relay at its physical reader."
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (when-let [[field] (forwarding-source row)]
+    (and (seq scope-path) (contains? (execution-relay-fields fn-id) field)
+         (= id (migration/derived-id :archived-execution-input-relay fn-id scope-path target-path)))))
+
+
+(defn exact-projection-fallback?
+  "Match an unmodified, rebased lexical fallback."
+  [scope source fallback]
+  (and (= [scope source "projection" false]
+          (mapv fallback [:projection-scope-path :projection-path :expression-kind :value-present]))
+       (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
+                                     :terminal :public-name :ref-fn-id :resolver-fn-id :value]))))
+
+
 (defn ordinary-lexical-reader?
   "Recognize a projection of an archived writer that kept its declared field."
   [bindings {:keys [id fn-id scope-path target-path] :as row}]
@@ -511,7 +539,8 @@
   [ctx replacement old stored]
   (let [bindings (:bindings ctx)
         branch? (branch-reader? stored)
-        lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored))]
+        lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored)
+                     (execution-input-reader? stored))]
     (when (or branch? lexical?)
       (let [id (:id replacement)
             reader (some-> (get bindings id) rows/normalize)
@@ -529,11 +558,7 @@
         (when (and fallback (< offset (count old-scope)) (= prefix (subvec old-scope 0 offset)))
           (let [scope (subvec old-scope offset)]
             (or (and branch? (branch-fallback-matches? bindings scope stored fallback))
-                (and lexical?
-                     (= [scope (:projection-path stored) "projection" false]
-                        (mapv fallback [:projection-scope-path :projection-path :expression-kind :value-present]))
-                     (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
-                                                    :terminal :public-name :ref-fn-id :resolver-fn-id :value]))))))))))
+                (and lexical? (exact-projection-fallback? scope (:projection-path stored) fallback)))))))))
 
 
 (defn with-forwarding

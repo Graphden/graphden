@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
+    [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-ordinary-captures :as ordinary]
@@ -221,3 +222,170 @@
                          (and (= #{:head :scripts :pv-title :pv-body} (set (map :name seen)))
                               (not-any? :required-now? seen))))
               candidate)))))))
+
+
+(defn- archived-rows
+  [source plan target ids]
+  (let [rows (filterv #(ids (:id %)) (:binding source))
+        history {:branch (get-in source [:branch 0 :id])
+                 :writers (group-by :binding-id (filter #(ids (:binding-id %)) (:binding-version source)))
+                 :functions (group-by :fn-id (:fn-version source))}
+        versions (group-by :input-binding-id
+                           (filter #(ids (:input-binding-id %)) (get-in plan [:additions :input-binding-version])))]
+    (when (and (= ids (set (map :id rows))) (= (count ids) (count rows))
+               (every? (fn [{:keys [id] :as writer}]
+                         (let [stamp (ordinary/archived-writer-stamp history writer)
+                               row (get-in target [:by-id id])
+                               [version & other] (versions id)
+                               builder (when (and (true? (:list-append writer)) (nil? (:ref-fn-id writer)))
+                                         (:builder-id (lists/origin (:fn-id writer) (:slot-id writer) id)))
+                               fields (remove #{:list-append :list-closed} (keys writer))]
+                           (and stamp row version (empty? other) (nil? (:deleted-at version))
+                                (= [] (:scope-path row)) (= [(:slot-id writer)] (:target-path row))
+                                (contains? #{nil "value" "ref"} (:expression-kind row))
+                                (not-any? row [:public-name :projection-scope-path :projection-path])
+                                (= (:id stamp) (:id version)) (= (birth stamp) (birth version))
+                                (= (:created-at stamp) (:created-at version))
+                                (= id (get-in plan [:mapping :binding-origins (address row)]))
+                                (every? #(migration/same-edn? (row %) (version %)) (remove #{:id} (keys row)))
+                                (let [physical (cond-> (migration/legacy-binding row)
+                                                 (and builder (= ["ref" builder] ((juxt :expression-kind :ref-fn-id) row)))
+                                                 (assoc :ref-fn-id nil))]
+                                  (migration/same-edn? (mapv writer fields) (mapv physical fields)))))) rows))
+      (select-keys (:by-id target) ids))))
+
+
+(defn- asset-readers?
+  [graph owner content parent?]
+  (let [readers (fn [arguments]
+                  (let [trace (routes/forwarding-origin-index
+                                graph owner (surface/translate-arguments (surface/surface-entries owner graph) arguments))]
+                    (when (:complete? trace)
+                      (filterv #(= content (get-in % [:reader :slot-id])) (:reads trace)))))
+        [{:keys [reader origin]} & others :as empty-reads] (readers {})
+        supplied (Object.)
+        [filled & duplicate] (when parent? (readers {:content supplied}))]
+    (and (seq empty-reads) (empty? others) (= [] (:uses reader)) (= owner (:fn-id reader))
+         (uuid? (:item-id reader))
+         (= (if parent? [:content] []) (:names (surface/surface-names owner graph)))
+         (if parent?
+           (and (= :absent (:kind origin)) filled (empty? duplicate)
+                (= reader (:reader filled)) (= :supplied (get-in filled [:origin :kind]))
+                (identical? supplied (get-in filled [:origin :value])))
+           (= [:writer (ids/binding-id owner content)] ((juxt :kind :binding-id) origin))))))
+
+
+(defn- asset-body-rewrites
+  [source plan target {:keys [graph latest cuts births]}]
+  (let [roots (mapv (partial ids/fn-id "web.components") [:wrap-custom-style :wrap-custom-script])
+        content (ids/slot-id (ids/fn-id "web.html" :wrap-element) :content)
+        current (graph latest)
+        children (into {} (map #(vector % (set (get-in current [:children-by-fn %])))) roots)
+        owners (into (set roots) (mapcat val) children)
+        ids (into #{} (map #(ids/binding-id % content)) owners)
+        rows (archived-rows source plan target ids)]
+    (when (and rows (every? births owners) (apply = (map births owners))
+               (every? (fn [[owner descendants]]
+                         (and (seq descendants)
+                              (every? #(= [owner] (get-in current [:fn-map % :parent-ids])) descendants))) children)
+               (every? (fn [cut]
+                         (let [old (graph cut)]
+                           (and (every? (fn [[owner descendants]]
+                                          (= descendants (set (get-in old [:children-by-fn owner])))) children)
+                                (every? #(asset-readers? old % content (contains? children %)) owners))))
+                       (subseq cuts >= (births (first roots)))))
+      (let [result (into {}
+                         (keep (fn [owner]
+                                 (let [body (ids/slot-id owner :body)
+                                       field (get-in target [:fields body])
+                                       input (get-in target [:fns owner :input-type-fn-id])
+                                       id (ids/binding-id owner content)
+                                       row (rows id)]
+                                   (when (and (= [] (:scope-path row)) (= [content] (:target-path row))
+                                              (nil? (:expression-kind row)) (false? (:value-present row))
+                                              (= content (:source-slot-id field))
+                                              (= (:type-fn-id field) (:type-override-fn-id row))
+                                              (some #(= body (:slot-id %)) (get-in target [:members input])))
+                                     [id (assoc row :target-path [body] :expression-kind "projection"
+                                                :projection-scope-path [] :projection-path [content])])))) roots)]
+        (when (= (count roots) (count result))
+          {:rows result :roots (set roots) :owners owners})))))
+
+
+(defn- preview-option-rewrites
+  [source plan target {:keys [graph cuts births] :as history} owner]
+  (let [handler (ids/fn-id "app.page" :html-page-handler)
+        [through & others] (filter #(= [rendered [] "ref"] ((juxt :ref-fn-id :scope-path :expression-kind) %))
+                                   (get-in target [:bindings handler]))
+        prefix (:id through)
+        options (html/original-options history)
+        writers (update-vals options #(ids/binding-id owner (:field %)))
+        archived (archived-rows source plan target (set (vals writers)))
+        rebased (update-vals options #(update-in % [:reader :uses] (fn [uses] (into [prefix via] uses))))]
+    (when (and (= #{:body :title :head :scripts} (set (keys options))) archived (births owner)
+               (uuid? prefix) (empty? others) (archived-rows source plan target #{prefix})
+               (every? (fn [cut]
+                         (let [old (graph cut)]
+                           (and (= [handler] (get-in old [:fn-map owner :parent-ids]))
+                                (empty? (:names (surface/surface-names owner old)))
+                                (matches-readers? old owner rebased writers {}))))
+                       (subseq cuts >= (births owner))))
+      (let [shifted (into {}
+                          (keep (fn [[key {:keys [field]}]]
+                                  (let [id (writers key)
+                                        row (archived id)
+                                        public (migration/derived-id :public-html-field field)]
+                                    (when (and (= [] (:scope-path row)) (= [field] (:target-path row))
+                                               (= owner (:fn-id row))
+                                               (some #(= public (:slot-id %))
+                                                     (get-in target [:members (get-in target [:fns rendered :input-type-fn-id])])))
+                                      [id (assoc row :scope-path [prefix] :target-path [public])])))) options)]
+        (when (= (count options) (count shifted)) shifted)))))
+
+
+(defn replay-ui-preview
+  "Keep the archived asset inputs and install all four inherited preview options."
+  [source plan history trusted]
+  (let [owner (ids/fn-id "app.ui-preview" :_ui-preview-page-handler)
+        route (ids/fn-id "app.ui-preview" :ui-preview-page-route)
+        target (ordinary/index-target source plan)
+        [branch & more] (:branch source)]
+    (or (when (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))
+                   (contains? (:fns target) route))
+          (when-let [{:keys [rows roots owners]} (asset-body-rewrites source plan target history)]
+            (when-let [options (preview-option-rewrites source plan target history owner)]
+              (let [rewrites (merge rows options)
+                    origins (get-in plan [:mapping :binding-origins])
+                    before (mapv #(address (get-in target [:by-id %])) (keys rewrites))
+                    after (mapv address (vals rewrites))
+                    changes (into {} (map (juxt address :id)) (vals rewrites))]
+                (when (and (= (count rewrites) (count changes)) (not-any? origins after))
+                  (let [adapt (fn [id-key stored]
+                                (mapv (fn [row]
+                                        (if-let [updated (rewrites (id-key row))]
+                                          (merge row (select-keys updated [:scope-path :target-path :expression-kind
+                                                                           :projection-scope-path :projection-path])) row)) stored))
+                        issues? (fn [{:keys [entity code id]}]
+                                  (or (and (= [:fn :rename-projection-required] [entity code])
+                                           ((conj owners owner) id))
+                                      (and (= [:binding :cross-reference-input] [entity code]) (options id))))
+                        candidate (-> plan
+                                      (update-in [:additions :input-binding] (partial adapt :id))
+                                      (update-in [:additions :input-binding-version] (partial adapt :input-binding-id))
+                                      (assoc-in [:mapping :binding-origins] (into (apply dissoc origins before) changes))
+                                      (update :exceptions #(filterv (complement issues?) %)))
+                        index (ordinary/index-target source candidate)
+                        storage (assoc index :bindings (:by-id index))
+                        fields (fn [id]
+                                 (-> (view/collect-frozen id index)
+                                     (compile/compile-stored id trusted)
+                                     (get-in [:analysis :public-input :root :fields])))]
+                    (try
+                      (when (and (every? #(inputs/validate-row! storage %) (vals rewrites))
+                                 (every? #(= [[:content :any false]] (mapv (juxt :name :type :required-now?) (fields %))) roots)
+                                 (every? #(empty? (fields %)) (into #{owner route} (remove roots) owners)))
+                        candidate)
+                      (catch clojure.lang.ExceptionInfo error
+                        (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                          (throw error))))))))))
+        plan)))

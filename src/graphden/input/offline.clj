@@ -41,6 +41,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
+    [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
@@ -266,8 +267,9 @@
                                   (conj (mapv (partial ids/fn-id "app.routes")
                                               [:partial-provenance :partial-mismatch-explainer
                                                :partial-type-name-datalist :partial-execute-trace])
-                                        (ids/fn-id "app.forms" :slot-type-provenance)))]
-           (inheritance-presentation/replay source editor-callbacks original trusted)))
+                                        (ids/fn-id "app.forms" :slot-type-provenance)))
+               presentation (inheritance-presentation/replay source editor-callbacks original trusted)]
+           (rendered-page/replay-ui-preview source presentation original trusted)))
       inherited)))
 
 

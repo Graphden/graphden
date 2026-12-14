@@ -595,10 +595,8 @@
    (collect-manifests storage [root] authorize! graph-hint)))
 
 
-(defn- ordinary-snapshot
-  "Call `f` with transaction-decorated storage and a snapshot-local source
-   policy. Policy creation, configuration reads and bounded closure reads share
-   the same REPEATABLE READ snapshot. No nested/connection-backed export."
+(defn with-read-snapshot
+  "Call `f` with transaction-decorated storage in one bounded read snapshot."
   [storage f]
   (let [datasource (tx/datasource storage)]
     (when (or (nil? datasource) (instance? Connection datasource))
@@ -615,9 +613,13 @@
                                               ["select set_config('statement_timeout', ?, true)"
                                                (str *statement-timeout-ms*)]))
                              (check-snapshot!)
-                             (let [storage (tx/with-connection storage connection)]
-                               (grouped/call-with-snapshot-cache
-                                 connection #(f storage (tenancy/browser-source-policy storage))))))))
+                             (grouped/call-with-snapshot-cache
+                               connection #(f (tx/with-connection storage connection)))))))
+
+
+(defn- ordinary-snapshot
+  [storage f]
+  (with-read-snapshot storage #(f % (tenancy/browser-source-policy %))))
 
 
 (defn with-snapshot

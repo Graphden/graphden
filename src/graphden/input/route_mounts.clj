@@ -13,6 +13,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
+    [graphden.input.stock-source :as stock-source]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.tenancy.context :as tenancy]))
@@ -340,7 +341,7 @@
   "Prepare one branch's stored Ring handler and route tree in a shared source
    snapshot. Enter the compiled handler with the request and its mounted router."
   [ctx handler router-options]
-  (let [build (source/with-snapshot (:storage ctx)
-                                    (fn [storage authorize!]
-                                      (prepare-application-in-snapshot ctx storage authorize! handler router-options)))]
+  (let [build (stock-source/with-snapshot ctx
+                (fn [storage authorize!]
+                  (prepare-application-in-snapshot ctx storage authorize! handler router-options)))]
     (build)))

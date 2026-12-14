@@ -57,6 +57,12 @@
     [result @ids]))
 
 
+(defn- verify-rows!
+  [authorize! entity owners rows]
+  (when-let [verify! (::verify-rows! (meta authorize!))]
+    (verify! entity owners rows)))
+
+
 (defn- authorized-source
   [storage authorize! fns]
   (when-let [prepare! (:graphden.tenancy.context/prepare-namespaces (meta authorize!))]
@@ -162,7 +168,10 @@
             binding-owners (into #{} (filter #(get-in fns [% :input-type-fn-id])) owners)
             [members remaining] (owned-rows storage :fn-slot owners remaining)
             [bindings remaining] (owned-rows storage :input-binding binding-owners remaining)
+            _ (verify-rows! authorize! :fn-slot owners members)
+            _ (verify-rows! authorize! :input-binding binding-owners bindings)
             slots (exact-rows storage :slot (into #{} (map :slot-id) members))
+            _ (verify-rows! authorize! :slot (keys slots) (vals slots))
             edges (if detached?
                     (map (fn [row]
                            (if (detached? row)
@@ -195,6 +204,7 @@
       (context/reject! :input-source-interface-only {}))
     (let [[bindings remaining] (owned-rows storage :input-binding owners max-relations)]
       (when (neg? remaining) (context/reject! :stored-input-function-limit {}))
+      (verify-rows! authorize! :input-binding owners bindings)
       (mapv rows/normalize bindings))))
 
 

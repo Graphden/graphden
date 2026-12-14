@@ -19,6 +19,7 @@
     [graphden.fleet.command :as fleet-command]
     [graphden.fleet.router :as fleet-router]
     [graphden.http-host.lifecycle :as http-host]
+    [graphden.input.stock-source :as stock-source]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.starter-catalogue :as starter]
@@ -141,7 +142,7 @@
 (defmethod ig/init-key :exec/context
   [_ {:keys [storage vault-client pg-storage base-fns auth-provider request-scope
              execute-guard app-router verify-domain user-ops sql-pool-scope checker-cache? source-manifest?
-             my-tokens executor-orgs byo-executor? executor-id notify-listener http-host-limits]}]
+             my-tokens executor-orgs byo-executor? executor-id notify-listener http-host-limits stock-catalog]}]
   (log/info "Creating executor context...")
   (warn-if-auth-off! auth-provider)
   ;; `assoc` (not the constructor's named opts) — the ExecutionContext
@@ -222,6 +223,7 @@
     (try
       (cond-> (-> (exec/create-context ctx-opts)
                   (assoc :notify-emitter emitter :checker-cache checker-cache :source-manifest source-manifest))
+        stock-catalog (assoc :stock-source (stock-source/bind-catalog storage stock-catalog))
         vault-client (assoc :vault vault-client)
         ;; The LISTEN side of the NOTIFY pair — event-driven SSE
         ;; (`:sse-stream` :wake-on-writes) registers per-stream

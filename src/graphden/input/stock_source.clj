@@ -1,0 +1,95 @@
+(ns graphden.input.stock-source
+  "Authorize shared Ring preparation against the installed package graph."
+  (:require
+    [graphden.executor.browser-contracts :as contracts]
+    [graphden.executor.browser-source :as source]
+    [graphden.input.migration :as migration]
+    [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
+    [graphden.storage.protocol.core :as sp]
+    [graphden.tenancy.context :as tenancy]
+    [graphden.versioning.storage.core :as versioned]))
+
+
+(defrecord ^:private StockSource
+  [storage branch fns slots members bindings])
+
+
+(defn- reject!
+  []
+  (throw (ex-info "Installed stock source is unavailable" {:type :authz/forbidden})))
+
+
+(defn- row-data
+  [entity row]
+  (into {} (remove (comp nil? val))
+        (if (= entity :input-binding) (rows/normalize row) row)))
+
+
+(defn- by-id
+  [entity rows]
+  (into {} (map (juxt :id (partial row-data entity))) rows))
+
+
+(defn- catalog-rows?
+  [rows]
+  (and (sequential? rows)
+       (let [ids (mapv :id rows)]
+         (and (every? uuid? ids) (= (count ids) (count (set ids)))))))
+
+
+(defn bind-catalog
+  "Bind the trusted package installer catalog of resolved rows to this storage.
+   The caller supplies the approved installed rows independently of boot reads."
+  [storage {:keys [branch] :as catalog}]
+  (when-not (and (uuid? branch) (seq (:fn catalog))
+                 (every? #(catalog-rows? (get catalog %)) [:fn :slot :fn-slot :input-binding]))
+    (reject!))
+  (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
+                 (group-by :fn-id (:fn-slot catalog)) (group-by :fn-id (:input-binding catalog))))
+
+
+(defn- public-rows?
+  [rows]
+  (every? #(and (tenancy/platform-tier? (:org-id %)) (not (:branch-local? %))) rows))
+
+
+(defn- policy
+  [{:keys [fns slots members bindings]}]
+  (with-meta
+    (fn [{:keys [id] :as row}]
+      (when-not (and (public-rows? [row]) (migration/same-edn? (fns id) (row-data :fn row)))
+        (reject!))
+      (when (contracts/bare-primitive-owner? row) :bare-type))
+    {::view/verify-rows!
+     (fn [entity owners actual]
+       (let [expected (case entity
+                        :slot (keep slots owners)
+                        :fn-slot (mapcat members owners)
+                        :input-binding (mapcat bindings owners))]
+         (when-not (and (public-rows? actual) (= (count actual) (count expected))
+                        (migration/same-edn? (by-id entity expected) (by-id entity actual)))
+           (reject!))))}))
+
+
+(defn with-snapshot
+  "Use the installed catalog for server boot when configured. Personal source
+   readers continue to obtain their own snapshot policy."
+  [{:keys [storage stock-source executor-orgs]} f]
+  (if stock-source
+    (let [branch (:branch stock-source)]
+      (when-not (and (instance? StockSource stock-source)
+                     (identical? storage (:storage stock-source))
+                     (nil? tenancy/*current-principal*) (tenancy/current-platform-tier?)
+                     (or (nil? executor-orgs) (executor-orgs tenancy/public-org))
+                     (= branch (versioned/current-branch-id storage)))
+        (reject!))
+      (source/with-read-snapshot
+        storage
+        (fn [snapshot]
+          (let [row (sp/read-entity snapshot :branch branch)]
+            (when-not (and (= branch (:id row)) (= "main" (:name row))
+                           (nil? (:base-branch-id row)) (public-rows? [row]))
+              (reject!))
+            (f snapshot (policy stock-source))))))
+    (source/with-snapshot storage f)))

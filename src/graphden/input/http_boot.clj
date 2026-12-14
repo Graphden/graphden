@@ -1,7 +1,6 @@
 (ns graphden.input.http-boot
   "Prepare the stored HTTP listener and its Ring handler links in one snapshot."
   (:require
-    [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.registry.core :as registry]
     [graphden.input.compile :as compile]
@@ -9,6 +8,7 @@
     [graphden.input.host-callable :as host]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.input.stock-source :as stock-source]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -89,8 +89,8 @@
   (let [rich-types (or (:rich-types-atom ctx) (registry/active-rich-types-atom))
         per-org-rich (or (:per-org-rich-atom ctx) (registry/active-per-org-rich-atom))
         [segments build-ring]
-        (source/with-snapshot
-          (:storage ctx)
+        (stock-source/with-snapshot
+          ctx
           (fn [storage authorize!]
             (loop [owner listener seen #{} segments []]
               (if (= owner application)

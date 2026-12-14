@@ -1161,6 +1161,22 @@
     (is (identical? payload (:payload (check {:name "example" :payload payload}))))
     (is (thrown? clojure.lang.ExceptionInfo (:payload (check {:name "example" :payload false}))))
     (is (nil? (proof (assoc lowered (address tail) {:op :supplied :type [:list domain]}))))
+    (let [optional-name (assoc expected :name [:union :null :text])
+          consumer (assoc-in nodes [[] :bindings invocation :expected-type] optional-name)
+          inferred (assoc-in lowered [invocation :type] optional-name)
+          wider-obligation (assoc obligation :expected-type optional-name)
+          wider-proof (materialized-record/proof {:scopes consumer} inferred natives wider-obligation)
+          check-wider (materialized-record/build-check wider-proof)
+          incompatible (assoc optional-name :name [:union :null :uuid])]
+      (is (= optional-name (:type wider-proof)))
+      (is (identical? payload (:payload (check-wider {:name "example" :payload payload}))))
+      (is (nil? (materialized-record/proof
+                  {:scopes (assoc-in consumer [[] :bindings invocation :expected-type] incompatible)}
+                  (assoc-in inferred [invocation :type] incompatible) natives
+                  (assoc obligation :expected-type incompatible))))
+      (is (nil? (materialized-record/proof {:scopes consumer}
+                                            (assoc inferred (address tail) {:op :supplied :type [:list domain]})
+                                            natives wider-obligation))))
     (is (= expected (deferred projected)))
     (is (nil? (deferred (assoc-in projected [relay :nil-when-absent?] true))))
     (is (nil? (deferred (assoc projected (address tail) {:op :supplied :type [:list domain]}))))))

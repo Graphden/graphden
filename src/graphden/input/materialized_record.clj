@@ -114,18 +114,30 @@
     :else (types/primitive? type)))
 
 
+(defn- narrower-zipmap-edge?
+  [analysis expressions address returned expected]
+  (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])
+        lowered (:type (expressions address))]
+    (and (= expected (:expected-type binding)) (= returned (get-in binding [:reference :actual-type]))
+         (or (= returned lowered) (= expected lowered))
+         (types/record-type? returned) (= (set (keys returned)) (set (keys expected)))
+         (types/subtype? returned expected))))
+
+
 (defn- checked-result?
   [analysis expressions scopes invocation producer expected-type]
-  (and (exact-record-edge? analysis expressions invocation expected-type)
-       (= expected-type (get-in analysis [:scopes (second producer) :signature :return]))
-       (let [plain? (every? plain-field? (vals expected-type))
-             {:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
-         (or (and plain?
-                  (or (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
-                           (= expected-type (types/resolve-alias return)))
-                      (checked-call-result? analysis expressions scopes producer expected-type)))
-             (and (or plain? (every? shallow-zipmap-field? (vals expected-type)))
-                  (zipmap/closed-record-result? analysis expressions scopes producer expected-type))))))
+  (let [returned (get-in analysis [:scopes (second producer) :signature :return])
+        exact? (and (= expected-type returned)
+                    (exact-record-edge? analysis expressions invocation expected-type))
+        plain? (every? plain-field? (vals expected-type))
+        {:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
+    (or (and exact? plain?
+             (or (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
+                      (= expected-type (types/resolve-alias return)))
+                 (checked-call-result? analysis expressions scopes producer expected-type)))
+        (and (or plain? (every? shallow-zipmap-field? (vals expected-type)))
+             (or exact? (narrower-zipmap-edge? analysis expressions invocation returned expected-type))
+             (zipmap/closed-record-result? analysis expressions scopes producer returned)))))
 
 
 (defn- conditional-decoded-fields

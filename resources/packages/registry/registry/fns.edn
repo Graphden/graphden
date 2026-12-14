@@ -4147,5 +4147,5 @@
   ;; storage), not the injected `:storage-query-call` free arg.
   {:name :_registry-ring-response
    :description "Per-branch Ring handler for the registry's `/api/packages/*` + `/api/export/*` + `/api/sync/*` + `/partials/packages-panel` routes. Invokes `:registry-router` on the request; nil on no-match → the branch-router falls through to the main app handler. Free arg: `:request`."
-   :parent :router-result
+   :parent :router-result-or-nil
    :args {:func :registry-router}}]}

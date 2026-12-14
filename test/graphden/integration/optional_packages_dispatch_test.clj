@@ -27,7 +27,8 @@
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as br]
-    [graphden.test-infra.shared-bootstrap :as sb]))
+    [graphden.test-infra.shared-bootstrap :as sb]
+    [graphden.types.core :as types]))
 
 
 (def ^:dynamic *router* nil)
@@ -127,6 +128,16 @@
       (is (= 401 (:status (post! {"authorization" "Bearer wrong"})))))
     (testing "the right bearer → 200 (sanity: the same request succeeds)"
       (is (= 200 (:status (post! auth-headers)))))))
+
+
+(deftest optional-routers-preserve-a-nullable-miss
+  (let [request {:request-method :get :uri "/version" :headers auth-headers}]
+    (doseq [handler [:_registry-ring-response :_mcp-ring-response]]
+      (let [return (:return (registry-core/rich-type-of handler))]
+        (is (types/subtype? :null return))
+        (is (types/subtype? :ring-response-shape return))
+        (is (nil? (exec/execute-by-name *ctx* (name handler) {:request request})))))
+    (is (= 200 (:status (br/dispatch *router* request))))))
 
 
 (deftest registry-index-is-served-and-fresh-through-the-per-branch-handler

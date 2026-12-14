@@ -237,6 +237,13 @@
    :args {:arg  {:ref :internal-request :type :ring-request-shape}
           :func {:type [:fn {:arg :ring-request-shape} :ring-response-shape]}}}
 
+  {:name :router-result-or-nil
+   :description "Invoke a fall-through Ring router with the parsed request. Return nil when it has no matching handler."
+   :parent :invoke
+   :return-type [:union :null :ring-response-shape]
+   :args {:arg {:ref :internal-request :type :ring-request-shape}
+          :func {:type [:fn {:arg :ring-request-shape} [:union :null :ring-response-shape]]}}}
+
   ;; Opinionated default security headers — merged into every response's
   ;; `:headers` map. Keyword-keyed because http-kit accepts both string
   ;; and keyword keys in response headers (it calls `name` on them

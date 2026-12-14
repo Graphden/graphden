@@ -927,6 +927,6 @@
   ;; bound at boot, `:_mcp-dispatch` baked to a constant method-not-found.
   {:name :_mcp-ring-response
    :description "Per-branch Ring handler for POST /mcp. Invokes `:mcp-router` on the request with `:storage-query :pg-query` bound; nil on no-match → fall-through to the main app handler. Free arg: `:request`."
-   :parent :router-result
+   :parent :router-result-or-nil
    :args {:func :mcp-router
           :storage-query :pg-query}}]}

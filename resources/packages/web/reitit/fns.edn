@@ -197,6 +197,7 @@
   {:name :router-or-nil
    :description "Reitit router that returns nil on no-match (no default-handler), for fall-through composition over a base handler. Same `:routes` free arg as `:router`."
    :parent :ring-handler
+   :return-type [:fn {:request :ring-request-shape} [:union :null :ring-response-shape]]
    :args {:router :_router-compiled
           :default-handler {:value nil}}}
 

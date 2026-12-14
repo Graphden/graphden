@@ -346,9 +346,17 @@
                      :fn (set (keys origins))
                      :fn-version (into #{} (mapcat (comp keys :source-versions)) (vals origins)))]
     (mapv (fn [row]
-            (cond-> (select-keys row [:id :input-type-fn-id :constraint])
+            (cond-> (assoc (select-keys row [:id :constraint]) :input-type-fn-id (:input-type-fn-id row))
               (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row))
               (nullaries (owner row)) (assoc :lambda-params (:lambda-params row)))) rows)))
+
+
+(defn- write-function-fields!
+  [storage plan entity rows]
+  ;; PostgreSQL gives every row in one batch the same update columns.
+  (doseq [[_ matching] (group-by (comp set keys) (editable-function-fields plan entity rows))
+          batch (partition-all storage-config/*max-batch-size* matching)]
+    (sp/update-entities storage entity (vec batch))))
 
 
 (defn- write-plan!
@@ -356,9 +364,8 @@
   (doseq [entity addition-order
           rows (partition-all storage-config/*max-batch-size* (get additions entity))]
     (sp/create-entities storage entity (vec rows)))
-  (doseq [entity [:fn :fn-version]
-          rows (partition-all storage-config/*max-batch-size* (get changes entity))]
-    (sp/update-entities storage entity (editable-function-fields plan entity rows))))
+  (doseq [entity [:fn :fn-version]]
+    (write-function-fields! storage plan entity (get changes entity))))
 
 
 (defn- assert-fingerprint!
@@ -398,10 +405,8 @@
                        (assert-fingerprint! target-fingerprint (migration/fingerprint (snapshot storage)))
                        (doseq [entity [:fn :fn-version]
                                :let [changed-ids (set (map :id (get-in plan [:changes entity])))
-                                     originals (filterv #(contains? changed-ids (:id %)) (get source entity))]
-                               rows (partition-all storage-config/*max-batch-size* originals)]
-                         (sp/update-entities storage entity (mapv #(merge {:input-type-fn-id nil} %)
-                                                                  (editable-function-fields plan entity rows))))
+                                     originals (filterv #(contains? changed-ids (:id %)) (get source entity))]]
+                         (write-function-fields! storage plan entity originals))
                        (doseq [entity (reverse addition-order)
                                ids (partition-all storage-config/*max-batch-size* (map :id (get-in plan [:additions entity])))]
                          (sp/delete-entities storage entity (vec ids)))

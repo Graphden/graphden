@@ -1069,6 +1069,29 @@
           (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
 
 
+(deftest offline-artifact-retains-other-returns-in-the-same-write
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          module "test.batch-migration"
+          producer {:name :producer :args {} :return-type [:list :uuid]}
+          caller {:name :caller :parent :producer :return-type [:list :uuid]}
+          plain {:name :plain :args {} :return-type :text}
+          _ (install-original! storage module [:uuid :sequence :text] [producer caller plain])
+          packages {:fn-defs [(assoc caller :namespace module)]
+                    :base-fn-defs (into {} (map (juxt :name #(assoc % :namespace module))) [producer plain])}
+          source (offline/snapshot base)
+          plain-id (record-ids/fn-id module :plain)
+          caller-id (record-ids/fn-id module :caller)
+          text-id (record-ids/primitive-fn-id :text)]
+      (with-redefs [package-loader/load-packages (constantly packages)]
+        (let [artifact (offline/artifact source {:package-names ["test"]})]
+          (is (contains? (get-in artifact [:plan :mapping :return-type-origins]) caller-id))
+          (is (= {:status :applied} (offline/apply! base artifact)))
+          (is (= text-id (:return-type-fn-id (sp/read-entity storage :fn plain-id))))
+          (is (= {:status :restored} (offline/restore! base artifact)))
+          (is (= (migration/fingerprint source) (migration/fingerprint (offline/snapshot base)))))))))
+
+
 (deftest offline-artifact-retains-a-published-native-field-revision
   (with-storage [base (base-storage)]
     (let [storage (vs/wrap-with-versioning base)

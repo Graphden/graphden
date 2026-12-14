@@ -1,6 +1,8 @@
 (ns graphden.input.nullable-operands
   "Reference dispatch for native nullable operands and joint coalesce checks."
   (:require
+    [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -13,6 +15,38 @@
 (def ^:private assert-id (ids/fn-id "core.logic" :assert))
 (def ^:private assert-path {:value [(ids/slot-id assert-id :value)]})
 (def ^:private assertion-path {:value [(ids/slot-id assert-some-id :value)]})
+(def ^:private dissoc-id (ids/fn-id "core.collections" :dissoc))
+(def ^:private dissoc-map [(ids/slot-id dissoc-id :map)])
+
+
+(defn bound-map-removal
+  "Native dissoc preserves nil from an already bound nullable map producer."
+  [graph path implementation]
+  (if (= dissoc-id (:base-fn-id implementation))
+    (let [address [[(:fn-id graph) path] dissoc-map]
+          {:keys [expected-type reference]} (get-in graph [:scopes path :bindings address])
+          actual (:actual-type reference)
+          map-type (types/strip-null actual)]
+      (if (and (domain/native-source? implementation dissoc-id '{:map [:map a :any] :key a} '[:map a :any] #{})
+               (= :value (:mode reference))
+               (types/map-type? expected-type) (types/map-type? map-type)
+               (= #{:null map-type} (set (types/union-members actual))))
+        (let [nullable [:union :null expected-type]]
+          (-> graph
+              (assoc-in [:scopes path ::bound-map-removal?] true)
+              (assoc-in [:scopes path :bindings address :expected-type] nullable)
+              (update-in [:scopes path :configured-contract] descriptor/update-node dissoc-map #(assoc % :type nullable))))
+        graph))
+    graph))
+
+
+(defn map-removal-signature
+  "Specialize this bound call without changing its stored ABI or free input signatures."
+  [node entry]
+  (if (::bound-map-removal? node)
+    (let [nullable #(types/make-union [:null %])]
+      (-> entry (update-in [:args :map] nullable) (update :return nullable)))
+    entry))
 
 
 (defn- nullable-variable

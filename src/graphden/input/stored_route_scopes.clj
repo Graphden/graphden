@@ -1,6 +1,7 @@
 (ns graphden.input.stored-route-scopes
-  "Locate independently bounded method occurrences in the stored CRUD route."
+  "Locate independently bounded occurrences in the stored route graph."
   (:require
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
     [graphden.packages.owned :as owned]
@@ -11,12 +12,13 @@
 (def ^:private merged-methods (ids/fn-id "app.routes" :_entity-by-id-methods))
 (def ^:private list-id (ids/fn-id "core.collections" :list))
 (def ^:private merge-id (ids/fn-id "core.collections" :merge))
+
+
 (def ^:private method-ids
   (mapv #(ids/fn-id "app.routes" %) [:entity-identity :entity-update :entity-delete]))
 
 
-(defn partitions
-  "Keep one analysis bound for the route frame and one for each method."
+(defn- crud-partitions
   [ctx owner]
   (when (and (= by-id owner) (every? owned/owned-fn-id? (into [owner merged-methods] method-ids)))
     (try
@@ -29,7 +31,7 @@
                 {merge-binding :constructor-binding items :operands}
                 (constructor/bound-operands ctx by-owner merged-methods merge-id (ids/slot-id merge-id :maps))]
             (when (and (empty? more) (= ["value" true "/:type/:id"]
-                                       ((juxt :expression-kind :value-present :value) path))
+                                        ((juxt :expression-kind :value-present :value) path))
                        (= ["ref" merged-methods] ((juxt :expression-kind :ref-fn-id) methods))
                        (= method-ids (mapv :ref-fn-id items))
                        (every? #(= "ref" (:expression-kind %)) items))
@@ -37,3 +39,117 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))))
+
+
+(def ^:private mcp-route (ids/fn-id "app.mcp" :mcp-route))
+(def ^:private mcp-dispatch (ids/fn-id "app.mcp" :_mcp-dispatch))
+(def ^:private mcp-here (ids/fn-id "app.mcp" :_mcp-dispatch-here))
+(def ^:private mcp-tools (ids/fn-id "app.mcp" :_mcp-tools-call))
+(def ^:private mcp-execute (ids/fn-id "app.mcp" :_mcp-tool-execute))
+(def ^:private mcp-result (ids/fn-id "app.mcp" :_mcp-exec-result))
+(def ^:private mcp-traced (ids/fn-id "app.mcp" :_mcp-exec-run-traced))
+(def ^:private mcp-run (ids/fn-id "app.mcp" :_mcp-exec-run))
+(def ^:private dissoc-id (ids/fn-id "core.collections" :dissoc))
+(def ^:private traced-result-map #uuid "c079f3a9-7308-59bf-b1fd-b33964f70792")
+(def ^:private cond-id (ids/fn-id "core.logic" :cond))
+(def ^:private clauses (ids/slot-id cond-id :clauses))
+
+
+(def ^:private tool-order
+  (mapv (partial ids/fn-id "app.mcp")
+        [:_mcp-tool-list-namespaces :_mcp-tool-search-fns :_mcp-tool-read-fn :_mcp-tool-describe-fn
+         :_mcp-tool-execute :_mcp-tool-create-branch :_mcp-tool-upsert :_mcp-tool-configure-input
+         :_mcp-tool-run-tests :_mcp-tool-list-branches :_mcp-tool-diff-branch :_mcp-tool-not-found]))
+
+
+(defn- call-path
+  [{:keys [fields fns]} by-owner owner steps]
+  (let [reference (fn [from field {:keys [target parent]}]
+                    (let [[row & others]
+                          (filter (fn [{:keys [target-path]}]
+                                    (and (= 1 (count target-path))
+                                         (= field (get-in fields [(first target-path) :name]))))
+                                  (by-owner from))
+                          to (:ref-fn-id row)
+                          slot (first (:target-path row))
+                          ;; The archive retains the writer ID when its inherited field moves.
+                          historical-slot (when (and (= mcp-traced from) (= dissoc-id parent)
+                                                     (= traced-result-map slot))
+                                            (ids/slot-id dissoc-id :map))]
+                      (when (and row (empty? others) (owned/owned-fn-id? to)
+                                 (or (= (:id row) (ids/binding-id from slot))
+                                     (and historical-slot (= (:id row) (ids/binding-id from historical-slot))))
+                                 (= "ref" (:expression-kind row)) (false? (:value-present row))
+                                 (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal]))
+                                 (if target (= target to) (= [parent] (get-in fns [to :parent-ids]))))
+                        row)))]
+    (loop [from owner path [] [[field expected] & tail] steps]
+      (if field
+        (when-let [{:keys [id ref-fn-id]} (reference from field expected)]
+          (recur ref-fn-id (conj path id) tail))
+        path))))
+
+
+(defn- run-partitions
+  [ctx by-owner execute-scope]
+  (let [head (call-path ctx by-owner mcp-execute
+                        [["text" {:parent (ids/fn-id "core.system" :to-json-string)}]
+                         ["data" {:target mcp-result}]])
+        inline (call-path ctx by-owner mcp-result [["else" {:target mcp-run}]])
+        traced (call-path ctx by-owner mcp-result [["then" {:target mcp-traced}]])
+        result (call-path ctx by-owner mcp-traced
+                          [["map" {:parent dissoc-id}]
+                           ["map" {:target mcp-run}]])
+        trace (call-path ctx by-owner mcp-traced
+                         [["value" {:target (ids/fn-id "app.mcp" :_mcp-exec-trace-rows)}]
+                          ["id" {:target (ids/fn-id "app.mcp" :_mcp-exec-execution-id)}]
+                          ["string" {:parent (ids/fn-id "core.collections" :get)}]
+                          ["coll" {:target mcp-run}]])]
+    (when (every? some? [head inline traced result trace])
+      (let [root (into execute-scope head)
+            traced (into root traced)]
+        [(into root inline) (into traced result) (into traced trace)]))))
+
+
+(defn- mcp-partitions
+  [{:keys [bindings fns] :as ctx}]
+  (let [handler (ids/binding-id mcp-route (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+        row (bindings handler)
+        [entry & others] (callback-map/entries (fns mcp-dispatch))]
+    (when (and (every? owned/owned-fn-id? (into [mcp-route mcp-dispatch mcp-here mcp-tools] tool-order))
+               (= [handler mcp-route mcp-dispatch "ref"] (mapv row [:id :fn-id :ref-fn-id :expression-kind]))
+               (empty? others) (= [handler mcp-route] (vec (take 2 entry))))
+      (context/call-with-types
+        ctx
+        (fn []
+          (let [by-owner (group-by :fn-id (filter #(empty? (:scope-path %)) (vals bindings)))
+                stage #(constructor/bound-operands ctx by-owner % cond-id clauses)
+                branch (fn [from to]
+                         (let [{:keys [constructor-binding operands]} (stage from)
+                               [edge & repeats] (filter #(= to (:ref-fn-id %)) operands)]
+                           (when (and constructor-binding edge (empty? repeats) (= "ref" (:expression-kind edge)))
+                             [constructor-binding (:id edge)])))
+                here (branch mcp-dispatch mcp-here)
+                tools (branch mcp-here mcp-tools)
+                {builder :constructor-binding operands :operands} (stage mcp-tools)
+                branches (mapv second (partition 2 operands))]
+            (when (and here tools builder (= (* 2 (count tool-order)) (count operands))
+                       (= tool-order (mapv :ref-fn-id branches))
+                       (every? #(= "ref" (:expression-kind %)) branches))
+              (let [here-path (into (conj (:scope-path row) handler) here)
+                    tools-path (into here-path tools)
+                    tool-paths (into {} (map #(vector (:ref-fn-id %) (conj tools-path builder (:id %)))) branches)]
+                (when-let [runs (run-partitions ctx by-owner (tool-paths mcp-execute))]
+                  (into #{here-path tools-path} (concat (vals tool-paths) runs)))))))))))
+
+
+(defn partitions
+  "Keep the normal analysis bound for each authenticated method or tool occurrence."
+  [ctx owner]
+  (if (= mcp-route owner)
+    (try
+      (mcp-partitions ctx)
+      (catch clojure.lang.ExceptionInfo error
+        (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
+          (throw error))))
+    (crud-partitions ctx owner)))

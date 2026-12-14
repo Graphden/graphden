@@ -13,6 +13,7 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.metadata :as metadata]
     [graphden.input.native-schema :as native]
+    [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.optional-get :as optional-get]
     [graphden.input.projections :as projections]
     [graphden.input.surface :as surface]
@@ -572,6 +573,7 @@
                              (assoc :return [:list :any])
                              (dissoc :return-type-rule))
                          inferred-entry)
+        inferred-entry (nullable-operands/map-removal-signature node inferred-entry)
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)
         checked-primary (when projected [scope [(ids/slot-id coalesce-id :value)]])

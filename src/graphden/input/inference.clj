@@ -11,6 +11,7 @@
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.mcp-upsert-guard :as mcp-upsert]
     [graphden.input.metadata :as metadata]
+    [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.projections :as projections]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.signatures :as signatures]
@@ -114,6 +115,7 @@
         graph (if incoming (resolvers/bind-argument graph incoming) graph)
         graph (conditional-reads/install graph path implementations (::conditional-reads/baseline-readers ctx))
         graph (mcp-upsert/install graph path implementations)
+        graph (nullable-operands/bound-map-removal graph path (get implementations (get-in graph [:scopes path :fn-id])))
         graph (list-signature/check-index-operand ctx implementations graph path)
         node (get-in graph [:scopes path])
         scope [(:fn-id graph) path]

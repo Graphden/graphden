@@ -971,8 +971,10 @@
           (map #(rows (migration/derived-id :callback-envelope-operand id %)) [:preferred :secondary :fallback])]
       (when (and (= "value" (:expression-kind preferred) (:expression-kind secondary))
                  (true? (:value-present preferred)) (true? (:value-present secondary))
-                 (= target-path [(:value preferred)])
-                 (or (nil? (:value secondary)) (= alternate (:value secondary))))
+                 (or (and (= target-path [(:value preferred)])
+                          (or (nil? (:value secondary)) (= alternate (:value secondary))))
+                     (and (some? alternate) (= alternate (:value preferred))
+                          (= target-path [(:value secondary)]))))
         fallback))))
 
 

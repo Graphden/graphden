@@ -113,6 +113,27 @@
       (is (= both (select-input (assoc-in ctx [:fields field :name] "other")))))))
 
 
+(deftest late-fallback-accepts-either-authenticated-key-order
+  (let [field (random-uuid)
+        selector {:id (random-uuid) :target-path [field]}
+        fallback {:expression-kind "value" :value-present true :value nil}
+        recognize (fn [preferred secondary alternate]
+                    (let [rows (into {}
+                                     (map (fn [[operand row]]
+                                            [(migration/derived-id :callback-envelope-operand (:id selector) operand)
+                                             row]))
+                                     {:preferred (assoc fallback :value preferred)
+                                      :secondary (assoc fallback :value secondary)
+                                      :fallback fallback})]
+                      (#'maps/late-physical-fallback rows selector alternate)))]
+    (is (= fallback (recognize field nil :default)))
+    (is (= fallback (recognize field :default :default)))
+    (is (= fallback (recognize :default field :default)))
+    (is (nil? (recognize :default field :unrelated)))
+    (is (nil? (recognize :default (random-uuid) :default)))
+    (is (nil? (recognize nil field nil)))))
+
+
 (deftest close-only-the-unused-nil-request-after-all-three-selectors
   (let [query (ids/fn-id "web.crud" :query-param)
         request (ids/slot-id query :request)

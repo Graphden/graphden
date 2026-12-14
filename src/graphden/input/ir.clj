@@ -2435,7 +2435,7 @@
         target (argument :value)
         invocation (:scope (expressions address))
         frame (partial enclosing-callback (::callback-scopes analysis))]
-    (and (<= (count parameters) 1) (seq external)
+    (and (<= (count parameters) 1)
          (= handler (get-in analysis [:scopes (second scope) :fn-id]))
          (= [(ids/slot-id handler :handler)] path)
          (list-domain/native? analysis scopes scope association
@@ -2491,6 +2491,9 @@
                                     {} plans)
         initializers (into {} (keep (fn [[_ {:keys [scope lexical-value-owner]}]]
                                       (when lexical-value-owner [scope lexical-value-owner]))) expressions)
+        reads (delay (reduce-kv (fn [by-source at {:keys [op source]}]
+                                  (if (= :read op) (update by-source source (fnil conj []) at) by-source))
+                                {} expressions))
         route-keys [:from :source :role :via :required?]
         by-address (group-by (fn [[_ route]] (or (:address route) (:result-address route)))
                              (get-in analysis [:public-input :routes]))]
@@ -2553,8 +2556,17 @@
                                                                       parameter-owners initializers expressions scope capture)))
                                           external-captures)
                          external (external-addresses! analysis by-address address scope expressions (set parameters) external)
-                         returned-method? (and detachable-frame?
-                                               (returned-route-handler? analysis expressions scopes address parameters external))
+                         ring-parameter? (#{[:default] [:request]} parameters)
+                         route-handler? (and detachable-frame? (or ring-parameter? (seq external))
+                                             (returned-route-handler? analysis expressions scopes address parameters external))
+                         returned-method? (and route-handler? (seq external))
+                         raw-method? (and detachable-frame? ring-parameter?
+                                          (or route-handler?
+                                              ;; A lexical slot can forward the callable to the handler map.
+                                              (when (empty? external)
+                                                (let [[reader & others] (get @reads address)]
+                                                  (and reader (empty? others) (ancestor-scope? owner (first reader))
+                                                       (returned-route-handler? analysis expressions scopes reader parameters []))))))
                          detachable? (and detachable-frame?
                                           (or (empty? external-captures)
                                               (and (or original-unary? (nullary-callback? analysis scope parameters call-sites)
@@ -2573,6 +2585,7 @@
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-argument (assoc :opaque-argument opaque-argument)
+                                raw-method? (assoc :raw-ring-method? true)
                                 returned-method? (assoc :returned-route-method? true)
                                 detachable? (assoc :detachable? true))]))))
           plans)))

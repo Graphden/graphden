@@ -73,12 +73,16 @@
 
 
 (defn- opaque-callback-cells
-  [{:keys [recursive-parameters? call-sites]} supplied]
+  [{:keys [recursive-parameters? raw-ring-method? call-sites]} supplied]
   (let [state (when recursive-parameters?
                 (into #{} (keep #(when (= :input (:name %)) (:address %))) call-sites))
         opaque (filter (fn [[address value]]
                          (or (contains? state address) (fn? value) (instance? Exception value)
-                             (instance? MapEntry value)))
+                             (instance? MapEntry value)
+                             ;; Ring adds opaque routing and channel objects to the request.
+                             (and raw-ring-method? (= 1 (count (second address)))
+                                  (map? value) (keyword? (:request-method value))
+                                  (string? (:uri value)) (map? (:headers value)))))
                        supplied)]
     (when-let [entries (seq opaque)]
       (let [cells (IdentityHashMap.)]

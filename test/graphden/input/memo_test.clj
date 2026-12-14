@@ -1,6 +1,7 @@
 (ns graphden.input.memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.runtime :as runtime]
     [graphden.input.capture :as capture]
     [graphden.input.frame :as frames]
     [graphden.input.memo :as memo]
@@ -37,6 +38,37 @@
     (is (empty? (anchors (assoc-in plan [:closures handler :returned-route-method?] false))))
     (is (empty? (anchors (assoc-in plan [:expressions handler :target-id] (random-uuid)))))
     (is (empty? (anchors (assoc-in plan [:closures handler :call-sites 0 :value-path] [:query-params]))))))
+
+
+(deftest returned-ring-method-keys-opaque-requests-by-invocation-cell
+  (let [root [(random-uuid) []]
+        target (random-uuid)
+        method [(first root) [(random-uuid)]]
+        handler [root [:handler]]
+        request-field [method [:default]]
+        request {:request-method :get :uri "/demo" :headers {}
+                 :body (lazy-seq (throw (ex-info "The request body was forced" {})))}
+        read-argument (fn [key] (fn [args _] (runtime/resolve-arg args key)))
+        plan {:root-scope root
+              :expressions {handler {:op :closure :scope method :target-id target}
+                            request-field {:op :supplied :type :any}}
+              :scopes {root {:argument-paths {:handler [:handler]} :impl (read-argument :handler)}
+                       method {:argument-paths {:default [:default]} :impl (read-argument :default)}}
+              :closures {handler {:scope method :parameters [:default] :detachable? true
+                                  :raw-ring-method? true
+                                  :call-sites [{:address request-field :name :default}]}}
+              :frame-layouts {root {:scopes [root] :presence-program [{:address handler :kind :always}]}
+                              method {:scopes [method] :parameters #{request-field}
+                                      :presence-program [{:address request-field :kind :supplied}]}}}
+        returned-handler (fn [ir] (frames/invoke-root (frames/instantiate ir {} {} {}) {}))
+        rejection (fn [handler value]
+                    (try (handler value)
+                         (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))]
+    (is (identical? request ((returned-handler plan) request)))
+    (is (= :opaque-input-key-required
+           (rejection (returned-handler (assoc-in plan [:closures handler :raw-ring-method?] false)) request)))
+    (is (= :opaque-input-key-required
+           (rejection (returned-handler plan) (dissoc request :headers))))))
 
 
 (deftest authored-local-computations-share-across-named-use-scopes

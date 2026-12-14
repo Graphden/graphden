@@ -26,16 +26,18 @@
   "httpkit server on an ephemeral port whose every request opens an
    `:sse-stream` with the given args (`:ctx` carries e.g. the fake
    `:notify-listener` for the wake tests). Returns {:port :stop}."
-  [{:keys [render interval-ms max-lifetime-ms wake-on-writes ctx]}]
+  [{:keys [render interval-ms max-lifetime-ms wake-on-writes ctx observe-response!]}]
   (let [f (impls/impl-of :sse-stream)
         stop (hk/run-server
                (fn [req]
-                 (f {:request req
-                     :render render
-                     :interval-ms (or interval-ms 1000)
-                     :max-lifetime-ms (or max-lifetime-ms 60000)
-                     :wake-on-writes (boolean wake-on-writes)}
-                    ctx))
+                 (let [response (f {:request req
+                                    :render render
+                                    :interval-ms (or interval-ms 1000)
+                                    :max-lifetime-ms (or max-lifetime-ms 60000)
+                                    :wake-on-writes (boolean wake-on-writes)}
+                                   ctx)]
+                   (when observe-response! (observe-response! response))
+                   response))
                {:port 0})]
     {:port (:local-port (meta stop))
      :stop stop}))
@@ -84,8 +86,10 @@
 
 (deftest stream-pushes-initial-and-changed-content-only-test
   (let [content (atom "<p>A</p>")
+        response (promise)
         {:keys [port stop]} (start-stream-server!
                               {:render (fn [] @content)
+                               :observe-response! #(deliver response %)
                                :interval-ms 1000})
         lines (atom [])
         conn (read-stream! port lines)]
@@ -93,6 +97,11 @@
       (testing "the initial render is pushed immediately"
         (is (wait/wait-for 5000 #(some #{"<p>A</p>"} (data-frames @lines)))
             "first frame arrived"))
+      (testing "Ring middleware receives the status and headers of the open stream"
+        (let [reply (deref response 5000 nil)]
+          (is (= 200 (:status reply)))
+          (is (= "text/event-stream" (get-in reply [:headers "Content-Type"])))
+          (is (instance? org.httpkit.server.AsyncChannel (:body reply)))))
       (testing "unchanged ticks push nothing; a change pushes once"
         ;; Let at least two unchanged ticks pass, then change.
         (Thread/sleep 2500)

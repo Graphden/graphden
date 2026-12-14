@@ -12,7 +12,9 @@
       Executors
       ScheduledExecutorService
       ScheduledFuture
-      TimeUnit)))
+      TimeUnit)
+    (org.httpkit.server
+      AsyncChannel)))
 
 
 ;; One shared scheduler for every stream's ticks — a stream costs a
@@ -148,17 +150,20 @@
      200 TimeUnit/MILLISECONDS)))
 
 
+(def ^:private stream-response
+  {:status 200
+   :headers {"Content-Type" "text/event-stream"
+             "Cache-Control" "no-cache"
+             "X-Accel-Buffering" "no"}})
+
+
 (defn- start!
   "Count the stream against the cap, send the SSE headers, render once,
    then arm the two wake sources: the NOTIFY callback (when a listener is
    wired) and the fixed-rate tick."
   [{:keys [state listener closed?] :as stream} interval ch]
   (swap! live-streams inc)
-  (send! ch {:status 200
-             :headers {"Content-Type" "text/event-stream"
-                       "Cache-Control" "no-cache"
-                       "X-Accel-Buffering" "no"}}
-         false)
+  (send! ch stream-response false)
   (tick! stream ch)
   (when listener
     (swap! state assoc :callback
@@ -234,11 +239,16 @@
        :headers {"Content-Type" "text/plain" "Retry-After" "10"}
        :body "SSE stream capacity reached - retry shortly"}
       (let [stream (open-stream render interval lifetime
-                                (when wake-on-writes (:notify-listener ctx)))]
-        (http-kit/as-channel
-          request
-          {:on-open (fn [ch] (start! stream interval ch))
-           :on-close (fn [_ch _status] (cleanup! stream))})))))
+                                (when wake-on-writes (:notify-listener ctx)))
+            response (http-kit/as-channel
+                       request
+                       {:on-open (fn [ch] (start! stream interval ch))
+                        :on-close (fn [_ch _status] (cleanup! stream))})]
+        ;; The channel has already sent these headers. Middleware still
+        ;; needs the response shape when it passes the channel back to Ring.
+        (if (instance? AsyncChannel (:body response))
+          (merge stream-response response)
+          response)))))
 
 
 ;; The package loader pairs each base-fn declared in `fns.edn` with its

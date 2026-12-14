@@ -5,6 +5,7 @@
     [graphden.input.asserted-dictionary :as asserted-dictionary]
     [graphden.input.asserted-vector :as asserted-vector]
     [graphden.input.callback-input :as callback-input]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.captures :as captures]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.conditional-reads :as conditional]
@@ -904,6 +905,31 @@
         (when (lookup-with-empty-list-default? analysis expressions scopes source)
           (mapped-records/->ComputedElements element))))))
 
+(defn- captured-reference-index?
+  [analysis [[root reader] field :as address] [scope source-field :as source] expected]
+  (let [{:keys [binding-id origin-fn-id expected-type expression reference]}
+        (get-in analysis [:scopes reader :bindings address])
+        row (some-> (get (::input-bindings analysis) binding-id) rows/normalize)
+        actual (:actual-type reference)
+        offset (- (count reader) (count (:scope-path row)))]
+    (when (and (pos? offset) (callback-map/original-capture? row)
+               (= binding-id (:id row))
+               (= origin-fn-id (:fn-id row)) (= field (:target-path row))
+               (= source-field (:projection-path row))
+               (= expected expected-type)
+               (or (= expected actual) (= [expected actual] [[:list :uuid] [:list :any]]))
+               (= [:projection source] ((juxt :mode :source) reference))
+               (= {:kind :projection :scope scope :path source-field} expression))
+      (let [origin (subvec reader 0 offset)]
+        (and (= reader (into origin (:scope-path row)))
+             (= [root (into origin (:projection-scope-path row))] scope)
+             (some (fn [[edge _ _ locals]]
+                     (and (= edge (peek origin)) (contains? locals binding-id)))
+                   (callback-map/entries (get (::declarations analysis) origin-fn-id)))
+             (some #(and (= [address source actual] ((juxt :from :source :actual-type) %))
+                         (not (:nil-when-absent? %)))
+                   (:projections analysis)))))))
+
 (defn- routed-reference-index-read
   [analysis expressions address expected]
   (when (#{[:list :uuid] [:map :uuid :any]} expected)
@@ -917,14 +943,32 @@
                          (= expected expected-type))
                 (recur source (conj seen at))))
             (when (and (= path (second source)) (ancestor-scope? (first source) scope)
-                       (some (fn [route]
-                               (and (= [at source (peek (second scope))] ((juxt :from :source :via) route))
-                                    (#{:dependency-input :capture} (:role route))))
-                             (:input-routes analysis))
+                       (or (some (fn [route]
+                                   (and (= [at source (peek (second scope))] ((juxt :from :source :via) route))
+                                        (#{:dependency-input :capture} (:role route))))
+                                 (:input-routes analysis))
+                           (captured-reference-index? analysis at source expected))
                        (list-domain/value-scope analysis expressions source))
               (if (types/list-type? expected)
                 (mapped-records/->ComputedElements :uuid)
                 expected))))))))
+
+
+(defn- selected-keyword-list-read
+  [analysis expressions scopes [scope :as address] expected]
+  ;; select-keys treats an explicitly supplied nil as an empty key sequence.
+  (when (= [:list :keyword] expected)
+    (let [ks [scope [(ids/slot-id (ids/fn-id "core.collections" :select-keys) :ks)]]
+          source (checked-projection-source analysis expressions ks expected #{})]
+      (when (and source (= scope (first source))
+                 (or (= address ks) (= address source))
+                 (native-argument? analysis ks "core.collections" :select-keys :ks))
+        (let [binding (get-in analysis [:scopes (second scope) :bindings source])
+              producer (list-domain/value-scope analysis expressions source)]
+          (when (and (:callback-selector? binding) (= expected (:expected-type binding))
+                     (list-domain/native? analysis scopes producer callback-map/selector-id
+                                          {:envelope :any :preferred :any :secondary :any :fallback :any} :any #{}))
+            (assoc (mapped-records/->ComputedElements :keyword) :nullable? true)))))))
 
 
 (defn- read-validator
@@ -1054,6 +1098,8 @@
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (routed-reference-index-read analysis expressions address expected-type))
+                      (when (empty? additional-types)
+                        (selected-keyword-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
@@ -1613,6 +1659,7 @@
             ;; Native callbacks supply computed record values. Preserve additional keys
             ;; under width subtyping while the declared leaves keep their own checks.
             {:value-obligations {} :container-obligations {} :whole-record-inputs (zipmap callback-records (repeat :any))
+             ::raw-ring/dictionary-carriers dictionary-carriers
              ::raw-ring/dictionary-selections dictionary-selections
              :host-input-domains (update-vals host-inputs :domain)}
             obligations)))

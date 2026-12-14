@@ -84,6 +84,19 @@
     (is (not-any? realized? (vals (:cells model))))))
 
 
+(deftest prepared-dictionary-uses-its-cell-for-an-opaque-host-value
+  (let [scope [:root []]
+        address [scope [:arg]]
+        domain [:map :any :any]
+        model (assoc (frame {address {:op :supplied :type domain}} {scope {:arg [:arg]}})
+                     :supplied {address {:storage-query (constantly [])}})
+        checked (assoc-in model [:ir :graphden.input.raw-ring-lookup/dictionary-carriers] #{address})
+        cell (get-in model [:cells address])]
+    (is (= {:arg [:cell domain cell]} ((memo/scope-key-reader checked) scope)))
+    (is (thrown? clojure.lang.ExceptionInfo ((memo/scope-key-reader model) scope)))
+    (is (not (realized? cell)))))
+
+
 (deftest computed-captures-share-within-an-invocation-but-not-across-it
   (let [root [:root []] a [:root [:a]] b [:root [:b]] source [:root [:source]]
         expressions {[root [:source]] {:op :invoke :binding-id :source :target-id :producer :type :text :scope source}

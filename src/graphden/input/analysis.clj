@@ -88,6 +88,7 @@
     (cond-> {:address [scope path] :binding-id (:id row) :origin-fn-id (:origin-fn-id row)
              :expression expression :dispatch-type expected :expected-type expected :reference dispatch}
       host-selector? (assoc :host-selector? true)
+      (:scoped-fallback? selector) (assoc :callback-selector? true)
       owner (assoc :lexical-value-owner owner))))
 
 

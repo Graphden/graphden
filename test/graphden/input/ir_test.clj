@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.runtime :as runtime]
     [graphden.input.arguments :as arguments]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.collection-results :as collection-results]
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.frame :as frame]
@@ -12,6 +13,7 @@
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.mapped-sequence :as mapped]
     [graphden.input.materialized-record :as materialized-record]
+    [graphden.input.migration :as migration]
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
@@ -82,6 +84,40 @@
     (is (nil? (check (assoc-in analysis [:scopes [] :bindings source :reference :mode] :identity)
                      list-expressions address ids)))
     (is (nil? (check analysis (assoc-in dict-expressions [address :nil-when-absent?] true) address dictionary)))))
+
+
+(deftest routed-reference-index-recognizes-the-active-original-capture
+  (let [[owner handler edge invocation reader field target carrier] (repeatedly 8 random-uuid)
+        scope [owner [edge]]
+        source [scope [field]]
+        child [owner [edge invocation]]
+        reader-scope [owner [edge reader]]
+        address [reader-scope [field]]
+        type [:list :uuid]
+        id (migration/derived-id :callback-envelope-original-read handler [reader] [field])
+        receipt (callback-map/declaration edge owner carrier #{id} {})
+        row {:id id :fn-id handler :expression-kind "projection" :scope-path [reader]
+             :target-path [field] :value-present false :projection-path [field] :projection-scope-path []}
+        checking {:binding-id id :origin-fn-id handler :expected-type type
+                  :expression {:kind :projection :scope scope :path [field]}
+                  :reference {:mode :projection :source source :actual-type [:list :any]}}
+        analysis {:graphden.input.ir/input-bindings {id row}
+                  :graphden.input.ir/declarations {handler {:constraint receipt}}
+                  :projections [{:from address :source source :actual-type [:list :any]}]
+                  :scopes {[edge] {:bindings {source {:binding-id invocation
+                                                     :expression {:kind :ref :fn-id target}
+                                                     :reference {:mode :value}}}}
+                           [edge invocation] {:fn-id target}
+                           [edge reader] {:bindings {address checking}}}}
+        expressions {source {:op :invoke :scope child :target-id target :binding-id invocation}
+                     address {:op :read :source source :type type}}
+        check (fn [analysis] (mapped/computed-list-type
+                               (#'ir/routed-reference-index-read analysis expressions address type)))]
+    (is (= type (check analysis)))
+    (is (nil? (check (dissoc analysis :projections))))
+    (is (nil? (check (assoc-in analysis [:projections 0 :actual-type] :any))))
+    (is (nil? (check (dissoc analysis :graphden.input.ir/declarations))))
+    (is (nil? (check (assoc-in analysis [:graphden.input.ir/input-bindings id :scope-path] [invocation]))))))
 
 
 (deftest captured-request-keeps-extra-keys-at-the-native-nested-lookup

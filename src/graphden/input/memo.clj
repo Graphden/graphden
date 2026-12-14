@@ -203,7 +203,8 @@
   (let [result (volatile! {})
         keys (volatile! {})
         hosts (IdentityHashMap.)
-        dictionaries (raw-ring/dictionary-carriers (:expressions ir) (:closures ir))]
+        dictionaries (or (::raw-ring/dictionary-carriers ir)
+                         (raw-ring/dictionary-carriers (:expressions ir) (:closures ir)))]
     (letfn [(arguments
               [anchor scope]
               (into {} (map (fn [[name path]] [name (token anchor [scope path])]))

@@ -818,7 +818,7 @@
   {:_branch-by-id _branch-by-id
    :_branch-by-name _branch-by-name
    :diff-branches              diff-branches
-   :_diff-view-input           _diff-view-input
+   :_diff-view-input           {:impl _diff-view-input :materialized-result? true}
    :_diff-affected-facts       diff-affected-facts
    :_create-branch-row {:impl _create-branch-row :taint-propagate? true}
    :delete-branch!             delete-branch!

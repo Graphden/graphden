@@ -89,6 +89,7 @@
 
 (deftest branch-comparison-handlers-receive-the-original-request
   (doseq [[route name] [[:api-branch-diff :diff-branches-handler]
+                        [:api-branch-diff-view :diff-view-handler]
                         [:api-branch-conflicts :preview-conflicts-handler]]]
     (let [owner (ids/fn-id "app.routes" route)
           target (ids/fn-id "app.branches" name)

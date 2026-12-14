@@ -2226,6 +2226,7 @@
                                    (and (next readers) (not-any? :fields readers)
                                         (or (= type (variables/shared-value-domain (cons type reader-types)))
                                             (checked-native-parameter? analysis scopes type readers)
+                                            (collection-results/keyword-map-bucket-parameter? analysis expressions scopes scope type readers)
                                             (and original-unary? (= type (variables/nullable-lookup-domain reader-types))))))))
                            (group-by :name nodes)))
       (reject! :callback-parameter-type-mismatch {:scope scope}))

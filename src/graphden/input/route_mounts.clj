@@ -55,6 +55,7 @@
   #{#{:request :storage-query} #{:request :storage-query :fn-id} #{:request :default}})
 (def ^:private branch-comparison-handlers
   {(ids/fn-id "app.routes" :api-branch-diff) (ids/fn-id "app.branches" :diff-branches-handler)
+   (ids/fn-id "app.routes" :api-branch-diff-view) (ids/fn-id "app.branches" :diff-view-handler)
    (ids/fn-id "app.routes" :api-branch-conflicts) (ids/fn-id "app.branches" :preview-conflicts-handler)})
 (def ^:dynamic ^:private *application-request* nil)
 

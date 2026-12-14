@@ -82,6 +82,15 @@
                (= expected (:type (get expressions address)) (:expected-type bound))
                (= result (get-in bound [:reference :actual-type])))
       (cond
+        (and (native-reader? analysis scopes scope :map)
+             (= #{:null list-type} (set (types/union-members expected)))
+             (= [:map :keyword :any] (types/list-elem list-type))
+             (types/list-type? result) (types/record-type? (types/list-elem result))
+             (every? #(or (= :any %) (validator/shallow-type? %)) (vals (types/list-elem result)))
+             (types/subtype? result list-type))
+        (when (materialized-record-list analysis expressions scopes producer result)
+          list-type)
+
         (and (= expected list-type result) (flat-record-list? list-type)
              (native-reader? analysis scopes scope :take))
         (materialized-record-list analysis expressions scopes producer list-type)
@@ -96,13 +105,13 @@
         list-type))))
 
 
-(defn grouped-values-read-type
-  "Keep the outer map and bucket checks when vals reads a verified group-by result."
-  [analysis expressions scopes [scope path :as address] expected]
+(defn- grouping-source
+  [analysis expressions scopes [scope path :as address]]
   (let [vals-id (ids/fn-id "core.collections" :vals)
         group-id (ids/fn-id "core.hof" :group-by)
+        expected [:map :any [:list :any]]
         bound (get-in analysis [:scopes (second scope) :bindings address])]
-    (when (and (= [:map :any [:list :any]] expected (:expected-type bound)
+    (when (and (= expected (:expected-type bound)
                   (get-in bound [:reference :actual-type]) (get-in expressions [address :type]))
                (= path [(ids/slot-id vals-id :map)])
                (domain/native? analysis scopes scope vals-id '{:map [:map k v]} '[:list v] #{}))
@@ -111,7 +120,57 @@
                    (domain/native? analysis scopes producer group-id
                                    '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
                                    '[:map b [:list a]] #{}))
-          expected)))))
+          producer)))))
+
+
+(defn grouped-values-read-type
+  "Keep the outer map and bucket checks when vals reads a verified group-by result."
+  [analysis expressions scopes address expected]
+  (when (and (= [:map :any [:list :any]] expected) (grouping-source analysis expressions scopes address))
+    expected))
+
+
+(defn- narrow-bucket-reader?
+  [analysis expressions scopes {:keys [address type]}]
+  (let [[scope path] address
+        first-id (ids/fn-id "core.collections" :first)
+        coll-path [(ids/slot-id first-id :coll)]
+        coll [scope coll-path]
+        bound (get-in analysis [:scopes (second scope) :bindings coll])
+        items (types/strip-null type)
+        element (when (types/list-type? items) (types/list-elem items))
+        arms (set (types/union-members element))
+        [dictionary & other] (filter types/map-type? arms)]
+    (or (contains? #{[:list :any] [:union :null [:list :any]]} type)
+        (and dictionary (empty? other) (= :any (types/map-val dictionary))
+             (types/type-var? (types/map-key dictionary))
+             (= #{[:list :any] [:set :any] dictionary} arms)
+             (= #{:null items} (set (types/union-members type)))
+             (or (= path coll-path)
+                 (and (= [:read address] ((juxt :op :source) (expressions coll)))
+                      (= [:projection address type] ((juxt :mode :source :actual-type) (:reference bound)))
+                      (= {:kind :projection :scope scope :path path} (:expression bound))))
+             (domain/native? analysis scopes scope first-id '{:coll [:union :null [:list a]]} '[:union :null a] #{})))))
+
+
+(defn keyword-map-bucket-parameter?
+  "A checked map callback over vals(group-by(rows)) receives a bucket of those rows."
+  [analysis expressions scopes scope parameter readers]
+  (when (= [:list :any] parameter)
+    (let [[{[consumer port] :from} & other] (filter #(= [:graph-callable scope] ((juxt :mode :to) %)) (:dependencies analysis))
+          map-id (ids/fn-id "core.hof" :map)
+          vals-id (ids/fn-id "core.collections" :vals)
+          collection [consumer [(ids/slot-id map-id :coll)]]]
+      (when (and (empty? other) (= port [(ids/slot-id map-id :func)])
+                 (domain/native? analysis scopes consumer map-id
+                                 '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                                 '[:list b] #{}))
+        (when-let [enum (domain/value-scope analysis expressions collection)]
+          (when-let [group (grouping-source analysis expressions scopes [enum [(ids/slot-id vals-id :map)]])]
+            (let [group-input [group (get-in scopes [group :argument-paths :coll])]
+                  group-bound (get-in analysis [:scopes (second group) :bindings group-input])]
+              (and (= [:list [:map :keyword :any]] (get-in group-bound [:reference :actual-type]))
+                   (every? #(narrow-bucket-reader? analysis expressions scopes %) readers)))))))))
 
 
 (defn empty-map-sequence-result?

@@ -18,13 +18,13 @@
     (binding [runtime/*allowed-effects* #{:db :network}]
       (is (= [inputs #{:db}]
              (#'mounts/invoke-server-transport context
-                                              (fn [value _] [value runtime/*allowed-effects*])
-                                              inputs)))
+                                               (fn [value _] [value runtime/*allowed-effects*])
+                                               inputs)))
       (is (empty? @checked))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Denied user execution"
             (#'mounts/invoke-server-transport context
-                                             (fn [value ctx] (runtime/execute ctx target value))
-                                             inputs)))
+                                              (fn [value ctx] (runtime/execute ctx target value))
+                                              inputs)))
       (is (= [target] @checked)))))
 
 

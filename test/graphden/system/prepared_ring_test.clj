@@ -9,6 +9,7 @@
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.cache :as cache]
     [graphden.system.init.exec :as exec]
+    [graphden.system.route-collection :as routes]
     [graphden.tenancy.context :as tenancy]
     [reitit.ring :as ring]))
 
@@ -115,6 +116,48 @@
     (is (= :mcp (:body (request "/mcp"))))
     (is (= {"registry-router" ["/api/registry-2" "/api/shared"] "mcp-router" ["/mcp"]}
            (update-vals (discover) drift/router-paths)))))
+
+
+(deftest nested-preparation-resumes-the-rewritten-request-outside-the-outer-scope
+  (doseq [revoke? [false true]]
+    (let [main (random-uuid)
+          child (random-uuid)
+          principal {:id (random-uuid)}
+          authenticated? (atom true)
+          child-ready? (atom false)
+          builds (atom [])
+          invoked (atom [])
+          ctx {:request-scope (fn [_ _ invoke]
+                                (binding [tenancy/*current-org* "tenant"
+                                          tenancy/*current-principal* (when @authenticated? principal)]
+                                  (invoke)))}
+          router (assoc (br/->BranchRouter ctx main (atom {}) (random-uuid)) :prepare-ring true)
+          request {:uri "/mcp" :request-method :post :headers {} :body "original"}
+          rewritten (-> request
+                        (assoc-in [:headers "x-graphden-branch"] "child")
+                        (assoc :body "rewritten"))
+          handlers {main (fn [_] (#'br/dispatch-scoped-request router rewritten))
+                    child (fn [req]
+                            (swap! invoked conj [(tenancy/current-org) tenancy/*current-principal* req])
+                            {:status 200 :body (:body req)})}
+          resolve-id (fn [_ ref] (case ref nil main "child" child nil))
+          response (with-redefs-fn {#'routes/dispatch-first (constantly nil)
+                                    #'br/resolve-branch-id resolve-id
+                                    #'br/resolve-branch-id-uncached resolve-id
+                                    #'br/available-entry! (fn [_ branch]
+                                                           (when (or (= branch main) @child-ready?)
+                                                             {:handler (handlers branch)}))
+                                    #'br/run-entry (fn [entry req] ((:handler entry) req))
+                                    #'br/cached-entry (fn [_ branch]
+                                                        (swap! builds conj [branch (tenancy/current-org) tenancy/*current-principal*])
+                                                        {:ctx {:prepared-ring (atom nil)}})
+                                    #'prepared/current! (fn [_]
+                                                          (reset! child-ready? true)
+                                                          (when revoke? (reset! authenticated? false)))}
+                     #(#'br/dispatch-scoped-request router request))]
+      (is (= [[child tenancy/public-org nil]] @builds))
+      (is (= (if revoke? {:status 403 :body "Forbidden"} {:status 200 :body "rewritten"}) response))
+      (is (= (if revoke? [] [["tenant" principal rewritten]]) @invoked)))))
 
 
 (deftest invalidation-of-a-new-dependency-vetoes-publication

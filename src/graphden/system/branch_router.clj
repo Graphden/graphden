@@ -1012,6 +1012,12 @@
 
 
 (def ^:private preparation-header "X-Graphden-Branch-Preparation")
+(def ^:dynamic ^:private *request-preparation* nil)
+
+
+(defn- preparation-pending-response
+  []
+  {:status 503 :headers {"Retry-After" "1"} :body "Branch preparation is pending"})
 
 
 (defn- route-branch-request
@@ -1024,7 +1030,8 @@
           (run-entry entry request)
           (let [receipt (str (random-uuid))]
             (vreset! pending {:branch-id (or branch-id (:default-branch-id router))
-                              :branch-ref branch-ref :subject (request-subject) :receipt receipt})
+                              :branch-ref branch-ref :subject (request-subject)
+                              :receipt receipt :request request})
             {:status 204 :headers {preparation-header receipt} :body ""}))
         (run-entry (entry-for router branch-id) request))
       (unknown-branch-response request branch-ref))))
@@ -1047,24 +1054,41 @@
             (not= branch-id resolved) {:status 409 :body "Branch changed during preparation"}
             :else (if-let [entry (available-entry! router branch-id)]
                     (run-entry entry request)
-                    {:status 503 :headers {"Retry-After" "1"} :body "Branch preparation is pending"})))
+                    (preparation-pending-response))))
         {:status 403 :body "Forbidden"}))))
+
+
+(defn- finish-preparations
+  [router pending response]
+  (loop [response response prepared #{}]
+    (let [{:keys [receipt branch-id request] :as deferred} @pending]
+      (if (and deferred (= 204 (:status response))
+               (= receipt (get-in response [:headers preparation-header])))
+        (if (prepared branch-id)
+          (preparation-pending-response)
+          (do
+            (vreset! pending nil)
+            (recur (resume-branch-request router request deferred) (conj prepared branch-id))))
+        response))))
 
 
 (defn- dispatch-scoped-request
   [{:keys [base-ctx prepare-ring] :as router} request]
-  (let [pending (when (and prepare-ring (:request-scope base-ctx)) (volatile! nil))
+  (let [thread (Thread/currentThread)
+        nested (when (and (identical? router (:router *request-preparation*))
+                          (identical? thread (:thread *request-preparation*)))
+                 (:pending *request-preparation*))
+        pending (when (and prepare-ring (:request-scope base-ctx)) (or nested (volatile! nil)))
         run #(or (rc/dispatch-first request) (route-branch-request router request pending))]
     (if pending
       (binding [vres/*merges-memo* nil]
-        (tenancy/with-org-request-admission
-          (fn []
-            (let [response (run-in-request-scope base-ctx request run)
-                  deferred @pending]
-              (if (and deferred (= 204 (:status response))
-                       (= (:receipt deferred) (get-in response [:headers preparation-header])))
-                (resume-branch-request router request deferred)
-                response)))))
+        (if nested
+          ;; A re-dispatch can return its preparation receipt. The outer
+          ;; request resumes it after leaving all request scopes.
+          (run-in-request-scope base-ctx request run)
+          (binding [*request-preparation* {:router router :thread thread :pending pending}]
+            (tenancy/with-org-request-admission
+              #(finish-preparations router pending (run-in-request-scope base-ctx request run))))))
       (run-in-request-scope base-ctx request run))))
 
 

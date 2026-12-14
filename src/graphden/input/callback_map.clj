@@ -82,8 +82,8 @@
   [{:keys [fns] :as ctx}]
   (assoc ctx ::receipts {:source fns
                          :by-owner (into {} (keep (fn [[owner row]]
-                                                   (when-let [claims (seq (entries row))]
-                                                     [owner claims]))) fns)}))
+                                                    (when-let [claims (seq (entries row))]
+                                                      [owner claims]))) fns)}))
 
 
 (defn- owner-entries
@@ -218,8 +218,8 @@
   [{:keys [expression-kind value-present value] :as row}]
   (and (= "value" expression-kind) (true? value-present) (nil? value)
        (not-any? some? (map row [:type-override-fn-id :required :description :terminal
-                                :public-name :resolver-fn-id :ref-fn-id :org-id
-                                :projection-path :projection-scope-path]))))
+                                 :public-name :resolver-fn-id :ref-fn-id :org-id
+                                 :projection-path :projection-scope-path]))))
 
 
 (defn- branch-default-reader?
@@ -306,7 +306,7 @@
       (and (= "projection" (:expression-kind fallback))
            (false? (:value-present fallback))
            (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
-                                         :terminal :public-name :ref-fn-id :resolver-fn-id :value]))
+                                          :terminal :public-name :ref-fn-id :resolver-fn-id :value]))
            (let [source ((juxt :projection-scope-path :projection-path) fallback)]
              (or (= source [relative-scope (:projection-path stored)])
                  (= source (version-resolver-source bindings relative-scope stored))))))))
@@ -337,7 +337,7 @@
   (and (= [scope source "projection" false]
           (mapv fallback [:projection-scope-path :projection-path :expression-kind :value-present]))
        (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
-                                     :terminal :public-name :ref-fn-id :resolver-fn-id :value]))))
+                                      :terminal :public-name :ref-fn-id :resolver-fn-id :value]))))
 
 
 (defn ordinary-lexical-reader?
@@ -490,7 +490,7 @@
    Leave the shared template visible to every other invocation."
   [ctx [_ path] owned]
   (if-let [edge (some #(when (and (= nullable-key (:ref-fn-id %))
-                                   (or (= [] (:scope-path %)) (= [query-via] (:scope-path %)))) %) owned)]
+                                  (or (= [] (:scope-path %)) (= [query-via] (:scope-path %)))) %) owned)]
     (if-let [removed (query-replacements ctx path edge)]
       (filterv #(not (and (= path (:origin-use-path %)) (removed (:id %))
                           (covered-row ctx (into path (:scope-path %)) %))) owned)
@@ -561,6 +561,52 @@
                 (and lexical? (exact-projection-fallback? scope (:projection-path stored) fallback)))))))))
 
 
+(def ^:private mcp-dispatch (ids/fn-id "app.mcp" :_mcp-dispatch))
+
+
+(def ^:private diff-renderer-ports
+  {(ids/fn-id "app.branches" :_diff-source-branch)
+   (ids/slot-id (ids/fn-id "app.branches" :_diff-apply-source-shaped) :source-branch)
+   (ids/fn-id "app.branches" :_target-branch)
+   (ids/slot-id (ids/fn-id "app.branches" :_diff-apply-target-shaped) :target-branch)})
+
+
+(defn- redundant-renderer-default?
+  "An authenticated MCP selector already falls back to this same archived branch writer."
+  [{:keys [bindings fields] :as ctx} path replacement reader default]
+  (when (and (= mcp-dispatch (:origin-fn-id replacement))
+             (selector? replacement) (branch-row-reader? (covered-row ctx path reader))
+             (= (:target-path replacement) (:target-path default)))
+    (when-let [{:keys [fn-id id scope-path target-path projection-path] :as stored} (covered-row ctx path default)]
+      (when (and (rows/default-source? stored) (false? (:value-present stored))
+                 (= [] (:projection-scope-path stored)) (= 1 (count projection-path) (count target-path))
+                 (not-any? some? (map stored [:org-id :type-override-fn-id :required :description
+                                              :terminal :public-name :resolver-fn-id :ref-fn-id])))
+        (let [writer-id (ids/binding-id fn-id (first projection-path))
+              writer (some-> (bindings writer-id) rows/normalize)
+              dest (diff-renderer-ports (:ref-fn-id writer))
+              origin (:origin-use-path replacement)
+              renderer-scope (:origin-use-path reader)
+              relative (subvec renderer-scope (count origin))
+              donor (:origin-use-path default)]
+          (when (and dest (= id (migration/derived-id :archived-ordinary-lexical-reader writer-id scope-path target-path))
+                     (= [fn-id [] projection-path "ref"]
+                        (mapv writer [:fn-id :scope-path :target-path :expression-kind]))
+                     (= (:projection-path reader) [(get-in fields [dest :source-slot-id])])
+                     (<= (count origin) (count donor) (count renderer-scope))
+                     (= origin (subvec donor 0 (count origin))
+                        (subvec renderer-scope 0 (count origin)))
+                     (= donor (subvec renderer-scope 0 (count donor))))
+            (let [relay-id (migration/derived-id :archived-branch-renderer-input mcp-dispatch relative [dest] writer-id)
+                  relay (some-> (bindings relay-id) rows/normalize)]
+              (and relay (= [mcp-dispatch relative [dest] "projection" false]
+                            (mapv relay [:fn-id :scope-path :target-path :expression-kind :value-present]))
+                   (= [(subvec donor (count origin)) projection-path]
+                      (mapv relay [:projection-scope-path :projection-path]))
+                   (not-any? some? (map relay [:org-id :type-override-fn-id :required :description
+                                               :terminal :public-name :resolver-fn-id :ref-fn-id]))))))))))
+
+
 (defn with-forwarding
   "Use the certified callback read at its exact inherited forwarding address."
   [ctx [_ path] local]
@@ -569,25 +615,30 @@
                                   [(:id row) id]))) local)]
     (if (seq claims)
       (let [by-field (group-by :target-path (filter rows/occupied? local))
+            defaults (group-by :target-path (filter rows/default-source? local))
             removed (into #{}
-                          (keep (fn [{:keys [id target-path origin-use-path origin-fn-id] :as replacement}]
-                                  (when-let [projection (claims id)]
-                                    (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
-                                          stored (when (= projection (:id old)) (covered-row ctx path old))
-                                          lexical? (lexical-reader? ctx stored)
-                                          archived? (archived-fallback? ctx replacement old stored)]
-                                      (when (and (= projection (:id old)) (empty? extra)
-                                                 (vector? (:origin-use-path old))
-                                                 (or lexical? (generated-forwarding? stored)
-                                                     archived?
-                                                     (query-reader (:fields ctx) stored))
-                                                 (or lexical? archived? (selector? replacement) (form-data-reader? stored))
-                                                 (or (< (count origin-use-path) (count (:origin-use-path old)))
-                                                     (and (= origin-use-path (:origin-use-path old))
-                                                          (action-result-reader? stored)
-                                                          (some #{(:origin-fn-id old)}
-                                                                (butlast (inheritance/declaration-order ctx origin-fn-id))))))
-                                        projection)))))
+                          (mapcat (fn [{:keys [id target-path origin-use-path origin-fn-id] :as replacement}]
+                                    (when-let [projection (claims id)]
+                                      (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
+                                            stored (when (= projection (:id old)) (covered-row ctx path old))
+                                            lexical? (lexical-reader? ctx stored)
+                                            archived? (archived-fallback? ctx replacement old stored)]
+                                        (when (and (= projection (:id old)) (empty? extra)
+                                                   (vector? (:origin-use-path old))
+                                                   (or lexical? (generated-forwarding? stored)
+                                                       archived?
+                                                       (query-reader (:fields ctx) stored))
+                                                   (or lexical? archived? (selector? replacement) (form-data-reader? stored))
+                                                   (or (< (count origin-use-path) (count (:origin-use-path old)))
+                                                       (and (= origin-use-path (:origin-use-path old))
+                                                            (action-result-reader? stored)
+                                                            (some #{(:origin-fn-id old)}
+                                                                  (butlast (inheritance/declaration-order ctx origin-fn-id))))))
+                                          (cond-> [projection]
+                                            archived? (into (comp (filter (partial redundant-renderer-default?
+                                                                                   ctx path replacement old))
+                                                                  (map :id))
+                                                            (defaults target-path))))))))
                           local)]
         (filterv #(not (removed (:id %))) local))
       local)))

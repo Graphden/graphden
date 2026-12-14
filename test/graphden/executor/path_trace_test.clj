@@ -32,7 +32,6 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.compile-eager :as ce]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.compile.renames :as r]
     [graphden.executor.registry.core :as registry]))
 
 
@@ -674,22 +673,19 @@
         inner (random-uuid)
         trace (ce/new-path-trace {:capture-values? true})
         env-bnd {:kind :ref :ref-id inner :is-fn true :produces-callable? false
-                 :slot-id (random-uuid)}
-        child (fn [fa _ctx] (str "up:" (get fa "item")))]
-    (with-redefs [r/cache-projection-frees (fn [_ _] [])
-                  r/hof-lambda-params (fn [& _] ["item"])
-                  r/build-hof-translation (fn [& _] {})
-                  r/hof-lambda-slot-routes (fn [& _] {})]
-      (let [build (env-arg-builder owner env-bnd [] {inner child} {:fn-map {}})
-            callable (build (volatile! {}) {} {})]
-        (is (= {:graphden.executor/fn-id inner
-                :graphden.executor/lambda-params ["item"]}
-               (meta callable))
-            "same identity tag as the root-slot hof-wrap")
-        (with-classes {}
-          (binding [cr/*path-trace* trace
-                    ce/*traced-fn-ids* (atom ce/trace-all)]
-            (is (= ["up:a" "up:b"] (mapv callable ["a" "b"])))))))
+                 :slot-id (random-uuid) :lambda-params ["item"]
+                 :parameter-translation {} :parameter-slots {}}
+        child (fn [fa _ctx] (str "up:" (get fa "item")))
+        build (env-arg-builder owner env-bnd [] {inner child})
+        callable (build (volatile! {}) {} {})]
+    (is (= {:graphden.executor/fn-id inner
+            :graphden.executor/lambda-params ["item"]}
+           (meta callable))
+        "same identity tag as the root-slot hof-wrap")
+    (with-classes {}
+      (binding [cr/*path-trace* trace
+                ce/*traced-fn-ids* (atom ce/trace-all)]
+        (is (= ["up:a" "up:b"] (mapv callable ["a" "b"])))))
     (is (= [{:fn-id inner :cache-hit? false :value "up:a"}
             {:fn-id inner :cache-hit? false :value "up:b"}]
            (mapv #(select-keys (frame-of %) [:fn-id :cache-hit? :value])
@@ -702,15 +698,12 @@
         reader (random-uuid) captured (random-uuid)
         snapshot (volatile! {reader "outer" "item" "outer" "caption" false})
         env-bnd {:kind :ref :ref-id inner :is-fn true :produces-callable? false
-                 :slot-id (random-uuid) :env-name "callback"}
-        child (fn [fa _] [(get fa reader) (get fa captured)])]
-    (with-redefs [r/cache-projection-frees (fn [& _] [])
-                  r/hof-lambda-params (fn [& _] ["item"])
-                  r/build-hof-translation (fn [& _] {captured "caption"})
-                  r/hof-lambda-slot-routes (fn [& _] {reader "item"})]
-      (let [build (env-arg-builder owner env-bnd [] {inner child} {:fn-map {}})
-            callable (build snapshot {} {})]
-        (is (= [[nil false] [false false] ["new" false]]
-               (mapv callable [nil false "new"])))
-        (is (= "outer" (get @snapshot reader)))
-        (is (false? (get @snapshot "caption")))))))
+                 :slot-id (random-uuid) :env-name "callback" :lambda-params ["item"]
+                 :parameter-translation {captured "caption"} :parameter-slots {reader "item"}}
+        child (fn [fa _] [(get fa reader) (get fa captured)])
+        build (env-arg-builder owner env-bnd [] {inner child})
+        callable (build snapshot {} {})]
+    (is (= [[nil false] [false false] ["new" false]]
+           (mapv callable [nil false "new"])))
+    (is (= "outer" (get @snapshot reader)))
+    (is (false? (get @snapshot "caption")))))

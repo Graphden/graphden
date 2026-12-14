@@ -20,6 +20,7 @@
     [graphden.fleet.router :as fleet-router]
     [graphden.http-host.lifecycle :as http-host]
     [graphden.packages.loaded :as loaded]
+    [graphden.packages.records.ids :as ids]
     [graphden.packages.starter-catalogue :as starter]
     [graphden.storage.postgres.notify :as pg-notify]
     [graphden.system.api-routes-js :as api-routes-js]
@@ -336,16 +337,26 @@
     (exec/execute-by-name context router-fn-name {})))
 
 
-(def ^:private optional-router-names
-  "The OPTIONAL first-party packages' router fn-names (registry / mcp)."
-  ["registry-router" "mcp-router"])
+(def ^:private optional-routers
+  {"registry-router" (ids/fn-id "app.registry" :_registry-ring-response)
+   "mcp-router" (ids/fn-id "app.mcp" :_mcp-ring-response)})
 
 
-(defn- application-router
+(defn- application-routers
   [context branch-router]
-  (if (:prepare-ring branch-router)
-    (br/handler-for branch-router nil)
-    (exec/execute-by-name context "_router" {})))
+  (let [prepared? (:prepare-ring branch-router)
+        main (if prepared?
+               (br/handler-for branch-router nil)
+               (exec/execute-by-name context "_router" {}))
+        prepared-opts (::br/optional-rings (meta main))
+        optional (into {}
+                       (keep (fn [[name id]]
+                               (when-let [router (if prepared?
+                                                   (get prepared-opts id)
+                                                   (optional-router-if-present context name))]
+                                 [name router])))
+                       optional-routers)]
+    [main optional]))
 
 
 (defmethod ig/init-key :exec/api-url-drift-check
@@ -358,14 +369,7 @@
                   "— set GRAPHDEN_SKIP_URL_DRIFT_CHECK= to re-enable")
         :skipped)
     (do (log/info "Checking editor JS for /api/* + /partials/* URL drift...")
-        (let [router (application-router context branch-router)
-              ;; The OPTIONAL first-party routers, when loaded — their
-              ;; partials are served per-branch but their paths are static.
-              optional (into {}
-                             (keep (fn [n]
-                                     (some->> (optional-router-if-present context n)
-                                              (vector n))))
-                             optional-router-names)]
+        (let [[router optional] (application-routers context branch-router)]
           (api-url-drift/check-router! router optional)
           (log/info "API URL drift check passed")
           :ok))))
@@ -392,9 +396,8 @@
   ;; — so editor JS can probe `window.API.api_packages_installed` to decide
   ;; whether the registry package is present. Route PATHS are static; the
   ;; routes themselves are served per-branch by the branch-router.
-  (let [routers (into [(application-router context branch-router)]
-                      (keep #(optional-router-if-present context %))
-                      optional-router-names)]
+  (let [[router optional] (application-routers context branch-router)
+        routers (into [router] (vals optional))]
     (api-routes-js/install-base-routers! routers)
     (log/info "api-routes JS cache:" (count (api-routes-js/read-cache)) "bytes")
     :ok))

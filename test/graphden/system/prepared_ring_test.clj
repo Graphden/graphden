@@ -4,9 +4,11 @@
     [graphden.executor.context :as ctx]
     [graphden.executor.prepared-ring :as prepared]
     [graphden.input.read-view :as view]
+    [graphden.packages.records.ids :as ids]
     [graphden.system.api-url-drift :as drift]
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.cache :as cache]
+    [graphden.system.init.exec :as exec]
     [graphden.tenancy.context :as tenancy]
     [reitit.ring :as ring]))
 
@@ -74,6 +76,45 @@
       (ctx/invalidate-graph-cache! context)
       (is (= ["/api/3"] (paths main)))
       (is (= {main 3 fork 2} @calls)))))
+
+
+(deftest prepared-optional-routes-share-discovery-and-invalidation
+  (let [branch (random-uuid)
+        main (random-uuid)
+        registry (ids/fn-id "app.registry" :_registry-ring-response)
+        mcp (ids/fn-id "app.mcp" :_mcp-ring-response)
+        registry-dep (random-uuid)
+        generation (atom 1)
+        mcp-installed? (atom false)
+        route (fn [paths body dependencies]
+                (tagged (ring/ring-handler
+                          (ring/router (mapv #(vector % {:get (constantly {:status 200 :body body})}) paths)))
+                        dependencies))
+        prepare (fn [_ id]
+                  (cond
+                    (= id main) (route ["/api/main" "/api/shared"] :main #{main})
+                    (= id registry) (route [(str "/api/registry-" @generation) "/api/shared"]
+                                           :registry #{registry-dep})
+                    (and (= id mcp) @mcp-installed?) (route ["/mcp"] :mcp #{mcp})))
+        router (assoc (br/->BranchRouter nil branch (atom {}) main)
+                      :prepare-ring prepare :optional-handler-fn-ids [registry mcp])
+        context {:storage {:branch-id branch} :prepared-ring (atom nil)}
+        held (#'br/install-handler! context router)
+        request (fn [path] (held {:request-method :get :uri path}))
+        discover #(second (#'exec/application-routers context router))]
+    (swap! (:handlers router) assoc branch {:ctx context :handler held :last-used (System/currentTimeMillis)})
+    (is (= :registry (:body (request "/api/shared"))))
+    (is (= :main (:body (request "/api/main"))))
+    (is (= {"registry-router" ["/api/registry-1" "/api/shared"]}
+           (update-vals (discover) drift/router-paths)))
+    (swap! generation inc)
+    (ctx/invalidate-graph-cache! context #{registry-dep})
+    (is (= :registry (:body (request "/api/registry-2"))))
+    (reset! mcp-installed? true)
+    (ctx/invalidate-graph-cache! context #{mcp})
+    (is (= :mcp (:body (request "/mcp"))))
+    (is (= {"registry-router" ["/api/registry-2" "/api/shared"] "mcp-router" ["/mcp"]}
+           (update-vals (discover) drift/router-paths)))))
 
 
 (deftest invalidation-of-a-new-dependency-vetoes-publication

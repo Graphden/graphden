@@ -139,6 +139,16 @@
       (:my-tokens base-ctx) (assoc :my-tokens (:my-tokens base-ctx)))))
 
 
+(defn- prepare-handler
+  [branch-ctx handler-fn-id prepare-ring optional?]
+  (let [handler (recheck/call-with-ctx-slices branch-ctx #(prepare-ring branch-ctx handler-fn-id))]
+    (when-not (or (fn? handler) (and optional? (nil? handler)))
+      (throw (ex-info "Branch handler is not callable"
+                      {:type :branch-router/invalid-handler :fn-id handler-fn-id
+                       :branch-id (vs/current-branch-id (:storage branch-ctx))})))
+    handler))
+
+
 (defn- ring-callable-for-ctx
   "Returns a `(fn [request])` callable that delegates to the compiled
    handler for `handler-fn-id` in `branch-ctx`.
@@ -150,11 +160,7 @@
    response. Unarmed cost: one atom deref + `empty?`."
   [branch-ctx handler-fn-id prepare-ring]
   (let [branch-id (vs/current-branch-id (:storage branch-ctx))
-        prepared (when prepare-ring
-                   (recheck/call-with-ctx-slices branch-ctx #(prepare-ring branch-ctx handler-fn-id)))]
-    (when (and prepare-ring (not (fn? prepared)))
-      (throw (ex-info "Branch handler is not callable"
-                      {:type :branch-router/invalid-handler :fn-id handler-fn-id :branch-id branch-id})))
+        prepared (when prepare-ring (prepare-handler branch-ctx handler-fn-id prepare-ring false))]
     (with-meta
       (fn [request]
         (let [invoke (if prepared
@@ -198,14 +204,28 @@
    machinery as the main router — the requirement the seam could not meet."
   [branch-ctx {:keys [handler-fn-id optional-handler-fn-ids prepare-ring]}]
   (let [main (ring-callable-for-ctx branch-ctx handler-fn-id prepare-ring)
-        opts (mapv #(optional-ring-callable-for-ctx branch-ctx %)
-                   optional-handler-fn-ids)]
-    (if (seq opts)
+        prepared-opts (when prepare-ring
+                        (into []
+                              (keep (fn [id]
+                                      (when-let [handler (prepare-handler branch-ctx id prepare-ring true)]
+                                        [id handler])))
+                              optional-handler-fn-ids))
+        opts (if prepare-ring
+               (mapv second prepared-opts)
+               (mapv #(optional-ring-callable-for-ctx branch-ctx %) optional-handler-fn-ids))
+        metadata (if (and prepare-ring (seq optional-handler-fn-ids))
+                   (let [dependencies (map (comp ::prepared/dependencies meta) (cons main opts))]
+                     (assoc (meta main)
+                            ::optional-rings (into {} prepared-opts)
+                            ::prepared/dependencies (when (every? set? dependencies)
+                                                      (into (set optional-handler-fn-ids) cat dependencies))))
+                   (meta main))]
+    (if (seq optional-handler-fn-ids)
       (with-meta
         (fn [request]
           (or (some (fn [h] (h request)) opts)
               (main request)))
-        (meta main))
+        metadata)
       main)))
 
 
@@ -731,8 +751,9 @@
                   `default-max-cached-branches` (16). LRU evicts the
                   oldest non-default entry on overflow.
      :prepare-ring — optional (fn [ctx handler-id] ring) for the branch's
-                     application handler. Authorized dependency IDs in the
-                     callable metadata scope its refresh after writes."
+                     application and installed optional handlers. Return nil
+                     for an optional handler absent in that branch. Authorized
+                     dependency IDs in callable metadata scope its refresh."
   ([base-ctx handler-fn-name]
    (create-router base-ctx handler-fn-name nil))
   ([base-ctx handler-fn-name {:keys [max-size optional-handler-fn-names prepare-ring]}]

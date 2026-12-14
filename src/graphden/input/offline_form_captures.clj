@@ -537,6 +537,92 @@
             plan owners)))
 
 
+(defn- empty-input-sites
+  [index approved? graph owner field]
+  (when-let [{:keys [entries markers profiles]} (public-arguments graph owner)]
+    (when (contains? markers field)
+      (let [readers (set (:readers (routes/supplied-reader-ownership graph owner field)))
+            source-keys (set (keys (surface/translate-arguments entries {field (markers field)})))
+            absent (set (:readers (routes/absent-reader-ownership graph owner)))]
+        (when (and (seq readers) (every? absent readers)
+                   (every? (partial proven-reader? index approved? graph) readers)
+                   (every? (partial supplied-profile? graph owner field source-keys readers (= 1 (count markers))) profiles))
+          readers)))))
+
+
+(defn- empty-input-claim
+  [index {:keys [graph latest cuts]} stamps list-uses approved? {:keys [id fn-id slot-id] :as writer}]
+  (let [field (get-in index [:fields slot-id :name])
+        record (get-in index [:fns fn-id :input-type-fn-id])
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        latest-graph (graph latest)
+        emitted (get-in index [:by-id id])]
+    (when (and stamp field record (empty? (get-in latest-graph [:children-by-fn fn-id]))
+               (= [fn-id [] [slot-id] nil false]
+                  (mapv emitted [:fn-id :scope-path :target-path :expression-kind :value-present])))
+      (let [observe #(empty-input-sites index approved? (graph %) fn-id (keyword field))
+            readers (observe latest)]
+        (when (and readers (every? #(= readers (observe %)) (subseq cuts >= (:change-revision stamp) < latest)))
+          {:owner fn-id :writer id :stamp stamp :name field
+           :inputs (:accepted (surface/surface-names fn-id latest-graph))
+           :member {:id (ids/fn-slot-id record slot-id) :fn-id record :slot-id slot-id}
+           :position (inc (reduce max -1 (keep :position (get-in index [:members record]))))
+           :reads (mapv (fn [{:keys [uses] destination :slot-id}]
+                          (let [[scope path] (scoped/replay-address list-uses [uses [destination]])]
+                            {:id (migration/derived-id :archived-empty-input-use id scope path) :fn-id fn-id
+                             :scope-path scope :target-path path :expression-kind "projection" :value-present false
+                             :projection-scope-path [] :projection-path [slot-id]}))
+                        (sort-by :uses readers))})))))
+
+
+(defn- checked-empty-inputs?
+  [source candidate trusted [{:keys [owner inputs]} :as claims]]
+  (try
+    (let [index (ordinary/index-target source candidate)
+          {:keys [analysis]} (compile/analyze-stored (view/collect-frozen owner index) owner trusted)]
+      (and (= :checked (:status analysis))
+           (= inputs (into #{} (map :name) (get-in analysis [:public-input :root :fields])))
+           (every? (fn [{:keys [member name reads]}]
+                     (let [origin [[owner []] [(:slot-id member)]]]
+                       (and (= origin (get-in analysis [:public-input :routes [(keyword name)] :address]))
+                            (every? (fn [{:keys [id scope-path target-path]}]
+                                      (let [bound (get-in analysis [:scopes scope-path :bindings [[owner scope-path] target-path]])]
+                                        (= [id origin] [(:binding-id bound) (get-in bound [:reference :source])])))
+                                    reads))))
+                   claims)))
+    (catch clojure.lang.ExceptionInfo error
+      (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        false
+        (throw error)))))
+
+
+(defn replay-empty-inputs
+  "Keep empty archived bindings that declared a named input. Existing scoped
+   readers relay through that input once its original physical paths are proved."
+  [source plan history trusted]
+  (let [empty-binding? (fn [row]
+                         (and (false? (:value-present row))
+                              (not-any? some? (map row [:org-id :ref-fn-id :value :type-override-fn-id :required
+                                                        :terminal :resolver-fn-id :list-append :list-closed]))))
+        writers (pending-writers plan (filterv empty-binding? (:binding source)))]
+    (if (seq writers)
+      (let [index (ordinary/index-target source plan)
+            branch (get-in source [:branch 0 :id])
+            stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                    :functions (group-by :fn-id (:fn-version source))}
+            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+            uses (scoped/list-uses source (:by-id index) lists branch)
+            claim (partial empty-input-claim index history stamps uses (ordinary/unary-capture-reader))
+            claims (complete-writer-claims (group-by :fn-id writers) (map claim writers))]
+        (reduce (fn [current [_ group]]
+                  (if-let [declared (ordinary/install-group source current group (constantly true))]
+                    (let [candidate (relay-type-ports source declared stamps group)]
+                      (if (checked-empty-inputs? source candidate trusted group) candidate current))
+                    current))
+                plan (sort-by key (group-by :owner claims))))
+      plan)))
+
+
 (defn- renamed-list-readers
   [target approved? alias graph owner {:keys [slot-id]}]
   (let [field (keyword (:name alias))

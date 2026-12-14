@@ -240,8 +240,9 @@
                compatibility (ordinary-captures/replay-compatibility-reason source child-rows original trusted (:prepared field-domains))
                picked (picker/replay source compatibility original)
                private-refs (form-captures/replay-private-references source picked original trusted)
-               private-values (form-captures/replay-remaining-private-values source private-refs original trusted)]
-           (form-captures/replay-refinement-values source private-values original trusted)))
+               private-values (form-captures/replay-remaining-private-values source private-refs original trusted)
+               refinements (form-captures/replay-refinement-values source private-values original trusted)]
+           (form-captures/replay-empty-inputs source refinements original trusted)))
       inherited)))
 
 

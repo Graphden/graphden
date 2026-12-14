@@ -1733,6 +1733,27 @@
       (is (= :cross-frame-expression (layouts (update expressions address dissoc :enclosing-projection) inner))))))
 
 
+(deftest checked-value-input-keeps-its-ancestor-frame-across-a-callback
+  (let [[id outer callback-id use-id field] (repeatedly 5 random-uuid)
+        root [id []]
+        owner [id [outer]]
+        callback [id [outer callback-id]]
+        reader [id [outer callback-id use-id]]
+        source [owner [field]]
+        address [reader [field]]
+        route {:from address :source source :role :dependency-input :via use-id}
+        edge {:to reader :binding-id use-id :mode :value}
+        analysis {:root-scope root ::ir/callback-scopes #{callback} :dependencies [edge]}
+        enclosing #(#'ir/enclosing-dependency-source % address route)
+        expressions {source {:op :invoke}
+                     address {:op :read :source source :enclosing-projection owner :enclosing-dependency-read? true}}]
+    (is (= owner (enclosing analysis)))
+    (is (nil? (enclosing (assoc-in analysis [:dependencies 0 :mode] :graph-callable))))
+    (is (nil? (#'ir/enclosing-dependency-source analysis address (assoc route :via callback-id))))
+    (is (nil? (#'ir/enclosing-dependency-source analysis address (assoc-in route [:source 1] [(random-uuid)]))))
+    (is (contains? (:dependent (#'ir/projection-lifetimes analysis expressions)) callback))))
+
+
 (deftest checks-can-be-omitted-only-for-unread-members-of-private-record-views
   (let [[root use key] (repeatedly 3 random-uuid)
         scope [root [use]]

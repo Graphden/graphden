@@ -1731,13 +1731,28 @@
         (range (count path) 0 -1)))
 
 
+(defn- enclosing-read-scope
+  [callbacks reader [_ path :as source]]
+  (when (and (seq callbacks) (vector? path) (seq path) (ancestor-scope? source reader)
+             (not= (enclosing-callback callbacks source) (enclosing-callback callbacks reader)))
+    source))
+
+
 (defn- enclosing-projection-scope
   "The stored projection reads from an ancestor invocation across a callback boundary."
   [callbacks [reader] {:keys [expression reference]}]
-  (let [[[_ path :as scope] field] (:source reference)]
-    (when (and (seq callbacks) (vector? path) (seq path) (ancestor-scope? scope reader)
-               (= {:kind :projection :scope scope :path field} expression)
-               (not= (enclosing-callback callbacks scope) (enclosing-callback callbacks reader)))
+  (let [[scope field] (:source reference)]
+    (when (= {:kind :projection :scope scope :path field} expression)
+      (enclosing-read-scope callbacks reader scope))))
+
+
+(defn- enclosing-dependency-source
+  [analysis [[_ path :as reader] field :as address] {:keys [from source role via]}]
+  (let [[scope source-field] source]
+    (when (and (= :dependency-input role) (= address from) (= field source-field)
+               (uuid? via) (= via (peek path))
+               (enclosing-read-scope (::callback-scopes analysis) reader scope)
+               (some #(= [:value via reader] ((juxt :mode :binding-id :to) %)) (:dependencies analysis)))
       scope)))
 
 
@@ -1825,7 +1840,9 @@
         argument (find (get-in analysis [::resolver-plan :inputs]) address)
         expression (cond
                      entry (lower-binding analysis address entry)
-                     route {:op :read :source (:source route)}
+                     route (cond-> {:op :read :source (:source route)}
+                             (enclosing-dependency-source analysis address route)
+                             (assoc :enclosing-projection (first (:source route)) :enclosing-dependency-read? true))
                      argument {:op :literal :value (val argument) :resolver-argument? true}
                      (:fields node) (lower-record scope path node)
                      :else (assoc (select-keys node [:default :default-source]) :op :supplied))
@@ -2315,11 +2332,12 @@
   (let [root (:root-scope analysis)
         parameters (into #{} (mapcat #(map :target (:call-sites %))) (vals (:closures analysis)))]
     (reduce-kv
-      (fn [lifetimes [[owner path] :as address] {:keys [op source default-source enclosing-projection]}]
+      (fn [lifetimes [[owner path] :as address] {:keys [op source default-source enclosing-projection enclosing-dependency-read?]}]
         (let [projection? (and (seq path) (= :read op) (or (= root (first source)) (= enclosing-projection (first source)))
                                (contains? expressions source)
-                               (= {:kind :projection :scope (first source) :path (second source)}
-                                  (get-in analysis [:scopes path :bindings address :expression])))
+                               (or enclosing-dependency-read?
+                                   (= {:kind :projection :scope (first source) :path (second source)}
+                                      (get-in analysis [:scopes path :bindings address :expression]))))
               enclosing-default? (and (= :supplied op) (parameters address) default-source
                                       (ancestor-scope? (first default-source) [owner path]))
               parents (map (fn [depth] [owner (subvec path 0 depth)]) (range 1 (inc (count path))))]

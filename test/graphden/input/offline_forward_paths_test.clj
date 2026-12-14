@@ -87,6 +87,30 @@
         (is (= occupied (replay occupied)))))))
 
 
+(deftest shared-reader-retains-one-incoming-projection
+  (let [[branch caller parent child edge input left right destination] (repeatedly 9 random-uuid)
+        nested [{:fn-id parent :scope-path [left] :target-path [destination] :projection-path [input]}
+                {:fn-id parent :scope-path [right] :target-path [destination] :projection-path [input]}]
+        ids (sort (repeatedly 2 random-uuid))
+        old (mapv (fn [id reader]
+                    (assoc reader :id id :fn-id caller :scope-path (into [edge] (:scope-path reader))
+                           :projection-scope-path [] :expression-kind "projection" :value-present false)) ids nested)
+        versions (mapv (fn [row]
+                         (assoc row :id (random-uuid) :branch-id branch :input-binding-id (:id row))) old)
+        call {:id edge :fn-id caller :scope-path [] :ref-fn-id child :expression-kind "ref"}
+        source {:branch [{:id branch}]}
+        plan {:additions {:input-binding (into [call] old) :input-binding-version versions}}
+        replay (fn [source plan] (#'forward/coalesce-incoming-readers plan source {child [child parent]} nested))
+        after (replay source plan)
+        moved (assoc (first old) :scope-path [edge] :target-path [input])]
+    (is (= [call moved] (get-in after [:additions :input-binding])))
+    (is (= [(merge (first versions) (select-keys moved [:scope-path :target-path]))]
+           (get-in after [:additions :input-binding-version])))
+    (is (nil? (replay (assoc source :input-binding [(second old)]) plan)))
+    (is (nil? (replay source (assoc-in plan [:additions :input-binding-version 1 :deleted-at] :deleted))))
+    (is (nil? (replay source (update-in plan [:additions :input-binding] pop))))))
+
+
 (deftest one-computed-input-feeds-both-typed-readers
   (binding [access/*offline?* true]
     (let [storage (setup/create-versioned-test-storage)

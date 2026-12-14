@@ -284,8 +284,10 @@
                test-index (test-selection/replay-index source streams trusted)
                mcp-returns (execution-inputs/replay-mcp-row-return source test-index trusted (:prepared field-domains))
                defaults (parser-wrappers/replay-mounted-parser-defaults source mcp-returns original trusted)
-               mcp-request (parser-wrappers/replay-mcp-request source defaults original)]
-           (ordinary-captures/replay-mcp-result-member source mcp-request original)))
+               mcp-request (parser-wrappers/replay-mcp-request source defaults original)
+               mcp-result (ordinary-captures/replay-mcp-result-member source mcp-request original)]
+           (forward/replay-checked-native-reader-families source mcp-result with-schema trusted
+                                                           {:lists list-result :domains field-domains})))
       inherited)))
 
 

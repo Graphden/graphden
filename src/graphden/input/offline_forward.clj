@@ -5,10 +5,14 @@
     [graphden.executor.compile.bindings :as bindings]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback-map]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forward-paths :as paths]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.field-history :as field-history]
     [graphden.packages.records.ids :as ids]
@@ -471,4 +475,152 @@
                 verified (verify-addresses candidate complete)]
             (if (= (:exceptions candidate) (:exceptions verified)) verified plan))
           plan))
+      plan)))
+
+
+(defn- checked-reader-surface?
+  [index graph trusted owner]
+  (try
+    (let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen owner index) owner trusted)
+          fields (get-in analysis [:public-input :root :fields])]
+      (and (= :checked (:status analysis))
+           (= (set (:names (surface/surface-names owner graph))) (set (map :name fields)))))
+    (catch clojure.lang.ExceptionInfo error
+      (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        false
+        (throw error)))))
+
+
+(defn- coalesce-incoming-readers
+  "Keep one incoming projection when all its original reads used the same field."
+  [plan source lineage readers]
+  (let [rows (get-in plan [:additions :input-binding])
+        by-port (group-by :target-path rows)
+        by-id (into {} (map (juxt :id identity)) rows)
+        route (juxt :scope-path :target-path)
+        overlaps (for [reader readers
+                       old (by-port (:target-path reader))
+                       :let [path (:scope-path old)
+                             reader-path (:scope-path reader)
+                             start (- (count path) (count reader-path))]
+                       :when (and (pos? start) (= reader-path (subvec path start)))
+                       :let [prefix (subvec path 0 start)
+                             edge (by-id (peek prefix))]
+                       :when (and (= "ref" (:expression-kind edge))
+                                  (some #{(:fn-id reader)} (lineage (:ref-fn-id edge))))]
+                   {:caller (:fn-id old) :prefix prefix :reader reader :old old})]
+    (if (seq overlaps)
+      (let [raw (into (into #{} (map :id) (concat (:binding source) (:input-binding source)))
+                      (concat (map :binding-id (:binding-version source))
+                              (map :input-binding-id (:input-binding-version source))))
+            versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+            at-address (into #{} (map route) (concat rows (:input-binding source)))
+            referenced (into #{} (mapcat #(concat (:scope-path %) (:projection-scope-path %)))
+                             (concat rows (:input-binding source)))
+            receipts (into #{}
+                           (mapcat (fn [[_ _ _ locals forwarding]]
+                                     (into (set locals) (concat (keys forwarding) (vals forwarding)))))
+                           (mapcat callback-map/entries (concat (get-in plan [:changes :fn]) (get-in plan [:changes :fn-version]))))
+            group-key (juxt (comp :fn-id :reader) (comp :projection-path :reader))
+            expected (update-vals (group-by (juxt :fn-id :projection-path) readers) #(into #{} (map route) %))
+            moves
+            (mapv (fn [[[_ prefix alias] entries]]
+                    (let [old (sort-by :id (map :old entries))
+                          valid? (fn [row]
+                                   (let [{:keys [id]} row
+                                         [version & later] (versions id)]
+                                     (and (not (or (raw id) (referenced id) (receipts id)))
+                                          version (empty? later) (nil? (:deleted-at version))
+                                          (= (get-in source [:branch 0 :id]) (:branch-id version))
+                                          (= ["projection" [] alias false]
+                                             (mapv row [:expression-kind :projection-scope-path :projection-path :value-present]))
+                                          (not-any? some? (map row [:org-id :type-override-fn-id :required :description
+                                                                    :terminal :public-name :resolver-fn-id :ref-fn-id]))
+                                          (migration/same-edn? row (select-keys (assoc version :id id) (keys row))))))]
+                      (when (and (not (at-address [prefix alias]))
+                                 (= (count entries) (count (set (map (comp route :reader) entries))))
+                                 (= (expected (group-key (first entries))) (set (map (comp route :reader) entries)))
+                                 (every? valid? old))
+                        {:replacement (assoc (first old) :scope-path prefix :target-path alias)
+                         :discard (map :id (rest old))})))
+                  (group-by (juxt :caller :prefix (comp :projection-path :reader)) overlaps))]
+        (when (every? some? moves)
+          (let [replacements (into {} (map (juxt (comp :id :replacement) :replacement)) moves)
+                discarded (into #{} (mapcat :discard) moves)
+                after (map :replacement moves)
+                update-rows (fn [id-key rows]
+                              (into [] (comp (remove (comp discarded id-key))
+                                             (map (fn [row]
+                                                    (if-let [replacement (replacements (id-key row))]
+                                                      (merge row (select-keys replacement [:scope-path :target-path]))
+                                                      row)))) rows))]
+            (when (and (= (count overlaps) (+ (count replacements) (count discarded)))
+                       (not-any? discarded (keys replacements)))
+              (-> plan
+                  (update-in [:additions :input-binding] (partial update-rows :id))
+                  (update-in [:additions :input-binding-version] (partial update-rows :input-binding-id))
+                  (update-in [:mapping :binding-origins]
+                             (fn [origins]
+                               (into (into {} (remove (fn [[_ id]] (or (discarded id) (replacements id)))) origins)
+                                     (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) after))))))))
+      plan)))
+
+
+(defn- install-reader-family
+  [plan entries]
+  (let [append (fn [value key fresh]
+                 (let [old (into {} (map (juxt :id identity)) (get-in value [:additions key]))]
+                   (when (every? #(= % (get old (:id %) %)) fresh)
+                     (update-in value [:additions key] into (remove (comp old :id) fresh)))))
+        rows (mapv :row entries)
+        by-address (into {} (map (fn [{:keys [fn-id scope-path target-path id]}]
+                                   [[[fn-id scope-path] target-path] id])) rows)
+        origins (get-in plan [:mapping :binding-origins])]
+    (when (and (= (count rows) (count by-address))
+               (every? (fn [[address id]] (= id (get origins address id))) by-address))
+      (some-> plan
+              (append :input-binding rows)
+              (append :input-binding-version (vec (mapcat :versions entries)))
+              (update-in [:mapping :binding-origins] into by-address)))))
+
+
+(defn replay-checked-native-reader-families
+  "Complete independent native reader families once their archived paths are
+   installed and every original inheritance checks with its public inputs."
+  [source plan with-schema trusted options]
+  (let [pending (into #{} (keep #(when (= :rename-projection-required (:code %)) (:id %))) (:exceptions plan))
+        evidence (claims source with-schema (assoc options :owners pending :native-reader-paths? true))]
+    (if (seq evidence)
+      (let [graph (lookups/build-lookups {:fns (:fn source) :slots (:slot source) :fn-slots (:fn-slot source)
+                                          :bindings (:binding source) :list-items (:binding-list-item source)})
+            aliases (group-by :fn-id (filter #(get-in graph [:slot-map (:slot-id %) :source-slot-id]) (:fn-slot source)))
+            by-owner (group-by #(get-in % [:row :fn-id]) evidence)
+            lineage (fn [id] (lookups/inheritance-chain* id graph))]
+        (first
+          (reduce
+            (fn [[current accepted :as state] [owner entries]]
+              (let [proved (get-in current [:mapping :proved-rename-memberships] #{})
+                    required (into #{} (comp (map :id) (remove proved)) (aliases owner))
+                    complete (filterv (comp required :membership) entries)]
+                (if (and (seq required) (= required (into #{} (map :membership) complete)))
+                  (if-let [candidate (some-> (install-reader-family current complete)
+                                             (coalesce-incoming-readers source lineage (mapv :row complete)))]
+                    (let [claims (into accepted complete)
+                          verified (verify-addresses candidate claims)
+                          heirs (filterv (fn [id] (some #{owner} (lineage id))) (keys (:fn-map graph)))
+                          checked? (and (= (:exceptions candidate) (:exceptions verified))
+                                        (let [index (ordinary/index-target source candidate)]
+                                          (every? (partial checked-reader-surface? index graph trusted) heirs)))
+                          proved (into proved required)
+                          resolved (into #{} (filter (fn [id] (every? (comp proved :id) (mapcat aliases (lineage id))))) heirs)]
+                      (if checked?
+                        [(-> verified
+                             (assoc-in [:mapping :proved-rename-memberships] proved)
+                             (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                                             (not (and (= :rename-projection-required code) (resolved id)))) %)))
+                         claims]
+                        state))
+                    state)
+                  state)))
+            [plan []] (sort-by key by-owner))))
       plan)))

@@ -43,6 +43,33 @@
            (select-keys version [:id :branch-id :change-revision :change-id :created-at])))))
 
 
+(deftest published-alias-retains-a-fresh-binding-type-pin
+  (let [source (fixture)
+        binding (first (:binding source))
+        alias (ids/slot-id (:fn-id binding) :body)
+        operand (:slot-id binding)
+        previous-type (ids/primitive-fn-id :text)
+        current-pin (ids/primitive-fn-id :any)
+        fresh (-> source
+                  (update :slot #(mapv (fn [row]
+                                         (cond-> row (= operand (:id row)) (assoc :type-fn-id current-pin))) %))
+                  (assoc-in [:binding 0 :type-override-fn-id] current-pin)
+                  (assoc-in [:binding-version 0 :type-override-fn-id] current-pin))
+        receipt {alias {:physical previous-type :binding-id (:id binding) :binding-physical current-pin}}
+        plan (migration/plan fresh receipt)
+        changed (assoc-in fresh [:binding-version 0 :type-override-fn-id] previous-type)
+        other-binding (assoc-in receipt [alias :binding-id] (random-uuid))
+        projection (juxt :expression-kind :target-path :projection-path :type-override-fn-id)]
+    (is (empty? (:exceptions plan)))
+    (is (= ["projection" [operand] [alias] current-pin]
+           (projection (first (get-in plan [:additions :input-binding])))
+           (projection (first (get-in plan [:additions :input-binding-version])))))
+    (is (some #(= :rename-binding-history-changed (:code %))
+              (:exceptions (migration/plan changed receipt))))
+    (is (some #(= :rename-projection-required (:code %))
+              (:exceptions (migration/plan fresh other-binding))))))
+
+
 (deftest archived-dissoc-map-rename-retains-the-nominal-map-projection
   (let [native (ids/fn-id "core.collections" :dissoc)
         input (ids/slot-id native :map)

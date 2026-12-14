@@ -238,6 +238,15 @@
                           [parent & others] (:parent-ids owner-row)
                           [origin & duplicate] (get bindings [owner destination])
                           native-parent? (empty? (:parent-ids (get fns parent)))
+                          ;; Fresh installs can stamp the new binding pin while
+                          ;; retaining the published predecessor on the slot.
+                          {:keys [physical binding-id binding-physical]} (get erased-aliases alias-id)
+                          published-pin? (and native-parent? (uuid? binding-physical)
+                                              (= any-id (:type-fn-id source))
+                                              (= physical type-id)
+                                              (= binding-id (:id origin))
+                                              (= binding-physical (:type-override-fn-id origin)))
+                          pin-type (if published-pin? binding-physical type-id)
                           inherited (when (and (or (seq others) (not native-parent?))
                                                (uuid? destination) (uuid? (:id origin)))
                                       (inherited-native-source lineage owner destination type-id origin))
@@ -262,7 +271,7 @@
                                      refined-predecessor
                                      (and (uuid? type-id) (= type-id (get-in erased-aliases [alias-id :callable-pin])))
                                      (and (= any-id (:type-fn-id source))
-                                          (= type-id (:type-override-fn-id origin)))
+                                          (= pin-type (:type-override-fn-id origin)))
                                      (and native-parent?
                                           (erased-native-map-rename? parent source type-id origin nominal-data))
                                      (and native-parent? (= type-id (:type-override-fn-id origin))
@@ -278,9 +287,9 @@
                                  (= 1 (count (filter #(= destination (get-in fields [(:slot-id %) :source-slot-id]))
                                                      (get by-owner owner))))
                                  (uuid? (:id origin)) (empty? duplicate)
-                                 (rename-binding? type-id origin))
+                                 (rename-binding? pin-type origin))
                         [(:id origin)
-                         (if-let [code (history-issue type-id membership origin membership-versions binding-versions topology)]
+                         (if-let [code (history-issue pin-type membership origin membership-versions binding-versions topology)]
                            {:exception {:code code :entity :binding :id (:id origin)}}
                            {:alias-id alias-id :membership-id member-id
                             :predecessor (when-let [prior (or refined-predecessor predecessor)] [prior destination])})]))))

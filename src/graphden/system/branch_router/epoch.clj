@@ -14,6 +14,7 @@
     [clojure.tools.logging :as log]
     [graphden.crud.fn-execution.free-arg-cache :as free-arg-cache]
     [graphden.executor.compile-runtime :as cr]
+    [graphden.executor.prepared-ring :as prepared]
     [graphden.executor.registry.core :as registry-core]
     [graphden.storage.postgres.graph-epoch :as pg-epoch]
     [graphden.storage.protocol.core :as sp]
@@ -208,7 +209,11 @@
                     (recur (inc attempt))
                     (cr/rebuild! c)))))
             (catch Exception e
-              (log/warn e "graph-epoch heal: ctx rebuild failed"))))))))
+              (log/warn e "graph-epoch heal: ctx rebuild failed")))
+          (try
+            (prepared/heal! c)
+            (catch Exception e
+              (log/warn e "graph-epoch heal: branch Ring refresh failed"))))))))
 
 
 (defn- heal-stale-ctxs!

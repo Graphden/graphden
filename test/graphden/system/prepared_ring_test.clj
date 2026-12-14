@@ -1,0 +1,139 @@
+(ns graphden.system.prepared-ring-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.executor.context :as ctx]
+    [graphden.executor.prepared-ring :as prepared]
+    [graphden.input.read-view :as view]
+    [graphden.system.api-url-drift :as drift]
+    [graphden.system.branch-router :as br]
+    [graphden.system.branch-router.cache :as cache]
+    [graphden.tenancy.context :as tenancy]
+    [reitit.ring :as ring]))
+
+
+(defn- tagged
+  [handler dependencies]
+  (vary-meta handler assoc ::prepared/dependencies dependencies))
+
+
+(defn- branch-router
+  [branches prepare]
+  (let [router (assoc (br/->BranchRouter nil (first branches) (atom {}) (random-uuid))
+                      :prepare-ring prepare)]
+    (doseq [id branches]
+      (let [context {:storage {:branch-id id} :prepared-ring (atom nil)}
+            handler (#'br/install-handler! context router)]
+        (swap! (:handlers router) assoc id {:ctx context :handler handler :last-used (System/currentTimeMillis)})))
+    router))
+
+
+(deftest only-authorized-rows-from-the-prepared-snapshot-are-registered
+  (let [storage (Object.)
+        owner (random-uuid)
+        unrelated (random-uuid)
+        calls (atom [])
+        authorize! (with-meta (constantly nil)
+                     {:graphden.tenancy.context/prepare-namespaces #(swap! calls into (map :id %))})
+        read-owner (fn [snapshot id] (#'view/authorized-source snapshot authorize! {id {:id id}}))]
+    (is (= [:built #{owner}]
+           (view/with-dependencies storage
+                                   (fn []
+                                     (read-owner storage owner)
+                                     (read-owner (Object.) unrelated)
+                                     :built))))
+    (is (= [owner unrelated] @calls))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (view/with-dependencies storage
+                                  #(#'view/authorized-source storage (constantly :denied) {owner {:id owner}}))))))
+
+
+(deftest branch-refresh-preserves-route-discovery-and-held-handlers
+  (let [main (random-uuid) fork (random-uuid) dep (random-uuid)
+        calls (atom {})
+        build (fn [context _]
+                (let [id (get-in context [:storage :branch-id])
+                      n (get (swap! calls update id (fnil inc 0)) id)
+                      path (str "/api/" n)]
+                  (tagged (ring/ring-handler (ring/router [[path {:get (constantly {:status 200 :body n})}]])) #{dep})))
+        router (branch-router [main fork] build)
+        held (br/handler-for router nil)
+        paths #(drift/router-paths (br/handler-for router %))]
+    (is (= ["/api/1"] (paths fork) (paths main)))
+    (let [context (br/ctx-for router main)]
+      (ctx/invalidate-graph-cache! context #{})
+      (ctx/invalidate-graph-cache! context #{(random-uuid)})
+      (is (= ["/api/1"] (paths main)))
+      (ctx/invalidate-graph-cache! context #{dep})
+      (is (identical? context (br/ctx-for router main)))
+      (is (= 1 (@calls main)))
+      (is (= ["/api/2"] (paths main)))
+      (is (= 2 (:body (held {:request-method :get :uri "/api/2"}))))
+      (is (= ["/api/1"] (paths fork)))
+      (br/invalidate-cached-branch! router fork [dep])
+      (is (= ["/api/2"] (paths fork)))
+      (ctx/invalidate-graph-cache! context)
+      (is (= ["/api/3"] (paths main)))
+      (is (= {main 3 fork 2} @calls)))))
+
+
+(deftest invalidation-of-a-new-dependency-vetoes-publication
+  (let [branch (random-uuid)
+        a (random-uuid) b (random-uuid)
+        started (promise) release (promise)
+        builds (atom 0)
+        prepare (fn [_ _]
+                  (let [n (swap! builds inc)]
+                    (when (= n 2)
+                      (deliver started true)
+                      (deref release 5000 nil))
+                    (tagged (constantly n) (if (= n 1) #{a} #{b}))))
+        router (branch-router [branch] prepare)
+        held (br/handler-for router branch)
+        context (br/ctx-for router branch)]
+    (ctx/invalidate-graph-cache! context #{a})
+    (let [readers (doall (repeatedly 4 #(future (held {}))))]
+      (try
+        (is (true? (deref started 5000 false)))
+        (ctx/invalidate-graph-cache! context #{b})
+        (finally (deliver release true)))
+      (is (= [3 3 3 3] (mapv #(deref % 5000 :timeout) readers)))
+      (ctx/invalidate-graph-cache! context #{a})
+      (is (= 3 (held {}) @builds)))))
+
+
+(deftest heal-serves-the-old-handler-without-resurrecting-an-evicted-entry
+  (let [branch (random-uuid) started (promise) release (promise)
+        builds (atom 0)
+        prepare (fn [_ _]
+                  (let [n (swap! builds inc)]
+                    (when (= n 2)
+                      (deliver started true)
+                      (deref release 5000 nil))
+                    (constantly n)))
+        router (branch-router [branch] prepare)
+        held (br/handler-for router branch)
+        context (br/ctx-for router branch)
+        worker (future (prepared/heal! context))]
+    (try
+      (is (true? (deref started 5000 false)))
+      (is (= 1 (held {})))
+      (cache/invalidate! router branch)
+      (finally (deliver release true)))
+    (is (fn? (deref worker 5000 :timeout)))
+    (is (empty? @(:handlers router)))))
+
+
+(deftest personal-authority-cannot-populate-a-shared-generation
+  (let [branch (random-uuid)
+        calls (atom 0)
+        router (branch-router [branch] (fn [_ _]
+                                         (swap! calls inc)
+                                         (fn [_] [(tenancy/current-org) tenancy/*current-principal*])))
+        held (br/handler-for router branch)]
+    (binding [tenancy/*current-org* "tenant" tenancy/*current-principal* {:id "user"}]
+      (is (= ["tenant" {:id "user"}] (held {})))
+      (ctx/invalidate-graph-cache! (br/ctx-for router branch))
+      (is (thrown? clojure.lang.ExceptionInfo (held {})))
+      (is (= 1 @calls)))
+    (is (= [tenancy/public-org nil] (held {})))
+    (is (= 2 @calls))))

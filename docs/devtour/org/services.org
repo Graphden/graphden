@@ -39,26 +39,26 @@ Converts [[file:glossary.org::#term/cardinality][cardinality]] into the number o
 :PROPERTIES:
 :CUSTOM_ID: services/diff-desired
 :FILE: src/graphden/services/reconciler.clj
-:LINE: 80
+:LINE: 82
 :MINS: 1.4
 :END:
 
 Purely compares enabled service rows with the in-process running set and returns ~:to-start~ and ~:to-stop~. Separating this decision from starting or stopping services makes [[file:glossary.org::#term/reconciliation][reconciliation]] policy directly testable.
 
-- source :: [[file:../../../src/graphden/services/reconciler.clj::(defn diff-desired][src/graphden/services/reconciler.clj:80]]
+- source :: [[file:../../../src/graphden/services/reconciler.clj::(defn diff-desired][src/graphden/services/reconciler.clj:82]]
 - same file :: [[file:services.org::#services/reconcile-once!][reconcile-once!]], [[file:services.org::#services/start-service!][start-service!]]
 
 * 4. reconcile-once!
 :PROPERTIES:
 :CUSTOM_ID: services/reconcile-once!
 :FILE: src/graphden/services/reconciler.clj
-:LINE: 392
+:LINE: 408
 :MINS: 3.6
 :END:
 
 Performs one [[file:glossary.org::#term/reconciliation][reconciliation]] pass: reads desired services, detects configuration changes, plans starts/stops, and attempts to acquire [[file:glossary.org::#term/cardinality][execution permits]]. Both write notifications and periodic ticks invoke it, so later passes can recover after missed notifications or a crashed instance owner.
 
-- source :: [[file:../../../src/graphden/services/reconciler.clj::(defn reconcile-once!][src/graphden/services/reconciler.clj:392]]
+- source :: [[file:../../../src/graphden/services/reconciler.clj::(defn reconcile-once!][src/graphden/services/reconciler.clj:408]]
 - same file :: [[file:services.org::#services/diff-desired][diff-desired]], [[file:services.org::#services/start-service!][start-service!]]
 - referenced from :: [[file:storage.org::#storage/create-listener][create-listener]], [[file:boot.org::#boot/-main][-main]]
 
@@ -66,13 +66,13 @@ Performs one [[file:glossary.org::#term/reconciliation][reconciliation]] pass: r
 :PROPERTIES:
 :CUSTOM_ID: services/start-service!
 :FILE: src/graphden/services/reconciler.clj
-:LINE: 164
+:LINE: 180
 :MINS: 4.1
 :END:
 
 Starts the service function through the executor and retries startup failures according to the restart policy. When retries are exhausted it records ~:start-failed-at~, preventing the [[file:glossary.org::#term/reconciliation][reconciler]] from continuously retrying without delay.
 
-- source :: [[file:../../../src/graphden/services/reconciler.clj::(defn start-service!][src/graphden/services/reconciler.clj:164]]
+- source :: [[file:../../../src/graphden/services/reconciler.clj::(defn start-service!][src/graphden/services/reconciler.clj:180]]
 - same file :: [[file:services.org::#services/diff-desired][diff-desired]], [[file:services.org::#services/reconcile-once!][reconcile-once!]]
 
 * 6. endpoint-of

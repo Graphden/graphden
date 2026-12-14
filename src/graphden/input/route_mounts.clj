@@ -4,6 +4,7 @@
     [graphden.editor.root-binding :as editor]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.executor.prepared-ring :as prepared]
     [graphden.input.ambient-method :as ambient]
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
@@ -263,10 +264,7 @@
              {} routes))
 
 
-(defn prepare-application-in-snapshot
-  "Check the stored Ring handler and route tree in the caller's authorized
-   snapshot. Return a builder that assembles the checked routes after the
-   snapshot closes."
+(defn- compile-application
   [ctx storage authorize! handler {:keys [router] :as router-options}]
   (let [router-id (ids/binding-id handler router-port)
         storage-id (ids/binding-id handler storage-port)
@@ -303,6 +301,16 @@
               (binding [*application-request* envelope]
                 (runtime/execute compiled handler inputs))))
           (meta ring))))))
+
+
+(defn prepare-application-in-snapshot
+  "Check the stored Ring handler and route tree in the caller's authorized
+   snapshot. Return a builder that assembles the checked routes after the
+   snapshot closes."
+  [ctx storage authorize! handler router-options]
+  (let [[build dependencies]
+        (view/with-dependencies storage #(compile-application ctx storage authorize! handler router-options))]
+    #(vary-meta (build) assoc ::prepared/dependencies dependencies)))
 
 
 (defn prepare-application

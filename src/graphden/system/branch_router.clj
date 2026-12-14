@@ -31,6 +31,7 @@
     [graphden.crud.fn-execution.lookup :as fn-lookup]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as ctx]
+    [graphden.executor.prepared-ring :as prepared]
     [graphden.executor.registry.core :as registry-core]
     [graphden.input.authoring-principal :as authoring-principal]
     [graphden.storage.postgres.graph-epoch :as epoch]
@@ -206,6 +207,15 @@
               (main request)))
         (meta main))
       main)))
+
+
+(defn- install-handler!
+  [branch-ctx router]
+  (let [options (select-keys router [:handler-fn-id :optional-handler-fn-ids :prepare-ring])
+        build #(compose-branch-handler branch-ctx options)]
+    (if (:prepare-ring router)
+      (prepared/install! (:prepared-ring branch-ctx) build)
+      (build))))
 
 
 (defn- now-ms
@@ -410,7 +420,7 @@
         ;; into THIS branch's slice.
         (recheck/schedule-user-fn-recheck! branch-ctx branch-id)))
     {:ctx branch-ctx
-     :handler (compose-branch-handler branch-ctx router)
+     :handler (install-handler! branch-ctx router)
      :built-at (java.time.Instant/now)
      :last-used (now-ms)}))
 
@@ -548,7 +558,7 @@
               (cache/invalidate! router bid))))))))
 
 
-(defn entry-for
+(defn- cached-entry
   "The cached `{:ctx :handler}` entry for `branch-id`, building lazily
    on miss. Falls back to the default-branch entry when `branch-id` is
    nil or matches the default. Records the access via `touch!` on
@@ -564,10 +574,24 @@
     (or cached (build-and-cache! router effective))))
 
 
-(defn handler-for
-  "Ring callable for `branch-id` — see `entry-for`."
+(defn entry-for
+  "Return the current generation of both the handler and its route metadata.
+   A context-only lookup never forces HTTP preparation on a writer thread."
   [router branch-id]
-  (:handler (entry-for router branch-id)))
+  (let [entry (cached-entry router branch-id)]
+    (if (:prepare-ring router)
+      (assoc entry :handler (prepared/current! (get-in entry [:ctx :prepared-ring])))
+      entry)))
+
+
+(defn handler-for
+  "A retained callable follows edits. Discovery metadata describes the route
+   table at lookup time, so discovery callers fetch it again after changes."
+  [router branch-id]
+  (let [{:keys [ctx handler]} (cached-entry router branch-id)]
+    (if (:prepare-ring router)
+      (with-meta handler (meta (prepared/current! (:prepared-ring ctx))))
+      handler)))
 
 
 (def ^:dynamic *ctx-for-override*
@@ -593,7 +617,7 @@
   [router branch-id]
   (if-let [f *ctx-for-override*]
     (f router branch-id)
-    (:ctx (entry-for router branch-id))))
+    (:ctx (cached-entry router branch-id))))
 
 
 (defn- current-scope
@@ -707,8 +731,8 @@
                   `default-max-cached-branches` (16). LRU evicts the
                   oldest non-default entry on overflow.
      :prepare-ring — optional (fn [ctx handler-id] ring) for the branch's
-                     application handler. The returned Ring callable owns
-                     refresh after graph changes."
+                     application handler. Authorized dependency IDs in the
+                     callable metadata scope its refresh after writes."
   ([base-ctx handler-fn-name]
    (create-router base-ctx handler-fn-name nil))
   ([base-ctx handler-fn-name {:keys [max-size optional-handler-fn-names prepare-ring]}]
@@ -718,6 +742,8 @@
          ;; atom — boot's package sync populated it — while every OTHER
          ;; branch forks a private copy in `build-actual-entry!`.
          base-ctx (cond-> base-ctx
+                    (and prepare-ring (nil? (:prepared-ring base-ctx)))
+                    (assoc :prepared-ring (atom nil))
                     (nil? (:rich-types-atom base-ctx))
                     (assoc :rich-types-atom (registry-core/active-rich-types-atom))
                     (nil? (:per-org-rich-atom base-ctx))
@@ -750,13 +776,16 @@
        (swap! (:handlers router)
               assoc default-branch-id
               {:ctx base-ctx
-               :handler (compose-branch-handler base-ctx router)
+               :handler (install-handler! base-ctx router)
                :built-at (java.time.Instant/now)
                :last-used (now-ms)})
        ;; The default ctx was just built from the CURRENT graph — seed
        ;; the epoch watermark so the first request doesn't spuriously
        ;; heal over boot-sync bumps the build already absorbed.
        (router-epoch/seed-watermark! (vs/unwrap (:storage base-ctx)))
+       ;; Seed before opening the Ring snapshot, so an uncovered change
+       ;; during preparation stays visible to epoch validation.
+       (when prepare-ring (prepared/current! (:prepared-ring base-ctx)))
        ;; The default branch's ctx never goes through build-actual-entry!,
        ;; so schedule its diagnostics recompute here — this is the hook
        ;; that closes the ROADMAP restart caveat for the main branch.

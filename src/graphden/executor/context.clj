@@ -4,6 +4,7 @@
     [clojure.string :as str]
     [graphden.crud.fn-execution.free-arg-cache :as free-arg-cache]
     [graphden.executor.compile-runtime :as cr]
+    [graphden.executor.prepared-ring :as prepared]
     [graphden.executor.registry :as registry]
     [graphden.storage.protocol.core :as sp]
     [graphden.util.counters :as counters]))
@@ -229,6 +230,7 @@
                   ;; skip its swap rather than clobber a delta patch. (The `#{}`
                   ;; no-op skip below never runs `body`, so it doesn't bump.)
                   (when-let [ic (:invalidation-count ctx)] (swap! ic inc))
+                  (prepared/invalidate! ctx changed-fn-ids)
                   ;; Splice when we know what changed; drop wholesale only when we
                   ;; don't. The full drop is what made every write cost the next
                   ;; reader a complete graph reload from Postgres.
@@ -499,7 +501,8 @@
       ;;     it can't clobber a delta that patched the live registry meanwhile.
       ;;   `:registry-rebuild-inflight` — CAS guard so one background revalidate
       ;;     runs per ctx, however many requests observe the stale flag.
-      (assoc :invalidation-count (atom 0)
+      (assoc :prepared-ring (atom nil)
+             :invalidation-count (atom 0)
              :full-clear-count (atom 0)
              :registry-stale? (atom false)
              :registry-rebuild-inflight (atom false))

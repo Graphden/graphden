@@ -1085,6 +1085,69 @@
             [(:id fallback) target]))))))
 
 
+(def ^:private branch-shape-writers
+  (into #{} (map (partial ids/fn-id "app.branches"))
+        [:_diff-source-branch :_source-branch :_target-branch]))
+
+
+(defn- renderer-input-relay
+  [{:keys [rows stored-fields source-rows input-versions function-versions] :as context} owner prefix projection fallback]
+  (when (and fallback (= (ids/fn-id "app.branches" :as-json-branch) (:fn-id projection)))
+    (let [source ((juxt :projection-scope-path :projection-path) fallback)
+          read-path (:projection-path projection)
+          [[alias-prefix alias] & duplicate] (local-writers context owner [prefix read-path])
+          dest (:projection-path alias)
+          old (when (vector? (first source)) (existing-origin context owner source))
+          writer (rows (:writer old))
+          [version & later] (input-versions (:id fallback))
+          [owner-version & earlier] (function-versions owner)
+          stamp (stable-binding context (source-rows (:id writer)))
+          alias-stamp (stable-binding context (source-rows (:id alias)))
+          revision (juxt :branch-id :change-id :change-revision)
+          replacement (assoc fallback :projection-scope-path prefix :projection-path read-path)]
+      (when (and (= prefix alias-prefix) (empty? duplicate)
+                 (= [read-path [] []] (mapv alias [:target-path :scope-path :projection-scope-path]))
+                 (= dest (callback-map/forwarding-source alias))
+                 (= read-path [(get-in stored-fields [(peek dest) :source-slot-id])])
+                 (= {:address [prefix dest]} (existing-origin context owner [prefix read-path]))
+                 (vector? (first source)) (< (count (first source)) (count prefix))
+                 (= (first source) (subvec prefix 0 (count (first source))))
+                 (= source (:address old)) (= "ref" (:expression-kind writer))
+                 (branch-shape-writers (:ref-fn-id writer))
+                 (string? (get-in stored-fields [(peek dest) :name]))
+                 (= (get-in stored-fields [(peek dest) :name]) (get-in stored-fields [(peek (second source)) :name]))
+                 stamp alias-stamp version (empty? later) (nil? (:deleted-at version))
+                 owner-version (empty? earlier) (nil? (:deleted-at owner-version))
+                 (= (revision stamp) (revision alias-stamp) (revision version) (revision owner-version))
+                 (= fallback (select-keys (assoc version :id (:id fallback)) (keys fallback)))
+                 (callback-map/branch-fallback-matches? rows prefix projection replacement))
+        (let [id (migration/derived-id :archived-branch-renderer-input owner prefix dest (:id writer))]
+          {:row {:fn-id owner :id id :scope-path prefix :target-path dest :expression-kind "projection"
+                 :value-present false :projection-scope-path (first source) :projection-path (second source)}
+           :stamp stamp
+           :move [(:id fallback) [prefix read-path]]})))))
+
+
+(defn- install-renderer-inputs
+  [plan context relays]
+  (let [origins (get-in plan [:mapping :binding-origins])
+        by-port (group-by (juxt (comp :fn-id :row) (comp :scope-path :row) (comp :target-path :row)) relays)
+        accepted (keep (fn [[[owner scope field] claims]]
+                         (let [[candidate & other] (distinct (map #(dissoc % :move :claim) claims))
+                               address [[owner scope] field]]
+                           (when (and (empty? other) (not (contains? origins address))
+                                      (not (contains? (:rows context) (get-in candidate [:row :id]))))
+                             [address candidate claims])))
+                       by-port)]
+    (reduce (fn [[updated installed] [address {:keys [row stamp]} claims]]
+              [(-> updated
+                   (update-in [:additions :input-binding] conj row)
+                   (update-in [:additions :input-binding-version] conj (copy-version :input-binding :input-binding-id row stamp))
+                   (assoc-in [:mapping :binding-origins address] (:id row)))
+               (into installed claims)])
+            [plan []] (sort-by first accepted))))
+
+
 (defn replay-branch-forwarding
   "Certify callback readers whose fallback is the branch relay's source."
   [source plan]
@@ -1107,9 +1170,13 @@
                                    (< (count prefix) (count scope-path)))
                           (if (callback-map/branch-fallback-matches? rows prefix projection fallback)
                             {:claim [fn-id [id (:id projection)]]}
-                            (when-let [move (renderer-fallback context fn-id prefix projection fallback)]
-                              {:claim [fn-id [id (:id projection)]] :move move}))))))
+                            (if-let [move (renderer-fallback context fn-id prefix projection fallback)]
+                              {:claim [fn-id [id (:id projection)]] :move move}
+                              (when-let [relay (renderer-input-relay context fn-id prefix projection fallback)]
+                                (assoc relay :claim [fn-id [id (:id projection)]]))))))))
                   (get-in plan [:additions :input-binding]))
+            [plan installed] (install-renderer-inputs plan context (filter :row claims))
+            claims (into installed (remove :row) claims)
             moves (into {} (keep :move) claims)
             retarget (fn [id-key rows]
                        (mapv (fn [row]

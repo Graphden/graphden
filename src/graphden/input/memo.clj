@@ -2,6 +2,7 @@
   "Nonforcing input keys for the checked fixture IR. These keys describe
    computation provenance relative to one memoized target, never result values."
   (:require
+    [graphden.input.branch-diff-memo :as branch-diff]
     [graphden.input.capture :as capture]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
@@ -163,8 +164,10 @@
         history-anchors (history-request-anchors plan analysis)
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
+        branch-reads (branch-diff/reads plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
-               (seq history-reads) (assoc ::history-reads history-reads))]
+               (seq history-reads) (assoc ::history-reads history-reads)
+               (seq branch-reads) (assoc ::branch-reads branch-reads))]
     (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
@@ -203,6 +206,9 @@
   "Find the key for a checked read in the current request frame."
   [{:keys [ir cells input-keys] :as frame} scope]
   (or (execution-lookup/input-key frame scope)
+      (when-let [[address identity] (get-in ir [::branch-reads scope])]
+        (when-let [request (cells address)]
+          [::branch-read request identity]))
       (when-let [address (get-in ir [::history-reads scope])]
         (when-let [request (cells address)]
           [::history-read request]))

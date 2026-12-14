@@ -4,6 +4,7 @@
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.memo :as memo]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -109,6 +110,46 @@
     (is (not= expected (key-for (assoc-in frame [:cells request] (delay nil)))))
     (let [dynamic-days (assoc-in plan [:expressions days] {:op :read :source request})]
       (is (= :ordinary (key-for (assoc frame :ir (memo/with-query-read-keys dynamic-days analysis))))))))
+
+
+(deftest branch-comparison-shares-identical-reads-within-one-request
+  (let [root (ids/fn-id "app.routes" :api-branch-diff-view)
+        handler (ids/fn-id "app.branches" :diff-view-handler)
+        query (ids/fn-id "app.branches" :_diff-view-input)
+        callback [root [(random-uuid)]]
+        creator [[root []] [(random-uuid)]]
+        request [callback [(random-uuid)]]
+        scopes (mapv (fn [_] [root (into (second callback) (repeatedly 2 random-uuid))]) (range 2))
+        [left right] scopes
+        types {:source-branch-id :uuid :target-branch-id :uuid}
+        paths (into {} (map (fn [key] [key [(ids/slot-id query key)]])) (keys types))
+        uuid-args (update-vals types (fn [_] (random-uuid)))
+        native {:base-fn-id query :argument-paths paths
+                :root-entry {:fn-id query :namespace "app.branches" :name :_diff-view-input
+                             :effects #{:db} :args types :return {:count :int}}}
+        analysis {:fn-id root :scopes (into {} (map (fn [[_ path]] [path {:signature-source native}])) scopes)}
+        arguments (into {} (for [scope scopes [name path] paths]
+                             [[scope path] {:op :literal :type :uuid :value (uuid-args name)}]))
+        plan {:scopes (zipmap scopes (repeat native))
+              :closures {creator {:scope callback :parameters [:arg] :raw-envelope-parameters [:branch-row :request :default]
+                                  :call-sites [{:address request :name :arg :value-path []}]}}
+              :expressions (assoc arguments creator {:op :closure :scope callback :target-id handler}
+                                            request {:op :supplied :type [:map :any :any]})}
+        request-cell (delay (throw (ex-info "Must not force the request" {})))
+        frame {:cells {request request-cell} :input-keys {left :ordinary-left right :ordinary-right}}
+        key-for #(memo/invocation-input-key %1 %2)]
+    (with-redefs [owned/owned-fn-id? #{root handler}]
+      (let [frame (assoc frame :ir (memo/with-query-read-keys plan analysis))
+            key (key-for frame left)]
+        (is (not= :ordinary-left key))
+        (is (= key (key-for frame right)))
+        (is (not= key (key-for (assoc-in frame [:cells request] (delay nil)) right))))
+      (doseq [changed [(assoc-in plan [:expressions [right (:target-branch-id paths)] :value] (random-uuid))
+                       (assoc-in plan [:value-obligations [right (:source-branch-id paths)]] [:uuid])
+                       (assoc-in plan [:scopes right :root-entry :effects] #{:db :time})]]
+        (let [frame (assoc frame :ir (memo/with-query-read-keys changed analysis))]
+          (is (= :ordinary-left (key-for frame left)))
+          (is (= :ordinary-right (key-for frame right))))))))
 
 
 (deftest repeated-history-reads-require-the-same-checked-program-and-request-cell

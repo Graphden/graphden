@@ -246,18 +246,34 @@
   (and (types/record-type? type) (validatable-type? type)))
 
 
+(defn- nullable-list-domain
+  [type]
+  (let [arms (set (types/union-members type))
+        domain (first (disj arms :null))]
+    (when (and (types/list-type? domain) (= #{:null domain} arms))
+      domain)))
+
+
 (defn- shallow-invocation-read
   [analysis expressions scopes [scope path :as address] expected]
   (when (= :invoke (get-in expressions [address :op]))
     (let [binding (get-in analysis [:scopes (second scope) :bindings address])
           actual (get-in binding [:reference :actual-type])
           merge-id (ids/fn-id "core.collections" :merge)
+          optional-element (some-> (nullable-list-domain expected) types/list-elem)
           source (list-domain/value-scope analysis expressions address)]
       (when (and source (= expected (get-in expressions [address :type]))
                  (= actual (get-in analysis [:scopes (second source) :signature :return])))
         (cond
           (and (= expected actual) (types/union-type? expected)
                (validator/shallow-type? expected) (validatable-type? expected)) expected
+
+          ;; Validate an optional list at the read, retaining nil and the
+          ;; demand order of a computed sequence.
+          (and (= expected actual (:expected-type binding)) optional-element
+               (validator/shallow-type? optional-element)
+               (validatable-type? expected))
+          (assoc (mapped-records/->ComputedElements optional-element) :nullable? true)
 
           ;; These checks inspect keys without realizing any dictionary values.
           (and (= expected (:expected-type binding))
@@ -739,14 +755,6 @@
         ;; The literal constrains the comparison's shared variable. Its other
         ;; operand is the value of the authenticated dynamic lookup, including nil.
         (get-in node [:bindings address :reference :actual-type])))))
-
-
-(defn- nullable-list-domain
-  [type]
-  (let [arms (set (types/union-members type))
-        domain (first (disj arms :null))]
-    (when (and (types/list-type? domain) (= #{:null domain} arms))
-      domain)))
 
 
 (defn- checked-stored-list-literal?

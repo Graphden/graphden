@@ -89,7 +89,9 @@
 
 (defn computed-list-type
   [receipt]
-  (when (instance? ComputedElements receipt) [:list (:type receipt)]))
+  (when (instance? ComputedElements receipt)
+    (let [domain [:list (:type receipt)]]
+      (if (:nullable? receipt) (types/make-union [:null domain]) domain))))
 
 
 (defn- checked-items
@@ -112,9 +114,10 @@
   [receipt]
   (when (or (instance? ElementCheck receipt) (instance? ComputedElements receipt))
     (let [element-check (validator/build (:type receipt))
-          whole (when (instance? ComputedElements receipt) (validator/build [:list (:type receipt)]))]
+          whole (some-> (computed-list-type receipt) validator/build)]
       (fn [value]
         (cond
+          (and (:nullable? receipt) (nil? value)) nil
           (instance? LazySeq value) (checked-items value 0 element-check)
           (and whole (seq? value) (not (list? value))) (checked-items value 0 element-check)
           whole (whole value)

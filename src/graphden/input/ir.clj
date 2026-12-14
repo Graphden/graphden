@@ -342,12 +342,13 @@
 
 
 (defn- invoked-materialized-record-type
-  "Validate a materialized record at its authenticated native result read."
+  "Validate materialized records at their authenticated native result read."
   [analysis expressions scopes [scope :as address] expected]
   (let [arms (set (types/union-members expected))
         bound (get-in analysis [:scopes (second scope) :bindings address])
         expression (get expressions address)]
     (when (and (or (obligations/materializable-record? expected)
+                   (and (types/list-type? expected) (types/record-type? (types/list-elem expected)))
                    (and (contains? arms :null) (every? types/record-type? (disj arms :null))))
                (or (and (= :invoke (:op expression)) (= :value (get-in bound [:reference :mode])))
                    (materialized-record-consumer? analysis scopes address expected)))

@@ -322,8 +322,8 @@
    :_type-execution-compatible? {:impl type-execution-compatible? :taint-propagate? true}
    :classify-literal {:impl classify-literal :taint-propagate? true}
    ;; each disagreement row echoes the offending leaf as `:actual`
-   :diff-value-against-type {:impl diff-value-against-type :taint-propagate? true}
-   :closed-enum-of {:impl closed-enum-of :taint-propagate? true}
+   :diff-value-against-type {:impl diff-value-against-type :taint-propagate? true :materialized-result? true}
+   :closed-enum-of {:impl closed-enum-of :taint-propagate? true :materialized-result? true}
    :fn-type-bound-effects {:impl fn-type-bound-effects :taint-propagate? true}
    :rich-type-of-id rich-type-of-id
    :rule-owner-of-id rule-owner-of-id

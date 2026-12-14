@@ -139,6 +139,28 @@
     (is (= checked (read-type (dissoc analysis :dependencies) address type :invoke)))))
 
 
+(deftest native-materialized-record-list-keeps-its-element-validator
+  (let [[owner edge field] (repeatedly 3 random-uuid)
+        native (ids/fn-id "fixture" :rows)
+        address [[owner []] [field]]
+        producer [owner [edge]]
+        expected [:list {:path :text :actual :any}]
+        abi {:base-fn-id native :argument-paths {}
+             :root-entry {:fn-id native :namespace "fixture" :name :rows :args {} :effects #{}
+                          :return expected :materialized-result? true}}
+        binding {:binding-id edge :expression {:kind :ref :fn-id native} :expected-type expected
+                 :reference {:mode :value :actual-type expected}}
+        analysis {:scopes {[] {:bindings {address binding}}
+                           [edge] {:fn-id native :signature-source abi :signature {:return expected}}}}
+        expressions {address {:op :invoke :scope producer :target-id native :binding-id edge :type expected}}
+        proof #(#'ir/invoked-materialized-record-type % expressions %2 address expected)
+        check (validator/build (proof analysis {producer abi}))]
+    (is (= [{:path "items[0]" :actual 3}] (check [{:path "items[0]" :actual 3}])))
+    (is (thrown? clojure.lang.ExceptionInfo (check [{:path 4 :actual 3}])))
+    (is (nil? (proof (update-in analysis [:scopes [edge] :signature-source :root-entry] dissoc :materialized-result?)
+                     {producer (update abi :root-entry dissoc :materialized-result?)})))))
+
+
 (deftest captured-request-keeps-extra-keys-at-the-native-nested-lookup
   (let [[owner invocation request key-param] (repeatedly 4 random-uuid)
         root [owner []]

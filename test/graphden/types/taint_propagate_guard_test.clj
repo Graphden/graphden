@@ -50,6 +50,8 @@
     :_structured-input-mcp-command :_structured-lesson-available? :_attach-structured-lesson-templates
     ;; The selected function and binding determine the returned contract and type.
     :structured-input-contract :_structured-binding-type
+    ;; Callback selection, sequence adaptation and Ring continuation carry caller values.
+    :_callback-envelope-value :concat-operand :proceed
     ;; Returns caller entry identities and their selected graph content;
     ;; the exporter is not a declassification boundary.
     :_ui-preview-export :_ui-preview-export-ids
@@ -260,6 +262,8 @@
     :_structured-input-mcp-command :_structured-lesson-available? :_attach-structured-lesson-templates
     ;; The selected function and binding determine the returned contract and type.
     :structured-input-contract :_structured-binding-type
+    ;; Callback selection, sequence adaptation and Ring continuation carry caller values.
+    :_callback-envelope-value :concat-operand :proceed
     ;; Entry identities select the exported content and also appear in it.
     :_ui-preview-export :_ui-preview-export-ids
     ;; The configuration operations and preference status return caller graph

@@ -109,7 +109,12 @@
           (let [producer (domain/value-scope analysis expressions address)
                 path (second producer)
                 callback-address [producer (get-in scopes [producer :argument-paths :func])]
-                callback-scope (get-in closures [callback-address :scope])]
+                callback-scope (get-in closures [callback-address :scope])
+                optional [:union :null expected]
+                optional-analysis (assoc-in analysis [:scopes (second (first address)) :bindings address :expected-type] optional)
+                optional-expressions (assoc-in expressions [address :type] optional)]
+            (is (= (apply mapped/read-check args)
+                   (mapped/read-check optional-analysis optional-expressions scopes closures address optional)))
             (is (nil? (mapped/read-check
                         (assoc-in analysis [:scopes path :signature-source :root-entry :effects] #{:io})
                         expressions scopes closures address expected)))

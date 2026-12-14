@@ -40,25 +40,60 @@
          (= name (:name declaration)) (false? (:required declaration)))))
 
 
+(defn- flat-record-list?
+  [type]
+  (when (types/list-type? type)
+    (let [element (types/list-elem type)]
+      (and (types/record-type? element)
+           (every? #(or (= :any %) (domain/shallow-element-type? %)) (vals element))))))
+
+
+(defn- materialized-record-list
+  [analysis expressions scopes getter expected]
+  (let [get-id (ids/fn-id "core.collections" :get)
+        {:keys [root-entry argument-paths]} (get scopes getter)
+        coll [getter (:coll argument-paths)]
+        key (get expressions [getter (:key argument-paths)])
+        fallback (get expressions [getter (:default argument-paths)])
+        source (domain/value-scope analysis expressions coll)
+        {:keys [fn-id args return effects materialized-result?]} (get-in scopes [source :root-entry])
+        record-type (types/resolve-alias return)]
+    (when (and (= :coll (:argument (lookup-abi/collection-argument root-entry 'a)))
+               (domain/native? analysis scopes getter get-id (:args root-entry) :any #{})
+               (= :literal (:op key)) (keyword? (:value key))
+               (= {:op :literal :value []} (select-keys fallback [:op :value]))
+               (true? materialized-result?)
+               (domain/native? analysis scopes source fn-id args return effects)
+               (= record-type (get-in analysis [:scopes (second source) :signature :return])
+                  (get-in analysis [:scopes (second getter) :bindings coll :reference :actual-type]))
+               (= expected (get (types/strip-null record-type) (:value key))))
+      expected)))
+
+
 (defn bounded-read-type
-  "Check the typed input of native map after native take has realized its prefix."
+  "Check flat records between a materialized producer, native take and native map."
   [analysis expressions scopes [scope path :as address] expected]
-  (when (types/union-type? expected)
-    (let [arms (set (types/union-members expected))
-          list-type (first (disj arms :null))]
-      (when (and (types/list-type? list-type) (= #{:null list-type} arms)
-                 (= path (get-in scopes [scope :argument-paths :coll]))
-                 (native-reader? analysis scopes scope :map))
-        (let [producer (domain/value-scope analysis expressions address)
-              bound (get-in analysis [:scopes (second scope) :bindings address])
-              result (get-in analysis [:scopes (second producer) :signature :return])]
-          (when (and producer (native-reader? analysis scopes producer :take)
-                     (= expected (:type (get expressions address)) (:expected-type bound))
-                     (= result (get-in bound [:reference :actual-type]))
-                     (or (= [:list :any] result)
-                         (and (= [:list :jsonb] list-type) (types/list-type? result)
-                              (types/type-var? (types/list-elem result)))))
-            list-type))))))
+  (let [list-type (types/strip-null expected)
+        producer (domain/value-scope analysis expressions address)
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        result (get-in analysis [:scopes (second producer) :signature :return])]
+    (when (and producer (types/list-type? list-type)
+               (= path (get-in scopes [scope :argument-paths :coll]))
+               (= expected (:type (get expressions address)) (:expected-type bound))
+               (= result (get-in bound [:reference :actual-type])))
+      (cond
+        (and (= expected list-type result) (flat-record-list? list-type)
+             (native-reader? analysis scopes scope :take))
+        (materialized-record-list analysis expressions scopes producer list-type)
+
+        (and (= #{:null list-type} (set (types/union-members expected)))
+             (native-reader? analysis scopes scope :map)
+             (native-reader? analysis scopes producer :take)
+             (or (= [:list :any] result)
+                 (and (= list-type result) (flat-record-list? list-type))
+                 (and (= [:list :jsonb] list-type) (types/list-type? result)
+                      (types/type-var? (types/list-elem result)))))
+        list-type))))
 
 
 (defn- lookup-record-dictionary

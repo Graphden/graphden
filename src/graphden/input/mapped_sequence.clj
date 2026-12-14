@@ -27,10 +27,10 @@
 
 
 (defn- checked-map-result?
-  [analysis expressions scopes address producer-scope expected]
+  [analysis expressions scopes address producer-scope expected result]
   (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
-    (and (= expected (get-in expressions [address :type]) (:expected-type binding)
-            (get-in binding [:reference :actual-type])
+    (and (= expected (get-in expressions [address :type]) (:expected-type binding))
+         (= result (get-in binding [:reference :actual-type])
             (get-in analysis [:scopes (second producer-scope) :signature :return]))
          (true? (get-in scopes [producer-scope :root-entry :taint-propagate?]))
          (domain/native? analysis scopes producer-scope map-id map-args '[:list b] #{}))))
@@ -40,28 +40,28 @@
   "Only a checked unary graph callback's exact element return authorizes this
    mode. The native map ABI guarantees a realized LazySeq of callback results."
   [analysis expressions scopes closures address expected]
-  (when (and (types/list-type? expected) (validatable? (types/list-elem expected)))
-    (let [producer-scope (domain/value-scope analysis expressions address)
-          paths (get-in scopes [producer-scope :argument-paths])
-          callback-address [producer-scope (:func paths)]
-          expression (get expressions callback-address)
-          {callback-scope :scope :keys [type parameters call-sites] :as callback} (get closures callback-address)
-          original (get-in analysis [:closures callback-address])
-          element (types/list-elem expected)]
-
-      (when (and callback (= :closure (:op expression))
-                 (= callback-scope (:scope expression))
-                 (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
-                 (= 1 (count parameters) (count (types/fn-args type)))
-                 (or (= (set parameters) (set (keys (types/fn-args type))))
-                     (and (= #{:item} (set (keys (types/fn-args type))))
-                          (seq call-sites)
-                          (= parameters (:parameters original))
-                          (= (set parameters) (set (keys (types/fn-args (:callable-type original)))))
-                          (= (set (map :address call-sites)) (set (map :target (:call-sites original))))))
-                 (= element (types/fn-ret type) (get-in analysis [:scopes (second callback-scope) :signature :return]))
-                 (checked-map-result? analysis expressions scopes address producer-scope expected))
-        (->ElementCheck element)))))
+  (let [result (types/strip-null expected)
+        element (when (types/list-type? result) (types/list-elem result))]
+    (when (and element (validatable? element))
+      (let [producer-scope (domain/value-scope analysis expressions address)
+            paths (get-in scopes [producer-scope :argument-paths])
+            callback-address [producer-scope (:func paths)]
+            expression (get expressions callback-address)
+            {callback-scope :scope :keys [type parameters call-sites] :as callback} (get closures callback-address)
+            original (get-in analysis [:closures callback-address])]
+        (when (and callback (= :closure (:op expression))
+                   (= callback-scope (:scope expression))
+                   (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
+                   (= 1 (count parameters) (count (types/fn-args type)))
+                   (or (= (set parameters) (set (keys (types/fn-args type))))
+                       (and (= #{:item} (set (keys (types/fn-args type))))
+                            (seq call-sites)
+                            (= parameters (:parameters original))
+                            (= (set parameters) (set (keys (types/fn-args (:callable-type original)))))
+                            (= (set (map :address call-sites)) (set (map :target (:call-sites original))))))
+                   (= element (types/fn-ret type) (get-in analysis [:scopes (second callback-scope) :signature :return]))
+                   (checked-map-result? analysis expressions scopes address producer-scope expected result))
+          (->ElementCheck element))))))
 
 
 (defn generated-map-operand-check
@@ -79,7 +79,7 @@
                    (= (:target-id expression) (get-in analysis [:scopes (second callback-scope) :fn-id]))
                    (= 1 (count parameters) (count (types/fn-args type)))
                    (types/subtype? (get-in analysis [:scopes (second callback-scope) :signature :return]) element)
-                   (checked-map-result? analysis expressions scopes address producer expected))
+                   (checked-map-result? analysis expressions scopes address producer expected expected))
           (->ElementCheck element))))))
 
 

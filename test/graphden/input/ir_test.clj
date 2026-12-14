@@ -588,9 +588,56 @@
     (is (= rows check))
     (is (= [{:n 4}] (validator/validate! check [{:n 4}])))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check [{:n "invalid"}])))
+    (let [typed-result (-> analysis
+                           (assoc-in [:scopes [] :bindings address :reference :actual-type] rows)
+                           (assoc-in [:scopes [binding-id] :signature :return] rows))
+          typed-check (read-type typed-result expression)]
+      (is (= rows typed-check))
+      (is (thrown? clojure.lang.ExceptionInfo (validator/validate! typed-check nil))))
     (is (nil? (read-type analysis (assoc expression :binding-id (random-uuid)))))
     (is (nil? (read-type (assoc-in analysis [:scopes [binding-id] :signature-source :root-entry :effects] #{:db})
                          expression)))))
+
+
+(deftest take-can-check-a-flat-row-list-selected-from-a-native-materialized-record
+  (let [[owner get-edge page-edge] (repeatedly 3 random-uuid)
+        scope [owner []]
+        getter [owner [get-edge]]
+        page [owner [get-edge page-edge]]
+        list-type [:list {:n :int}]
+        page-type [:union :null {:rows list-type}]
+        native (fn [module name args return effects]
+                 (let [id (ids/fn-id module name)]
+                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return return :effects effects}
+                    :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
+        take (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{})
+        get-row (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
+                                                 :key :any :default :any} :any #{})
+        load-page (update (native "app.editor" :_load-fn-change-page {:limit :int} page-type #{:db})
+                          :root-entry assoc :materialized-result? true)
+        scopes {scope take getter get-row page load-page}
+        port (fn [at name] [at (get-in scopes [at :argument-paths name])])
+        address (port scope :coll)
+        collection (port getter :coll)
+        reference (fn [edge target type] {:binding-id edge :expected-type type
+                                          :expression {:kind :ref :fn-id (:base-fn-id target)}
+                                          :reference {:mode :value :actual-type type}})
+        invoke (fn [at edge target type] {:op :invoke :type type :scope at
+                                         :target-id (:base-fn-id target) :binding-id edge})
+        expressions {address (invoke getter get-edge get-row list-type)
+                     collection (invoke page page-edge load-page page-type)
+                     (port getter :key) {:op :literal :value :rows}
+                     (port getter :default) {:op :literal :value []}}
+        analysis {:scopes {[] {:signature-source take :bindings {address (reference get-edge get-row list-type)}}
+                           [get-edge] {:fn-id (:base-fn-id get-row) :signature-source get-row :signature {:return list-type}
+                                       :bindings {collection (reference page-edge load-page page-type)}}
+                           [get-edge page-edge] {:fn-id (:base-fn-id load-page)
+                                                 :signature-source load-page :signature {:return page-type}}}}
+        check #(collection-results/bounded-read-type %1 %2 scopes address list-type)]
+    (is (= list-type (check analysis expressions)))
+    (is (nil? (check analysis (assoc-in expressions [(port getter :key) :value] :other))))
+    (is (nil? (check (assoc-in analysis [:scopes [get-edge page-edge] :signature-source :root-entry :materialized-result?] false)
+                     expressions)))))
 
 
 (deftest nullable-lists-from-eager-filters-check-element-shapes-without-reading-their-items

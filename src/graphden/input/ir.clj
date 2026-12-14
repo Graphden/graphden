@@ -2017,8 +2017,15 @@
     [{:target address :value-path path}]))
 
 
+(defn- record-with-opaque-readers?
+  [type readers]
+  (and (types/record-type? type)
+       (some :fields readers)
+       (every? #(= (if (:fields %) type :any) (:type %)) readers)))
+
+
 (defn- nested-parameter-nodes!
-  [analysis [root scope-path :as scope] expressions param call-sites single-parameter?]
+  [analysis [root scope-path :as scope] expressions param call-sites single-parameter? declared-type]
   (let [sites (filterv #(= param (:parameter %)) call-sites)
         readers (distinct (map (fn [{[target-scope path] :target}]
                                  [target-scope [(first path)]]) sites))
@@ -2034,6 +2041,7 @@
                         (parameter-node! target-scope expressions field path)))
                     readers)]
     (when-not (or (= 1 (count nodes))
+                  (record-with-opaque-readers? declared-type nodes)
                   (and (seq nodes) (apply = (map #(contains? % :fields) nodes))
                        (or single-parameter? (and (apply = (map :type nodes))
                                                   (not (types/type-any? types/type-var? (:type (first nodes))))))))
@@ -2067,7 +2075,7 @@
   [analysis scope parameters call-sites callable-type]
   (and (declared-unary? analysis scope parameters)
        (types/record-type? (get (types/fn-args callable-type) (first parameters)))
-       (seq call-sites) (every? #(seq (:value-path %)) call-sites)))
+       (some #(seq (:value-path %)) call-sites)))
 
 
 (defn- original-unary-sites?
@@ -2099,11 +2107,13 @@
 (defn- callback-parameters!
   [analysis contract scope expressions parameters call-sites callable-type original-unary? recursive? scopes]
   (let [by-name (into {} (map (juxt :name identity)) (:fields contract))
+        declared-record? (declared-record-parameter? analysis scope parameters call-sites callable-type)
         nodes (into [] (mapcat (fn [name]
                                  (if-let [field (get by-name name)]
                                    [(parameter-node! scope expressions field [(:id field)])]
                                    (nested-parameter-nodes! analysis scope expressions name call-sites
-                                                            (or recursive? (= 1 (count parameters)))))))
+                                                            (or recursive? (= 1 (count parameters)))
+                                                            (when declared-record? (get (types/fn-args callable-type) name))))))
                     parameters)
         routes (mapcat (fn [node]
                          (map #(assoc % :parameter (:name node))
@@ -2119,6 +2129,7 @@
                              (let [type (get (types/fn-args callable-type) name)
                                    reader-types (map :type readers)]
                                (or (every? #{type} reader-types)
+                                   (and declared-record? (record-with-opaque-readers? type readers))
                                    (and recursive?
                                         (= type (get recursion/parameter-types name))
                                         (every? #(recursion/reader? analysis (:address %) name (:type %)) readers))

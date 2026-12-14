@@ -289,8 +289,16 @@
                    :reader (fn [args _]
                              (let [{:keys [name verified]} (runtime/resolve-arg args :item)]
                                (str name " " verified)))}
-        {:keys [closure]} (compiled definitions functions)]
-    (is (= ["Ada true" "Ada true"] (invoke closure)))))
+        mixed-readers (-> definitions
+                          (assoc :opaque-reader {:input {:item :any} :return :text})
+                          (assoc-in [:child :bindings [:right] :ref] :opaque-reader))
+        {:keys [closure]} (compiled definitions functions)
+        {:keys [context analysis]} (fixture/model mixed-readers :root)
+        mixed-analysis (assoc-in analysis [:scopes [(fixture/id :callback-use)] :signature :lambda-params] [:item])
+        mixed-impls (fixture/implementations mixed-readers (assoc functions :opaque-reader (:reader functions)))]
+    (is (= ["Ada true" "Ada true"] (invoke closure)))
+    (is (= ["Ada true" "Ada true"]
+           (invoke (compile/compile-checked mixed-analysis {:context context :implementations mixed-impls}))))))
 
 
 (deftest authored-callable-parameter-can-feed-two-nested-readers

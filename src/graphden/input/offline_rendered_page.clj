@@ -343,6 +343,23 @@
         (when (= (count options) (count shifted)) shifted)))))
 
 
+(defn- rewrite-archived-inputs
+  [plan target rows]
+  (let [origins (get-in plan [:mapping :binding-origins])
+        before (mapv #(address (get-in target [:by-id %])) (keys rows))
+        changes (into {} (map (juxt address :id)) (vals rows))]
+    (when (and (= (count rows) (count changes)) (not-any? origins (keys changes)))
+      (let [adapt (fn [id-key stored]
+                    (mapv (fn [row]
+                            (if-let [updated (rows (id-key row))]
+                              (merge row (select-keys updated [:scope-path :target-path :expression-kind
+                                                               :projection-scope-path :projection-path])) row)) stored))]
+        (-> plan
+            (update-in [:additions :input-binding] (partial adapt :id))
+            (update-in [:additions :input-binding-version] (partial adapt :input-binding-id))
+            (assoc-in [:mapping :binding-origins] (into (apply dissoc origins before) changes)))))))
+
+
 (defn replay-ui-preview
   "Keep the archived asset inputs and install all four inherited preview options."
   [source plan history trusted]
@@ -354,26 +371,13 @@
                    (contains? (:fns target) route))
           (when-let [{:keys [rows roots owners]} (asset-body-rewrites source plan target history)]
             (when-let [options (preview-option-rewrites source plan target history owner)]
-              (let [rewrites (merge rows options)
-                    origins (get-in plan [:mapping :binding-origins])
-                    before (mapv #(address (get-in target [:by-id %])) (keys rewrites))
-                    after (mapv address (vals rewrites))
-                    changes (into {} (map (juxt address :id)) (vals rewrites))]
-                (when (and (= (count rewrites) (count changes)) (not-any? origins after))
-                  (let [adapt (fn [id-key stored]
-                                (mapv (fn [row]
-                                        (if-let [updated (rewrites (id-key row))]
-                                          (merge row (select-keys updated [:scope-path :target-path :expression-kind
-                                                                           :projection-scope-path :projection-path])) row)) stored))
-                        issues? (fn [{:keys [entity code id]}]
+              (let [rewrites (merge rows options)]
+                (when-let [rewritten (rewrite-archived-inputs plan target rewrites)]
+                  (let [issues? (fn [{:keys [entity code id]}]
                                   (or (and (= [:fn :rename-projection-required] [entity code])
                                            ((conj owners owner) id))
                                       (and (= [:binding :cross-reference-input] [entity code]) (options id))))
-                        candidate (-> plan
-                                      (update-in [:additions :input-binding] (partial adapt :id))
-                                      (update-in [:additions :input-binding-version] (partial adapt :input-binding-id))
-                                      (assoc-in [:mapping :binding-origins] (into (apply dissoc origins before) changes))
-                                      (update :exceptions #(filterv (complement issues?) %)))
+                        candidate (update rewritten :exceptions #(filterv (complement issues?) %))
                         index (ordinary/index-target source candidate)
                         storage (assoc index :bindings (:by-id index))
                         fields (fn [id]
@@ -388,4 +392,120 @@
                       (catch clojure.lang.ExceptionInfo error
                         (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                           (throw error))))))))))
+        plan)))
+
+
+(defn- stream-reader
+  [{:keys [complete? reads]} name]
+  (let [[reader & others] (filter #(= name (get-in % [:reader :name])) reads)]
+    (when (and complete? (empty? others)) reader)))
+
+
+(defn- stream-lifetime
+  [original route handler]
+  (let [port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)
+        row (get-in original [:binding-by-fn-slot [route port]])]
+    (when (= handler (:ref-fn-id row))
+      (stream-reader (routes/reference-initializer-index original route row {}) :max-lifetime-ms))))
+
+
+(defn- stream-archive-proof
+  [source {:keys [graph latest cuts births]} specs path fragment]
+  (let [option (ids/fn-id "app.page" :_sse-lifetime-opt)
+        defaulted (ids/fn-id "app.page" :_sse-lifetime-defaulted)
+        coalesce (ids/fn-id "core.logic" :coalesce)
+        first-id (ids/fn-id "core.collections" :first)
+        latest-graph (graph latest)
+        functions (group-by :fn-id (:fn-version source))
+        variants (mapv (fn [[route handler]]
+                         (let [[stamp & other] (functions route)
+                               {:keys [reader]} (stream-lifetime latest-graph route handler)]
+                           (when (and stamp (empty? other) (nil? (:deleted-at stamp))
+                                      (uuid? (:slot-id reader)) (= option (:fn-id reader)))
+                             {:route route :handler handler :stamp stamp :lifetime reader}))) specs)]
+    (when (and (every? some? variants) (every? (comp births :route) variants)
+               (every? #(= (births (:route %)) (births (:handler %)) (get-in % [:stamp :change-revision])) variants)
+               (every? (fn [cut]
+                         (let [old (graph cut)
+                               default (get-in old [:binding-by-fn-slot [defaulted (ids/slot-id coalesce :default)]])
+                               value (get-in old [:binding-by-fn-slot [defaulted (ids/slot-id coalesce :value)]])]
+                           (and (= [first-id] (get-in old [:fn-map option :parent-ids]))
+                                (= [coalesce] (get-in old [:fn-map defaulted :parent-ids]))
+                                (= [true 300000] ((juxt :value-present :value) default))
+                                (= option (:ref-fn-id value))
+                                (every? (fn [{:keys [route handler lifetime]}]
+                                          (let [{render :reader writer :origin}
+                                                (stream-reader (routes/forwarding-origin-index old handler {}) :fragment)
+                                                {reader :reader origin :origin} (stream-lifetime old route handler)]
+                                            (and (= [:request :max-lifetime-ms] (:names (surface/surface-names handler old)))
+                                                 (empty? (:names (surface/surface-names route old)))
+                                                 (= [:writer (ids/binding-id handler fragment)] ((juxt :kind :binding-id) writer))
+                                                 (= [path fragment] ((juxt :uses :slot-id) render))
+                                                 (= [lifetime :absent] [reader (:kind origin)])))) variants))))
+                       (subseq cuts >= (apply min (map (comp births :route) variants)))))
+      variants)))
+
+
+(defn- close-stream-route
+  [source plan trusted {:keys [route stamp lifetime]}]
+  (let [index (ordinary/index-target source plan)
+        analysis (:analysis (compile/compile-stored (view/collect-frozen route index) route trusted))
+        [field & others] (filter #(= :input-field (:kind %)) (vals (get-in analysis [:public-input :routes])))
+        [[root scope] path] (:address field)
+        slot [:max-lifetime-ms [(:slot-id lifetime)] false]]
+    (when (and (= route root) (empty? others) (seq scope)
+               (= (:fn-id lifetime) (get-in analysis [:scopes scope :fn-id]))
+               (= slot [(:name field) path (:required-now? field)])
+               (= (peek (:uses lifetime)) (peek scope)))
+      (let [row {:id (migration/derived-id :archived-stream-lifetime route scope path)
+                 :fn-id route :scope-path scope :target-path path :expression-kind "value" :value-present true :value nil}
+            target-data {:input-binding (get-in plan [:additions :input-binding])
+                         :input-binding-version (get-in plan [:additions :input-binding-version])}
+            planned (html/install-projections plan target-data [row] [stamp])]
+        (when-not (identical? planned plan) planned)))))
+
+
+(defn replay-streams
+  "Keep the nullary fragment call and the archived lifetime default at the mount."
+  [source plan history trusted]
+  (let [root (ids/fn-id "app.page" :sse-fragment-handler)
+        rendered (ids/fn-id "app.page" :_sse-fragment-rendered)
+        fragment-owner (ids/fn-id "core.system" :call-noargs)
+        fragment-source (ids/slot-id fragment-owner :func)
+        mounts [[(ids/fn-id "app.contact-demo" :demo-contact-clock) (ids/fn-id "app.contact-demo" :_contact-demo-clock-handler)]
+                [(ids/fn-id "app.routes" :partial-tests-stream) (ids/fn-id "app.test-api" :_tests-stream-handler)]]
+        target (ordinary/index-target source plan)
+        render-row (get-in target [:by-id (ids/binding-id root (ids/slot-id (ids/fn-id "web.sse" :sse-stream) :render))])
+        hiccup-row (get-in target [:by-id (ids/binding-id rendered (ids/slot-id render :hiccup))])
+        inline (:ref-fn-id hiccup-row)
+        fragment (when (uuid? inline) (ids/slot-id inline :fragment))
+        owners (set (map second mounts))
+        ids (when fragment (into #{} (map #(ids/binding-id % fragment)) owners))
+        [branch & more] (:branch source)]
+    (or (when (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))
+                   (uuid? fragment) (= rendered (:ref-fn-id render-row)) (= "ref" (:expression-kind hiccup-row))
+                   (= [fragment-owner] (get-in target [:fns inline :parent-ids]))
+                   (= fragment-source (get-in target [:fields fragment :source-slot-id]))
+                   (= owners (set (get-in ((:graph history) (:latest history)) [:children-by-fn root]))))
+          (when-let [rows (archived-rows source plan target ids)]
+            (let [path [(:id render-row) (:id hiccup-row)]]
+              (when-let [variants (stream-archive-proof source history mounts path fragment)]
+                (when-let [moved (rewrite-archived-inputs plan target (update-vals rows #(assoc % :scope-path path)))]
+                  (try
+                    (when-let [closed (reduce (fn [current variant]
+                                                (when current (close-stream-route source current trusted variant))) moved variants)]
+                      (let [index (ordinary/index-target source closed)
+                            fields (fn [owner]
+                                     (-> (view/collect-frozen owner index)
+                                         (compile/compile-stored owner trusted)
+                                         (get-in [:analysis :public-input :root :fields])))]
+                        (when (and (every? #(= [[:request true] [:max-lifetime-ms false]]
+                                               (mapv (juxt :name :required-now?) (fields %))) owners)
+                                   (every? #(empty? (fields (first %))) mounts))
+                          (update closed :exceptions
+                                  #(filterv (fn [{:keys [entity code id]}]
+                                              (not (and (= [:binding :cross-reference-input] [entity code]) (ids id)))) %)))))
+                    (catch clojure.lang.ExceptionInfo error
+                      (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                        (throw error)))))))))
         plan)))

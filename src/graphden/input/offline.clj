@@ -268,8 +268,9 @@
                                               [:partial-provenance :partial-mismatch-explainer
                                                :partial-type-name-datalist :partial-execute-trace])
                                         (ids/fn-id "app.forms" :slot-type-provenance)))
-               presentation (inheritance-presentation/replay source editor-callbacks original trusted)]
-           (rendered-page/replay-ui-preview source presentation original trusted)))
+               presentation (inheritance-presentation/replay source editor-callbacks original trusted)
+               preview (rendered-page/replay-ui-preview source presentation original trusted)]
+           (rendered-page/replay-streams source preview original trusted)))
       inherited)))
 
 

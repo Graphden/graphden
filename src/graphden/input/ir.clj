@@ -2469,6 +2469,23 @@
           [target frame])))))
 
 
+(defn- enclosing-supplied-parameter
+  "Keep a whole input supplied by one ancestor callback in that callback's frame."
+  [analysis parameter-owners expressions by-address scope {:keys [target value-path]}]
+  (let [[reader fields] target
+        [{:keys [frame parameter] parameter-path :value-path} & others] (get parameter-owners target)
+        {:keys [op type default default-source]} (expressions target)]
+    (when (and frame (empty? others) (keyword? parameter) (= [] parameter-path)
+               (or (empty? value-path) (= parameter (peek value-path)))
+               (= 1 (count fields)) (ancestor-scope? frame scope)
+               (or (= scope reader) (ancestor-scope? scope reader))
+               (= :supplied op) (nil? default) (nil? default-source) (empty? (by-address target)))
+      (let [field (descriptor/find-node (get-in analysis [:scopes (second reader) :configured-contract]) fields)]
+        (when (and (= fields [(:id field)]) (uuid? (:id field)) (not (:fields field))
+                   (= parameter (:name field)) (= type (:type field)))
+          [target frame])))))
+
+
 (defn- returned-route-handler?
   [analysis expressions scopes [scope path :as address] parameters external]
   (let [handler (ids/fn-id "app.common" :assoc-handler)
@@ -2605,8 +2622,10 @@
                          ;; Its exact reader already belongs to that frame.
                          enclosing-requests (into {} (keep (partial enclosing-query-request analysis parameter-owners
                                                                     expressions by-address scope)) external-captures)
-                         enclosing-inputs (into (enclosing-record-parameters parameter-owners expressions scope external-captures)
-                                                enclosing-requests)
+                         enclosing-inputs (into (into (enclosing-record-parameters parameter-owners expressions scope external-captures)
+                                                      enclosing-requests)
+                                                (keep (partial enclosing-supplied-parameter analysis parameter-owners
+                                                               expressions by-address scope)) external-captures)
                          external (remove (fn [{:keys [target] :as capture}]
                                             (or (contains? enclosing-inputs target)
                                                 (enclosing-parameter? (::callback-scopes analysis)

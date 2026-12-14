@@ -124,6 +124,28 @@
     (is (nil? (check published (update owners target conj {:frame frame :parameter :request :value-path []}))))))
 
 
+(deftest a-whole-parameter-remains-in-its-supplying-callback-frame
+  (let [[root outer inner reader-id field sibling] (repeatedly 6 random-uuid)
+        frame [root [outer]]
+        callback [root [outer inner]]
+        reader [root [outer inner reader-id]]
+        target [reader [field]]
+        analysis {:scopes {(second reader) {:configured-contract {:fields [{:id field :name :item :type :any}]}}}}
+        owner {:frame frame :parameter :item :value-path []}
+        owners {target [owner]}
+        expressions {target {:op :supplied :type :any}}
+        capture {:target target :value-path [:value :item]}
+        check (fn [owners expressions exposed scope capture]
+                (#'ir/enclosing-supplied-parameter analysis owners expressions exposed scope capture))]
+    (is (= [target frame] (check owners expressions {} callback capture)))
+    (is (= [target frame] (check owners expressions {} reader capture)))
+    (is (nil? (check (update owners target conj owner) expressions {} callback capture)))
+    (is (nil? (check owners (assoc-in expressions [target :default-source] target) {} callback capture)))
+    (is (nil? (check owners expressions {target [[[:item] {:kind :input-field}]]} callback capture)))
+    (is (nil? (check owners expressions {} [root [outer sibling]] capture)))
+    (is (nil? (check owners expressions {} callback (assoc capture :value-path [:other]))))))
+
+
 (deftest routed-reference-index-checks-require-the-original-input-and-value-edge
   (let [[owner invocation reader field target relay] (repeatedly 6 random-uuid)
         scope [owner []]

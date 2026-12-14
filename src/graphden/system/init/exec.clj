@@ -19,6 +19,7 @@
     [graphden.fleet.command :as fleet-command]
     [graphden.fleet.router :as fleet-router]
     [graphden.http-host.lifecycle :as http-host]
+    [graphden.input.route-mounts :as mounts]
     [graphden.input.stock-source :as stock-source]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.records.ids :as ids]
@@ -297,6 +298,7 @@
   ;; constant-arg data reads and could not thread `:request`/`:storage-query`.
   (let [max-size (some-> (System/getenv "GRAPHDEN_MAX_CACHED_BRANCHES")
                          parse-long)
+        prepare-ring (or prepare-ring (when (:stock-source context) mounts/prepare-stock-application))
         router (br/create-router
                  context "_app-ring-response"
                  (cond-> {:optional-handler-fn-names ["_registry-ring-response"

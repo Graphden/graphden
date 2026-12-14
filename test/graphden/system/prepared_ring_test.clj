@@ -3,7 +3,9 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.context :as ctx]
     [graphden.executor.prepared-ring :as prepared]
+    [graphden.http-host.lifecycle :as http-host]
     [graphden.input.read-view :as view]
+    [graphden.input.route-mounts :as mounts]
     [graphden.packages.records.ids :as ids]
     [graphden.system.api-url-drift :as drift]
     [graphden.system.branch-router :as br]
@@ -11,6 +13,7 @@
     [graphden.system.init.exec :as exec]
     [graphden.system.route-collection :as routes]
     [graphden.tenancy.context :as tenancy]
+    [integrant.core :as ig]
     [reitit.ring :as ring]))
 
 
@@ -116,6 +119,20 @@
     (is (= :mcp (:body (request "/mcp"))))
     (is (= {"registry-router" ["/api/registry-2" "/api/shared"] "mcp-router" ["/mcp"]}
            (update-vals (discover) drift/router-paths)))))
+
+
+(deftest a-stock-catalog-selects-the-prepared-application-dispatcher
+  (let [override (constantly nil)
+        default-router (fn [options] (ig/init-key :exec/branch-router options))]
+    (with-redefs [br/create-router (fn [_ _ opts] opts)
+                  br/set-active-router! (constantly nil)
+                  http-host/start! (constantly nil)]
+      (is (nil? (:prepare-ring (default-router {:context {}}))))
+      (is (= mounts/prepare-stock-application
+             (:prepare-ring (default-router {:context {:stock-source (Object.)}}))))
+      (is (= override
+             (:prepare-ring (default-router {:context {:stock-source (Object.)}
+                                             :prepare-ring override})))))))
 
 
 (deftest nested-preparation-resumes-the-rewritten-request-outside-the-outer-scope

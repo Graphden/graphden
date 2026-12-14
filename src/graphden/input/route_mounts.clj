@@ -25,9 +25,30 @@
 (def ^:private stock-router (ids/fn-id "app.server" :_router))
 (def ^:private stock-query (ids/fn-id "storage.pg" :pg-query))
 (def ^:private router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-ring-response) :func))
+(def ^:private optional-router-port (ids/slot-id (ids/fn-id "web.ring-adapter" :router-result-or-nil) :func))
+(def ^:private mounts-port (ids/slot-id (ids/fn-id "web.reitit" :ring-router) :routes))
 (def ^:private request-port (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request))
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
 (def ^:private method-handler-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+
+(def ^:private stock-applications
+  (let [app-root (ids/fn-id "app.routes.groups" :all)
+        registry (partial ids/fn-id "app.registry")
+        registry-root (registry :_registry-routes)
+        mcp (partial ids/fn-id "app.mcp")
+        mcp-root (mcp :_mcp-routes)]
+    {stock-application
+     {:router stock-router :router-port router-port :backend stock-query :mount-root app-root
+      :groups (into #{app-root} (map (partial ids/fn-id "app.routes"))
+                    [:api-routes :entity-routes :sequence-routes :bindings-routes :graph-routes :types-routes])}
+     (registry :_registry-ring-response)
+     {:router (registry :registry-router) :router-port optional-router-port
+      :mount-root registry-root :groups #{registry-root (registry :_registry-api-routes)}}
+     (mcp :_mcp-ring-response)
+     {:router (mcp :mcp-router) :router-port optional-router-port :backend stock-query
+      :mount-root mcp-root :groups #{mcp-root}}}))
+
+
 ;; Execution-list and history callbacks declare :fn-id but read the
 ;; logical ID from the request's query string.
 (def ^:private method-envelope-parameters
@@ -195,20 +216,22 @@
 
 
 (defn- prepare-factory
-  [ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend]
-  (let [frozen (if (= editor-route target)
-                 (:execution (editor/http-execution-view storage authorize!))
-                 (view/collect storage target authorize!))]
-    (if-let [proof (when backend (ambient/receipt (get-in frozen [:fns target])))]
-      (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof)
-      (let [{:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
-            inputs (bind-inputs occurrence (:public-input analysis))
-            context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
-            handlers (when backend (method-handler-abis analysis))
-            factory #(runtime/execute context target inputs)]
-        (if handlers
-          #(attach-method-envelope target handlers backend (factory))
-          factory)))))
+  ([ctx storage authorize! occurrence bind-inputs backend]
+   (prepare-factory ctx storage authorize! occurrence bind-inputs backend (some? backend)))
+  ([ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend application?]
+   (let [frozen (if (= editor-route target)
+                  (:execution (editor/http-execution-view storage authorize!))
+                  (view/collect storage target authorize!))]
+     (if-let [proof (when application? (ambient/receipt (get-in frozen [:fns target])))]
+       (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof)
+       (let [{:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
+             inputs (bind-inputs occurrence (:public-input analysis))
+             context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
+             handlers (when application? (method-handler-abis analysis))
+             factory #(runtime/execute context target inputs)]
+         (if handlers
+           #(attach-method-envelope target handlers backend (factory))
+           factory))))))
 
 
 (defn prepare-stored-factory
@@ -236,7 +259,7 @@
 
 
 (defn- compile-router
-  [ctx storage authorize! {:keys [router mount-binding mount-root groups bind-inputs]} backend]
+  [ctx storage authorize! {:keys [router mount-binding mount-root groups bind-inputs application?]} backend]
   (let [{:keys [detached-binding] :as frozen} (view/collect-for-removal storage router mount-binding authorize!)
         binding (some-> detached-binding rows/normalize)]
     (when-not (and binding (plain-row? binding) (= "ref" (:expression-kind binding))
@@ -246,7 +269,7 @@
           {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
           route (whole-field analysis router (:target-path binding))
           values (prepare storage mount-root groups authorize!
-                          #(prepare-factory ctx storage authorize! % bind-inputs backend))
+                          #(prepare-factory ctx storage authorize! % bind-inputs backend application?))
           compiled (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
       #(runtime/with-fresh-call-cache
          (fn [] (runtime/execute compiled router (route-inputs route values)))))))
@@ -283,34 +306,42 @@
 
 (defn- compile-application
   [ctx storage authorize! handler {:keys [router] :as router-options}]
-  (let [router-id (ids/binding-id handler router-port)
+  (let [stock (stock-applications handler)
+        function-port (get stock :router-port router-port)
+        needs-backend? (or (nil? stock) (some? (:backend stock)))
+        router-id (ids/binding-id handler function-port)
         storage-id (ids/binding-id handler storage-port)
+        remove-ids (cond-> #{router-id} needs-backend? (conj storage-id))
         {:keys [detached-bindings] :as frozen}
-        (view/collect-for-removals storage handler #{router-id storage-id} authorize!)
+        (view/collect-for-removals storage handler remove-ids authorize!)
         router-row (some-> (get detached-bindings router-id) rows/normalize)
         backend-row (some-> (get detached-bindings storage-id) rows/normalize)
         backend (:ref-fn-id backend-row)
-        _ (when-not (and (every? #(and % (plain-row? %) (= "ref" (:expression-kind %))) [router-row backend-row])
-                         (= [[router-port] router] ((juxt :target-path :ref-fn-id) router-row))
-                         (= [storage-port] (:target-path backend-row)) (uuid? backend))
+        _ (when-not (and (every? #(and % (plain-row? %) (= "ref" (:expression-kind %)))
+                                 (cond-> [router-row] needs-backend? (conj backend-row)))
+                         (= [[function-port] router] ((juxt :target-path :ref-fn-id) router-row))
+                         (or (not needs-backend?) (and (= [storage-port] (:target-path backend-row)) (uuid? backend))))
             (reject! handler))
         execution (context/build-context (dissoc frozen :snapshot-id :detached-bindings))
         {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution handler)
-        prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage backend authorize!) backend)
-        stock? (and (= [stock-application stock-router stock-query] [handler router backend])
+        stock? (and stock (= [router backend] ((juxt :router :backend) stock))
                     (nil? tenancy/*current-principal*) (tenancy/current-platform-tier?)
-                    (every? owned/owned-fn-id? [handler router backend]))
-        backend-context (assoc ctx ::runtime/named-root [backend (:invoke prepared)])
-        query (runtime/make-single-arg-callable backend-context backend)
+                    (every? owned/owned-fn-id? (cond-> [handler router] backend (conj backend))))
+        query (when backend
+                (let [prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage backend authorize!) backend)
+                      backend-context (assoc ctx ::runtime/named-root [backend (:invoke prepared)])]
+                  (runtime/make-single-arg-callable backend-context backend)))
         envelope-backend (when (and (owned/owned-fn-id? handler) (owned/owned-fn-id? backend)) query)
         build-router (compile-router ctx storage authorize!
-                                     (assoc router-options :bind-inputs (partial backend-inputs query)) envelope-backend)
-        router-path (whole-field analysis handler [router-port])
+                                     (assoc router-options :bind-inputs (if query (partial backend-inputs query) (constantly {}))
+                                            :application? (or (some? envelope-backend) (and stock? (not needs-backend?))))
+                                     envelope-backend)
+        router-path (whole-field analysis handler [function-port])
         request-path (whole-field analysis handler [request-port])
         request-type (get-in analysis [:public-input :routes request-path :type])
         request-keys #{:request-method :uri :query-string :headers :body :async-channel}
         _ (when-not (and (map? request-type) (= request-keys (set (keys request-type)))) (reject! handler))
-        bindings (backend-inputs query nil (:public-input analysis))
+        bindings (if query (backend-inputs query nil (:public-input analysis)) {})
         run (if stock?
               ;; Dispatch enters the checked application graph in the request's
               ;; context. A subsequent user function execution keeps its guard.
@@ -343,7 +374,15 @@
   [{:keys [stock-application-source] :as ctx} handler {:keys [router] :as router-options}]
   (let [compile (fn [storage authorize!]
                   (prepare-application-in-snapshot ctx storage authorize! handler router-options))
-        build (if (and stock-application-source (= [stock-application stock-router] [handler router]))
+        build (if (and stock-application-source (uuid? router) (= router (:router (stock-applications handler))))
                 (stock-source/with-shared-application-snapshot ctx stock-application-source compile)
                 (stock-source/with-snapshot ctx compile))]
     (build)))
+
+
+(defn prepare-stock-application
+  "Prepare a shipped Ring application or one of its installed fall-through routers."
+  [ctx handler]
+  (let [{:keys [router] :as options} (stock-applications handler)]
+    (when-not options (reject! handler))
+    (prepare-application ctx handler (assoc options :mount-binding (ids/binding-id router mounts-port)))))

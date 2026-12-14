@@ -513,10 +513,12 @@
                                          (named-reader-trails ctx id row field readers)))))
                          (remove #{template} owners)))
           (let [lineages (into #{} (mapcat lineage) owners)
+                proved (get-in plan [:mapping :proved-rename-memberships] #{})
                 renamed (into #{} (filter (fn [id]
                                             (every? (fn [member]
                                                       (let [slot (:slot-id member)]
-                                                        (or (= field slot) (nil? (get-in graph [:slot-map slot :source-slot-id])))))
+                                                        (or (= field slot) (proved (:id member))
+                                                            (nil? (get-in graph [:slot-map slot :source-slot-id])))))
                                                     (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage id))))) owners)
                 trails (if follow-projections?
                          (let [at-path (group-by (juxt :scope-path :target-path) (vals by-id))
@@ -532,8 +534,12 @@
                                                  :expression-kind "projection" :projection-scope-path [] :projection-path [field]}]
                                         {:row row :steps steps
                                          :lineages (into [lineages] (map #(set (lineage (:ref-fn-id %)))) steps)})))
-                                  (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))]
-            (install-template-projections plan lineages stamps projections renamed))
+                                  (sort-by (fn [[reader steps]] [(mapv :id steps) reader]) trails))
+                [member & others] (filter #(= field (:slot-id %)) (get-in graph [:fn-slots-by-fn template]))
+                projected (install-template-projections plan lineages stamps projections renamed)]
+            (cond-> projected
+              (and member (empty? others) (not (identical? plan projected)))
+              (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:id member))))
           plan))
       plan)))
 

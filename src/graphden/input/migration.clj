@@ -302,10 +302,10 @@
                        memberships)
                  memberships)
         renamed (renames/evidence snapshot fns by-owner erased-aliases)
+        proved-renames (into (into (set (keys dormant)) (map :membership) forwards)
+                             (keep :membership-id) (vals renamed))
         problems (vec (sort-by stable-edn
-                               (into (exceptions snapshot fns executable-ids memberships
-                                                 (into (into (set (keys dormant)) (map :membership) forwards) (keep :membership-id) (vals renamed))
-                                                 native-replacements)
+                               (into (exceptions snapshot fns executable-ids memberships proved-renames native-replacements)
                                      (keep :exception) (vals renamed))))
         descriptors (mapv #(input-type-record (get fns %)) (sort-by str executable-ids))
         descriptor-versions (mapv descriptor-version (filter #(contains? executable-ids (:fn-id %)) (:fn-version snapshot)))
@@ -324,6 +324,7 @@
      :exceptions problems :changes changes :additions additions
      :mapping (cond-> (update (identity-mapping copies (:binding snapshot)) :binding-origins
                               #(into % (map (fn [{:keys [row]}] [[[(:fn-id row) (:scope-path row)] (:target-path row)] (:id row)])) forwards))
+                (seq proved-renames) (assoc :proved-rename-memberships proved-renames)
                 (seq dormant) (assoc :occupied-reference-aliases dormant))}))
 
 

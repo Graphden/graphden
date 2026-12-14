@@ -110,7 +110,7 @@
   [{:keys [fields native-ids] :as domains} scalars stored field]
   (let [source (stored (:source-slot-id field))
         native (stored (:source-slot-id source))
-        domain (fields (:id native))]
+        domain (get fields (:id native))]
     (when (and (list-field? domains scalars field source)
                (= (ids/primitive-fn-id :any) (:type-fn-id native))
                (= (:org-id source) (:org-id native))

@@ -10,7 +10,8 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
 
 
 (def ^:private parser (ids/fn-id "web.crud" :parse-json-body))
@@ -187,6 +188,105 @@
     (if (and history root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source))
              (some #(= request (:id %)) (get-in plan [:additions :slot])))
       (install source plan with-schema @history (:id root))
+      plan)))
+
+
+(def ^:private mcp-upsert (ids/fn-id "app.mcp" :_mcp-tool-upsert))
+(def ^:private mcp-upsert-outcome (ids/fn-id "app.mcp" :_mcp-upsert-outcome))
+(def ^:private mcp-upsert-result (ids/fn-id "app.mcp" :_mcp-upsert-result))
+(def ^:private try-id (ids/fn-id "core.system" :try))
+(def ^:private try-body (ids/slot-id try-id :body))
+
+
+(defn- upsert-request-reads
+  [graph]
+  (let [body (get-in graph [:binding-by-fn-slot [mcp-upsert-outcome try-body]])
+        id (ids/binding-id mcp-upsert-outcome try-body)
+        callback [mcp-upsert-outcome try-body mcp-upsert-result id]]
+    (when (and (= [id mcp-upsert-outcome try-body mcp-upsert-result]
+                  ((juxt :id :fn-id :slot-id :ref-fn-id) body))
+               (= [try-id] (get-in graph [:fn-map mcp-upsert-outcome :parent-ids]))
+               (nil? (:org-id body)) (nil? (get-in graph [:fn-map mcp-upsert :org-id])))
+      (when-let [{:keys [readers]} (every-reader graph mcp-upsert)]
+        (when (every? (fn [{:keys [uses callbacks]}]
+                        (or (empty? callbacks) (and (= [callback] callbacks) (some #{id} uses))))
+                      readers)
+          readers)))))
+
+
+(defn- outer-request-port
+  [{:keys [addresses members row-ids descriptors versions stamp]} [original path]]
+  (loop [scope original]
+    (if-let [outer
+             (some (fn [n]
+                     (let [callee (:ref-fn-id (row-ids (nth scope (dec n))))
+                           [row & others] (addresses [callee (subvec scope n) path])
+                           [version & later] (versions (:id row))
+                           fields [:fn-id :scope-path :target-path :expression-kind :value-present
+                                   :projection-scope-path :projection-path]
+                           origin [:branch-id :change-id :change-revision]]
+                       (when (and row version (empty? others) (empty? later)
+                                  (nil? (:org-id row)) (nil? (:deleted-at version))
+                                  (= [callee (subvec scope n) path "projection" false [] [request]]
+                                     (mapv row fields) (mapv version fields))
+                                  (= (mapv stamp origin) (mapv version origin))
+                                  (members [(descriptors callee) request])
+                                  (empty? (addresses [callee [] [request]])))
+                         (subvec scope 0 n))))
+                   (range 1 (count scope)))]
+      (recur outer)
+      [scope path])))
+
+
+(defn replay-mcp-request
+  "Preserve the upsert tool's original request in the ordinary and try-body readers."
+  [source plan {:keys [graph latest cuts births]}]
+  (let [[root & siblings] (:branch source)
+        [stamp & newer] (filter #(= mcp-upsert (:fn-id %)) (:fn-version source))
+        birth (get births mcp-upsert)]
+    (if (and graph root (empty? siblings) (empty? (:branch-merge source)) (nil? (:base-branch-id root))
+             stamp (empty? newer) (nil? (:deleted-at stamp)) (uuid? (:change-id stamp))
+             (= (:id root) (:branch-id stamp)) (pos-int? birth) (= birth (:change-revision stamp)))
+      (let [{:keys [by-id fns fields members]} (ordinary/index-target source plan)
+            descriptors (update-vals fns :input-type-fn-id)
+            input (descriptors mcp-upsert)
+            member-rows (members input)
+            original (graph latest)
+            readers (upsert-request-reads original)]
+        (if (and (seq readers) (uuid? input) (contains? fns input) (contains? fields request)
+                 (not-any? #(= "request" (get-in fields [(:slot-id %) :name])) member-rows)
+                 (every? #(= readers (upsert-request-reads (graph %))) (subseq cuts >= birth < latest)))
+          (let [lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                uses (scoped/list-uses source by-id lists (:id root))
+                layout {:graph original :row-ids by-id :list-uses uses :descriptors descriptors
+                        :transport (scoped/parser-transport source original by-id uses plan)
+                        :members (into {} (map (juxt (juxt :fn-id :slot-id) identity)) (mapcat val members))
+                        :addresses (group-by (juxt :fn-id :scope-path :target-path) (vals by-id))
+                        :versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+                        :stamp stamp}
+                paths (when (:transport layout)
+                        (targets layout (map #(assoc % :callbacks []) readers)))
+                reads (mapv (fn [[scope path]]
+                              {:id (migration/derived-id :archived-mcp-upsert-request mcp-upsert scope path)
+                               :fn-id mcp-upsert :scope-path scope :target-path path :expression-kind "projection"
+                               :projection-scope-path [] :projection-path [request] :value-present false})
+                            (sort (into #{} (map (partial outer-request-port layout)) paths)))
+                member {:id (ids/fn-slot-id input request) :fn-id input :slot-id request}
+                claim {:name "request" :member member :stamp stamp :reads reads
+                       :position (inc (reduce max -1 (keep :position member-rows)))}]
+            (if (seq reads)
+              (or (ordinary/install-group
+                    source plan [claim]
+                    (fn [target]
+                      (try
+                        (doseq [row reads]
+                          (inputs/validate-row! (assoc target :bindings (:by-id target)) row))
+                        true
+                        (catch clojure.lang.ExceptionInfo error
+                          (if (= :input/invalid-row (:type (ex-data error))) false (throw error))))))
+                  plan)
+              plan))
+          plan))
       plan)))
 
 

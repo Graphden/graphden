@@ -281,8 +281,9 @@
                presentation (inheritance-presentation/replay source branch-rows original trusted)
                preview (rendered-page/replay-ui-preview source presentation original trusted)
                streams (rendered-page/replay-streams source preview original trusted)
-               test-index (test-selection/replay-index source streams trusted)]
-           (parser-wrappers/replay-mounted-parser-defaults source test-index original trusted)))
+               test-index (test-selection/replay-index source streams trusted)
+               defaults (parser-wrappers/replay-mounted-parser-defaults source test-index original trusted)]
+           (parser-wrappers/replay-mcp-request source defaults original)))
       inherited)))
 
 

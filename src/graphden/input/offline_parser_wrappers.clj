@@ -3,9 +3,12 @@
   (:require
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as html]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -180,6 +183,113 @@
     (if (and history root (empty? siblings) (nil? (:base-branch-id root)) (empty? (:branch-merge source))
              (some #(= request (:id %)) (get-in plan [:additions :slot])))
       (install source plan with-schema @history (:id root))
+      plan)))
+
+
+(def ^:private method-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+
+
+(defn- parser-method
+  [graph owner]
+  (let [row (get-in graph [:binding-by-fn-slot [owner method-port]])
+        handler (:ref-fn-id row)
+        params (mapv keyword (get-in graph [:fn-map handler :lambda-params]))]
+    (when (and (= (:id row) (ids/binding-id owner method-port))
+               (nil? (:org-id row)) (nil? (get-in graph [:fn-map handler :org-id]))
+               (uuid? handler) (= 2 (count params))
+               (contains? #{#{:request :default} #{:request :storage-query}} (set params)))
+      [row handler params])))
+
+
+(defn- archived-method-reads
+  [graph handler transport list-uses root prefix]
+  (let [marker (Object.)
+        entries (surface/surface-entries handler graph)
+        arguments (surface/translate-arguments entries {:request marker :default (Object.) :storage-query (Object.)})
+        trace (routes/origin-cell-index graph handler arguments)
+        selected (filter #(request-ports (get-in % [:reader :slot-id])) (:reads trace))]
+    (when (and transport (:complete? trace) (seq selected)
+               (every? #(identical? marker (get-in % [:origin :value])) selected))
+      (let [addresses (mapv (fn [{:keys [reader]}]
+                              (when-let [[scope path] (transport reader)]
+                                (let [[scope fields] (scoped/replay-address list-uses [scope path])]
+                                  [[root (into prefix scope)] fields]))) selected)]
+        (when (every? some? addresses) (set addresses))))))
+
+
+(defn- closed-parser-method
+  [{:keys [plan target index trusted history current stamps list-uses transports]} owner]
+  (when-let [[writer handler params :as method] (parser-method current owner)]
+    (when-let [stamp (ordinary/archived-writer-stamp stamps writer)]
+      (let [analyze (fn [indexed] (:analysis (compile/analyze-stored (view/collect-frozen owner indexed) owner trusted)))
+            before (analyze index)
+            leaves (filter #(= :input-field (:kind %)) (vals (get-in before [:public-input :routes])))
+            leaked (set (map :address leaves))
+            matching? (fn [edge]
+                        (= [(:id writer) handler :graph-callable]
+                           ((juxt :binding-id :target-fn-id :mode) edge)))
+            [edge & more] (filter matching? (:dependencies before))
+            [root prefix] (:to edge)
+            port (:from edge)
+            shape (fn [analysis]
+                    [(select-keys (get-in analysis [:scopes [] :signature]) [:return :effects :execution])
+                     (get-in analysis [:closures port :raw-envelope-parameters])])
+            cuts (subseq (:cuts history) >= (:change-revision stamp))
+            selected (fn [cut]
+                       (let [old ((:graph history) cut)]
+                         (when (and (= method (parser-method old owner))
+                                    (empty? (:accepted (surface/surface-names owner old))))
+                           (archived-method-reads old handler (:reader (transports cut)) list-uses owner prefix))))]
+        (when (and (= owner root) (= [method-port] (second port)) (empty? more) (seq prefix) (seq cuts) (seq leaked)
+                   (= params (second (shape before)))
+                   (every? #(= [request false true] ((juxt :origin-field-id :required-now? :whole-bindable?) %)) leaves)
+                   (every? (fn [[[owner-id scope] field]]
+                             (and (= [owner [request]] [owner-id field])
+                                  (= prefix (subvec scope 0 (min (count prefix) (count scope)))))) leaked))
+          (let [reads (mapv selected cuts)]
+            (when (and (every? seq reads) (apply = reads)
+                       (every? (fn [[[root scope] _ :as address]]
+                                 (and (= owner root) (not (leaked address))
+                                      (get-in before [:scopes scope :bindings address]))) (first reads)))
+              (let [rows (mapv (fn [[[_ scope] path]]
+                                 {:id (migration/derived-id :archived-parser-method-default owner scope path)
+                                  :fn-id owner :scope-path scope :target-path path
+                                  :expression-kind "value" :value-present true :value nil})
+                               (sort-by pr-str leaked))
+                    after (analyze (update-in index [:bindings owner] into rows))]
+                (when (and (empty? (get-in after [:public-input :root :fields]))
+                           (= (shape before) (shape after)))
+                  (let [updated (html/install-projections plan target rows [stamp])]
+                    (when-not (identical? updated plan) updated)))))))))))
+
+
+(defn replay-mounted-parser-defaults
+  "Close unused parser inputs at archived method factories with checked raw request handling."
+  [source plan history trusted]
+  (let [[branch & siblings] (:branch source)]
+    (if (and branch (empty? siblings) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+      (let [current ((:graph history) (:latest history))
+            index (ordinary/index-target source plan)
+            target (migration/target-snapshot source plan)
+            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+            list-uses (scoped/list-uses source (:by-id index) lists (:id branch))
+            transports (memoize #(scoped/parser-transport source ((:graph history) %) (:by-id index) list-uses plan))
+            stamps {:branch (:id branch) :writers (group-by :binding-id (:binding-version source))
+                    :functions (group-by :fn-id (:fn-version source))}
+            options {:target target :index index :trusted trusted :history history :current current
+                     :stamps stamps :list-uses list-uses :transports transports}
+            candidates (filter (fn [id]
+                                 (let [name (get-in current [:fn-map id :name])]
+                                   (and name (= id (ids/fn-id "app.routes" (keyword name))))))
+                               (candidate-owners current source))]
+        (reduce (fn [current owner]
+                  (try
+                    (or (closed-parser-method (assoc options :plan current) owner) current)
+                    (catch clojure.lang.ExceptionInfo error
+                      (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                        current
+                        (throw error)))))
+                plan (sort candidates)))
       plan)))
 
 

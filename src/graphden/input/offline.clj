@@ -269,8 +269,9 @@
                                                :partial-type-name-datalist :partial-execute-trace])
                                         (ids/fn-id "app.forms" :slot-type-provenance)))
                presentation (inheritance-presentation/replay source editor-callbacks original trusted)
-               preview (rendered-page/replay-ui-preview source presentation original trusted)]
-           (rendered-page/replay-streams source preview original trusted)))
+               preview (rendered-page/replay-ui-preview source presentation original trusted)
+               streams (rendered-page/replay-streams source preview original trusted)]
+           (parser-wrappers/replay-mounted-parser-defaults source streams original trusted)))
       inherited)))
 
 

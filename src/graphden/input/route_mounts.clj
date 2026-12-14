@@ -53,6 +53,9 @@
 ;; logical ID from the request's query string.
 (def ^:private method-envelope-parameters
   #{#{:request :storage-query} #{:request :storage-query :fn-id} #{:request :default}})
+(def ^:private branch-comparison-handlers
+  {(ids/fn-id "app.routes" :api-branch-diff) (ids/fn-id "app.branches" :diff-branches-handler)
+   (ids/fn-id "app.routes" :api-branch-conflicts) (ids/fn-id "app.branches" :preview-conflicts-handler)})
 (def ^:dynamic ^:private *application-request* nil)
 
 
@@ -139,11 +142,14 @@
     (let [handlers (into []
                          (keep (fn [[[[owner scope] field :as address] {:keys [raw-envelope-parameters]}]]
                                  (when (and (= owner fn-id) (= [method-handler-port] field)
-                                            (method-envelope-parameters (set raw-envelope-parameters))
-                                            (apply distinct? raw-envelope-parameters))
+                                            (seq raw-envelope-parameters) (apply distinct? raw-envelope-parameters))
                                    (let [{:keys [expression reference]} (get-in scopes [scope :bindings address])
-                                         target (:fn-id expression)]
-                                     (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target))
+                                         target (:fn-id expression)
+                                         parameters (set raw-envelope-parameters)]
+                                     (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target)
+                                                (or (method-envelope-parameters parameters)
+                                                    (and (= #{:branch-row :request :default} parameters)
+                                                         (= target (branch-comparison-handlers owner)))))
                                        [target raw-envelope-parameters])))))
                          closures)]
       (when-not (= (count handlers) (count (set handlers))) (reject! fn-id))

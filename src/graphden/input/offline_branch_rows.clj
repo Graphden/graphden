@@ -171,3 +171,55 @@
                     (throw error)))))
             plan route-data)
     plan))
+
+
+(defn- duplicate-shape-input
+  [rows by-address versions root data {:keys [id fn-id scope-path target-path projection-scope-path projection-path] :as row}]
+  (when (and (= [root [row-field] "projection"] [fn-id target-path (:expression-kind row)])
+             (seq scope-path) (seq projection-scope-path) (= 1 (count projection-path)))
+    (let [renderer-owner (:ref-fn-id (rows (peek scope-path)))
+          alias (when (uuid? renderer-owner) (rows (ids/binding-id renderer-owner row-field)))
+          writer (ids/binding-id data (first projection-path))
+          alias-path (:projection-path alias)
+          [kept & more] (by-address [root scope-path alias-path])
+          [birth & later] (versions id)
+          [kept-birth & kept-later] (versions (:id kept))
+          stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]]
+      (when (and alias (= data (:ref-fn-id (rows (peek projection-scope-path))))
+                 (= [renderer-owner [] [row-field] "projection" [] false]
+                    (mapv alias [:fn-id :scope-path :target-path :expression-kind :projection-scope-path :value-present]))
+                 (= 1 (count alias-path))
+                 (= id (migration/derived-id :branch-shape-scoped-input root writer scope-path target-path))
+                 kept (= (:id kept) (migration/derived-id :branch-shape-scoped-input root writer scope-path alias-path))
+                 (empty? more) (empty? later) (empty? kept-later)
+                 (= (dissoc row :id :target-path) (dissoc kept :id :target-path))
+                 birth kept-birth (= (mapv birth stamp) (mapv kept-birth stamp))
+                 (= row (select-keys (assoc birth :id id) (keys row)))
+                 (= kept (select-keys (assoc kept-birth :id (:id kept)) (keys kept))))
+        id))))
+
+
+(defn replay-renderer-aliases
+  "Keep the original scoped value at the alias once the renderer reads that
+   alias itself. The paired generated projection onto its old port is redundant."
+  [source plan]
+  (let [rows (get-in plan [:additions :input-binding])
+        by-id (into {} (map (juxt :id identity)) rows)
+        by-address (group-by (juxt :fn-id :scope-path :target-path) rows)
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        stored (into #{} (map :id) (:input-binding source))
+        duplicates (into #{}
+                         (comp (mapcat (fn [[route data]]
+                                         (keep (partial duplicate-shape-input by-id by-address versions
+                                                        (ids/fn-id "app.routes" route) (branch-fn data)) rows)))
+                               (remove stored)) route-data)]
+    (if (and (seq duplicates)
+             (not-any? #(some duplicates (concat (:scope-path %) (:projection-scope-path %)))
+                       (concat rows (get-in plan [:additions :input-binding-version])))
+             (not-any? #(some duplicates (tree-seq coll? seq (:constraint %)))
+                       (concat (get-in plan [:changes :fn]) (get-in plan [:additions :fn]))))
+      (-> plan
+          (update-in [:additions :input-binding] #(filterv (complement (comp duplicates :id)) %))
+          (update-in [:additions :input-binding-version] #(filterv (complement (comp duplicates :input-binding-id)) %))
+          (update-in [:mapping :binding-origins] #(into {} (remove (comp duplicates val)) %)))
+      plan)))

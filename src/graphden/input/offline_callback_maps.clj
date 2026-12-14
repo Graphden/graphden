@@ -1061,12 +1061,38 @@
       plan)))
 
 
+(defn- renderer-fallback
+  [{:keys [rows original-callbacks input-versions] :as context} owner prefix projection fallback]
+  (when (and fallback (= (ids/fn-id "app.branches" :as-json-branch) (:fn-id projection)))
+    (let [[edge & others] (original-callbacks owner)
+          installed (rows (:id edge))
+          [version & later] (input-versions (:id fallback))
+          route (:fn-id edge)
+          scope (conj (:scope-path installed) (:id edge))
+          origin (fn [[path field]] (existing-origin context route [(into scope path) field]))
+          source ((juxt :projection-scope-path :projection-path) fallback)
+          target [prefix (:projection-path projection)]
+          replacement (assoc fallback :projection-scope-path prefix :projection-path (second target))]
+      (when (and edge (empty? others) (= handler (:slot-id edge)) (stable-binding context edge)
+                 (= [route owner "ref" [handler]]
+                    (mapv installed [:fn-id :ref-fn-id :expression-kind :target-path]))
+                 (seq (:scope-path installed))
+                 version (empty? later) (nil? (:deleted-at version))
+                 (= fallback (select-keys (assoc version :id (:id fallback)) (keys fallback)))
+                 (callback-map/branch-fallback-matches? rows prefix projection replacement))
+        (let [before (origin source)]
+          (when (and (uuid? (:writer before)) (= before (origin target)))
+            [(:id fallback) target]))))))
+
+
 (defn replay-branch-forwarding
   "Certify callback readers whose fallback is the branch relay's source."
   [source plan]
   (let [relays (filter callback-map/branch-reader? (get-in plan [:additions :input-binding]))]
     (if (seq relays)
-      (let [{:keys [rows] :as context} (planned-source-context source plan)
+      (let [{:keys [rows] :as context} (assoc (route-context source plan (original-branch source))
+                                             :original-callbacks (group-by :ref-fn-id (concat (:binding source) (:binding-list-item source)))
+                                             :input-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
             targets (into #{} (map :target-path) relays)
             ids (into #{} (map :id) relays)
             claims
@@ -1078,11 +1104,22 @@
                             name (get-in context [:stored-fields (first target-path) :name])
                             fallback (late-physical-fallback rows row (when (string? name) (keyword name)))]
                         (when (and (empty? extra) (ids (:id projection))
-                                   (< (count prefix) (count scope-path))
-                                   (callback-map/branch-fallback-matches? rows prefix projection fallback))
-                          [fn-id [id (:id projection)]]))))
-                  (get-in plan [:additions :input-binding]))]
-        (install-forwarding-claims plan claims))
+                                   (< (count prefix) (count scope-path)))
+                          (if (callback-map/branch-fallback-matches? rows prefix projection fallback)
+                            {:claim [fn-id [id (:id projection)]]}
+                            (when-let [move (renderer-fallback context fn-id prefix projection fallback)]
+                              {:claim [fn-id [id (:id projection)]] :move move}))))))
+                  (get-in plan [:additions :input-binding]))
+            moves (into {} (keep :move) claims)
+            retarget (fn [id-key rows]
+                       (mapv (fn [row]
+                               (if-let [[scope path] (moves (id-key row))]
+                                 (assoc row :projection-scope-path scope :projection-path path)
+                                 row)) rows))
+            updated (cond-> plan
+                      (seq moves) (update-in [:additions :input-binding] (partial retarget :id))
+                      (seq moves) (update-in [:additions :input-binding-version] (partial retarget :input-binding-id)))]
+        (install-forwarding-claims updated (map :claim claims)))
       plan)))
 
 

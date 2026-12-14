@@ -87,6 +87,26 @@
                                                ["/run" {:post {:handler map-handler} :get {:handler map-handler}}])))))))
 
 
+(deftest branch-comparison-handlers-receive-the-original-request
+  (doseq [[route name] [[:api-branch-diff :diff-branches-handler]
+                        [:api-branch-conflicts :preview-conflicts-handler]]]
+    (let [owner (ids/fn-id "app.routes" route)
+          target (ids/fn-id "app.branches" name)
+          other (random-uuid)
+          parameters [:branch-row :request :default]
+          request {:uri "/api/branches/topic/diff" :query-string "against=main"}
+          handler (with-meta identity #:graphden.executor{:fn-id target :lambda-params parameters})]
+      (with-redefs [owned/owned-fn-id? #{owner target other}]
+        (is (nil? (#'mounts/method-handler-abis (checked-handler owner other parameters))))
+        (is (nil? (#'mounts/method-handler-abis (checked-handler other target parameters))))
+        (let [abis (#'mounts/method-handler-abis (checked-handler owner target parameters))
+              [_ methods] (#'mounts/attach-method-envelope owner abis nil ["/:ref" {:get {:handler handler}}])]
+          (is (= [[target parameters]] abis))
+          (with-bindings {#'mounts/*application-request* request}
+            (is (= {:request request}
+                   ((get-in methods [:get :handler]) {:branch-row :untrusted :default :untrusted})))))))))
+
+
 (deftest each-authenticated-handler-in-a-merged-route-receives-its-own-envelope
   (let [[owner update delete] (repeatedly 3 random-uuid)
         put-parameters [:request :default]

@@ -274,7 +274,9 @@
                                                   #{(ids/fn-id "app.mcp" :mcp-route)}))
                branch-rows (annotations/replay-branch-row-input source searched field-domains with-schema history)
                branch-rows (if (identical? searched branch-rows) searched
-                               (callback-maps/replay-branch-forwarding source branch-rows))
+                               (->> branch-rows
+                                    (branch-rows/replay-renderer-aliases source)
+                                    (callback-maps/replay-branch-forwarding source)))
                presentation (inheritance-presentation/replay source branch-rows original trusted)
                preview (rendered-page/replay-ui-preview source presentation original trusted)
                streams (rendered-page/replay-streams source preview original trusted)]

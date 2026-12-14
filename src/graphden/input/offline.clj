@@ -241,8 +241,9 @@
                picked (picker/replay source compatibility original)
                private-refs (form-captures/replay-private-references source picked original trusted)
                private-values (form-captures/replay-remaining-private-values source private-refs original trusted)
-               refinements (form-captures/replay-refinement-values source private-values original trusted)]
-           (form-captures/replay-empty-inputs source refinements original trusted)))
+               refinements (form-captures/replay-refinement-values source private-values original trusted)
+               named (form-captures/replay-empty-inputs source refinements original trusted)]
+           (execution-inputs/replay-signed-counts source named original trusted)))
       inherited)))
 
 

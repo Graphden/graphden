@@ -63,6 +63,102 @@
         (assoc original :stamp stamp)))))
 
 
+(def ^:private take-id (ids/fn-id "core.collections" :take))
+(def ^:private count-port (ids/slot-id take-id :count))
+(def ^:private integer (ids/primitive-fn-id :int))
+
+
+(defn- original-count-input
+  [writer owner field graph]
+  (let [name (keyword (:name field))
+        entries (surface/surface-entries owner graph)
+        reader (some #(when (and (= owner (:fn-id %)) (= (:id field) (:slot-id %))
+                                 (empty? (:uses %)) (empty? (:callbacks %))) %)
+                     (:readers (routes/supplied-reader-ownership graph owner name)))
+        supplied #(surface/translate-arguments entries {name %})
+        token (Object.)]
+    (and (= [take-id] (get-in graph [:fn-map owner :parent-ids]))
+         (empty? (get-in graph [:children-by-fn owner]))
+         (= writer (get-in graph [:binding-by-fn-slot [owner count-port] :id]))
+         (= (:id field) (lookups/effective-reader-slot-id owner count-port graph))
+         reader
+         (every? #(routes/archived-supplied-read? graph owner (supplied %) (:id field) % [] reader)
+                 [token nil]))))
+
+
+(defn- clamped-count
+  [plan owner writer field stamp]
+  (let [ensure (ids/fn-id "core.logic" :ensure-type)
+        maximum (ids/fn-id "core.arithmetic" :max)
+        cons-id (ids/fn-id "core.collections" :cons)
+        ref #(hash-map :expression-kind "ref" :ref-fn-id % :value-present false)
+        value #(hash-map :expression-kind "value" :value % :value-present true)
+        edge (fn [scope port data]
+               (merge {:id (migration/derived-id :archived-signed-count-clamp writer scope port)
+                       :fn-id owner :scope-path scope :target-path [port]}
+                      data))
+        max-row (edge [writer] (ids/slot-id ensure :value) (ref maximum))
+        max-scope [writer (:id max-row)]
+        cons-row (edge max-scope (ids/slot-id maximum :nums) (ref cons-id))
+        cons-scope (conj max-scope (:id cons-row))
+        added [max-row cons-row
+               (edge [writer] (ids/slot-id ensure :type) (value [:refine :int [:>= 0]]))
+               (edge cons-scope (ids/slot-id cons-id :coll) (value [0]))
+               (edge cons-scope (ids/slot-id cons-id :item)
+                     {:expression-kind "projection" :value-present false
+                      :projection-scope-path [] :projection-path [field]})]
+        rewrite (fn [id-key rows]
+                  (mapv #(if (= writer (id-key %)) (merge (assoc % :type-override-fn-id nil) (ref ensure)) %)
+                        rows))]
+    (-> plan
+        (update-in [:additions :input-binding] #(into (rewrite :id %) added))
+        (update-in [:additions :input-binding-version]
+                   #(into (rewrite :input-binding-id %) (map (partial ordinary/projection-version stamp)) added))
+        (update-in [:mapping :binding-origins] into
+                   (map (fn [{:keys [id scope-path target-path]}] [[[owner scope-path] target-path] id])) added))))
+
+
+(defn- replay-signed-count
+  [source plan {:keys [graph cuts latest]} trusted stamps {:keys [id fn-id] :as writer}]
+  (let [index (ordinary/index-target source plan)
+        record (get-in index [:fns fn-id :input-type-fn-id])
+        [field & more] (into [] (comp (map #(get-in index [:fields (:slot-id %)]))
+                                      (filter #(= [count-port integer] ((juxt :source-slot-id :type-fn-id) %))))
+                             (get-in index [:members record]))
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        row (get-in index [:by-id id])]
+    (if (and field (empty? more) stamp
+             (= [fn-id [] [count-port] nil integer]
+                (mapv row [:fn-id :scope-path :target-path :expression-kind :type-override-fn-id]))
+             (every? #(original-count-input id fn-id field (graph %))
+                     (conj (vec (subseq cuts >= (:change-revision stamp) < latest)) latest)))
+      (try
+        (let [candidate (clamped-count plan fn-id id (:id field) stamp)
+              stored (ordinary/index-target source candidate)
+              {:keys [analysis]} (compile/compile-stored (view/collect-frozen fn-id stored) fn-id trusted)
+              limit (get-in analysis [:public-input :routes [(keyword (:name field))]])]
+          (if (= [[[fn-id []] [(:id field)]] :int true] ((juxt :address :type :whole-bindable?) limit))
+            candidate plan))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan (throw error))))
+      plan)))
+
+
+(defn replay-signed-counts
+  "Keep an archived signed take input. The native count is clamped at
+   its read, where all nonpositive counts produce the same empty list."
+  [source plan history trusted]
+  (let [stamps {:branch (get-in source [:branch 0 :id])
+                :writers (group-by :binding-id (:binding-version source))
+                :functions (group-by :fn-id (:fn-version source))}
+        candidates (filter #(and (= [count-port integer false nil]
+                                    (mapv % [:slot-id :type-override-fn-id :value-present :ref-fn-id]))
+                                 (not-any? % [:resolver-fn-id :required :terminal :list-append :list-closed]))
+                           (:binding source))]
+    (reduce #(replay-signed-count source %1 history trusted stamps %2) plan candidates)))
+
+
 (defn- replay-argument
   [source plan history uses owner argument caller]
   (if-let [{:keys [sites stamp]} (archived-argument source history owner argument caller)]

@@ -25,7 +25,7 @@
 ;; Execution-list and history callbacks declare :fn-id but read the
 ;; logical ID from the request's query string.
 (def ^:private method-envelope-parameters
-  #{#{:request :storage-query} #{:request :storage-query :fn-id}})
+  #{#{:request :storage-query} #{:request :storage-query :fn-id} #{:request :default}})
 (def ^:dynamic ^:private *application-request* nil)
 
 
@@ -155,7 +155,8 @@
     (when-not (and handler (empty? others)) (reject! owner))
     (let [ring (with-meta (fn [_]
                             (when-not *application-request* (reject! owner))
-                            (handler {:request *application-request* :storage-query backend}))
+                            (handler (cond-> {:request *application-request*}
+                                       (some #{:storage-query} parameters) (assoc :storage-query backend))))
                  (meta handler))]
       (into [path (assoc-in methods [method key] ring)] children))))
 

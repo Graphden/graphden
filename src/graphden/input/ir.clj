@@ -624,6 +624,7 @@
             (and (types/union-type? expected)
                  (contains? #{#{:input-stream :jsonb} #{:null [:map :keyword :any]} #{:null [:map [:union :keyword :text] :any]} #{:null [:map :any :any]}
                               #{:null [:map :any :any] [:list :any]}
+                              #{:null [:map :any :any] [:list :any] [:set :any]}
                               #{:null [:map :keyword :any] [:list :any]}}
                             (set (types/union-members expected))))
             (jsonb-scalar-union? expected)
@@ -1481,23 +1482,25 @@
           records)))
 
 
-(defn- selected-request-map?
+(defn- selected-lookup-record?
   [analysis expressions scopes dictionary-selections
    {:keys [address kind trigger expected-type additional-types]}]
   (when (and (= [:container-type :container-materialization] [kind trigger]) (empty? additional-types))
     (let [[scope path] address
           {:keys [base-fn-id root-entry argument-paths]} (get scopes scope)
           get-in-id (ids/fn-id "core.collections" :get-in)
+          {port :argument native-path :path} (lookup-abi/collection-argument root-entry 'a)
           {:keys [op type]} (expressions address)
           arms (set (types/union-members expected-type))
           dictionary (first (disj arms :null))]
-      (and (= get-in-id base-fn-id)
-           (= {:argument :map :path path} (lookup-abi/collection-argument root-entry 'a))
-           (= path (:map argument-paths))
-           (list-domain/native? analysis scopes scope get-in-id (:args root-entry) :any #{})
-           (= #{:null dictionary} arms) (types/map-type? dictionary)
-           (= :any (types/map-val dictionary)) (types/type-var? (types/map-key dictionary))
-           (= :read op) (= {:uri :text} type)
+      (and port (= path native-path (argument-paths port))
+           (list-domain/native? analysis scopes scope base-fn-id (:args root-entry) :any #{})
+           (= :read op) (validatable-record? type)
+           (every? #(or (= :any %) (validator/shallow-type? %)) (vals type))
+           (or (= expected-type type)
+               (and (= get-in-id base-fn-id) (= {:uri :text} type)
+                    (= #{:null dictionary} arms) (types/map-type? dictionary)
+                    (= :any (types/map-val dictionary)) (types/type-var? (types/map-key dictionary))))
            (dictionary-selections (checked-projection-source analysis expressions address type #{}))))))
 
 
@@ -1553,7 +1556,7 @@
                 (and (= :container-type kind) (seq (:decoded-fields (native-records address))))
                 (assoc-in plan [:value-obligations address] [(native-records address)])
 
-                (selected-request-map? analysis expressions scopes dictionary-selections entry)
+                (selected-lookup-record? analysis expressions scopes dictionary-selections entry)
                 (assoc-in plan [:value-obligations address] [(get-in expressions [address :type])])
 
                 (and (= :container-type kind)

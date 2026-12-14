@@ -291,7 +291,7 @@
 ;; The package loader pairs each base-fn declared in this module's
 ;; `fns.edn` with its impl by looking up this map (keyword name -> impl).
 (def impls
-  {:get-entity get-entity
+  {:get-entity {:impl get-entity :materialized-result? true}
    :delete-entity delete-entity
    :revive-entity revive-entity
    :query-entities {:impl query-entities-fn :taint-propagate? true}

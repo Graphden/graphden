@@ -106,8 +106,9 @@
         expressions {source {:op :invoke :type domain} address {:op :read :source source :type domain}}
         obligation {:kind :container-type :trigger :container-materialization :address address
                     :expected-type [:union :null [:map (variables/type-in-scope scope 'a) :any]]}
-        check #'ir/selected-request-map?]
+        check #'ir/selected-lookup-record?]
     (is (check analysis expressions {scope native} #{source} obligation))
+    (is (check analysis expressions {scope native} #{source} (assoc obligation :expected-type domain)))
     (is (not (check analysis expressions {scope native} #{} obligation)))
     (is (not (check analysis expressions {scope native} #{source}
                     (assoc obligation :expected-type [:union :null [:map :text :any]]))))
@@ -115,6 +116,17 @@
                     {scope native} #{source} obligation)))
     (let [request {:uri "/api/entities/fn" :path-params {:type "fn"}}]
       (is (identical? request ((validator/build domain) request))))))
+
+
+(deftest captured-form-data-keeps-the-declared-collection-check
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        domain [:union :null [:list :any] [:map :any :any] [:set :any]]
+        check (validator/build domain)
+        unread (lazy-seq (throw (ex-info "Form-data elements were forced" {})))]
+    (is (= domain (#'ir/field-read-type {} address domain :read)))
+    (is (identical? unread (check unread)))
+    (is (= #{:selected} (check #{:selected})))
+    (is (thrown? clojure.lang.ExceptionInfo (check "not form data")))))
 
 
 (deftest projected-defaults-read-one-cell-on-demand

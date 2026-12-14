@@ -7,6 +7,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
@@ -158,16 +159,17 @@
   [ctx owner trusted compile-stored]
   (when-let [[handler occurrences] (routes owner)]
     (try
-      (when-let [proof (candidate ctx owner handler occurrences)]
-        (when-let [result (context/call-with-types ctx #(result-descriptor ctx))]
-          (when-let [{:keys [invoke signature]} (prepare-extractor ctx proof trusted compile-stored)]
-            (when-let [prepared (replace-extractor ctx proof result)]
-              {:context prepared
-               :private-field (:arg proof)
-               :trusted (assoc trusted extractor
-                               {:signature signature
-                                :impl (fn [thunks runtime]
-                                        (invoke (input/record-view {:arg (input/field-cell (:arg thunks))}) runtime))})}))))
+      (let [ctx (update ctx :bindings #(update-vals % rows/normalize))]
+        (when-let [proof (candidate ctx owner handler occurrences)]
+          (when-let [result (context/call-with-types ctx #(result-descriptor ctx))]
+            (when-let [{:keys [invoke signature]} (prepare-extractor ctx proof trusted compile-stored)]
+              (when-let [prepared (replace-extractor ctx proof result)]
+                {:context prepared
+                 :private-field (:arg proof)
+                 :trusted (assoc trusted extractor
+                                 {:signature signature
+                                  :impl (fn [thunks runtime]
+                                          (invoke (input/record-view {:arg (input/field-cell (:arg thunks))}) runtime))})})))))
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
           (throw error))))))

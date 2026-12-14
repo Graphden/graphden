@@ -69,23 +69,3 @@
   (let [schema (into [:union] (repeat 9000 :text))]
     (is (= :field-type-receipt-budget
            (failure #(receipt/entries [receipt/tag [[(str (random-uuid)) (str (ids/primitive-fn-id :any)) (str (random-uuid)) 0 schema]]]))))))
-
-
-(deftest renamed-html-reasons-keep-the-positional-domain-only-for-the-original-source
-  (let [reason (ids/slot-id (ids/fn-id "web.crud" :html-error-response) :reason)
-        text (ids/primitive-fn-id :text)]
-    (doseq [[owner alias] [[:_delete-err-pkg-guard :pkg-guard-reason]
-                           [:_delete-err-fn-in-use :fn-in-use-reason]
-                           [:_delete-err-ns-non-empty :ns-non-empty-reason]
-                           [:_seq-remove-err-pkg :pkg-reason]]]
-      (let [input (random-uuid)
-            field (ids/slot-id (ids/fn-id "web.crud" owner) alias)
-            member (ids/fn-slot-id input field)
-            token [:graphden.input/field-abi-revision-v1 (str field)]
-            row {:id input :constraint [receipt/tag [[(str field) (str text) (str member) 0 token]]]}
-            memberships [{:id member :fn-id input :slot-id field :position 0}]
-            slot {:id field :name (name alias) :type-fn-id text :source-slot-id reason :required false}
-            checked #(receipt/checked row memberships {field %} ids/primitive-fn-id)]
-        (is (= :any (receipt/decode (get (checked slot) field) identity (constantly nil))))
-        (is (= :field-type-receipt-mismatch (failure #(checked (assoc slot :source-slot-id (random-uuid))))))
-        (is (= :field-type-receipt-mismatch (failure #(checked (assoc slot :required true)))))))))

@@ -728,66 +728,6 @@
       original)))
 
 
-(defn- reads-renamed-reason?
-  [graph owner alias reader]
-  (let [slot (:slot-id reader)
-        observe #(get (list-input-reads graph owner % #{slot}) slot)
-        marker (Object.)]
-    (and (= {:names [alias] :accepted #{alias}} (surface/surface-names owner graph))
-         (every? (fn [args]
-                   (let [{observed :reader origin :origin} (observe args)]
-                     (and (= reader observed)
-                          (if (contains? args alias)
-                            (and (= [:supplied slot] ((juxt :kind :input-key) origin))
-                                 (identical? (args alias) (:value origin)))
-                            (= :absent (:kind origin))))))
-                 [{} {alias nil} {alias false} {alias marker} {:reason true}
-                  (array-map :reason true alias marker) (array-map alias marker :reason true)]))))
-
-
-(defn- html-reason-alias
-  "Only direct leaf renames with the original empty writer may reuse the parent's positional read."
-  [{:keys [graph declarations versions member-versions list-rows] :as ctx} owner reader]
-  (let [reason (ids/slot-id html-error-response :reason)
-        [member & others] (get-in graph [:fn-slots-by-fn owner])
-        field (get-in graph [:slot-map (:slot-id member)])
-        alias (keyword (:name field))
-        definition (declarations owner)
-        owner-row (get-in graph [:fn-map owner])
-        pin (get-in graph [:binding-by-fn-slot [owner reason]])
-        [birth & later] (published-owner-stamps ctx owner)
-        [version & more] (member-versions (:id member))
-        stamp (juxt :branch-id :change-id :change-revision :deleted-at)
-        shape (juxt :fn-id :slot-id :position :input-default)]
-    (when (and field (empty? others) (= reason (:source-slot-id field))
-               (= :any (:after (history/revision field))) (domain-entry graph member)
-               (= [html-error-response] (:parent-ids owner-row))
-               (= "web.crud" (:namespace definition) (get-in graph [:namespace-paths (:namespace-id owner-row)]))
-               (= owner (ids/fn-id "web.crud" (:name owner-row)))
-               (= :html-error-response (:parent definition)) (= {:as alias} (get-in definition [:args :reason]))
-               (= (:id field) (ids/slot-id owner alias)) (= (:id member) (ids/fn-slot-id owner (:id field)))
-               (not-any? :org-id [member field owner-row])
-               (nil? (get-in graph [:binding-by-fn-slot [owner (:id field)]]))
-               birth (empty? later) version (empty? more) (nil? (:input-default member))
-               (= (shape member) (shape version))
-               pin (false? (:value-present pin)) (plain-form-pin? ctx reason pin (list-rows (:id pin)))
-               (= (stamp birth) (stamp version) (stamp (first (versions (:id pin)))))
-               (reads-renamed-reason? graph owner alias reader))
-      [(:id pin) {:owner owner :field (:id field)}])))
-
-
-(defn- project-reasons
-  [plan aliases]
-  (let [rewrite (fn [key rows]
-                  (mapv (fn [row]
-                          (if-let [{:keys [field]} (aliases (key row))]
-                            (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [field])
-                            row)) rows))]
-    (-> plan
-        (update-in [:additions :input-binding] (partial rewrite :id))
-        (update-in [:additions :input-binding-version] (partial rewrite :input-binding-id)))))
-
-
 (defn- install-html-error-inputs
   [{:keys [graph declarations paths descendants birth last-birth] :as ctx} plan]
   (let [owner html-error-response
@@ -832,17 +772,9 @@
                 resolved (into #{} (filter (fn [fn-id]
                                              (every? (fn [{:keys [slot-id]}]
                                                        (or (fields slot-id) (nil? (get-in graph [:slot-map slot-id :source-slot-id]))))
-                                                     (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage fn-id))))) roots)
-                reason (ids/slot-id owner :reason)
-                reader (originals (get-in graph [:slot-map reason :source-slot-id]))
-                ancestors (into #{} (mapcat #(rest (lineage %))) roots)
-                aliases (into {} (keep #(html-reason-alias ctx % reader)) (remove ancestors roots))
-                resolved (into resolved (map :owner) (vals aliases))
-                projected (install-template-projections plan owners stamps projections resolved)]
-            (if (or (empty? aliases) (identical? projected plan))
-              (install-html-error-domains ctx projected plan fields readers)
-              (install-html-error-domains ctx (project-reasons projected aliases) plan
-                                          (into fields (map (juxt :field (constantly :reason))) (vals aliases)) readers)))
+                                                     (mapcat #(get-in graph [:fn-slots-by-fn %]) (lineage fn-id))))) roots)]
+            (install-html-error-domains ctx (install-template-projections plan owners stamps projections resolved)
+                                        plan fields readers))
           plan))
       plan)))
 
@@ -1152,5 +1084,5 @@
                    (install-configuration-outcome ctx)
                    (install-response-signature ctx)
                    (response-defaults ctx)
-                   (install-html-error-inputs (assoc ctx :member-versions (group-by :fn-slot-id (:fn-slot-version source)))))))))
+                   (install-html-error-inputs ctx))))))
       plan)))

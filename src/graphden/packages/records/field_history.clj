@@ -69,11 +69,6 @@
            :parse-service-from-form function-reader :parse-service-create-from-form service-field})))
 
 
-(def ^:private error-reason-alias
-  {:before :text :before-id (ids/primitive-fn-id :text) :after :any
-   :before-required false :source (field "web.crud" :html-error-response :reason)})
-
-
 (def ^:private field-revisions
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
@@ -143,10 +138,6 @@
    (field "web.crud" :html-error-response :reason)
    {:before :text :before-id (ids/primitive-fn-id :text) :after :any
     :before-required true :after-required false :source #uuid "c8f0439c-21ef-535c-b834-f022fb2f79c7"}
-   (field "web.crud" :_delete-err-fn-in-use :fn-in-use-reason) error-reason-alias
-   (field "web.crud" :_delete-err-pkg-guard :pkg-guard-reason) error-reason-alias
-   (field "web.crud" :_delete-err-ns-non-empty :ns-non-empty-reason) error-reason-alias
-   (field "web.crud" :_seq-remove-err-pkg :pkg-reason) error-reason-alias
    (field "web.crud" :html-action-response :result)
    {:before :_partial-response-shape :before-id (ids/fn-id "web.crud" :_partial-response-shape)
     :after [:union :null [:map :any :any]] :before-required true :after-required false

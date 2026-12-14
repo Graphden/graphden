@@ -67,8 +67,7 @@
    (let [{:keys [parameters parameter-surface call-sites external-addresses capture-sources type scope]} (get closures address)
          parameter (first parameters)
          nodes (get-in parameter-surface [:root :fields])
-         node (first nodes)
-         leaves (when node (remove :fields (tree-seq :fields :fields node)))
+         leaves (mapcat #(remove :fields (tree-seq :fields :fields %)) nodes)
          expression (get expressions address)]
      (and (= 1 (count parameters))
           (= 1 (count (types/fn-args type)))
@@ -83,8 +82,8 @@
           (empty? capture-sources)
           (seq call-sites) (every? #(inside-callback? scope (:address %)) call-sites)
           (if parameter-surface
-            (and (= 1 (count nodes)) (= parameter (:name node))
-                 (guarded-node? expressions node element)
+            (and (seq nodes)
+                 (every? #(and (= parameter (:name %)) (guarded-node? expressions % element)) nodes)
                  (= (frequencies (map :address leaves)) (frequencies (map :address call-sites))))
             (and (not (types/record-type? element)) (validatable? element)
                  (every? #(= parameter (:name %)) call-sites)

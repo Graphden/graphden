@@ -291,15 +291,18 @@
 
 
 (defn immutable-slot
-  [row resolve-type]
-  (let [id (when (= :slot (:kind row)) (revision-id row))
-        matched (some #(when (and % (= (:type-fn-id row) (resolve-type (:after %)))
-                                  (or (not= (:before %) (:after %)) (not (contains? % :after-required))
-                                      (= (:required row) (:after-required %)))) %)
-                      [(later-revisions id) (revisions id)])]
-    (if-let [{:keys [before after descriptions before-required after-required]} matched]
-      (with-meta (cond-> (assoc row :type-fn-id (resolve-type before))
-                   (and (some? before-required) (= after-required (:required row))) (assoc :required before-required)
-                   (and descriptions (= (:id row) id) (= (:description row) (second descriptions))) (assoc :description (first descriptions)))
-        (assoc (meta row) ::logical-type after))
-      row)))
+  ([row resolve-type]
+   (immutable-slot row resolve-type nil))
+  ([row resolve-type declared]
+   (let [id (when (= :slot (:kind row)) (revision-id row))
+         matched (some #(when (and % (or (nil? declared) (= declared (:after %)))
+                                   (= (:type-fn-id row) (resolve-type (:after %)))
+                                   (or (not= (:before %) (:after %)) (not (contains? % :after-required))
+                                       (= (:required row) (:after-required %)))) %)
+                       [(later-revisions id) (revisions id)])]
+     (if-let [{:keys [before after descriptions before-required after-required]} matched]
+       (with-meta (cond-> (assoc row :type-fn-id (resolve-type before))
+                    (and (some? before-required) (= after-required (:required row))) (assoc :required before-required)
+                    (and descriptions (= (:id row) id) (= (:description row) (second descriptions))) (assoc :description (first descriptions)))
+         (assoc (meta row) ::logical-type after))
+       row))))

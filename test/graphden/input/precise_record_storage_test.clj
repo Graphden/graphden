@@ -39,6 +39,21 @@
     (is (= domain (history/logical-body (history/resolve-token (history/token slot)))))))
 
 
+(deftest response-record-keeps-the-authored-header-revision
+  (let [field (ids/slot-id (ids/fn-id "core.system" :ring-response-shape) :headers)
+        text-map (ids/fn-id "core.refinements" :text-map)
+        revisions [[[:union :null [:map [:union :keyword :text] :text]] [history/tag (str field)]]
+                   [[:union :null [:map :any :any]] [history/tag (str field) 2]]]]
+    (doseq [[domain token] revisions]
+      (let [rows (parse/parse-fn-def {:namespace "core.system" :name :ring-response-shape
+                                      :type {:headers domain}}
+                                     {:text-map text-map})
+            slot (some #(when (= field (:id %)) %) rows)]
+        (is (= text-map (:type-fn-id slot)))
+        (is (= token (history/token slot)))
+        (is (= domain (history/logical-body (history/resolve-token (history/token slot)))))))))
+
+
 (deftest action-result-admits-partial-maps-under-its-historical-field
   (let [field (ids/slot-id (ids/fn-id "web.crud" :html-action-response) :result)
         source (ids/slot-id (ids/fn-id "web.crud" :_action-status) :result)

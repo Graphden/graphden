@@ -117,7 +117,7 @@
                                 (not-any? some? (map row [:required :terminal :resolver-fn-id :public-name]))
                                 (= (:type-override-fn-id row) (:type-fn-id (fields field)))
                                 (= [(name k) false (ids/primitive-fn-id :any)]
-                                   (mapv public [:name :required :type-fn-id]))
+                                   ((juxt :name :required :type-fn-id) public))
                                 (if (aliases k)
                                   (and (= field (:source-slot-id alias)) (nil? (:expression-kind (port preview field))))
                                   (= "ref" (:expression-kind (port preview field))))))) options)

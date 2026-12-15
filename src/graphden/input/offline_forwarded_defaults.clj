@@ -69,20 +69,18 @@
       members)))
 
 
-(defn replay
-  "Add exact defaults to the copied memberships and keep immutable slots."
-  [source plan index]
-  (let [pending (into #{} (keep #(when (= :rename-projection-required (:code %)) (:id %))) (:exceptions plan))
-        candidates (filter (fn [[owner]] (and (pending owner) (not (established? index owner)))) declarations)
-        fields (into {} (keep (partial declaration index)) candidates)
-        origins (get-in plan [:mapping :memberships])
+(defn install-defaults
+  "Retarget copied memberships and their scoped references as one change.
+   Return nil when an original membership or version cannot be authenticated."
+  [source plan index fields]
+  (let [origins (get-in plan [:mapping :memberships])
         members (filterv (fn [{:keys [id slot-id]}]
                            (when-let [field (fields slot-id)]
                              (or (not= slot-id (:id field)) (contains? origins id))))
                          (get-in plan [:additions :fn-slot]))
         member-ids (into #{} (map :id) members)]
-    (if (and (seq fields) (= (set (keys fields)) (set (map :slot-id members)))
-             (verified-members? source plan index members))
+    (when (and (seq fields) (= (set (keys fields)) (set (map :slot-id members)))
+               (verified-members? source plan index members))
       (let [replacements (into {} (keep (fn [[old {:keys [id]}]] (when (not= old id) [old id]))) fields)
             retarget #(mapv (fn [id] (get replacements id id)) %)
             member (fn [row id]
@@ -93,13 +91,23 @@
                       (cond-> row
                         (some replacements (:target-path row)) (update :target-path retarget)
                         (some replacements (:projection-path row)) (update :projection-path retarget)))]
-        {:owners (into #{} (keep (fn [[owner field]] (when (fields field) owner))) fields-by-owner)
-         :plan (-> plan
-                   (update-in [:additions :slot] into (map fields (keys replacements)))
-                   (update-in [:additions :fn-slot] #(mapv (fn [row] (member row :id)) %))
-                   (update-in [:additions :fn-slot-version] #(mapv (fn [row] (member row :fn-slot-id)) %))
-                   (update-in [:additions :input-binding] #(mapv binding %))
-                   (update-in [:additions :input-binding-version] #(mapv binding %))
-                   (update-in [:mapping :binding-origins]
-                              #(into {} (map (fn [[[scope path] id]] [[scope (retarget path)] id])) %)))})
+        (-> plan
+            (update-in [:additions :slot] into (map fields (keys replacements)))
+            (update-in [:additions :fn-slot] #(mapv (fn [row] (member row :id)) %))
+            (update-in [:additions :fn-slot-version] #(mapv (fn [row] (member row :fn-slot-id)) %))
+            (update-in [:additions :input-binding] #(mapv binding %))
+            (update-in [:additions :input-binding-version] #(mapv binding %))
+            (update-in [:mapping :binding-origins]
+                       #(into {} (map (fn [[[scope path] id]] [[scope (retarget path)] id])) %)))))))
+
+
+(defn replay
+  "Add exact defaults to the copied memberships and keep immutable slots."
+  [source plan index]
+  (let [pending (into #{} (keep #(when (= :rename-projection-required (:code %)) (:id %))) (:exceptions plan))
+        candidates (filter (fn [[owner]] (and (pending owner) (not (established? index owner)))) declarations)
+        fields (into {} (keep (partial declaration index)) candidates)]
+    (if-let [candidate (install-defaults source plan index fields)]
+      {:owners (into #{} (keep (fn [[owner field]] (when (fields field) owner))) fields-by-owner)
+       :plan candidate}
       {:owners #{} :plan plan})))

@@ -10,6 +10,7 @@
     [graphden.input.offline-annotations :as annotations]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-branch-chain :as branch-chain]
+    [graphden.input.offline-branch-inputs :as branch-inputs]
     [graphden.input.offline-branch-rows :as branch-rows]
     [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
@@ -377,8 +378,9 @@
                          forwarded (forwarded-inputs/replay source paired original with-schema trusted)
                          assets (cdn-script/replay source forwarded original with-schema trusted)
                          services (service-indexes/replay source assets original with-schema trusted)
-                         popover (service-popover/replay source services original with-schema trusted)]
-                     (history-revision/replay source popover original with-schema trusted)))
+                         popover (service-popover/replay source services original with-schema trusted)
+                         history-inputs (history-revision/replay source popover original with-schema trusted)]
+                     (branch-inputs/replay source history-inputs original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -44,6 +44,14 @@
     (into #{} (keep (fn [{:keys [reader origin]}] (when (origin? origin) reader))) (:reads trace))))
 
 
+(defn- supplied-sites
+  [trace marker]
+  (when (:complete? trace)
+    (into #{} (keep (fn [{:keys [reader origin]}]
+                      (when (supplied marker origin) [reader (:input-key origin)])))
+          (:reads trace))))
+
+
 (defn- archived-reads
   [trace markers alias name original]
   (if original
@@ -55,15 +63,16 @@
                     (readers (trace (update-vals markers (constantly nil))) accepts?)))
         omitted))
     (when-let [marker (markers name)]
-      (let [selected (readers (trace markers) (partial supplied marker))
-            absent? #(= :absent (:kind %))
-            missing (readers (trace {}) absent?)
-            {:keys [input-key]} (some #(when (supplied marker (:origin %)) (:origin %)) (:reads (trace markers)))
-            nil-sites (readers (trace {name nil}) #(and (supplied nil %) (= input-key (:input-key %))))]
-        (when (and (seq selected) missing nil-sites
-                   (every? missing selected) (every? nil-sites selected)
-                   (= selected (readers (trace {name marker}) (partial supplied marker))))
-          selected)))))
+      ;; V1 can translate one name to several distinct physical input keys.
+      ;; Check each reader with its own key, including an explicit nil.
+      (let [selected (supplied-sites (trace markers) marker)
+            absent (readers (trace {}) #(= :absent (:kind %)))
+            nil-sites (supplied-sites (trace (update-vals markers (constantly nil))) nil)]
+        (when (and (seq selected) absent nil-sites
+                   (= selected (supplied-sites (trace {name marker}) marker)
+                      (supplied-sites (trace {name nil}) nil))
+                   (every? nil-sites selected) (every? (comp absent first) selected))
+          (set (map first selected)))))))
 
 
 (defn- native-port?
@@ -81,17 +90,36 @@
       (disj seen source))))
 
 
+(defn- item-site
+  [graph index owner scope {:keys [fn-id item-id item-position slot-id list-slot-id item-owner name]}]
+  (let [row (get-in index [:by-id item-id])
+        [binding] (:scope-path row)
+        holder (get-in index [:by-id binding])
+        item (some #(when (= item-id (:id %)) %) (get-in graph [:items-by-binding binding]))
+        input (get-in index [:fns (:ref-fn-id holder) :input-type-fn-id])
+        operand (filter #(= item-position (:position %)) (get-in index [:members input]))]
+    (when (and item (= item-position (:position item))
+               (= fn-id item-owner (:fn-id row) (:fn-id holder))
+               (= name (get-in item [:value :as]))
+               (= ["ref" [] [list-slot-id]] (mapv holder [:expression-kind :scope-path :target-path]))
+               (= 1 (count operand)) (= [(:slot-id (first operand))] (:target-path row))
+               (= ["projection" [binding] [] [slot-id]]
+                  (mapv row [:expression-kind :scope-path :projection-scope-path :projection-path])))
+      [[owner (conj scope binding)] (:target-path row)])))
+
+
 (defn- authored-site
-  [graph analysis owner trusted list-uses candidates {:keys [uses slot-id callbacks item-id fn-id] :as reader}]
-  (when (and (empty? callbacks) (nil? item-id))
-    (let [[scope] (scoped/replay-address list-uses [uses [slot-id]])
-          assignments
-          (for [field (conj (set (routes/native-reader-slots graph reader)) slot-id)
-                :let [address [[owner scope] [field]]]
-                :when (and (candidates address) (native-port? analysis trusted address))]
-            address)]
-      (when (and (= fn-id (get-in analysis [:scopes scope :fn-id])) (= 1 (count assignments)))
-        (first assignments)))))
+  [graph analysis owner trusted list-uses candidates item-index {:keys [uses slot-id callbacks item-id fn-id] :as reader}]
+  (let [[scope] (scoped/replay-address list-uses [uses [slot-id]])]
+    (when (and (empty? callbacks) (= fn-id (get-in analysis [:scopes scope :fn-id])))
+      (if item-id
+        (when item-index (item-site graph item-index owner scope reader))
+        (let [assignments
+              (for [field (conj (set (routes/native-reader-slots graph reader)) slot-id)
+                    :let [address [[owner scope] [field]]]
+                    :when (and (candidates address) (native-port? analysis trusted address))]
+                address)]
+          (when (= 1 (count assignments)) (first assignments)))))))
 
 
 (defn- same-writer?
@@ -105,23 +133,39 @@
 
 
 (defn- checked-port?
-  [graph index analysis owner trusted list-uses projection-reads trace markers [alias current name]]
+  [graph index analysis owner trusted list-uses projection-reads trace markers complete? [alias current name]]
   (let [source [[owner []] [current]]
         before (get-in graph [:binding-by-fn-slot [owner alias]])
         original (archived-reads trace markers alias name before)
-        readers (consumer-sites projection-reads source)
+        readers (cond-> (consumer-sites projection-reads source) complete? (conj source))
         compiled (set (filter #(or (empty? (projection-reads %)) (native-port? analysis trusted %)) readers))
-        wanted (set (map (partial authored-site graph analysis owner trusted list-uses readers) original))
+        wanted (set (map (partial authored-site graph analysis owner trusted list-uses readers (when complete? index)) original))
         root-field (descriptor/find-node (get-in analysis [:scopes [] :configured-contract]) [current])
         public (get-in analysis [:public-input :routes [name]])]
-    (and (seq original) (not (wanted nil)) (= (count original) (count wanted)) (= compiled wanted)
+    (and (seq original) (not (contains? wanted nil)) (= (count original) (count wanted)) (= compiled wanted)
          (if before
            (same-writer? index analysis source before)
            (and (= [:input-field true source] ((juxt :kind :whole-bindable? :address) public))
                 (nil? (:default-source root-field)) (nil? (:default root-field)))))))
 
 
-(defn- checked?
+(defn- all-ports
+  [graph owner analysis names replacements]
+  (let [public (mapv (fn [name]
+                       (let [field (get-in analysis [:public-input :routes [name] :origin-field-id])]
+                         [field field name])) names)
+        inherited (for [parent (rest (lookups/inheritance-chain* owner graph))
+                        {:keys [slot-id]} (get-in graph [:fn-slots-by-fn parent])
+                        :let [field (get-in graph [:slot-map slot-id])]
+                        :when (:source-slot-id field)]
+                    [slot-id (get replacements slot-id slot-id) (keyword (:name field))])]
+    (into public inherited)))
+
+
+(defn checked?
+  "Check specific forwarded ports or pass a map of old to current field IDs
+   to verify the full named interface and
+   inherited writers, including native root operands and list items."
   [graph index owner ports list-uses with-original trusted]
   (try
     (let [analysis (:analysis (compile/compile-stored (view/collect-frozen owner index) owner trusted))
@@ -133,11 +177,15 @@
            (with-original
              (fn []
                (let [names (:names (surface/surface-names owner graph))
+                     complete? (map? ports)
+                     selected (if complete? (all-ports graph owner analysis names ports) ports)
                      entries (surface/surface-entries owner graph)
                      markers (zipmap names (repeatedly #(Object.)))
                      trace (memoize #(routes/forwarding-origin-index graph owner (surface/translate-arguments entries %)))]
                  (and (= names compiled)
-                      (every? (partial checked-port? graph index analysis owner trusted list-uses reads trace markers) ports)))))))
+                      (seq selected) (every? (comp uuid? first) selected)
+                      (every? (partial checked-port? graph index analysis owner trusted list-uses reads trace markers complete?)
+                              selected)))))))
     (catch clojure.lang.ExceptionInfo error
       (if (contains? #{"input" "compile" "types" "graphden.input.source-env-routes"}
                      (some-> error ex-data :type namespace))

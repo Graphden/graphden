@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.list-builder :as lists]
+    [graphden.input.materialized-choice :as choice]
     [graphden.input.materialized-record :as materialized]
     [graphden.input.zipmap-abi :as zip]
     [graphden.packages.records.ids :as ids]))
@@ -102,6 +103,29 @@
     (is (thrown? clojure.lang.ExceptionInfo (:active (check {:active "false" :payload nil}))))
     (is (nil? (proof (assoc-in model [:expressions keys-path :value] [:active :alternate]))))
     (is (nil? (proof (assoc-in model [:analysis :scopes [reference] :bindings keys-path :reference :mode] :projection))))))
+
+
+(deftest a-fixed-zipmap-result-can-check-an-eager-list-field
+  (let [[owner target reference field] (repeatedly 4 random-uuid)
+        root [owner []]
+        producer [owner [reference]]
+        address [root [field]]
+        expected {:name :text :fns [:list [:map :keyword :any]]}
+        model (-> (with-values-list {} producer target [:name :fns] expected true)
+                  (assoc-in [:analysis :scopes [] :bindings address]
+                            {:binding-id reference :expression {:kind :ref :fn-id target}
+                             :expected-type expected :reference {:mode :value :actual-type expected}})
+                  (assoc-in [:expressions address]
+                            {:op :invoke :type expected :scope producer :target-id target :binding-id reference}))
+        vals-address [producer [(ids/slot-id (ids/fn-id "core.collections" :zipmap) :vals)]]
+        builder (get-in model [:expressions vals-address :scope])
+        functions [builder (get-in model [:scopes builder :argument-paths :item-1])]
+        model (assoc-in model [:expressions functions] {:op :literal :value [{:name :answer}]})
+        proof (fn [{:keys [analysis expressions scopes]}]
+                (choice/result-type analysis expressions scopes address expected))
+        unevaluated (lazy-seq (throw (AssertionError. "Tried to realize an unknown list")))]
+    (is (= expected (proof model)))
+    (is (nil? (proof (assoc-in model [:expressions functions :value] unevaluated))))))
 
 
 (deftest native-zipmap-read-keeps-nested-checks-shallow

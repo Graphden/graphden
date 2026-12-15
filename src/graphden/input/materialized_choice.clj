@@ -95,7 +95,7 @@
                                              (or (types/primitive? t) (= [:map :text :any] t)
                                                  (and (types/refine-type? t) (types/primitive? (types/refine-base t))
                                                       (domain/shallow-element-type? (types/refine-base t)))))) %) arms)
-                      (#{:if :try :call :reduce} construct)))
+                      (#{:if :try :call :reduce :zipmap} construct)))
                (if (= address value-address)
                  (= declared-result result)
                  (let [source-binding (get-in analysis [:scopes (second (first value-address)) :bindings value-address])]

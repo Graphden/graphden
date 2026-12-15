@@ -7,9 +7,12 @@
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.input.compile :as compiled]
+    [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
     [graphden.input.read-view :as view]
     [graphden.input.source-package-fixtures :as fixtures]
+    [graphden.input.stock-catalog :as stock-catalog]
+    [graphden.input.stock-source :as stock-source]
     [graphden.packages.loader :as loader]
     [graphden.packages.native-abi :as native]
     [graphden.packages.records.ids :as ids]
@@ -90,20 +93,33 @@
                   (is (some #(= [:rename-projection-required method-map] ((juxt :code :id) %)) (:exceptions altered))))
                 (is (empty? (:exceptions plan)) (pr-str (:exceptions plan)))
                 (when (empty? (:exceptions plan))
-                  (is (= {:status :applied} (offline/apply! base artifact)))
-                  (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
-                  (let [cold (new-ctx)
-                        frozen (view/collect storage root (tenancy/browser-source-policy storage))
-                        {:keys [invoke]} (compiled/compile-stored frozen root trusted)
-                        open (view/collect storage route (tenancy/browser-source-policy storage))
-                        run (:invoke (compiled/compile-stored open route trusted))
-                        args {:path "/open" :method "get" :items {:item-1 {:value {:handler handler}}}}
-                        result (run args cold)]
-                    (is (= before (calls-after-route-returns #(invoke {} cold))))
-                    (is (empty? @requests))
-                    (is (= before-open (calls-after-route-returns (constantly result))))
-                    (is (= [nil false {:unrelated false}] @requests))
-                    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"host callable contract"
-                          (let [[_ methods] (run (assoc-in args [:items :item-1 :value :handler] {:value "map-IFn"}) cold)]
-                            (get-in methods ["get" "handler"]))))))))))
+                  (let [branch (vs/current-branch-id storage)
+                        owners (into #{} (map :id) (concat (:fn original) (get-in plan [:additions :fn])))
+                        admission {:source-fingerprint (migration/fingerprint original)
+                                   :package-names ["core" "app-base"] :branch-id branch :owner-ids owners}
+                        catalog (stock-catalog/from-checked-artifact (offline/decode (offline/encode artifact)) admission)]
+                    (is (contains? (into #{} (map :id) (:fn catalog)) bare-type))
+                    (is (= :stock-artifact-mismatch
+                           (try (stock-catalog/from-checked-artifact (assoc artifact :target-fingerprint "changed") admission)
+                                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+                    (is (= :stock-main-branch-mismatch
+                           (try (stock-catalog/from-checked-artifact artifact (assoc admission :branch-id (random-uuid)))
+                                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+                    (is (= {:status :applied} (offline/apply! base artifact)))
+                    (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
+                    (let [reopened (vs/->VersionedStorage base branch)
+                          cold (assoc (new-ctx) :storage reopened :stock-source (stock-source/bind-catalog reopened catalog))
+                          frozen (stock-source/with-snapshot cold #(view/collect %1 root %2))
+                          {:keys [invoke]} (compiled/compile-stored frozen root trusted)
+                          open (view/collect storage route (tenancy/browser-source-policy storage))
+                          run (:invoke (compiled/compile-stored open route trusted))
+                          args {:path "/open" :method "get" :items {:item-1 {:value {:handler handler}}}}
+                          result (run args cold)]
+                      (is (= before (calls-after-route-returns #(invoke {} cold))))
+                      (is (empty? @requests))
+                      (is (= before-open (calls-after-route-returns (constantly result))))
+                      (is (= [nil false {:unrelated false}] @requests))
+                      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"host callable contract"
+                            (let [[_ methods] (run (assoc-in args [:items :item-1 :value :handler] {:value "map-IFn"}) cold)]
+                              (get-in methods ["get" "handler"])))))))))))
         (finally (sp/close storage))))))

@@ -57,3 +57,44 @@
     (is (nil? (prove (assoc-in expressions [source :binding-id] (random-uuid)) scopes)))
     (is (nil? (prove expressions (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]))))
     (is (nil? (prove expressions (assoc-in scopes [child :root-entry :effects] #{:io}))))))
+
+
+(deftest narrowed-filter-input-checks-both-branches-and-dictionary-keys
+  (let [source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+        id (ids/fn-id "core.logic" :if)
+        choice {:base-fn-id id
+                :root-entry {:fn-id id :namespace "core.logic" :name :if
+                             :args '{:test :any :then a :else b} :return '[:union a b] :effects #{}}
+                :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:test :then :else])}
+        [root first-id second-id] (repeatedly 3 random-uuid)
+        outer [root []]
+        branch [root [first-id]]
+        child [root [first-id second-id]]
+        address [outer (get-in source [:argument-paths :coll])]
+        blank [branch (get-in choice [:argument-paths :then])]
+        other [branch (get-in choice [:argument-paths :else])]
+        rows [:list [:union :null [:map :any :any]]]
+        expected [:union :null [:list [:union :null [:map :keyword :any]]]]
+        edge (fn [writer target type]
+               {:binding-id writer :expected-type type :expression {:kind :ref :fn-id target}
+                :reference {:mode :value :actual-type rows}})
+        analysis {:scopes {[] {:signature-source source :bindings {address (edge first-id id expected)}}
+                           [first-id] {:fn-id id :signature-source choice :signature {:return rows}
+                                       :bindings {blank {:expression {:kind :value :value []}}
+                                                  other (edge second-id (:base-fn-id source) rows)}}
+                           [first-id second-id] {:fn-id (:base-fn-id source) :signature-source source :signature {:return rows}}}}
+        expressions {address {:op :invoke :scope branch :target-id id :binding-id first-id :type expected}
+                     blank {:op :literal :value []}
+                     other {:op :invoke :scope child :target-id (:base-fn-id source) :binding-id second-id :type rows}}
+        scopes {outer source branch choice child source}
+        proof #(domain/nullable-realized-list-type analysis %1 %2 address expected)
+        type (proof expressions scopes)]
+    (is (= expected type))
+    (when type
+      (let [check (validator/build type)]
+        (is (= [nil {:id 1}] (check [nil {:id 1}])))
+        (is (thrown? clojure.lang.ExceptionInfo (check [{"id" 1}])))))
+    (is (nil? (proof (assoc-in expressions [blank :value] [nil]) scopes)))
+    (is (nil? (proof (assoc-in expressions [other :binding-id] first-id) scopes)))
+    (is (nil? (proof expressions (assoc-in scopes [child :root-entry :effects] #{:db}))))
+    (is (nil? (proof expressions (dissoc scopes outer))))))

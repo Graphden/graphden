@@ -108,20 +108,41 @@
            '[:list a] #{}))
 
 
+(defn- filtered-dictionaries
+  "An empty literal or an eager filter yields a realized list. Keep the
+   consuming filter's narrower key check, including nullable rows."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (= [:union :null [:list [:union :null [:map :keyword :any]]]] expected)
+             (= path [(ids/slot-id (ids/fn-id "core.hof" :filter) :coll)])
+             (native-filter? analysis scopes scope))
+    (let [rows [:list [:union :null [:map :any :any]]]
+          choice (checked-list-result-scope analysis expressions address rows expected)
+          id (ids/fn-id "core.logic" :if)
+          blank [choice [(ids/slot-id id :then)]]
+          other [choice [(ids/slot-id id :else)]]]
+      (when (and choice (native? analysis scopes choice id '{:test :any :then a :else b} '[:union a b] #{})
+                 (= [:literal []] ((juxt :op :value) (expressions blank)))
+                 (= {:kind :value :value []} (get-in analysis [:scopes (second choice) :bindings blank :expression]))
+                 (when-let [source (checked-list-result-scope analysis expressions other rows rows)]
+                   (native-filter? analysis scopes source)))
+        expected))))
+
+
 (defn nullable-realized-list-type
   "Keep a shallow element check on a fully realized native result read as an optional list."
   [analysis expressions scopes address expected]
   (when (types/union-type? expected)
     (let [result (types/strip-null expected)]
-      (when (and (types/list-type? result) (= #{:null result} (set (types/union-members expected)))
-                 (shallow-element-type? (types/list-elem result)))
-        (let [child (checked-list-result-scope analysis expressions address result expected)
-              general (when (= [:list [:list :any]] result)
-                        (checked-list-result-scope analysis expressions address [:list :any] expected))]
-          (when (or (and child (native-vector-result? analysis scopes child))
-                    (when-let [filter-scope (or child general)]
-                      (native-filter? analysis scopes filter-scope)))
-            expected))))))
+      (or (filtered-dictionaries analysis expressions scopes address expected)
+          (when (and (types/list-type? result) (= #{:null result} (set (types/union-members expected)))
+                     (shallow-element-type? (types/list-elem result)))
+            (let [child (checked-list-result-scope analysis expressions address result expected)
+                  general (when (= [:list [:list :any]] result)
+                            (checked-list-result-scope analysis expressions address [:list :any] expected))]
+              (when (or (and child (native-vector-result? analysis scopes child))
+                        (when-let [filter-scope (or child general)]
+                          (native-filter? analysis scopes filter-scope)))
+                expected)))))))
 
 
 (defn projected-filter-sort-read-type

@@ -1016,7 +1016,6 @@
         (when (lookup-with-empty-list-default? analysis expressions scopes source)
           (mapped-records/->ComputedElements element))))))
 
-
 (defn- captured-reference-index?
   [analysis [[root reader] field :as address] [scope source-field :as source] expected]
   (let [{:keys [binding-id origin-fn-id expected-type expression reference]}
@@ -1041,7 +1040,6 @@
              (some #(and (= [address source actual] ((juxt :from :source :actual-type) %))
                          (not (:nil-when-absent? %)))
                    (:projections analysis)))))))
-
 
 (defn- routed-reference-index-read
   [analysis expressions address expected]
@@ -2698,7 +2696,7 @@
   [analysis scopes [scope path] callable-type]
   (let [id (ids/fn-id "web.crud" :_project-graph-cohort)
         input {:cohort {:rows [:list {:id :uuid :name [:union :null :text]
-                                      :namespace-id [:union :null :uuid] :description [:union :null :text]}]
+                                     :namespace-id [:union :null :uuid] :description [:union :null :text]}]
                         :paths [:map :uuid :text] :limit [:refine :int [:>= 0]]}}
         result {:ids [:list :uuid] :truncated? :bool}]
     (and (= [(ids/slot-id id :selector)] path)

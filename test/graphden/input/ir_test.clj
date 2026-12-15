@@ -159,8 +159,8 @@
         capture {:target target :value-path [:request]}
         check (fn [id owners]
                 (#'ir/enclosing-query-request
-                 (assoc-in analysis [:scopes [handler callback reader] :configured-contract :fields 0 :type-id] id)
-                 owners expressions {} scope capture))]
+                  (assoc-in analysis [:scopes [handler callback reader] :configured-contract :fields 0 :type-id] id)
+                  owners expressions {} scope capture))]
     (is (= [target frame] (check published owners)))
     (is (= [target frame] (check migrated owners)))
     (is (nil? (check (random-uuid) owners)))
@@ -199,8 +199,8 @@
         relayed [reader-scope [relay]]
         analysis {:input-routes [{:from address :source source :role :capture :via reader}]
                   :scopes {[] {:bindings {source {:binding-id invocation
-                                                  :expression {:kind :ref :fn-id target}
-                                                  :reference {:mode :value}}}}
+                                                 :expression {:kind :ref :fn-id target}
+                                                 :reference {:mode :value}}}}
                            [invocation] {:fn-id target}}}
         expressions {source {:op :invoke :scope child :target-id target :binding-id invocation}
                      address {:op :read :source source}}
@@ -243,15 +243,14 @@
                   :graphden.input.ir/declarations {handler {:constraint receipt}}
                   :projections [{:from address :source source :actual-type [:list :any]}]
                   :scopes {[edge] {:bindings {source {:binding-id invocation
-                                                      :expression {:kind :ref :fn-id target}
-                                                      :reference {:mode :value}}}}
+                                                     :expression {:kind :ref :fn-id target}
+                                                     :reference {:mode :value}}}}
                            [edge invocation] {:fn-id target}
                            [edge reader] {:bindings {address checking}}}}
         expressions {source {:op :invoke :scope child :target-id target :binding-id invocation}
                      address {:op :read :source source :type type}}
-        check (fn [analysis]
-                (mapped/computed-list-type
-                  (#'ir/routed-reference-index-read analysis expressions address type)))]
+        check (fn [analysis] (mapped/computed-list-type
+                               (#'ir/routed-reference-index-read analysis expressions address type)))]
     (is (= type (check analysis)))
     (is (nil? (check (dissoc analysis :projections))))
     (is (nil? (check (assoc-in analysis [:projections 0 :actual-type] :any))))
@@ -268,8 +267,8 @@
         address [scope path]
         analysis {:dependencies [{:from address :to child :mode :value}]
                   :scopes {[] {:signature-source {:base-fn-id merge-id
-                                                  :root-entry {:fn-id merge-id :namespace "core.collections" :name :merge}
-                                                  :argument-paths {:maps path}}}
+                                                 :root-entry {:fn-id merge-id :namespace "core.collections" :name :merge}
+                                                 :argument-paths {:maps path}}}
                            [edge] {:signature-source {:generated-list {:owner-id owner}}}}}
         type '[:list [:union :null [:map a :any]]]
         checked [:list [:union :null [:map :any :any]]]
@@ -558,10 +557,10 @@
                   :public-input {:routes {[:dispatch] {:address source :kind :input-field :whole-bindable? true}}}}
         proof (fn [graph cells]
                 (#'ir/container-validator graph cells {scope abi} #{}
-                                          {:address address :expected-type type :trigger :container-materialization}))]
+                                         {:address address :expected-type type :trigger :container-materialization}))]
     (is (= {:source source :required [:value] :key-type :any} (proof analysis expressions)))
     (is (thrown? clojure.lang.ExceptionInfo
-          (proof (assoc-in analysis [:scopes [writer] :bindings relayed :reference :actual-type] :any) expressions)))
+                 (proof (assoc-in analysis [:scopes [writer] :bindings relayed :reference :actual-type] :any) expressions)))
     (is (thrown? clojure.lang.ExceptionInfo (proof analysis (assoc-in expressions [relayed :nil-when-absent?] true))))
     (is (thrown? clojure.lang.ExceptionInfo (proof analysis (assoc-in expressions [leaf :type] :any))))))
 
@@ -733,20 +732,18 @@
                     :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
         take (native "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{})
         get-row (native "core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]]
-                                                  :key :any :default :any} :any #{})
+                                                 :key :any :default :any} :any #{})
         load-page (update (native "app.editor" :_load-fn-change-page {:limit :int} page-type #{:db})
                           :root-entry assoc :materialized-result? true)
         scopes {scope take getter get-row page load-page}
         port (fn [at name] [at (get-in scopes [at :argument-paths name])])
         address (port scope :coll)
         collection (port getter :coll)
-        reference (fn [edge target type]
-                    {:binding-id edge :expected-type type
-                     :expression {:kind :ref :fn-id (:base-fn-id target)}
-                     :reference {:mode :value :actual-type type}})
-        invoke (fn [at edge target type]
-                 {:op :invoke :type type :scope at
-                  :target-id (:base-fn-id target) :binding-id edge})
+        reference (fn [edge target type] {:binding-id edge :expected-type type
+                                          :expression {:kind :ref :fn-id (:base-fn-id target)}
+                                          :reference {:mode :value :actual-type type}})
+        invoke (fn [at edge target type] {:op :invoke :type type :scope at
+                                         :target-id (:base-fn-id target) :binding-id edge})
         expressions {address (invoke getter get-edge get-row list-type)
                      collection (invoke page page-edge load-page page-type)
                      (port getter :key) {:op :literal :value :rows}
@@ -821,7 +818,7 @@
     (is (= [:a] (validator/validate! checked [:a])))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! checked {:a 1})))
     (is (nil? (list-domain/empty-keys-sort-type analysis expressions
-                                                (assoc-in scopes [child :root-entry :effects] #{:io}) address expected)))
+                                               (assoc-in scopes [child :root-entry :effects] #{:io}) address expected)))
     (doseq [[source wanted] [['item :any] [:keyword :keyword]]]
       (let [carrier [:union [:list source] [:set source]]]
         (is (= [:union :null [:list wanted] [:set wanted]]
@@ -956,8 +953,8 @@
                      host {:op :supplied :type callable-type}
                      argument {:op :read :type request}}
         analysis {:scopes {[] {:bindings {address {:binding-id writer :expected-type expected
-                                                   :expression {:kind :ref :fn-id native}
-                                                   :reference {:mode :value :actual-type expected}}}}
+                                                  :expression {:kind :ref :fn-id native}
+                                                  :reference {:mode :value :actual-type expected}}}}
                            [writer] {:fn-id native :signature-source abi :signature {:return expected}
                                      :bindings {callable {:expression {:kind :projection :scope producer :path [host-port]}
                                                           :expected-type callable-type
@@ -973,7 +970,7 @@
                              :expected-type callable-type
                              :reference {:mode :projection :actual-type callable-type :source outer}})
         return-proof #(materialized-record/proof % forwarded {producer abi}
-                                                 {:address address :expected-type expected :trigger :container-materialization})]
+                                                  {:address address :expected-type expected :trigger :container-materialization})]
     (is (= 200 (:status (check {:status 200 :headers nil :body "ok"}))))
     (is (thrown? clojure.lang.ExceptionInfo (:status (check {:status 600 :headers nil :body "ok"}))))
     (is (nil? (proof (assoc-in expressions [host :optional-native-read?] true) {producer abi})))
@@ -1341,8 +1338,8 @@
                   (assoc-in inferred [invocation :type] incompatible) natives
                   (assoc obligation :expected-type incompatible))))
       (is (nil? (materialized-record/proof {:scopes consumer}
-                                           (assoc inferred (address tail) {:op :supplied :type [:list domain]})
-                                           natives wider-obligation))))
+                                            (assoc inferred (address tail) {:op :supplied :type [:list domain]})
+                                            natives wider-obligation))))
     (is (= expected (deferred projected)))
     (is (nil? (deferred (assoc-in projected [relay :nil-when-absent?] true))))
     (is (nil? (deferred (assoc projected (address tail) {:op :supplied :type [:list domain]}))))))
@@ -1435,7 +1432,7 @@
         expression {:op :invoke :scope source :binding-id edge :target-id target :type shape}
         obligation {:kind :container-type :trigger :container-materialization :address address :expected-type shape}
         analysis {:scopes {[] {:bindings {address {:binding-id edge :expression {:kind :ref :fn-id target}
-                                                   :expected-type shape :reference {:mode :value :actual-type shape}}}}
+                                                    :expected-type shape :reference {:mode :value :actual-type shape}}}}
                            [edge] {:fn-id target :signature-source native :signature {:return shape}}}
                   :obligations [obligation]}
         checked (get-in (#'ir/read-obligations analysis {address expression} {source native} {})
@@ -1445,7 +1442,7 @@
            (validator/validate! (first checked) {:method :get :body "text"})))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! (first checked) {:body "text"})))
     (is (not (#'ir/computed-native-record? analysis {address expression}
-                                           {source (assoc-in native [:root-entry :effects] #{:db})} obligation)))))
+                                          {source (assoc-in native [:root-entry :effects] #{:db})} obligation)))))
 
 
 (deftest computed-map-checks-retain-their-native-read-boundary
@@ -1625,7 +1622,7 @@
         dictionary [:union :null [:map :any :any]]
         expected [:union :null [:list :any] [:map :any :any] [:set :any]]
         abi {:base-fn-id id :root-entry {:fn-id id :name :get :namespace "core.collections"
-                                         :args args :return :any :effects #{}}
+                                        :args args :return :any :effects #{}}
              :argument-paths paths}
         projection (fn [[source-scope source-path :as at] type]
                      {:expected-type :any :reference {:mode :projection :source at :actual-type type}
@@ -1653,7 +1650,7 @@
         parent [owner []]
         id (ids/fn-id "core.system" :call)
         abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.system" :name :call
-                                         :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}
+                                        :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b :effects #{}}
              :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])}
         argument [scope (get-in abi [:argument-paths :arg])]
         callable [scope (get-in abi [:argument-paths :func])]
@@ -2148,13 +2145,13 @@
                                   :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
     (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))
     (let [record-analysis (assoc-in analysis [:scopes [use] :bindings address :reference :actual-type]
-                                    {:get :any :middleware [:list :any]})
+                                   {:get :any :middleware [:list :any]})
           check (#'ir/field-read-type record-analysis address expected :invoke)]
       (is (= [:union :null [:map [:union :keyword :text] :any]] check))
       (is (= {"get" {} :middleware []} ((validator/build check) {"get" {} :middleware []})))
       (is (thrown? clojure.lang.ExceptionInfo ((validator/build check) {42 {}}))))
     (is (= expected (#'ir/field-read-type (assoc-in analysis [:scopes [] :signature-source :base-fn-id] root)
-                                          address expected :invoke)))))
+                                         address expected :invoke)))))
 
 
 (deftest route-handler-keeps-only-verified-supplied-cells-after-return

@@ -150,8 +150,10 @@
   [graph {:keys [trigger address]} narrow broad]
   (or (check-implies? narrow broad)
       (and (= :container-materialization trigger) (non-null-record-check? narrow broad))
-      ;; Both validators check sequential? without reading any elements.
-      (and (= :field-read trigger) (untyped-list-types narrow) (untyped-list-types broad))
+      ;; Both untyped list validators check sequential? without reading any
+      ;; elements. That proves a broad union's unrestricted list arm too.
+      (and (= :field-read trigger) (untyped-list-types narrow)
+           (or (= :sequence broad) (check-implies? [:list :any] broad)))
       (and (= :field-read trigger) (projected-unary-check-implies? graph address narrow broad))
       (when (and (types/union-type? broad)
                  (or (= :field-read trigger)

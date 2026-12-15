@@ -119,6 +119,9 @@
     (doseq [[expected :as types] [[:sequence [:list :any]] [[:list :any] :sequence]]]
       (is (= [[expected :field-read]]
              (mapv (juxt :expected-type :trigger) (:obligations (separate types))))))
+    (let [lookup-domain '[:union :null [:list :any] [:map a :any] [:set :any]]]
+      (doseq [types [[:sequence lookup-domain] [lookup-domain :sequence]]]
+        (is (= [:sequence] (mapv :expected-type (:obligations (separate types)))))))
     (doseq [broad [[:list :any] [:union :null [:list :any]]]
             types [[narrow broad] [broad narrow]]]
       (is (= [narrow] (mapv :expected-type (:obligations (separate types))))))

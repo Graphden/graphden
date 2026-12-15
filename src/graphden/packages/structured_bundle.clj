@@ -1,7 +1,8 @@
 (ns graphden.packages.structured-bundle
   "Authenticated V2 bundle creation using the same Extend and input commands
-   as the editor. Only direct children of an installed package primitive with
-   local scalar literals are admitted. Replaying a different body is an error."
+   as the editor. Registry packages admit local scalar literals on direct
+   children of installed package primitives. Whole graphs also carry checked
+   references and local input names. Replaying a different body is an error."
   (:require
     [clojure.string :as str]
     [graphden.crud.structured-authoring :as authoring]
@@ -14,9 +15,11 @@
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.authority :as authority]
+    [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.module :as module]
     [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
@@ -132,14 +135,15 @@
 
 
 (defn- create-binding!
-  [storage {:keys [fn-id id] :as row}]
-  (let [proof (input-storage/binding-proof storage :bind row nil)]
-    (input-storage/binding-call storage :check fn-id id proof
-                                #(writer/assert-write-authorized! storage :input-binding row nil))
-    (when-not (input-storage/binding-call storage :write fn-id id proof
-                                          #(access/with-binding-write fn-id id
-                                                                      (fn [] (sp/create-entity storage :input-binding row))))
-      (reject! :binding-refused))))
+  ([storage row] (create-binding! storage :bind row))
+  ([storage action {:keys [fn-id id] :as row}]
+   (let [proof (input-storage/binding-proof storage action row nil)]
+     (input-storage/binding-call storage :check fn-id id proof
+                                 #(writer/assert-write-authorized! storage :input-binding row nil))
+     (when-not (input-storage/binding-call storage :write fn-id id proof
+                                           #(access/with-binding-write fn-id id
+                                                                       (fn [] (sp/create-entity storage :input-binding row))))
+       (reject! :binding-refused)))))
 
 
 (defn- create-literal!
@@ -151,6 +155,18 @@
   [contract field-path]
   (mapv (fn [length] (:name (descriptor/node-at contract (subvec field-path 0 length))))
         (range 1 (inc (count field-path)))))
+
+
+(defn- named-field?
+  [ctx graph {:keys [fn-id scope-path target-path public-name]}]
+  (let [contract (get-in graph [:scopes scope-path :configured-contract])
+        path (mapv (fn [length]
+                     (let [field (descriptor/find-node contract (subvec target-path 0 length))]
+                       (or (some-> (:public-name field) keyword) (:name field))))
+                   (range 1 (inc (count target-path))))]
+    (and (= (keyword public-name) (peek path))
+         (every? simple-keyword? path)
+         (= [[fn-id scope-path] target-path] (structured/rename-address ctx graph path)))))
 
 
 (defn- create-graph-binding!
@@ -175,9 +191,13 @@
          (let [graph (run/compiled-analysis ctx frozen id)]
            (and (= :checked (:status graph))
                 (every? (fn [row]
-                          (let [current (structured/own-command-row id (get-in frozen [:bindings (:id row)]))]
-                            (and (= row (select-keys current (keys row)))
-                                 (structured/editable-binding? frozen graph (:id row)))))
+                          (let [raw (get-in frozen [:bindings (:id row)])]
+                            (if (:public-name row)
+                              (and raw (= row (select-keys (rows/normalize raw) (keys row)))
+                                   (named-field? frozen graph row))
+                              (let [current (structured/own-command-row id raw)]
+                                (and (= row (select-keys current (keys row)))
+                                     (structured/editable-binding? frozen graph (:id row)))))))
                         expected))))))
 
 
@@ -202,11 +222,11 @@
          by-owner (group-by :fn-id (vals (:bindings frozen)))
          indexed (assoc frozen :bindings by-owner)]
      (and (not (legacy-body? storage ids))
-          (every? (fn [{:keys [fn-id bindings] :as definition}]
+          (every? (fn [{:keys [fn-id bindings names] :as definition}]
                     (let [namespace-id (:namespace-id (get owners fn-id))]
                       (and (= path (get namespaces namespace-id))
                            (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
-                                          (mapv binding-row bindings) (get by-owner fn-id)))))
+                                          (into (mapv binding-row bindings) names) (get by-owner fn-id)))))
                   definitions)))))
 
 
@@ -229,16 +249,17 @@
 (defn- install-definition!
   ([ctx storage namespace-id definition]
    (install-definition! ctx storage namespace-id definition false))
-  ([ctx storage namespace-id {:keys [fn-id bindings contract] :as definition} graph?]
+  ([ctx storage namespace-id {:keys [fn-id bindings names contract] :as definition} graph?]
    (let [child (child-row namespace-id definition)
          expected (mapv (if graph? graph-binding-row literal-row) bindings)]
      (when-not (sp/read-entity storage :fn fn-id)
        (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
        (doseq [row expected]
-         (if graph? (create-graph-binding! ctx storage contract row) (create-literal! storage row))))
+         (if graph? (create-graph-binding! ctx storage contract row) (create-literal! storage row)))
+       (doseq [row names] (create-binding! storage :rename row)))
      (let [frozen (bind/writable-context storage fn-id)
            actual (filter #(= fn-id (:fn-id %)) (vals (:bindings frozen)))]
-       (when-not (body-matches? ctx frozen child expected actual)
+       (when-not (body-matches? ctx frozen child (into expected names) actual)
          (reject! :body-mismatch)))
      fn-id)))
 
@@ -279,9 +300,49 @@
         (reject! :owner-conflict)))))
 
 
+(defn- graph-names
+  [{:keys [fn-id contract]} configuration]
+  (when-not (and (map? configuration)
+                 (every? (fn [[path {:keys [public-name] :as spec}]]
+                           (and (map? spec) (vector? path) (<= 1 (count path) 64) (every? simple-keyword? path)
+                                (= #{:public-name} (set (keys spec))) (rows/public-name? public-name)
+                                (not= (peek path) (keyword public-name))))
+                         configuration))
+    (reject! :unsupported-input-name))
+  (let [by-path (into {} (map (fn [[path {:keys [public-name]}]]
+                                (let [{fields :path} (input/resolve-address contract [fn-id []] path)]
+                                  [path {:id (ids/uuid-v5 fn-id (str "input-name:" fields))
+                                         :fn-id fn-id :scope-path [] :target-path fields
+                                         :value-present false :public-name public-name}])))
+                      configuration)
+        dependents (reduce-kv (fn [order path {:keys [public-name]}]
+                                (let [previous (conj (pop path) (keyword public-name))]
+                                  (if (contains? by-path previous)
+                                    (update order previous (fnil conj #{}) path)
+                                    order)))
+                              {} by-path)
+        {:keys [ordered cyclic]} (dependencies/dependency-order dependents (keys by-path))]
+    (when (seq cyclic) (reject! :cyclic-input-names))
+    (mapv by-path ordered)))
+
+
+(defn- graph-module
+  [definitions]
+  (let [source (registry-module (mapv #(dissoc % :configure) definitions))]
+    (when-not source (reject! :unsupported-declaration))
+    (assoc source :input-names
+           (into {} (keep (fn [{:keys [name configure] :as definition}]
+                            (when (contains? definition :configure) [name configure])))
+                 definitions))))
+
+
 (defn- check-graph-module
   [ctx storage references {path :namespace :as source}]
-  (let [definitions (parse-module ctx storage source references)
+  (let [definitions (mapv (fn [definition]
+                            (let [name (get-in definition [:source :name])
+                                  names (get-in source [:input-names name] {})]
+                              (assoc definition :names (graph-names definition names))))
+                          (parse-module ctx storage (dissoc source :input-names) references))
         ids (mapv :fn-id definitions)
         owners (sp/read-entities storage :fn ids)]
     (when (or (some owned/owned-fn-id? ids) (legacy-body? storage ids))
@@ -362,7 +423,7 @@
         ids (mapv #(ids/fn-id (:namespace %) (:name %)) fn-defs)
         _ (when-not (= (count ids) (count (set ids))) (reject! :duplicate-owner))
         batches (mapcat #(partition-all 128 %) (vals (group-by :namespace structured)))
-        modules (mapv (comp registry-module vec) batches)
+        modules (mapv graph-module batches)
         _ (check-independent-legacy! structured legacy)
         ctx (assoc ctx :storage storage)
         references (graph-references ctx storage structured)
@@ -426,6 +487,16 @@
     [path (if ref-fn-id (export-reference ctx frozen paths graph-owners ref-fn-id) [:value value])]))
 
 
+(defn- export-name
+  [frozen graph contract raw]
+  (let [{:keys [scope-path target-path public-name] :as row} (rows/normalize raw)
+        path (command-path contract target-path)]
+    (when-not (and (empty? scope-path) (every? simple-keyword? path)
+                   (named-field? frozen graph row))
+      (reject! :unsupported-export-binding))
+    [path {:public-name public-name}]))
+
+
 (defn- export-child
   [ctx storage paths frozen owner graph-owners definition]
   (let [{:keys [parent-ids input-type-fn-id description]} (get-in frozen [:fns owner])
@@ -441,11 +512,14 @@
       (reject! :unsupported-export-owner))
     (let [contract (descriptor/resolve-contract frozen parent)
           graph (run/compiled-analysis ctx frozen owner)
-          field (partial export-binding ctx frozen paths graph owner contract graph-owners)]
+          field (partial export-binding ctx frozen paths graph owner contract graph-owners)
+          {names true expressions false} (group-by (comp some? :public-name) bindings)]
       (when-not (= :checked (:status graph)) (reject! :unsupported-export-owner))
+      (when (and (seq names) (nil? graph-owners)) (reject! :unsupported-export-binding))
       (cond-> (assoc (select-keys definition [:namespace :name])
                      :parent (keyword parent-path parent-name)
-                     :bind (reduce (fn [fields [path value]] (assoc-in fields path value)) {} (map field bindings)))
+                     :bind (reduce (fn [fields [path value]] (assoc-in fields path value)) {} (map field expressions)))
+        (seq names) (assoc :configure (into {} (map (partial export-name frozen graph contract)) names))
         description (assoc :description description)))))
 
 
@@ -476,7 +550,7 @@
                          (export-child ctx storage paths (view/collect-frozen owner indexed) owner graph-owners definition)
                          definition))
                      definitions)]
-    (registry-module result)
+    (if graph-owners (graph-module result) (registry-module result))
     result))
 
 

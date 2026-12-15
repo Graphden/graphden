@@ -4,6 +4,7 @@
     [graphden.auth.provider :as auth]
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-input-rename :as rename-input]
     [graphden.executor.browser-source :as browser-source]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
@@ -177,7 +178,7 @@
         (is (= (set graph) (set authored)))))))
 
 
-(deftest graph-export-rebases-references-between-editor-created-children
+(deftest graph-export-rebases-editor-references-and-retains-input-names
   (let [storage (setup/create-versioned-test-storage)
         packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
         {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
@@ -203,6 +204,9 @@
           (is (not= consumer consumer-id))
           (doseq [[field [_ value]] fields]
             (is (:committed (bind! {:fn-id source :path [:profile field] :value value}))))
+          (let [command {:fn-id source :path [:profile :name] :new-name "display-name"}
+                {:keys [expected-state]} (rename-input/preview ctx command)]
+            (is (:committed (rename-input/apply! ctx (assoc command :expected-state expected-state)))))
           (is (:committed (bind! {:fn-id consumer :path [:profile] :ref-fn-id source})))
           (let [definitions (browser-source/with-read-snapshot
                               storage
@@ -211,7 +215,8 @@
                                                      (partial structured/export-whole-definitions
                                                               (assoc ctx :storage snapshot)))))
                 authored (filterv #(contains? #{"people" "guests"} (:namespace %)) definitions)]
-            (is (= #{(assoc profile :namespace "people" :bind {:profile fields})
+            (is (= #{(assoc profile :namespace "people" :bind {:profile fields}
+                            :configure {[:profile :name] {:public-name "display-name"}})
                      (assoc profile :namespace "guests" :name :member :bind {:profile [:ref :people/ada]})}
                    (set authored)))
             (is (= :owner-conflict
@@ -220,5 +225,11 @@
             (let [target (setup/create-versioned-test-storage)
                   target-base (:base-fns (sync/register-base-fns-from-packages! target packages))
                   import! #(sync/sync-graph-bundle! target authored (assoc ctx :storage target :base-fns target-base))]
-              (is (= #{source-id consumer-id} (set (import!)) (set (import!))))
+              (is (= #{source-id consumer-id} (set (import!))))
+              (let [read-names #(filterv :public-name (sp/query-entities target :input-binding {:fn-id source-id}))
+                    [label :as names] (read-names)]
+                (is (= ["display-name"] (mapv :public-name names)))
+                (is (= #{source-id consumer-id} (set (import!))))
+                (is (= names (read-names)))
+                (is (= 2 (count (:target-path label)))))
               (is (= [source-id] (mapv :ref-fn-id (sp/query-entities target :input-binding {:fn-id consumer-id})))))))))))

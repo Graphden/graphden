@@ -49,7 +49,7 @@
     :_preview-inheritance-model :_apply-inheritance-operation :_structured-input-command
     :_structured-input-mcp-command :_structured-lesson-available? :_attach-structured-lesson-templates
     ;; The selected function and binding determine the returned contract and type.
-    :structured-input-contract :_structured-binding-type :_inspector-return-type
+    :structured-input-contract :_structured-binding-type :_inspector-return-type :_inspector-effects
     ;; Callback selection, sequence adaptation and Ring continuation carry caller values.
     :_callback-envelope-value :concat-operand :proceed
     ;; Returns caller entry identities and their selected graph content;
@@ -261,7 +261,7 @@
     :_preview-inheritance-model :_apply-inheritance-operation :_structured-input-command
     :_structured-input-mcp-command :_structured-lesson-available? :_attach-structured-lesson-templates
     ;; The selected function and binding determine the returned contract and type.
-    :structured-input-contract :_structured-binding-type :_inspector-return-type
+    :structured-input-contract :_structured-binding-type :_inspector-return-type :_inspector-effects
     ;; Callback selection, sequence adaptation and Ring continuation carry caller values.
     :_callback-envelope-value :concat-operand :proceed
     ;; Entry identities select the exported content and also appear in it.

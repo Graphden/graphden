@@ -16,6 +16,7 @@
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tctx]
+    [graphden.types.core :as types]
     [graphden.types.diagnostics :as diag]
     [graphden.util.counters :as counters]
     [graphden.util.ns-path :as ns-path]
@@ -374,16 +375,31 @@
           (apply dissoc entry concealed-entry-fields))))))
 
 
-(defn inspector-return-type
-  "Return the result type the current viewer may see in the inspector."
-  [ctx fn-id]
+(defn- inspector-fact
+  [ctx fn-id fact]
   (when fn-id
     (when-let [{:keys [parent-ids input-type-fn-id] :as row}
                (sp/read-entity (request/require-storage ctx) :fn fn-id)]
       (when (seq (:fns (tctx/apply-graph-read-filter {:fns [row]})))
         (or (when (and (seq parent-ids) input-type-fn-id (impl-visible? row))
-              (structured-input/checked-return-type ctx fn-id))
-            (:return (registry/rich-type-of-id fn-id)))))))
+              (get (structured-input/checked-inspector-signature ctx fn-id) fact))
+            (when-let [signature (registry/rich-type-of-id fn-id)]
+              (get signature fact (when (= fact :effects) #{}))))))))
+
+
+(defn inspector-return-type
+  "Return the result type the current viewer may see in the inspector."
+  [ctx fn-id]
+  (inspector-fact ctx fn-id :return))
+
+
+(defn inspector-effects
+  "Return visible effects as a sequence, with nil for an unavailable signature."
+  [ctx fn-id]
+  (let [effects (inspector-fact ctx fn-id :effects)]
+    (when (and (or (set? effects) (vector? effects))
+               (every? types/known-effect-categories effects))
+      (vec effects))))
 
 
 (def ^:private light-fn-fields

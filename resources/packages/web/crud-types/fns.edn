@@ -513,6 +513,12 @@
    :return-type :any
    :effects #{:db}}
 
+  {:name :_inspector-effects
+   :description "Effects shown for a function visible in the inspector. Nil means the signature is unavailable."
+   :args {:fn-id {:type :nullable-uuid}}
+   :return-type [:union :null [:list :keyword]]
+   :effects #{:db}}
+
   {:name :rule-owner-of-id
    :description "`{:name :fn-id}` of the base-fn whose `:return-type-rule` computed the return type of the fn with id `fn-id` — the canonical `registry/root-base-fn-name` walk over `:primary-parent`, iff that root carries a rule; `:fn-id` is the registry entry's own id. nil for unknown ids, base-fns, and rule-less chains. Used by `/partials/return-type-rule`; the layout strip-facts `↳` badge uses the same registry walk."
    :args {:fn-id {:type :nullable-uuid :required false :description "The fn's id."}}

@@ -188,6 +188,12 @@
   (entity-list/inspector-return-type ctx fn-id))
 
 
+(defbase _inspector-effects
+  [fn-id]
+  (cr/record-effect! :db)
+  (entity-list/inspector-effects ctx fn-id))
+
+
 (defbase rule-owner-of-id
   "Atomic library boundary over `registry/rule-owner-info-of-id` —
    `{:name … :fn-id …}` of the base-fn whose `:return-type-rule`
@@ -334,6 +340,7 @@
    :fn-type-bound-effects {:impl fn-type-bound-effects :taint-propagate? true}
    :rich-type-of-id rich-type-of-id
    :_inspector-return-type {:impl _inspector-return-type :taint-propagate? true}
+   :_inspector-effects {:impl _inspector-effects :taint-propagate? true}
    :rule-owner-of-id rule-owner-of-id
    :declarable-effect-categories declarable-effect-categories
    :_type-name-entries _type-name-entries

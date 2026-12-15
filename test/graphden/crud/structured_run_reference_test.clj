@@ -41,10 +41,11 @@
     (sp/update-entity storage :fn id {:input-type-fn-id (:id input)})))
 
 
-(deftest inspector-returns-reads-the-checked-result-without-composed-registry
+(deftest inspector-reads-checked-signatures-without-composed-registry
   (let [{:keys [storage ctx]} golden/*bootstrap*
         native (arithmetic :abs)
-        [root input] (repeatedly 2 random-uuid)
+        clock (ids/fn-id "core.system" :current-time-ms)
+        [root input clock-owner clock-input] (repeatedly 4 random-uuid)
         corpus (ig/init-key :app/packages {:package-names ["core" "web" "app"]})
         {:keys [base-fns]} (exec/with-isolated-rich-types #(packages/prepare-base-fns-from-packages! corpus))
         rich (atom {:by-id {} :by-name {}})
@@ -57,18 +58,29 @@
         storage
         (fn [st]
           (stage-native! st native)
+          (stage-native! st clock)
           (sp/create-entity st :fn {:id input :name "inspector-number-input"})
           (sp/create-entity st :fn {:id root :name "inspector-number" :parent-ids [native] :input-type-fn-id input})
+          (sp/create-entity st :fn {:id clock-input :name "inspector-clock-input"})
+          (sp/create-entity st :fn {:id clock-owner :name "inspector-clock" :parent-ids [clock] :input-type-fn-id clock-input})
           (sp/create-entity st :fn-slot {:fn-id input :slot-id (ids/slot-id native :number) :position 0}))))
     (binding [registry/*rich-types-override* rich]
       (is (nil? (registry/rich-type-of-id root)))
       (is (= :numeric (render :_insp-return root)))
       (is (some #{":numeric"} (tree-seq coll? seq (render :_iov-returns-row-shown root))))
       (is (nil? (render :_insp-return (random-uuid))))
+      (is (= [:time] (render :_iov-effects clock-owner)))
+      (is (some #{"time"} (tree-seq coll? seq (render :_iov-effects-row clock-owner))))
+      (is (= [] (render :_iov-effects root)))
+      (is (some #{"pure"} (tree-seq coll? seq (render :_iov-effects-row root))))
+      (is (nil? (render :_iov-effects (random-uuid))))
       (with-redefs [entity-list/impl-visible? (constantly false)]
         (is (nil? (render :_insp-return root)))
+        (is (nil? (render :_iov-effects clock-owner)))
         (registry/record-rich-types-raw! root :inspector-number {:return :int :resolved-bindings {:hidden :value}})
-        (is (= :int (render :_insp-return root)))))))
+        (registry/record-rich-types-raw! clock-owner :inspector-clock {:effects #{:db}})
+        (is (= :int (render :_insp-return root)))
+        (is (= [:db] (render :_iov-effects clock-owner)))))))
 
 
 (defn- install-graph!

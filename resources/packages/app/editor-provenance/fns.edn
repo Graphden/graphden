@@ -2088,16 +2088,16 @@
                     :_iov-has-parents? :_iov-returns-row-none
                     {:value true} {:value [:span {:hidden "1"}]}]}}
 
-  ;; --- Effects chips (or the explicit `pure` note when the registry
-  ;;     entry exists but lists none).
+  ;; --- Effects chips and the pure note for an available empty signature.
   {:name :_iov-effects
-   :parent :get :args {:coll :_insp-entry :key {:value :effects} :default {:value []}}}
+   :parent :_inspector-effects
+   :args {:fn-id {:ref :_insp-fn-id :type :nullable-uuid}}}
   {:name :_iov-effects-any?
    :parent :not
    :args {:value {:parent :empty?
-                  :args {:coll {:ref :_iov-effects :type [:list :any]}}}}}
+                  :args {:coll :_iov-effects}}}}
   {:name :_iov-eff-name
-   :parent :name :args {:value {:as :item}}}
+   :parent :name :args {:value {:as :item :type :keyword}}}
   {:name :_iov-effect-chip
    :description "One effect chip; `data-effect` lets editor-edit-modes-flags.js open the effect explainer on click, as the card strip's chips do."
    :parent :hiccup
@@ -2114,7 +2114,7 @@
   {:name :_iov-effect-chips
    :parent :map
    :args {:func :_iov-effect-chip
-          :coll {:ref :_iov-effects :type [:list :any]}}}
+          :coll {:ref :_iov-effects :type [:list :keyword]}}}
   ;;     Like Returns, a FLAG row: the card's effects strip and its ✎
   ;;     pencil are hidden on compact cards, so the Inspector row opens
   ;;     the same expects-effects form (`data-action="expects-effects"`).
@@ -2140,10 +2140,12 @@
                      {:value [:span {:class "gd-insp-v gd-insp-pure gd-insp-flag"} "pure"]}]}}
   {:name :_iov-entry-some?
    :parent :some? :args {:value :_insp-entry}}
+  {:name :_iov-effects-known?
+   :parent :some? :args {:value :_iov-effects}}
   {:name :_iov-effects-row
    :parent :cond
    :args {:clauses [:_iov-effects-any? :_iov-effects-row-chips
-                    :_iov-entry-some? :_iov-effects-row-pure
+                    :_iov-effects-known? :_iov-effects-row-pure
                     {:value true} {:value [:span {:hidden "1"}]}]}}
 
   ;; --- Call-site params + Merge: the two fn-row FLAGS a composed fn

@@ -472,7 +472,8 @@
             (frequencies (map evidence (:reads detached)))))))
 
 
-(defn- asset-graph
+(defn asset-graph
+  "Identify the archived editor head and the exact native CDN argument readers."
   [graph]
   (let [app #(ids/fn-id "app.editor" %)
         web #(ids/fn-id "web.html" %)

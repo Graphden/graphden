@@ -14,6 +14,7 @@
     [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
+    [graphden.input.offline-cdn-script :as cdn-script]
     [graphden.input.offline-delete-guards :as delete-guards]
     [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-execution-items :as execution-items]
@@ -369,8 +370,9 @@
                          imported (registry-import/replay source selectors original with-schema trusted)
                          pulled (registry-hub/replay-pull source imported original with-schema trusted)
                          rendered (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)
-                         paired (paired-lists/replay source rendered original with-schema trusted)]
-                     (forwarded-inputs/replay source paired original with-schema trusted)))
+                         paired (paired-lists/replay source rendered original with-schema trusted)
+                         forwarded (forwarded-inputs/replay source paired original with-schema trusted)]
+                     (cdn-script/replay source forwarded original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

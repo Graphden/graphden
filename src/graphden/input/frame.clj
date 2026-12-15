@@ -237,6 +237,11 @@
                                        (when (seq (:closures ir))
                                          {:thread (Thread/currentThread) :open? (volatile! true)}))}
                   (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {})))
+          ;; An authored Hub Try can read the same request before and inside a
+          ;; callback. Keep its equal compiled arguments within this root call.
+          frame (cond-> frame
+                  (seq (::memo/registry-hub-scopes ir))
+                  (assoc :registry-hub-request-key (or (:registry-hub-request-key parent) (Object.))))
           frame (if (:invocation-local-memo? frame)
                   frame
                   (assoc frame :input-keys (if parent

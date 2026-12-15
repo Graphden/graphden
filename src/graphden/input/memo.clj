@@ -55,7 +55,17 @@
 (defn with-checked-hof-keys
   [plan analysis]
   (if-let [profiles (not-empty (hof-memo/profiles plan analysis))]
-    (assoc plan ::checked-hof-keys profiles)
+    (let [hub-scopes (into #{}
+                           (keep (fn [[[scope path] {:keys [hub-request?]}]]
+                                   (let [{:keys [base-fn-id]} (get-in plan [:scopes scope])
+                                         body [scope [(ids/slot-id base-fn-id :body)]]
+                                         handler [scope [(ids/slot-id base-fn-id :on-throw)]]]
+                                     (when (and hub-request? (= path (second body))
+                                                (get-in profiles [handler :hub-request?]))
+                                       scope))))
+                           profiles)]
+      (cond-> (assoc plan ::checked-hof-keys profiles)
+        (seq hub-scopes) (assoc ::registry-hub-scopes hub-scopes)))
     plan))
 
 
@@ -352,7 +362,7 @@
    Thus repeated named S uses share local definitions, while a new enclosing
    invocation cannot reuse a stale captured result from a shared request memo.
    Known eager literals/parameters retain value equality through projections."
-  [{:keys [ir supplied input-sources present cells invocation-key]}]
+  [{:keys [ir supplied input-sources present cells invocation-key registry-hub-request-key]}]
   (let [result (volatile! {})
         keys (volatile! {})
         hosts (IdentityHashMap.)
@@ -482,8 +492,11 @@
                     value))))
             (key-for
               [scope]
-              (let [key (arguments scope scope)]
-                (if invocation-key [invocation-key key] key)))]
+              (let [key (arguments scope scope)
+                    boundary (if (contains? (::registry-hub-scopes ir) scope)
+                               registry-hub-request-key
+                               invocation-key)]
+                (if boundary [boundary key] key)))]
       (fn [scope]
         (locking keys
           (if-let [entry (find @keys scope)]

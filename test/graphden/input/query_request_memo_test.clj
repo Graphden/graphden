@@ -136,7 +136,31 @@
       (is (empty? (profiles (assoc-in plan [:expressions method :value] "post"))))
       (is (empty? (profiles (assoc-in plan [:scopes try-scope :target-id] (random-uuid))))))
     (with-redefs [owned/owned-fn-id? #{root}]
-      (is (empty? (profiles plan))))))
+      (is (empty? (profiles plan))))
+    (let [sync (ids/fn-id "app.registry" :hub-push-bundle!)
+          response (ids/fn-id "app.registry" :_hub-push-response)
+          push (-> plan (assoc-in [:scopes try-scope :target-id] response)
+                   (assoc-in [:expressions method :value] "post"))
+          checked (assoc analysis :fn-id sync)]
+      (with-redefs [owned/owned-fn-id? #{sync response}]
+        (is (= [source] (get-in (hof-memo/profiles push checked) [body :external])))
+        (is (empty? (hof-memo/profiles (assoc-in push [:expressions method :value] "delete") checked)))
+        (is (empty? (hof-memo/profiles push (assoc checked :fn-id root))))))))
+
+
+(deftest hub-request-keys-share-only-their-own-root-invocation
+  (let [owner (random-uuid)
+        request [owner [(random-uuid)]]
+        ordinary [owner [(random-uuid)]]
+        scopes (zipmap [request ordinary] (repeat {:argument-paths {}}))
+        plan {:scopes scopes ::memo/registry-hub-scopes #{request}}
+        root-key (Object.)
+        main (memo/scope-key-reader {:ir plan :registry-hub-request-key root-key})
+        callback (memo/scope-key-reader {:ir plan :registry-hub-request-key root-key :invocation-key (Object.)})
+        next-root (memo/scope-key-reader {:ir plan :registry-hub-request-key (Object.)})]
+    (is (= (main request) (callback request)))
+    (is (not= (main request) (next-root request)))
+    (is (not= (main ordinary) (callback ordinary)))))
 
 
 (deftest request-entity-lookup-keys-use-the-owning-invocation

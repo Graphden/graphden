@@ -33,18 +33,23 @@
     (ids/fn-id "app.marketplace" :_rpc-response)})
 
 
+(def ^:private registry-hub-methods
+  {[(ids/fn-id "app.registry" :hub-fetch-bundle) (ids/fn-id "app.registry" :_hub-fetch-response)] "get"
+   [(ids/fn-id "app.registry" :hub-push-bundle!) (ids/fn-id "app.registry" :_hub-push-response)] "post"})
+
+
 (def ^:private registry-download-effects
   {(ids/fn-id "web.http-client" :http-request) #{:network}
    (ids/fn-id "app.registry" :remote-auth-value) #{:env}})
 
 
-(defn- literal-get-method?
-  [expressions address]
+(defn- literal-method?
+  [expressions address method]
   (loop [at address seen #{}]
     (when (and at (not (seen at)))
       (let [{:keys [op value source nil-when-absent? presence-source]} (expressions at)]
         (case op
-          :literal (= "get" value)
+          :literal (= method value)
           :read (when-not (or nil-when-absent? presence-source) (recur source (conj seen at)))
           false)))))
 
@@ -70,7 +75,8 @@
 
 
 (defn- callback-program
-  [{:keys [scopes expressions by-scope value-obligations container-obligations]} {:keys [scope call-sites type] :as closure} expression local required allowed-effects]
+  [{:keys [scopes expressions by-scope value-obligations container-obligations]} {:keys [scope call-sites type] :as closure}
+   expression local required allowed-effects method]
   (let [relative (partial relative-scope scope)
         local-address (fn [[at fields]] [(relative at) fields])
         outside (volatile! [])
@@ -90,7 +96,7 @@
                            (or (= #{} effects)
                                (and (= effects (get allowed-effects (:base-fn-id native) #{}))
                                     (or (not= #{:network} effects)
-                                        (literal-get-method? expressions [at (get-in native [:argument-paths :method])])))))) local)
+                                        (literal-method? expressions [at (get-in native [:argument-paths :method])] method)))))) local)
                (not-any? (fn [[_ {:keys [op resolver-call?]}]] (or (= :closure op) resolver-call?)) entries))
       (let [names (volatile! {})
             normalize-type (fn [value]
@@ -114,13 +120,15 @@
 (defn- checked-program
   [plan analysis [[creator path :as address] {:keys [scope] :as closure}]]
   (let [{:keys [scopes expressions frame-layouts routed]} plan
+        root (:fn-id analysis)
         id (get-in scopes [creator :base-fn-id])
         target (get-in scopes [creator :target-id])
-        download? (and (= try-id id) (install-routes (:fn-id analysis)) (owned/owned-fn-id? (:fn-id analysis))
-                       (registry-downloads target) (owned/owned-fn-id? target)
-                       (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
-        operator (if download? {:path path :args try-arguments :result '[:union a b]} (operators id))
-        allowed-effects (if (and download? (= [(ids/slot-id id :body)] path)) registry-download-effects {})
+        method (when (and (= try-id id) (owned/owned-fn-id? root) (owned/owned-fn-id? target)
+                          (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
+                 (or (registry-hub-methods [root target])
+                     (when (and (install-routes root) (registry-downloads target)) "get")))
+        operator (if method {:path path :args try-arguments :result '[:union a b]} (operators id))
+        allowed-effects (if (and method (= [(ids/slot-id id :body)] path)) registry-download-effects {})
         expression (expressions address)
         layout (frame-layouts scope)
         local (set (:scopes layout))]
@@ -129,12 +137,12 @@
                (seq local) (every? (partial relative-scope scope) local)
                (not (:recursive-parameters? closure)) (empty? (:raw-envelope-parameters closure))
                (empty? (:enclosing-inputs closure)) (empty? (:literal-addresses closure)) (empty? (:record-addresses closure)))
-      (when-let [program (callback-program plan closure expression local (:required-addresses layout) allowed-effects)]
-        [address program]))))
+      (when-let [program (callback-program plan closure expression local (:required-addresses layout) allowed-effects method)]
+        [address (cond-> program (registry-hub-methods [root target]) (assoc :hub-request? true))]))))
 
 
 (defn profiles
-  "Share equal callback bodies at checked collection slots and authored Registry downloads."
+  "Share equal callback bodies at checked collection slots and authored Registry requests."
   [{:keys [closures expressions] :as plan} analysis]
   (let [reads (into #{} (mapcat (juxt :source :default-source)) (vals expressions))
         routed (into (disj reads nil)

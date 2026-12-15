@@ -9,7 +9,15 @@
 (def ^:private registry (partial ids/fn-id "app.registry"))
 (def ^:private definitions [:list [:map :keyword :any]])
 (def ^:private nullable-definitions [:union :null definitions])
-(def ^:private definitions-path [(ids/slot-id (registry :adopt-bundle-identities!) :fn-defs)])
+
+
+(def ^:private definition-paths
+  ;; The archived and verified import frames inherit different physical
+  ;; fields for the same filtered definitions. Neither is the raw bundle.
+  #{[(ids/slot-id (registry :adopt-bundle-identities!) :fn-defs)]
+    [(ids/slot-id (registry :_adopt-verified-bundle-identities!) :fn-defs)]})
+
+
 (def ^:private lookup (ids/fn-id "core.collections" :get))
 (def ^:private decoder (registry :parse-graph-edn))
 
@@ -105,7 +113,7 @@
     (and (contains? #{value named} address)
          (= owned (get-in scopes [scope :target-id]))
          (= named (projection-source analysis expressions value nullable-definitions))
-         (= definitions-path producer-path)
+         (contains? definition-paths producer-path)
          (= pull (get-in scopes [producer-scope :target-id]))
          (domain/native? analysis scopes scope normalize '{:value [:union :null a] :default b} '[:union a b] #{})
          (literal? expressions (argument scope normalize :default) [])
@@ -117,7 +125,7 @@
    Raw EDN and the earlier malformed-body predicates keep their own domains."
   [analysis expressions scopes [scope path :as address] expected]
   (cond
-    (and (= definitions-path path) (= definitions expected (get-in expressions [address :type])))
+    (and (contains? definition-paths path) (= definitions expected (get-in expressions [address :type])))
     (let [binding (get-in analysis [:scopes (second scope) :bindings address])
           owner (get-in scopes [scope :target-id])
           producer (domain/value-scope analysis expressions address)]

@@ -15,9 +15,15 @@
 (def ^:private create-owned (registry :create-owned-branch!))
 
 
-(def ^:private database-natives
-  (into #{(ids/fn-id "storage.branches" :sync-fn-defs-branch!)}
-        (map registry) [:branch-by-name :_create-request-branch :adopt-bundle-identities! :prune-bundle-scope!]))
+(def ^:private verified-adoption (registry :_adopt-verified-bundle-identities!))
+
+
+(def ^:private database-programs
+  ;; Exactly one writer generation per request. A union of the two sets
+  ;; would also admit a program that performs adoption twice.
+  (let [common (into #{(ids/fn-id "storage.branches" :sync-fn-defs-branch!)}
+                     (map registry) [:branch-by-name :_create-request-branch :prune-bundle-scope!])]
+    #{(conj common (registry :adopt-bundle-identities!)) (conj common verified-adoption)}))
 
 
 (def ^:private indirect (into #{} (map (partial ids/fn-id "core.system")) [:call :invoke]))
@@ -46,14 +52,19 @@
 (defn- authorized-program?
   [analysis scopes local]
   (let [db (filter #(= #{:db} (get-in scopes [% :root-entry :effects])) local)]
-    (and (= database-natives (into #{} (map #(get-in scopes [% :base-fn-id])) db))
+    (and (contains? database-programs (into #{} (map #(get-in scopes [% :base-fn-id])) db))
          (not-any? #(indirect (get-in scopes [% :base-fn-id])) local)
          (every? #(contains? #{#{} #{:db}} (get-in scopes [% :root-entry :effects])) local)
          (every? (fn [scope]
                    (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])]
-                     (if (= create-branch fn-id)
-                       (branch-create? analysis scopes scope)
-                       (domain/native? analysis scopes scope fn-id args return #{:db})))) db))))
+                     (cond
+                       (= create-branch fn-id) (branch-create? analysis scopes scope)
+                       (= verified-adoption fn-id)
+                       (domain/native? analysis scopes scope verified-adoption
+                                       {:branch-id :uuid :fn-defs [:list [:map :keyword :any]]
+                                        :source-fn-defs [:list [:map :keyword :any]]}
+                                       [:list :text] #{:db})
+                       :else (domain/native? analysis scopes scope fn-id args return #{:db})))) db))))
 
 
 (defn- request-ports

@@ -379,8 +379,9 @@
                          assets (cdn-script/replay source forwarded original with-schema trusted)
                          services (service-indexes/replay source assets original with-schema trusted)
                          popover (service-popover/replay source services original with-schema trusted)
-                         history-inputs (history-revision/replay source popover original with-schema trusted)]
-                     (branch-inputs/replay source history-inputs original with-schema trusted)))
+                         history-inputs (history-revision/replay source popover original with-schema trusted)
+                         branched (branch-inputs/replay source history-inputs original with-schema trusted)]
+                     (registry-import/replay-verified source branched original trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
@@ -441,8 +442,11 @@
 
 
 (defn- editable-function-fields
-  [plan entity rows]
-  (let [origins (get-in plan [:mapping :return-type-origins])
+  [plan entity rows & [source]]
+  (let [parent-change (when (= entity :fn) (registry-import/verified-parent source plan))
+        proved (when parent-change
+                 (set (filter #(= parent-change (:id %)) (concat (:fn source) (get-in plan [:changes :fn])))))
+        origins (get-in plan [:mapping :return-type-origins])
         nullaries (get-in plan [:mapping :inferred-nullary-handlers] #{})
         owner (case entity :fn :id :fn-version :fn-id)
         return-ids (case entity
@@ -450,25 +454,28 @@
                      :fn-version (into #{} (mapcat (comp keys :source-versions)) (vals origins)))]
     (mapv (fn [row]
             (cond-> (assoc (select-keys row [:id :constraint]) :input-type-fn-id (:input-type-fn-id row))
+              (contains? proved row) (assoc :parent-ids (:parent-ids row))
               (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row))
               (nullaries (owner row)) (assoc :lambda-params (:lambda-params row)))) rows)))
 
 
 (defn- write-function-fields!
-  [storage plan entity rows]
+  [storage plan entity rows source]
   ;; PostgreSQL gives every row in one batch the same update columns.
-  (doseq [[_ matching] (group-by (comp set keys) (editable-function-fields plan entity rows))
+  (doseq [[_ matching] (group-by (comp set keys) (editable-function-fields plan entity rows source))
           batch (partition-all storage-config/*max-batch-size* matching)]
     (sp/update-entities storage entity (vec batch))))
 
 
 (defn- write-plan!
-  [storage {:keys [changes additions] :as plan}]
-  (doseq [entity addition-order
-          rows (partition-all storage-config/*max-batch-size* (get additions entity))]
-    (sp/create-entities storage entity (vec rows)))
-  (doseq [entity [:fn :fn-version]]
-    (write-function-fields! storage plan entity (get changes entity))))
+  ([storage plan]
+   (write-plan! storage plan (when (get-in plan [:mapping :registry-adoption]) (snapshot storage))))
+  ([storage {:keys [changes additions] :as plan} source]
+   (doseq [entity addition-order
+           rows (partition-all storage-config/*max-batch-size* (get additions entity))]
+     (sp/create-entities storage entity (vec rows)))
+   (doseq [entity [:fn :fn-version]]
+     (write-function-fields! storage plan entity (get changes entity) source))))
 
 
 (defn- assert-fingerprint!
@@ -490,7 +497,7 @@
                            {:status :already-applied}
                            (do
                              (assert-fingerprint! (:source-fingerprint plan) current)
-                             (write-plan! storage plan)
+                             (write-plan! storage plan (:source migration-artifact))
                              (resolution/call-with-fresh-memos
                                (fn []
                                  (doseq [branch (sp/query-entities storage :branch {})]
@@ -509,7 +516,7 @@
                        (doseq [entity [:fn :fn-version]
                                :let [changed-ids (set (map :id (get-in plan [:changes entity])))
                                      originals (filterv #(contains? changed-ids (:id %)) (get source entity))]]
-                         (write-function-fields! storage plan entity originals))
+                         (write-function-fields! storage plan entity originals source))
                        (doseq [entity (reverse addition-order)
                                ids (partition-all storage-config/*max-batch-size* (map :id (get-in plan [:additions entity])))]
                          (sp/delete-entities storage entity (vec ids)))

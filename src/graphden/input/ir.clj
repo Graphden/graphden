@@ -368,8 +368,8 @@
 
 
 (defn- projected-null-test-type
-  "Keep the nullable record check at both the native predicate and its
-   exact, same-scope value producer."
+  "Keep the nullable record check at the native predicate and its input.
+   Follow checked projections to the value in its enclosing invocation."
   [analysis expressions [scope :as address] expected]
   (when (types/union-type? expected)
     (let [arms (set (types/union-members expected))
@@ -377,24 +377,34 @@
           node (get-in analysis [:scopes (second scope)])
           {:keys [argument-paths root-entry]} (:signature-source node)
           reader [scope (:value argument-paths)]
-          {:keys [op source]} (get expressions reader)
-          producer (get expressions source)
-          projected (get-in node [:bindings reader])
-          installed (get-in node [:bindings source])
+          source (:source (expressions reader))
           name (:name root-entry)]
       (when (and (types/record-type? record) (= #{:null record} arms)
                  (#{:nil? :some?} name) (native-argument? analysis reader "core.logic" name :value)
                  (= ['{:value a} :bool #{}] ((juxt :args :return :effects) root-entry))
-                 (contains? #{reader source} address) (= scope (first source))
-                 (= :read op) (= :invoke (:op producer))
-                 (= {:kind :projection :scope scope :path (second source)} (:expression projected))
-                 (= :projection (get-in projected [:reference :mode]))
-                 (= source (get-in projected [:reference :source]))
-                 (= :value (get-in installed [:reference :mode]))
-                 (= expected (:type producer) (:expected-type projected) (:expected-type installed)
-                    (get-in projected [:reference :actual-type]) (get-in installed [:reference :actual-type]))
+                 (contains? #{reader source} address) source
                  (validatable-type? expected))
-        expected))))
+        (loop [[[root path] :as at] reader reached #{}]
+          (when-not (reached at)
+            (let [{:keys [op source type]} (expressions at)
+                  binding (get-in analysis [:scopes path :bindings at])
+                  checked? (= expected (:expected-type binding) (get-in binding [:reference :actual-type]))]
+              (when (= expected type)
+                (case op
+                  :read (let [[[owner prefix] fields] source]
+                          (when (and (= owner root) (vector? prefix)
+                                     (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))
+                                     (if binding
+                                       (and checked?
+                                            (= {:kind :projection :scope [owner prefix] :path fields} (:expression binding))
+                                            (= [:projection source] ((juxt :mode :source) (:reference binding))))
+                                       (and (< (count prefix) (count path)) (= fields (second at))
+                                            (some #(= [at source :dependency-input (peek path) expected]
+                                                      ((juxt :from :source :role :via :actual-type) %))
+                                                  (:input-routes analysis)))))
+                            (recur source (conj reached at))))
+                  :invoke (when (and (seq reached) checked? (= :value (get-in binding [:reference :mode]))) expected)
+                  nil)))))))))
 
 
 (defn- nullable-identity-read-type

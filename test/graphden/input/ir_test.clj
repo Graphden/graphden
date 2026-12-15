@@ -582,6 +582,37 @@
                      expressions {producer abi} reader expected)))))
 
 
+(deftest a-null-predicate-retains-the-check-through-an-enclosing-dependency
+  (let [[owner outer inner field] (repeatedly 4 random-uuid)
+        pred (ids/fn-id "core.logic" :nil?)
+        predicate-scope [owner [outer inner]]
+        reader [predicate-scope [(ids/slot-id pred :value)]]
+        local [predicate-scope [field]]
+        source [[owner [outer]] [field]]
+        expected [:union :null {:name :text}]
+        abi {:base-fn-id pred :argument-paths {:value (second reader)}
+             :root-entry {:fn-id pred :namespace "core.logic" :name :nil?
+                          :args '{:value a} :return :bool :effects #{}}}
+        route {:from local :source source :role :dependency-input :via inner :actual-type expected}
+        projection {:expected-type expected
+                    :expression {:kind :projection :scope predicate-scope :path [field]}
+                    :reference {:mode :projection :source local :actual-type expected}}
+        result {:expected-type expected :reference {:mode :value :actual-type expected}}
+        analysis {:scopes {[outer inner] {:signature-source abi :bindings {reader projection}}
+                           [outer] {:bindings {source result}}}
+                  :input-routes [route]}
+        expressions {reader {:op :read :type expected :source local}
+                     local {:op :read :type expected :source source}
+                     source {:op :invoke :type expected}}
+        check #'ir/projected-null-test-type]
+    (is (= expected (check analysis expressions reader expected)))
+    (is (= expected (check analysis expressions local expected)))
+    (is (nil? (check (assoc-in analysis [:input-routes 0 :via] (random-uuid)) expressions reader expected)))
+    (is (nil? (check (assoc-in analysis [:input-routes 0 :actual-type] :any) expressions reader expected)))
+    (is (nil? (check (assoc-in analysis [:scopes [outer] :bindings source :reference :mode] :graph-callable)
+                     expressions reader expected)))))
+
+
 (deftest a-literal-empty-map-can-inhabit-an-open-map-arm-without-binding-its-key-type
   (let [address [[(random-uuid) []] [(random-uuid)]]
         expected '[:union :null [:list :any] [:map k$fixture :any]]

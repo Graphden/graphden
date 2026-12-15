@@ -65,6 +65,12 @@
    :projection-scope-path [] :projection-path [slot] :value-present false})
 
 
+(defn- string-projection
+  [{:keys [uses slot-id] :as reader}]
+  (assoc (projection parser string-slot reader)
+         :id (migration/derived-id :forwarded-field parser uses slot-id)))
+
+
 (defn- member-claim
   [index owner stamp slot rows]
   (let [input (get-in index [:fns owner :input-type-fn-id])
@@ -120,7 +126,7 @@
                           (only (filter #(= string-slot (:slot-id %)) (get-in index [:members input])))))
                       heirs)
         limit-claim (member-claim index parser stamp limit (mapv (partial projection parser limit) (:limit sites)))
-        rows (mapv (partial projection parser string-slot) (sort-by :uses (:string sites)))]
+        rows (mapv string-projection (sort-by :uses (:string sites)))]
     (when (and (every? some? members)
                (= [defaults/nullable-text-id false (ids/slot-id blank :string)]
                   ((juxt :type-fn-id :required :source-slot-id) (get-in index [:fields string-slot]))))
@@ -200,15 +206,14 @@
   (let [{:keys [id fn-id scope-path target-path]} row
         prefix-length (- (count scope-path) (count suffix))
         prefix (when (pos? prefix-length) (subvec scope-path 0 prefix-length))
-        [original] target-path
-        default (ids/slot-id getter :default)]
+        [original] target-path]
     (when (and prefix (= suffix (subvec scope-path prefix-length))
                (= query-params (get-in index [:by-id (peek prefix) :ref-fn-id]))
                (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path))
                (= "ref" (:expression-kind row)) (= callback-map/selector-id (:ref-fn-id row))
                (false? (:value-present row))
                (not-any? some? (map row [:type-override-fn-id :required :resolver-fn-id :description :terminal]))
-               (or (= :request use-field) (= [default] target-path)))
+               (= [original] target-path))
       {:source row :input use-field :scope prefix :original original})))
 
 
@@ -222,8 +227,11 @@
         all-ids (into ids (for [[before after] ids, port callback-storage/ports]
                             [(callback-storage/operand-id before port) (callback-storage/operand-id after port)]))
         exact (fn [[id {:keys [input original]}]]
-                (= [(str id) ["keyword" (name input)] ["uuid" (str original)] nil]
-                   (only (filter #(= (str id) (first %)) packed))))
+                (let [name-key ["keyword" (name input)]
+                      field-key ["uuid" (str original)]
+                      [preferred secondary] (if (= :limit input) [field-key name-key] [name-key field-key])]
+                  (= [(str id) preferred secondary nil]
+                     (only (filter #(= (str id) (first %)) packed)))))
         active (only (versions owner))]
     (when (and receipt (empty? extra) (callback-map/packed? original)
                (= (:constraint original) (:constraint active)) (every? exact entries)
@@ -237,21 +245,31 @@
 
 
 (defn- rebase-caller-selectors
-  [source plan index id coll request-field]
+  [source plan index id coll request-field limit-uses]
   (let [default (ids/slot-id getter :default)
-        read-scopes (filterv #(some #{id} (:scope-path %)) (vals (:by-id index)))
+        parser-limit (projection parser limit {:uses limit-uses :slot-id limit})
+        limit-reader? (fn [{:keys [scope-path target-path]}]
+                        (and (= [limit] target-path)
+                             (= limit-uses (vec (take-last (count limit-uses) scope-path)))))
+        read-scopes (into [] (comp (remove #{parser-limit}) (filter #(or (some #{id} (:scope-path %)) (limit-reader? %))))
+                          (vals (:by-id index)))
         requests (mapv (fn [row]
-                         (let [request? (= [request-field] (:target-path row))]
-                           (caller-selector index (if request? :request :default)
-                                            (cond-> [id] request? (conj coll)) row)))
+                         (cond
+                           (limit-reader? row) (caller-selector index :limit limit-uses row)
+                           (= [request-field] (:target-path row)) (caller-selector index :request [id coll] row)
+                           (= [default] (:target-path row)) (caller-selector index :default [id] row)))
                        read-scopes)
         site-groups (group-by (juxt (comp :fn-id :source) :scope) requests)
         field (migration/derived-id :archived-query-parameter-request query-params)
+        destinations {:request field :default default :limit limit}
         address (juxt :fn-id :scope-path :target-path)]
-    (when (and (every? some? requests) (every? #(= {:request 1 :default 1} (frequencies (map :input %))) (vals site-groups)))
+    (when (and (every? some? requests)
+               (every? #(contains? #{{:request 1 :default 1} {:request 1 :default 1 :limit 1}}
+                                   (frequencies (map :input %)))
+                       (vals site-groups)))
       (let [rows (into {}
                        (map (fn [{:keys [source scope input original]}]
-                              (let [path [(if (= :request input) field default)]
+                              (let [path [(destinations input)]
                                     id (migration/derived-id :callback-envelope-lookup (:fn-id source) scope path)]
                                 [(:id source) {:row (assoc source :id id :scope-path scope :target-path path)
                                                :input input :original original}])))
@@ -297,8 +315,53 @@
                                   (vals rows))))))))))
 
 
+(defn- preserve-callback-string-inputs
+  "Keep the original callback selection when its fallback is the restored string input."
+  [source plan reads]
+  (let [index (ordinary/index-target source plan)
+        bindings (vals (:by-id index))
+        claims (for [{:keys [id scope-path target-path]} (map string-projection reads)
+                     {:keys [fn-id] :as row} bindings
+                     :when (= target-path (:target-path row))
+                     :let [path (:scope-path row)
+                           scope-end (- (count path) (count scope-path))]
+                     :when (and (pos? scope-end) (= scope-path (subvec path scope-end)))
+                     :let [scope (subvec path 0 scope-end)]
+                     :when (= query-params (get-in index [:by-id (peek scope) :ref-fn-id]))]
+                 {:owner fn-id :row row :reader id :scope scope})
+        versions (group-by :fn-id (get-in plan [:changes :fn-version]))
+        declarations
+        (into {}
+              (keep (fn [[owner entries]]
+                      (let [original (get-in index [:fns owner])
+                            version (only (versions owner))
+                            packed (get-in original [:constraint 2])
+                            matching? (fn [{:keys [row scope]}]
+                                        (or (and (callback-map/original-capture? row)
+                                                 (callback-map/exact-projection-fallback? scope [string-slot] row))
+                                            (and (= callback-map/selector-id (:ref-fn-id row))
+                                                 (= [(str (:id row)) ["uuid" (str (first (:target-path row)))]
+                                                     nil [(count scope) (str string-slot)]]
+                                                    (only (filter #(= (str (:id row)) (first %)) packed))))))
+                            pairs (into {} (map (juxt (comp :id :row) :reader)) entries)]
+                        (when (and version (callback-map/packed? original)
+                                   (= (:constraint original) (:constraint version))
+                                   (every? matching? entries))
+                          (let [updated (callback-map/with-forwarding-claims original pairs)]
+                            (when-not (= updated original)
+                              [owner (:constraint (callback-map/pack updated packed))]))))))
+              (group-by :owner claims))]
+    (when (= (set (map :owner claims)) (set (keys declarations)))
+      (let [revise (fn [id-key rows] (mapv #(if-let [value (declarations (id-key %))]
+                                             (assoc % :constraint value)
+                                             %) rows))]
+        (-> plan
+            (update-in [:changes :fn] (partial revise :id))
+            (update-in [:changes :fn-version] (partial revise :fn-id)))))))
+
+
 (defn- redirect-query
-  [source plan {:keys [graph cuts latest]} with-original trusted stamp [request default]]
+  [source plan {:keys [graph cuts latest]} with-original trusted stamp [request default] limit-uses]
   (let [field (migration/derived-id :archived-query-parameter-request query-params)
         nullable (migration/derived-id :query-request-type ring-shape)
         [reader] (:reads request)
@@ -329,7 +392,8 @@
                (signature? getter) (signature? constant)
                (with-original #(every? (fn [cut] (= proof (query-lookup (graph cut) reader)))
                                         (subseq cuts >= (:change-revision stamp) < latest))))
-      (when-let [rebased (rebase-caller-selectors source plan index id (:id (:collection proof)) (first (:target-path reader)))]
+      (when-let [rebased (rebase-caller-selectors source plan index id (:id (:collection proof))
+                                                  (first (:target-path reader)) limit-uses)]
         (let [key {:id (migration/derived-id :archived-query-parser-input query-params use (first key-path))
                    :fn-id query-params :scope-path use :target-path key-path
                    :expression-kind "value" :value-present true :value (get-in proof [:key :value])}
@@ -380,7 +444,10 @@
                                  (query-claims source parser-plan history with-original trusted query-stamp))
                         checked? #(and % (every? births heirs)
                                        (checked-family? source % history with-original trusted heirs))
-                        redirected (when claims (redirect-query source parser-plan history with-original trusted query-stamp claims))
+                        redirected (when claims
+                                     (when-let [candidate (redirect-query source parser-plan history with-original trusted
+                                                                          query-stamp claims (:uses (only (:limit sites))))]
+                                       (preserve-callback-string-inputs source candidate (:string sites))))
                         nullable? (checked? redirected)
                         completed (cond
                                     nullable? redirected

@@ -540,7 +540,7 @@
   (let [bindings (:bindings ctx)
         branch? (branch-reader? stored)
         lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored)
-                     (execution-input-reader? stored))]
+                     (execution-input-reader? stored) (generated-forwarding? stored))]
     (when (or branch? lexical?)
       (let [id (:id replacement)
             reader (some-> (get bindings id) rows/normalize)

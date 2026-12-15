@@ -6,10 +6,12 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.types.core :as types]
     [graphden.types.field-receipt :as receipt]
     [graphden.util.ns-path :as ns-path]))
 
 
+(def ^:private json-sequence [:list :jsonb])
 (def ^:private sequence-id (ids/primitive-fn-id :sequence))
 (def ^:private revision-stamp (juxt :branch-id :change-id :change-revision))
 
@@ -47,21 +49,25 @@
         function (fns fn-id)
         parent (only (:parent-ids function))
         signature (get-in trusted [parent :signature])
+        type (when (map? spec) (:type spec))
         argument (if canonical-fields
                    (when-not signature (declared-argument canonical-fields definitions parent slot-id))
                    (merge (get-in signature [:physical-abi :arguments name])
                           (select-keys signature [:fn-id :name])
                           {:type (get-in signature [:args name])}))
         row (by-id id)]
-    (when (and (map? spec) (uuid? ref-fn-id) (= json-sequence (:type spec) (:type argument))
-               (= sequence-id (:type-override-fn-id writer) (:type-id argument))
+    (when (and (map? spec) (uuid? ref-fn-id)
+               (if canonical-fields
+                 (and (= json-sequence type (:type argument)) (= sequence-id (:type-id argument)))
+                 (fits-native-list? type argument))
+               (= sequence-id (:type-override-fn-id writer))
                (keyword? (:ref spec)) (= parent (:fn-id argument))
                (= slot-id (:field-id argument)) (= (:parent definition) (:name argument))
                (= (:namespace definition) (paths (:namespace-id function)))
                (= [id fn-id [] [slot-id] "ref" ref-fn-id sequence-id]
                   ((juxt :id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id) row))
                (not-any? some? (map writer [:org-id :resolver-fn-id :terminal :required :list-append :list-closed])))
-      {:source writer :row row :definition definition})))
+      {:source writer :row row :definition definition :type type})))
 
 
 (defn- constraint
@@ -85,8 +91,8 @@
                (not-any? input [:return-type-fn-id :base-fn-id :element-fn-id :input-type-fn-id])
                (or (nil? prior) (= {} prior) (receipt/receipt? prior))
                (every? fixed? claims))
-      (let [policies (into {} (map (fn [{:keys [row]}]
-                                     [(:id row) {:row row :type json-sequence :type-override-fn-id sequence-id
+      (let [policies (into {} (map (fn [{:keys [row type]}]
+                                     [(:id row) {:row row :type type :type-override-fn-id sequence-id
                                                  :target-path (:target-path row)}])) claims)
             installed (set (map :id (receipt/bindings prior)))]
         (when (not-any? installed (keys policies))

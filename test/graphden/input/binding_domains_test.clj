@@ -128,7 +128,8 @@
                                                              [binding-id] {:fn-id parent :signature {:return [:list :any]}
                                                                            :signature-source {:root-entry {:args {}}}}}}
         expressions {address {:op :invoke :type type :target-id parent :scope [owner [binding-id]] :binding-id binding-id}}
-        check #'ir/stored-list-read
+        check (fn [analysis expressions address expected]
+                (#'ir/stored-list-read analysis expressions {} address expected))
         validate (mapped/build-check (check graph expressions address type))
         reads (atom [])
         result (validate (lazy-seq (swap! reads conj :head) (cons "ok" (lazy-seq (swap! reads conj :tail) [42]))))]

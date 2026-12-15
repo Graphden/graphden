@@ -7,10 +7,12 @@
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-run :as run]
     [graphden.executor.browser-source :as browser-source]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
+    [graphden.input.authority :as authority]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.module :as module]
     [graphden.input.read-view :as view]
@@ -22,7 +24,8 @@
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
-    [graphden.util.ns-path :as ns-path]))
+    [graphden.util.ns-path :as ns-path]
+    [graphden.versioning.storage.core :as vs]))
 
 
 (defn- reject!
@@ -207,3 +210,78 @@
                              (when-not (uuid? namespace-id) (reject! :namespace-refused))
                              (with-meta (mapv (partial install-definition! ctx snapshot namespace-id) definitions)
                                (select-keys (meta namespaces) [:created-namespaces]))))))
+
+
+(defn- replacement-map
+  [ctx storage source old-path]
+  (let [definitions (parse-module ctx storage source)
+        owners (sp/read-entities storage :fn (mapv :fn-id definitions))]
+    (when-not (and (= (count definitions) (count owners))
+                   (complete? ctx storage definitions owners (:namespace source)))
+      (reject! :incomplete-destination))
+    (into {} (map (fn [[id owner]] [(ids/fn-id old-path (:name owner)) id])) owners)))
+
+
+(defn- literal-shape
+  [owner rows]
+  (frequencies (map (fn [raw]
+                      (let [row (structured/own-command-row owner raw)]
+                        (:target-path (literal-row row))))
+                    rows)))
+
+
+(defn- check-replacement!
+  "For direct primitive children the same parent and occupied literal paths
+   preserve the public input contract. A missing successor is never a no-op."
+  [storage replacements old]
+  (let [new (or (get replacements old) (reject! :missing-successor))
+        owners (sp/read-entities storage :fn [old new])
+        contract #(select-keys (get owners %) [:parent-ids :input-type-fn-id])
+        rows (group-by :fn-id (sp/query-entities storage :input-binding {:fn-id [old new]}))]
+    (when-not (and (not (legacy-body? storage [old]))
+                   (= (contract old) (contract new))
+                   (= (literal-shape old (rows old)) (literal-shape new (rows new))))
+      (reject! :incompatible-successor))))
+
+
+(defn- project-references
+  [storage namespaces targets]
+  (when (seq targets)
+    (let [query {:ref-fn-id targets}
+          refs (sp/query-entities storage :input-binding query)
+          owners (sp/read-entities storage :fn (mapv :fn-id refs))]
+      (when (some #(seq (sp/query-entities storage % query)) [:binding :binding-list-item])
+        (reject! :unsupported-legacy-reference))
+      (filterv (fn [{:keys [fn-id]}]
+                 (let [path (get namespaces (:namespace-id (get owners fn-id)))]
+                   (when (str/blank? path) (reject! :unknown-reference-owner))
+                   (not (str/includes? path "@"))))
+               refs))))
+
+
+(defn- reference-commands
+  [ctx source old-root old-path storage]
+  (let [replacements (replacement-map (assoc ctx :storage storage) storage source old-path)
+        namespaces (ns-path/path-map (sp/query-entities storage :ns {}))
+        old-namespaces (into [] (keep (fn [[id path]]
+                                        (when (or (= old-root path) (str/starts-with? path (str old-root "."))) id)))
+                             namespaces)
+        _ (when (empty? old-namespaces) (reject! :missing-source))
+        targets (mapv :id (sp/query-entities storage :fn {:namespace-id old-namespaces}))
+        refs (project-references storage namespaces targets)]
+    (doseq [old (distinct (map :ref-fn-id refs))]
+      (check-replacement! storage replacements old))
+    (mapv (fn [{:keys [fn-id id ref-fn-id]}]
+            {:fn-id fn-id :binding-id id :from ref-fn-id :ref-fn-id (replacements ref-fn-id)})
+          (sort-by (comp str :fn-id) refs))))
+
+
+(defn rewrite-references!
+  "Repoint project references to a verified materialization. A tenant
+   source read is owner-scoped and cannot enumerate reverse references."
+  [ctx source old-root old-path]
+  (assert-authenticated!)
+  (when (or (tenancy/tenancy-addon-active?) (not (tenancy/current-platform-tier?))
+            (authority/operations (vs/unwrap (:storage ctx))))
+    (throw (ex-info "Structured reference enumeration is unavailable" {:type :authz/forbidden})))
+  (change/retarget-references! ctx (partial reference-commands ctx source old-root old-path)))

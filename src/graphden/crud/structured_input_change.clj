@@ -117,7 +117,7 @@
     (check-detachable! storage row version)
     (let [patch (when (= action :edit) (replacement exec-ctx ctx row command path))]
       {:owner (get-in ctx [:fns fn-id]) :expected-state basis :expected-version version
-       :patch patch :proof (input-storage/binding-proof storage action (merge row patch) version)})))
+       :prior-ref (:ref-fn-id row) :patch patch :proof (input-storage/binding-proof storage action (merge row patch) version)})))
 
 
 (defn preview
@@ -144,6 +144,27 @@
     (when-not result
       (reject! :input/write-refused "The input binding was not changed"))
     owner))
+
+
+(defn- retarget!
+  [ctx storage {:keys [from] :as candidate}]
+  (let [command (normalize-command :edit :preview (dissoc candidate :from))
+        proposal (plan ctx storage :edit command)]
+    (when-not (and (uuid? from) (= from (:prior-ref proposal)))
+      (reject! :input/stale-preview "The reference target changed"))
+    (apply-plan! ctx storage :edit (merge command (select-keys proposal [:expected-version :expected-state])))))
+
+
+(defn retarget-references!
+  "Discover references under the binding lock. Preview and reauthorize each
+   exact edit in one transaction. The caller publishes the committed owners."
+  [ctx candidates]
+  (bind/with-input-write
+    (request/require-storage ctx)
+    (fn [storage]
+      (let [commands (vec (candidates storage))]
+        {:count (count commands)
+         :owners (into #{} (map (comp :id (partial retarget! ctx storage))) commands)}))))
 
 
 (defn apply!

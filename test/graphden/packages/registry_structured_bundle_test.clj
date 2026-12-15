@@ -2,7 +2,9 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-run :as run]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.input.authoring-principal :as principal]
@@ -12,6 +14,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.registry-shared :as shared]
     [graphden.packages.sync :as sync]
+    [graphden.storage.postgres.test-setup :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.impls :as impls]
@@ -116,3 +119,141 @@
         (is (= {:expected 2 :present 2 :body-required true :body-present false} (facts source)))
         (is (thrown? clojure.lang.ExceptionInfo (materialize source)))
         (is (empty? (sp/query-entities storage :input-binding {:fn-id owner})))))))
+
+
+(def ^:private uppercase
+  {:module ["reftext" "upper"] :fn-id (ids/fn-id "reftext.upper" :reference-uppercase)
+   :abi-fn-id (ids/fn-id "core.strings" :str-upper)
+   :sha256 "eb3f5b79f609345850b5888e3a4d6d064c7eea6ef4b5fb9f1beb514a8ff9b93f"})
+
+
+(defn- edition
+  [version word]
+  {:ns-root "names" :version version
+   :fns [{:namespace "names" :name :label :parent :reftext.upper/reference-uppercase
+          :bind (if word {:string [:value word]} {})}]})
+
+
+(defn- add-reference!
+  [ctx owner target]
+  (let [command {:fn-id owner :path [:profile :name] :ref-fn-id target}
+        proposal (bind/preview ctx command)
+        result (bind/bind! ctx (assoc command :expected-state (:expected-state proposal)))]
+    (:binding-id result)))
+
+
+(defn- invoke-profile
+  [ctx id]
+  (let [args {:profile {:id "1" :email "a@example.org"}}
+        {:keys [invoke]} (run/plan ctx id args)]
+    (:name (invoke args ctx))))
+
+
+(defn- consumer!
+  [ctx path]
+  (call ctx :fork-package-fns {:fns [{:namespace path :name :consumer
+                                      :parent :lessons.structured-input/lesson-profile :bind {}}]})
+  (ids/fn-id path :consumer))
+
+
+(defn- exercise-rewrite!
+  [{:keys [storage] :as ctx}]
+  (let [old (edition "1.0.0" "old")
+        new (edition "2.0.0" "new")
+        changed (edition "3.0.0" nil)
+        rewrite (fn [ctx target]
+                  (call ctx :rewrite-refs-to-version
+                        (assoc target :old-version (:version old) :new-version (:version target))))
+        old-id (ids/fn-id "names@1-0-0" :label)
+        new-id (ids/fn-id "names@2-0-0" :label)
+        _ (doseq [source [old new changed]] (call ctx :materialize-package-receipt source))
+        internal (consumer! ctx "names@1-0-0.private")
+        [owner second-owner] (sort-by str [(consumer! ctx "project") (consumer! ctx "other")])
+        internal-ref (add-reference! ctx internal old-id)
+        edge (add-reference! ctx owner old-id)
+        second-edge (add-reference! ctx second-owner old-id)
+        main storage
+        branch (:id (vs/create-branch! main "rewrite"))
+        storage (vs/switch-branch main branch)
+        ctx (assoc ctx :storage storage)
+        winner #(resolution/resolve-version (vs/unwrap storage) :input-binding % branch)
+        history #(sp/query-entities (vs/unwrap storage) :input-binding-version {:input-binding-id edge})
+        before (winner edge)]
+    (is (= "OLD" (invoke-profile ctx owner)))
+    (testing "owner-scoped reads cannot establish reverse reference completeness"
+      (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
+        (tenancy/install-org-cap-fn! (constantly true))
+        (is (zero? (rewrite ctx old)))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"reference enumeration" (rewrite ctx new))))
+      (is (= before (winner edge))))
+    (testing "a different residual contract cannot be substituted"
+      (is (thrown? clojure.lang.ExceptionInfo (rewrite ctx changed)))
+      (is (= before (winner edge))))
+    (testing "denying one consumer aborts the complete reference rewrite"
+      (let [observed (atom nil)
+            guard (fn [{:keys [storage]} id]
+                    (when (= id second-owner)
+                      (reset! observed (:ref-fn-id (sp/read-entity storage :input-binding edge)))
+                      (throw (ex-info "Denied" {:type :authz/forbidden}))))]
+        (is (thrown? clojure.lang.ExceptionInfo (rewrite (assoc ctx :execute-guard guard) new)))
+        (is (= before (winner edge)))
+        (is (= new-id @observed))
+        (is (= old-id (:ref-fn-id (winner second-edge))))
+        (is (= 1 (count (history))))))
+    (let [args {:profile {:id "1" :email "a@example.org"}}
+          queued (run/plan ctx owner args)]
+      (is (= 2 (rewrite ctx new)))
+      (is (= :stored-input-changed
+             (try ((:invoke queued) args ctx)
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))
+    (is (= "NEW" (invoke-profile ctx owner)))
+    (is (= "OLD" (invoke-profile (assoc ctx :storage main) owner)))
+    (is (= "OLD" (invoke-profile ctx internal)))
+    (is (= old-id (:ref-fn-id (winner internal-ref))))
+    (is (= new-id (:ref-fn-id (winner second-edge))))
+    (let [after (winner edge)]
+      (is (= [branch edge new-id] ((juxt :branch-id :input-binding-id :ref-fn-id) after)))
+      (is (not= (:id before) (:id after)))
+      (is (= #{[(:id before) old-id] [(:id after) new-id]} (set (map (juxt :id :ref-fn-id) (history)))))
+      (is (zero? (rewrite ctx new)))
+      (is (= after (winner edge)))
+      (is (= 2 (count (history)))))
+    (testing "a legacy list edge cannot disappear from a structured update"
+      (let [legacy (sp/create-entity storage :fn {:name "legacy-list-consumer"})
+            slot (pg/create-slot! storage "items" :any)
+            binding (pg/create-binding! storage (:id legacy) (:id slot))
+            item (pg/create-list-item! storage (:id binding) 0 :ref-fn-id old-id)]
+        (is (= :unsupported-legacy-reference
+               (try (rewrite ctx new)
+                    (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+        (is (= old-id (:ref-fn-id (sp/read-entity storage :binding-list-item (:id item)))))))))
+
+
+(deftest registry-version-rewrites-structured-project-references
+  (let [storage (setup/create-versioned-test-storage)
+        packages (loader/load-packages ["lessons" "reftext"] {:primitive-inputs [lesson/admission uppercase]})
+        {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
+        token (str (random-uuid))
+        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
+        request {:headers {"authorization" (str "Bearer " token)}}]
+    (principal/with-standalone-request ctx request #(exercise-rewrite! ctx))))
+
+
+(deftest legacy-registry-rewrite-keeps-list-items
+  (let [storage (setup/create-versioned-test-storage)
+        ctx (exec/create-context {:storage storage})
+        target (fn [path]
+                 (:id (sp/create-entity storage :fn {:id (ids/fn-id path :legacy)
+                                                     :name "legacy"
+                                                     :namespace-id (:id (sp/create-entity storage :ns {:name path}))})))
+        old (target "text@1-0-0")
+        new (target "text@2-0-0")
+        owner (:id (sp/create-entity storage :fn {:name "legacy-user"}))
+        slot (:id (pg/create-slot! storage "items" :any))
+        row (pg/create-binding! storage owner slot)
+        item (pg/create-list-item! storage (:id row) 0 :ref-fn-id old)
+        arguments {:ns-root "text" :old-version "1.0.0" :new-version "2.0.0"
+                   :fns [{:namespace "text" :name :legacy :parent :const :args {:value "hi"}}]}]
+    (is (= 1 (call ctx :rewrite-refs-to-version arguments)))
+    (is (= new (:ref-fn-id (sp/read-entity storage :binding-list-item (:id item)))))
+    (is (zero? (call ctx :rewrite-refs-to-version arguments)))))

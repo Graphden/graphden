@@ -469,7 +469,13 @@
     ctx
     #(let [storage (request/require-storage ctx)
            {rewritten :count :keys [owners]}
-           (rewrite-refs-to-version! storage ns-root old-version new-version fns)]
+           (if-let [module (structured/registry-module fns (fn [path] (version-qualified-ns ns-root new-version path)))]
+             (if (= old-version new-version)
+               {:count 0 :owners #{}}
+               (structured/rewrite-references! ctx module
+                                               (version-qualified-ns ns-root old-version ns-root)
+                                               (version-qualified-ns ns-root old-version (:namespace (first fns)))))
+             (rewrite-refs-to-version! storage ns-root old-version new-version fns))]
        (complete-bundle-sync! ctx owners)
        rewritten)))
 

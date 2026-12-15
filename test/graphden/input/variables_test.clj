@@ -58,6 +58,21 @@
       (is (nil? (variables/nullable-lookup-domain types))))))
 
 
+(deftest positional-record-domain-also-feeds-compatible-dictionary-readers
+  (let [record-type {:uri :text :headers [:map :text :text]}
+        nullable [:union :null record-type]
+        dictionary '[:union :null [:map key :any]]]
+    (doseq [readers [[nullable :any dictionary]
+                     [dictionary '[:union :null [:map other :any]] nullable]]]
+      (is (= nullable (variables/shared-value-domain readers))))
+    (doseq [reader [[:map :keyword :any]
+                    [:union :null [:map :text :any]]
+                    [:union :null [:map :keyword :int]]
+                    '[:union :null [:map key key]]
+                    [:union :null {:uri :text}]]]
+      (is (nil? (variables/shared-value-domain [nullable reader]))))))
+
+
 (deftest constructor-input-and-return-use-the-same-derived-variable-test
   (let [scope [(random-uuid) [(random-uuid)]]
         descriptor {:type {:configuration 'a}

@@ -90,10 +90,34 @@
         narrow))))
 
 
+(defn- nullable-arm
+  [type]
+  (if (types/union-type? type)
+    (let [arms (set (types/union-members type))]
+      (when (and (= 2 (count arms)) (contains? arms :null))
+        (first (disj arms :null))))
+    type))
+
+
+(defn- shared-record-domain
+  [readers]
+  (let [[record-domain & other-records] (distinct (filter #(types/record-type? (nullable-arm %)) readers))]
+    (when (and record-domain (empty? other-records)
+               (not (types/type-any? (some-fn types/fn-type? types/type-var?) record-domain))
+               (every? (fn [reader]
+                         (let [dict (nullable-arm reader)
+                               key (when (types/map-type? dict) (types/map-key dict))]
+                           (or (= record-domain reader)
+                               (and key (types/subtype? record-domain reader)
+                                    (or (not (types/type-any? types/type-var? dict))
+                                        (and (types/type-var? key) (= :any (types/map-val dict))))))))
+                       readers))
+      record-domain)))
+
+
 (defn shared-value-domain
-  "Find one domain for multiple scalar readers of a positional argument.
-   Independent generic readers can share a concrete scalar domain. Recheck
-   after inference so concrete, incompatible types fail."
+  "Find one existing domain for multiple readers of a positional argument.
+   Recheck after inference so concrete, incompatible types fail."
   [types]
   (let [specific (remove #{:any} types)
         domain (first specific)]
@@ -102,6 +126,7 @@
         (if (or (apply = specific) (apply = (map canonical-value-binders specific)))
           domain
           (or (shared-list-domain specific)
+              (shared-record-domain specific)
               (let [concrete (remove types/type-var? specific)
                     scalar (first concrete)
                     arms (if (types/union-type? scalar) (types/union-members scalar) [scalar])

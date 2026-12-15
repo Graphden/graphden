@@ -338,8 +338,9 @@
                                           [(ids/fn-id "app.registry" :api-packages-publish)])
                          publish-inputs (registry-publish/replay-inputs source publish-values original with-schema trusted)
                          exported (registry-export/replay source publish-inputs original with-schema trusted)
-                         previous (registry-publish/replay-previous-inputs source exported original with-schema trusted)]
-                     (registry-publish/replay-json-mount source previous original with-schema trusted)))
+                         previous (registry-publish/replay-previous-inputs source exported original with-schema trusted)
+                         json (registry-publish/replay-json-mount source previous original with-schema trusted)]
+                     (registry-publish/replay-panel-mount source json original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

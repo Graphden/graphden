@@ -12,7 +12,8 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.core :as types]))
 
 
 (def ^:private archived-writers
@@ -29,8 +30,13 @@
 (def ^:private previous-spec (ids/fn-id "app.registry" :_pub-prev-spec))
 (def ^:private json-mount (ids/fn-id "app.registry" :api-packages-publish))
 (def ^:private json-handler (ids/fn-id "app.registry" :publish-package-handler))
+(def ^:private panel-mount (ids/fn-id "app.registry" :api-packages-panel-publish))
+(def ^:private panel-handler (ids/fn-id "app.registry" :_pkg-publish-panel-handler))
 (def ^:private split (ids/fn-id "core.strings" :str-split))
 (def ^:private split-limit (ids/slot-id split :limit))
+(def ^:private hiccup (ids/fn-id "web.html" :hiccup))
+(def ^:private children (ids/slot-id hiccup :children))
+(def ^:private export-panel (ids/fn-id "app.registry" :_pkg-publish-bundle))
 
 
 (defn- previous-version-reader?
@@ -336,6 +342,140 @@
               finish (partial finish-mount omission source history with-original trusted)]
           (or (finish plan)
               (positional/replay-with-complete-surface source plan history trusted json-mount finish {:versioned? true})))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error))))
+      plan)))
+
+
+(defn- panel-request-observation
+  [index graph analysis lists]
+  (let [[edge & others] (filter #(= panel-handler (:target-fn-id %)) (:dependencies analysis))
+        [root prefix] (:to edge)
+        marker (Object.)
+        request (ids/slot-id export-panel :request)
+        marker-reads (archived-handler-reads lists panel-handler graph {:request marker})
+        expected (into #{} (keep (fn [[key hits]]
+                                   (when (some #(identical? marker (get-in % [:origin :value])) hits) key))) marker-reads)
+        sites (get-in analysis [:closures (:from edge) :call-sites])
+        coordinates (mapv (fn [{:keys [target parameter value-path]}]
+                            (let [[[owner path] [slot :as fields]] target]
+                              (when (and (= [root :request []] [owner parameter value-path]) (= 1 (count fields))
+                                         (< (count prefix) (count path)) (= prefix (subvec path 0 (count prefix))))
+                                [(subvec path (count prefix)) (get-in analysis [:scopes path :fn-id]) slot]))) sites)
+        expanded (mapcat (fn [[p owner slot :as site]]
+                           (if (= [export-panel request] [owner slot])
+                             (for [{:keys [scope-path target-path] :as row} (get-in index [:bindings export-panel])
+                                   :when (= ["projection" [] [request]]
+                                            ((juxt :expression-kind :projection-scope-path :projection-path) row))
+                                   :let [path (into p scope-path)]]
+                               [path (get-in analysis [:scopes (into prefix path) :fn-id]) (first target-path)])
+                             [site])) coordinates)]
+    (when (and edge (empty? others) (= root panel-mount) (seq expected) (every? some? coordinates)
+               (= (count expanded) (count expected)) (= expected (set expanded)))
+      {:rows (mapv (fn [[path _ slot]] [path slot]) (sort coordinates)) :edge edge})))
+
+
+(defn- preserves-panel-request?
+  [before after {:keys [edge rows]} request-field]
+  (let [outer (:from edge)
+        [root prefix :as frame] (:to edge)
+        consumed (into #{} (map (fn [[path field]] [[root (into prefix path)] [field]])) rows)
+        old (get-in before [:closures outer :callable-type])
+        new (get-in after [:closures outer :callable-type])
+        request (:request (types/fn-args old))
+        domain (types/strip-null request)
+        expected (-> (update-vals (:closures before)
+                                  #(update % :external-captures (fn [captures] (filterv (complement (comp consumed :target)) captures))))
+                     (update outer dissoc :call-sites :callable-type))]
+    (and (= :checked (:status after))
+         (= (:dependencies before) (:dependencies after))
+         (= expected (update (:closures after) outer dissoc :call-sites :callable-type))
+         (= #{:request} (set (keys (types/fn-args old))))
+         (or (= :any request)
+             (and (= #{:null domain} (set (types/union-members request)))
+                  (types/map-type? domain) (= :any (types/map-val domain))))
+         (= {:request :any} (types/fn-args new))
+         (= (types/fn-ret old) (types/fn-ret new))
+         (= (types/fn-effects old) (types/fn-effects new))
+         (= (types/fn-execution old) (types/fn-execution new))
+         (= [{:target [frame [request-field]] :parameter :request :value-path []}]
+            (mapv #(select-keys % [:target :parameter :value-path]) (get-in after [:closures outer :call-sites]))))))
+
+
+(defn- install-panel-request
+  [source {:keys [graph cuts births latest]} with-original trusted plan]
+  (let [birth (births panel-handler)
+        target-at (revisions/structured-target-at source plan)
+        index (ordinary/index-target (target-at latest) {})
+        before (mount-analysis index panel-mount trusted)
+        [stamp & later] (filter #(= panel-handler (:fn-id %)) (:fn-version source))
+        input (get-in index [:fns panel-handler :input-type-fn-id])
+        branch (get-in source [:branch 0 :id])
+        slot-id (ids/slot-id panel-handler :request)
+        member-id (ids/fn-slot-id input slot-id)]
+    (when (and stamp (empty? later) (nil? (:deleted-at stamp)) (= branch (:branch-id stamp))
+               (= birth (births panel-mount) (:change-revision stamp))
+               (= :checked (:status before)) (uuid? input) (not (get-in index [:fields slot-id])))
+      (let [since (subseq cuts >= birth)
+            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+            uses (scoped/list-uses source (:by-id index) lists branch)
+            looked-up (mapv (fn [cut]
+                              [cut (if (= cut latest) before
+                                       (mount-analysis (ordinary/index-target (target-at cut) {}) panel-mount trusted))]) since)
+            profile (with-original
+                      (fn []
+                        (mapv (fn [[cut analysis]]
+                                (let [original (graph cut)
+                                      snapshot (if (= cut latest) index (ordinary/index-target (target-at cut) {}))
+                                      observed (panel-request-observation snapshot original analysis uses)
+                                      writer (some #(when (= (get-in observed [:edge :binding-id]) (:id %)) %) (:binding source))]
+                                  (when (and observed writer (lexical/original-handler? original panel-mount writer)
+                                             (= [:request] (get-in analysis [:closures (get-in observed [:edge :from]) :parameters])))
+                                    observed))) looked-up)))
+            [chosen & remaining] profile]
+        (when (and chosen (every? #{chosen} remaining))
+          (let [slot {:id slot-id :name "request" :type-fn-id (ids/primitive-fn-id :any) :required false}
+                member {:id member-id :fn-id input :slot-id slot-id
+                        :position (inc (reduce max -1 (keep :position (get-in index [:members input]))))}
+                event (assoc (merge member (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
+                             :id (migration/derived-id :archived-panel-publish-request-member member-id (:id stamp)) :fn-slot-id member-id)
+                staged (-> plan (update-in [:additions :slot] conj slot)
+                           (update-in [:additions :fn-slot] conj member) (update-in [:additions :fn-slot-version] conj event))
+                target (ordinary/index-target ((revisions/structured-target-at source staged) latest) {})
+                rows (mapv (fn [[path field]]
+                             {:id (migration/derived-id :archived-panel-publish-request-reader panel-handler path field)
+                              :fn-id panel-handler :scope-path path :target-path [field] :expression-kind "projection"
+                              :value-present false :projection-scope-path [] :projection-path [slot-id]}) (:rows chosen))
+                candidate (reduce #(ordinary/append-archived-projection %1 target stamp %2) staged rows)
+                view-at (revisions/structured-target-at source candidate)
+                check (fn [[cut original]]
+                        (preserves-panel-request? original
+                                                  (mount-analysis (ordinary/index-target (view-at cut) {}) panel-mount trusted)
+                                                  chosen slot-id))]
+            (when (and (= (count rows) (- (count (get-in candidate [:additions :input-binding]))
+                                          (count (get-in plan [:additions :input-binding]))))
+                       (every? check looked-up))
+              candidate)))))))
+
+
+(defn replay-panel-mount
+  "Keep the original request readers and absent children in the archived form route."
+  [source plan history with-original trusted]
+  (let [signature (get-in trusted [hiccup :signature])]
+    (if (and (:graph history) (get-in history [:births panel-mount])
+             (= [hiccup :hiccup #{}] ((juxt :fn-id :name :effects) signature))
+             (= [:list (:return signature)] (get-in signature [:args :children]))
+             (= [children false] ((juxt :field-id :required) (get-in signature [:physical-abi :arguments :children]))))
+      (try
+        (let [omission {:mount panel-mount :handler panel-handler :handler-fields #{:request} :native hiccup :field children
+                        :value [] :identity-tag :archived-panel-publish-empty-children}
+              finish (fn [candidate]
+                       (when-let [request (install-panel-request source history with-original trusted candidate)]
+                         (finish-mount omission source history with-original trusted request)))]
+          (or (finish plan)
+              (positional/replay-with-complete-surface source plan history trusted panel-mount finish {:versioned? true})))
         (catch clojure.lang.ExceptionInfo error
           (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
             plan

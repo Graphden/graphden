@@ -48,7 +48,9 @@
 
 
 (def ^:private jvm-only-invoked-slots
-  {(ids/fn-id "core.hof" :every?) #{:pred}
+  {(ids/fn-id "core.collections" :update-keys) #{:f}
+   (ids/fn-id "core.collections" :update-vals) #{:f}
+   (ids/fn-id "core.hof" :every?) #{:pred}
    (ids/fn-id "core.system" :try) #{:body :on-throw}})
 
 

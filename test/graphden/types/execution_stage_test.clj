@@ -123,6 +123,12 @@
     (is (= :unknown (support binding (assoc target :execution #{:browser-main}))))
     (is (= :unknown (support binding (assoc target :return callback))))
     (is (= :unknown (execution/derive const-root {:value binding} {:callback target})))
+    (doseq [name [:update-keys :update-vals]]
+      (let [transform (root "core.collections" name {:f callback :m [:map :text :int]})]
+        (is (= #{:jvm-server} (execution/derive transform {:f binding} {:callback target})))
+        (is (= :unknown (execution/derive transform
+                                          {:f (dissoc binding :checked-callback?)}
+                                          {:callback target})))))
     (let [pred [:fn {:item :int} :bool #{} #{:jvm-server}]
           every (root "core.hof" :every? {:pred pred :coll [:list :int]})]
       (is (= #{:jvm-server}

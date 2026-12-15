@@ -17,7 +17,10 @@
   (mapv (partial ids/fn-id "app.registry") [:api-packages-install :api-packages-panel-install]))
 
 
-(def ^:private update-route (ids/fn-id "app.registry" :api-packages-update))
+(def ^:private update-routes
+  (mapv (partial ids/fn-id "app.registry") [:api-packages-update :api-packages-panel-update]))
+
+
 (def ^:private lookup (ids/fn-id "core.collections" :get))
 (def ^:private fallback (ids/slot-id lookup :default))
 (def ^:private hiccup (ids/fn-id "web.html" :hiccup))
@@ -288,7 +291,7 @@
         allocation (raw binding-id)
         handler (:ref-fn-id allocation)
         stamp (prove! (ordinary/archived-writer-stamp stamps allocation))
-        mount-local? (= root update-route)
+        mount-local? (some #{root} update-routes)
         handler-arguments (if mount-local? #{:request :spec} #{:request})
         context {:root root :source source :plan plan :before before :index index :trusted trusted
                  :lists (scoped/list-uses source (:by-id index) lists (:branch stamps))
@@ -331,7 +334,7 @@
   [source plan history with-original trusted]
   (let [present (into #{} (map :id) (:fn source))
         installs (filterv present install-routes)
-        mounts (cond-> installs (present update-route) (conj update-route))]
+        mounts (into installs (filter present) update-routes)]
     (if (and (:graph history) (seq mounts))
       (let [values (try
                      (if (seq installs)

@@ -187,6 +187,22 @@
         domain))))
 
 
+(defn- selected-host-source
+  "Follow one explicit same-field relay from a nested call to its enclosing
+   selector. Both host return obligations stay on the original call."
+  [graph [[owner path] fields :as address] expected]
+  (let [node (get-in graph [:scopes path :bindings address])
+        {[[root prefix] source-fields :as source] :source :keys [mode actual-type] :as routing} (:reference node)]
+    (if (and (= :projection mode) (= owner root) (= fields source-fields)
+             (= expected (:expected-type node) actual-type)
+             (= (:expression node) {:kind :projection :scope [root prefix] :path fields})
+             (not-any? routing [:nil-when-absent? :presence-source])
+             (vector? prefix) (< (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))
+             (= expected (get-in graph [:scopes prefix :bindings source :expected-type])))
+      (get-in graph [:scopes prefix :bindings source])
+      node)))
+
+
 (defn- projected-host-call-checks?
   "Keep both return checks on one unary invocation of a selected host fn."
   [graph [scope path :as address] left right]
@@ -196,8 +212,7 @@
     (let [node (get-in graph [:scopes (second scope)])
           signature (:signature-source node)
           reference (get-in node [:bindings address :reference])
-          [[_ source-path] :as source] (:source reference)
-          selected (get-in graph [:scopes source-path :bindings source])
+          selected (selected-host-source graph (:source reference) (:actual-type reference))
           call-id (ids/fn-id "core.system" :call)]
       (and (= call-id (:base-fn-id signature) (get-in signature [:root-entry :fn-id]))
            (= path [(ids/slot-id call-id :func)] (get-in signature [:argument-paths :func]))

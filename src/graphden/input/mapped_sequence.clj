@@ -141,3 +141,44 @@
           whole (whole value)
           :else (throw (ex-info "Value does not match the required type"
                                 {:type :execution-error/type-mismatch :errors [{:path [] :code :type-mismatch}]})))))))
+
+
+(defn- record-value?
+  [type]
+  (cond
+    (types/record-type? type) (every? record-value? (vals type))
+    (types/union-type? type) (every? record-value? (types/union-members type))
+    :else (contains? #{:null :any :uuid :text :int :bool :keyword} type)))
+
+
+(defn selected-record-check
+  "Keep first over a filtered sequence lazy. Validate each selected nullable
+   record at its coalesce or presence read without realizing rejected items."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (types/union-type? expected)
+    (let [binding (get-in analysis [:scopes (second scope) :bindings address])
+          actual (get-in binding [:reference :actual-type])
+          source (domain/value-scope analysis expressions address)
+          native? (fn [s module k args out] (domain/native? analysis scopes s (ids/fn-id module k) args out #{}))
+          first? (fn [s] (native? s "core.collections" :first '{:coll [:union :null [:list a]]} '[:union :null a]))
+          coalesce? (fn [s] (native? s "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]))
+          inner (types/strip-null expected)
+          record (if (types/list-type? inner) (types/list-elem inner) inner)]
+      (when (and source (types/record-type? record) (record-value? record)
+                 (= #{:null inner} (set (types/union-members expected)))
+                 (= expected (:expected-type binding) (get-in expressions [address :type]))
+                 (= actual (get-in analysis [:scopes (second source) :signature :return]))
+                 (validatable? expected))
+        (cond
+          (and (= actual inner) (types/list-type? inner)
+               (first? scope) (= path (get-in scopes [scope :argument-paths :coll]))
+               (native? source "core.hof" :filter
+                        '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]))
+          (->ElementCheck record)
+
+          (and (= expected actual) (= inner record)
+               (or (and (coalesce? scope) (some #{path} (vals (get-in scopes [scope :argument-paths])))
+                        (or (coalesce? source) (first? source)))
+                   (and (native? scope "core.logic" :some? '{:value a} :bool)
+                        (= path (get-in scopes [scope :argument-paths :value])) (coalesce? source))))
+          expected)))))

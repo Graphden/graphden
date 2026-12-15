@@ -1,0 +1,374 @@
+(ns graphden.input.offline-service-popover
+  "Restore the mounted service popover over one shared service query."
+  (:require
+    [graphden.executor.compile.bindings :as bindings]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback]
+    [graphden.input.callback-storage :as storage]
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
+
+
+(def ^:private execution (partial ids/fn-id "app.execution"))
+(def ^:private route (ids/fn-id "app.routes" :partial-service-popover))
+(def ^:private handler (execution :_partial-service-popover-handler))
+(def ^:private body (execution :_partial-service-popover-body))
+(def ^:private services (execution :_partial-service-popover-services))
+(def ^:private enriched (execution :_list-services-enriched))
+(def ^:private lookup (execution :_partial-service-popover-fn-name))
+(def ^:private current (execution :_sp-matches-on-current))
+(def ^:private selected (execution :_sp-existing-on-current))
+(def ^:private instance (migration/derived-id :popover-current-match current))
+(def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
+(def ^:private query (ids/fn-id "app.lookups" :fn-id-param))
+(def ^:private template (execution :list-executions-handler))
+(def ^:private method (ids/fn-id "app.common" :assoc-handler))
+(def ^:private handler-port (ids/slot-id method :handler))
+(def ^:private params [:storage-query :request])
+(def ^:private stamps [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+(def ^:private address (juxt (juxt :fn-id :scope-path) :target-path))
+
+
+(defn- prove!
+  [ok]
+  (when-not ok (throw (ex-info "Unproved service popover" {:type ::unproved}))))
+
+
+(defn- only
+  [[one & more]]
+  (prove! (and one (empty? more)))
+  one)
+
+
+(defn- direct
+  [index owner key]
+  (only (filter #(and (empty? (:scope-path %))
+                      (= (name key) (get-in index [:fields (only (:target-path %)) :name])))
+                (get-in index [:bindings owner]))))
+
+
+(defn- original
+  [graph]
+  (let [row (only (filter #(= handler (:ref-fn-id %)) ((:bindings-by-fn graph) route)))
+        entry (only (filter #(= row (::bindings/origin (meta %))) (bindings/collect-env-bindings route graph)))
+        abi (routes/callable-writer graph route entry)
+        trace (routes/reference-reader-index graph route row {})
+        reader (:reader (only (filter #(= (:id row) (get-in % [:origin :binding-id])) (:reads trace))))
+        readers (fn [key] (frequencies (map :slot-id (:readers (routes/supplied-reader-ownership graph body key)))))
+        requests (readers :request)]
+    (prove! (and (= params (:parameters abi)) (= row (:row abi))
+                 (= {:names [] :accepted #{}} (surface/surface-names route graph))
+                 (every? #(= {:names params :accepted (set params)} (surface/surface-names % graph))
+                         [body handler lookup])
+                 (= {storage-port 9} (readers :storage-query))
+                 (= [2 2 2] (sort (vals requests)))
+                 (= (:positional abi) (assoc (zipmap (keys requests) (repeat :request)) storage-port :storage-query))
+                 (:complete? trace) (= [method handler-port [] nil] (mapv reader [:fn-id :slot-id :callbacks :item-id]))))
+    {:writer row :reader reader :request-ids (set (keys requests))}))
+
+
+(defn- member
+  [owner slot position]
+  {:id (ids/fn-slot-id owner slot) :fn-id owner :slot-id slot :position position})
+
+
+(defn- body-inputs
+  "Hoist the existing query and its two indexes into the body. The title
+   reads the same name table as the enriched rows, including on an empty
+   service list where the title still demands the identity lookup."
+  [index]
+  (let [input (get-in index [:fns body :input-type-fn-id])
+        members (get-in index [:members input])
+        field #(only (:target-path (direct index %1 %2)))
+        from (direct index body :enriched-services)
+        title (direct index body :fn-name)
+        names (field services :names)
+        nss (field services :nss)
+        fields [storage-port (field services :rows) nss names (field services :function-rows)]
+        original (get-in index [:bindings services])
+        copies (into {} (map #(vector (:id %) (migration/derived-id :popover-local (:id %)))) original)
+        copy (fn [{:keys [id projection-path scope-path] :as row}]
+               (let [via (if (#{names nss} (first projection-path)) [(:id from)] [])]
+                 (assoc row :id (copies id) :fn-id body
+                        :scope-path (into via (map #(get copies % %)) scope-path))))
+        via [(:id title)]
+        link (fn [path target field]
+               {:id (migration/derived-id :popover-read body path target)
+                :fn-id body :scope-path path :target-path [target] :expression-kind "projection"
+                :value-present false :projection-scope-path [] :projection-path [field]})
+        fallback (direct index lookup :default)
+        get-id (ids/fn-id "core.collections" :get)]
+    (prove! (and (= services (:ref-fn-id from)) (= lookup (:ref-fn-id title))
+                 (= [get-id] (get-in index [:fns lookup :parent-ids]))
+                 (= [enriched] (get-in index [:fns services :parent-ids]))
+                 (= (execution :_list-services-fn-names) (:ref-fn-id (direct index lookup :coll)))
+                 (= (execution :_partial-service-popover-fn-id)
+                    (:ref-fn-id (direct index body :fn-id)) (:ref-fn-id (direct index lookup :key)))
+                 (= [true nil] ((juxt :value-present :value) fallback))
+                 (= 11 (count original)) (= [0 1 2 3 4 5 6 7] (sort (map :position members)))
+                 (not-any? (set fields) (map :slot-id members))))
+    {:moves [(assoc from :ref-fn-id enriched)
+             (assoc title :ref-fn-id get-id :type-override-fn-id (ids/fn-id "core.refinements" :nullable-text))]
+     :fn-slot (mapv #(member input %1 %2) fields (range (count members) (+ (count members) (count fields))))
+     :input-binding (into (mapv copy original)
+                          [(link [(:id from)] (field services :rows) (field services :rows))
+                           (link via (field lookup :coll) names)
+                           (link via (field lookup :key) (field body :fn-id))
+                           (assoc fallback :id (migration/derived-id :popover-default body) :fn-id body :scope-path via)])}))
+
+
+(defn- mounted-filter
+  "Only the popover supplies both callback keys. Do not change the
+   standalone filter or claim its separate metadata diagnostic."
+  [index]
+  (let [edge (direct index selected :coll)
+        ports (mapv #(direct index current %) [:coll :pred])
+        original (get-in index [:fns current])
+        ids (into {} (map #(vector (:id %) (migration/derived-id :popover-match-edge (:id %)))) ports)
+        links (filter #(some ids (:scope-path %)) (vals (:by-id index)))
+        fields (mapv #(only (:target-path (direct index body %))) [:fn-id :current-branch-id :enriched-services])]
+    (prove! (and (= current (:ref-fn-id edge))
+                 (= edge (only (filter #(= current (:ref-fn-id %)) (vals (:by-id index)))))
+                 (= [(ids/fn-id "core.hof" :filter)] (:parent-ids original))
+                 (= [(execution :_sp-matches) (execution :_sp-on-current?-cb)] (mapv :ref-fn-id ports))
+                 (= 3 (count (get-in index [:bindings current])))
+                 (nil? (:expression-kind (direct index current :current-branch-id)))
+                 (= (zipmap fields (repeat 38)) (frequencies (map (comp first :target-path) links)))
+                 (every? #(and (= body (:fn-id %)) (= "projection" (:expression-kind %))
+                               (= [] (:projection-scope-path %)) (= (:projection-path %) (:target-path %))
+                               (= 1 (count (filter ids (:scope-path %))))) links)))
+    {:fn [(assoc original :id instance :name "_private-popover-current-match")]
+     :input-binding (mapv #(assoc % :fn-id instance :id (ids (:id %))) ports)
+     :moves (into [(assoc edge :ref-fn-id instance)]
+                  (map #(update % :scope-path (fn [path] (mapv (fn [id] (get ids id id)) path)))) links)}))
+
+
+(defn- query-occurrence
+  "Reuse the verified fn-id-param envelope in list-executions-handler.
+   Preserve physical-key precedence and the local param-name fallback."
+  [index request-ids scope]
+  (let [holder (get-in index [:fns template])
+        [_ _ _ locals forwarded] (only (callback/entries holder))
+        encoded (into {} (map (juxt first identity)) (get-in holder [:constraint 2]))
+        rows (get-in index [:bindings template])
+        prefix (fn [r]
+                 (let [via (:scope-path r)]
+                   (some (fn [n]
+                           (when (= query (get-in index [:by-id (via n) :ref-fn-id]))
+                             (subvec via 0 (inc n)))) (range (count via)))))
+        source (filterv prefix rows)
+        start (only (set (map prefix source)))
+        key-row (only (filter #(and (:ref-fn-id %) (not= callback/selector-id (:ref-fn-id %))) source))
+        key-path (into scope (drop (count start) (:scope-path key-row)))
+        key-id (migration/derived-id :callback-query-key handler key-path)
+        copy (fn [r]
+               (let [path (into scope (map #(if (= % (:id key-row)) key-id %) (drop (count start) (:scope-path r))))
+                     id (cond (= r key-row) key-id
+                              (:value-present r) (migration/derived-id :closed-query handler path (only (:target-path r)))
+                              :else (migration/derived-id :callback-envelope-lookup handler path (:target-path r)))]
+                 (assoc r :id id :fn-id handler :scope-path path)))
+        pairs (mapv #(vector % (copy %)) source)
+        packed (into []
+                     (keep (fn [[old new]]
+                             (when-let [[_ preferred secondary fallback] (encoded (str (:id old)))]
+                               (let [id (only (:target-path old))]
+                                 (if (request-ids id)
+                                   (prove! (= [["keyword" "request"] ["uuid" (str id)] nil] [preferred secondary fallback]))
+                                   (prove! (and (= "uuid" (first preferred)) (nil? secondary)
+                                                (= (inc (count start)) (first fallback)))))
+                                 [(str (:id new)) preferred secondary
+                                  (when fallback [(inc (count scope)) (second fallback)])])))) pairs)]
+    (prove! (and (callback/packed? holder) (= 7 (count source)) (= 5 (count packed))
+                 (= request-ids (set (keep #(when (= ["keyword" "request"] (second %))
+                                              (parse-uuid (second (nth % 2)))) packed)))
+                 (every? (comp locals :id) source)
+                 (= "_query-param-nullable-key" (get-in index [:fns (:ref-fn-id key-row) :name]))
+                 (= [true nil] ((juxt :value-present :value) (only (filter :value-present source))))))
+    {:rows (mapv second pairs) :packed packed
+     :forward (into {} (keep (fn [[a b]] (when-let [id (forwarded (:id a))] [(:id b) id]))) pairs)}))
+
+
+(defn- envelope
+  [index {:keys [writer request-ids]} handler-scope]
+  (let [id (:id writer)
+        raw (direct index route :handler)
+        record (migration/derived-id :callback-envelope-input handler id)
+        dictionary (migration/derived-id :callback-envelope-domain handler id)
+        field (migration/derived-id :callback-envelope-field handler id)
+        path (fn [start & keys]
+               (first (reduce (fn [[via node] key]
+                                (let [r (direct index node key)] [(conj via (:id r)) (:ref-fn-id r)])) [[] start] keys)))
+        via (path handler :body :hiccup)
+        query-path (into via (path body :fn-id :value))
+        branches (into via (path body :branches :coll))
+        {:keys [rows packed forward]} (query-occurrence index request-ids query-path)
+        hosts (mapv (fn [scope]
+                      {:id (migration/derived-id :callback-envelope-lookup handler scope [storage-port])
+                       :fn-id handler :scope-path scope :target-path [storage-port]
+                       :expression-kind "ref" :ref-fn-id callback/selector-id :value-present false}) [via branches])
+        all (into rows hosts)
+        selectors (into packed (map #(vector (str (:id %)) ["keyword" "storage-query"] ["uuid" (str storage-port)] nil)) hosts)
+        owned (into (set (map :id all)) (for [[selector] selectors port storage/ports]
+                                          (storage/operand-id (parse-uuid selector) port)))
+        constraint (callback/declaration id route record owned forward)]
+    (prove! (and (= id (:id raw)) (= handler (:ref-fn-id raw)) (= [handler-port] (:target-path raw))
+                 (= query (get-in index [:by-id (peek query-path) :ref-fn-id]))
+                 (= body (get-in index [:by-id (peek via) :ref-fn-id]))
+                 (nil? (get-in index [:fns handler :constraint]))
+                 (= params (mapv keyword (get-in index [:fns handler :lambda-params])))))
+    {:moves [(assoc raw :scope-path handler-scope)]
+     :fn [{:id record :parent-ids []} {:id dictionary :parent-ids [] :constraint [:map :any :any]}]
+     :slot [{:id field :name "arg" :type-fn-id dictionary :required true}]
+     :fn-slot [(member record field 0)]
+     :constraint (:constraint (callback/pack {:constraint constraint} selectors))
+     :input-binding all}))
+
+
+(defn- parts
+  [index spec scope]
+  (merge-with into (body-inputs index) (mounted-filter index) (envelope index spec scope)))
+
+
+(defn- stamp
+  [source plan writer]
+  (let [id (:id writer)
+        v (ordinary/archived-writer-stamp
+            {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+             :functions (group-by :fn-id (:fn-version source))} writer)
+        row (only (filter #(= id (:input-binding-id %)) (get-in plan [:additions :input-binding-version])))]
+    (prove! (and v (= (select-keys row stamps) (select-keys v stamps))))
+    (select-keys v stamps)))
+
+
+(defn- additions
+  [stamp instance-stamp parts]
+  (let [identity-row #(dissoc % :author-id :author-label)
+        version (fn [k row]
+                  (assoc (merge (if (= instance (:id row)) instance-stamp stamp) row) k (:id row)
+                         :id (migration/derived-id :popover-version (:id row) (:change-id stamp))))]
+    {:fn (mapv identity-row (:fn parts))
+     :fn-version (mapv #(version :fn-id (dissoc % :parent-ids :org-id :namespace-id :branch-local?)) (:fn parts))
+     :slot (:slot parts)
+     :fn-slot (:fn-slot parts)
+     :fn-slot-version (mapv #(version :fn-slot-id %) (:fn-slot parts))
+     :input-binding (mapv identity-row (:input-binding parts))
+     :input-binding-version (mapv #(ordinary/projection-version stamp (dissoc % :org-id)) (:input-binding parts))}))
+
+
+(defn- install
+  [source plan index stamp {:keys [constraint moves] :as parts}]
+  (let [birth (fn [id] (select-keys (only (filter #(= id (:fn-id %)) (:fn-version source))) stamps))
+        rows (additions stamp (birth current) parts)
+        ids (map :id (mapcat val rows))
+        added (set ids)
+        moved (into {} (map (juxt :id identity)) moves)
+        prior (mapv #(get-in index [:by-id (:id %)]) moves)
+        origins (get-in plan [:mapping :binding-origins])
+        free (apply dissoc origins (map address prior))
+        written (into moves (:input-binding rows))
+        rewrite (fn [k records]
+                  (let [selected (filter (comp moved k) records)]
+                    (prove! (and (= (count selected) (count moved))
+                                 (= (set (keys moved)) (set (map k selected)))
+                                 (every? #(= (address %) (address (get-in index [:by-id (k %)]))) selected)
+                                 (or (= k :id) (every? #(= stamp (select-keys % stamps)) selected)))))
+                  (mapv #(if-let [row (moved (k %))]
+                           (merge % (select-keys row [:scope-path :ref-fn-id :type-override-fn-id])) %) records))
+        attach (fn [k records]
+                 (let [r (only (filter #(= handler (k %)) records))]
+                   (prove! (and (nil? (:constraint r)) (or (= k :id) (= (birth handler) (select-keys r stamps))))))
+                 (mapv #(if (= handler (k %)) (assoc % :constraint constraint) %) records))]
+    (prove! (and (= (count ids) (count added)) (= (count written) (count (set (map address written))))
+                 (= 118 (count moved)) (every? #(= (:id %) (origins (address %))) prior)
+                 (not-any? (comp free address) written)
+                 (not-any? (comp added :id)
+                           (mapcat #(concat (source %) (get-in plan [:additions %])) (keys rows)))
+                 (not-any? #(= "_private-popover-current-match" (:name %)) (vals (:fns index)))))
+    (-> plan
+        (update-in [:changes :fn] #(attach :id %))
+        (update-in [:changes :fn-version] #(attach :fn-id %))
+        (update-in [:additions :input-binding] #(rewrite :id %))
+        (update-in [:additions :input-binding-version] #(rewrite :input-binding-id %))
+        (update :additions #(merge-with into % rows))
+        (assoc-in [:mapping :binding-origins] (into free (map (juxt address :id)) written)))))
+
+
+(defn- check-snapshot
+  [before after parts]
+  (let [rows (concat (:moves parts) (:input-binding parts))
+        storage-view (assoc after :bindings (:by-id after))]
+    (prove! (and (= (get-in before [:fns current]) (get-in after [:fns current]))
+                 (= (get-in before [:bindings current]) (get-in after [:bindings current]))
+                 (= (:constraint parts) (get-in after [:fns handler :constraint]))))
+    (doseq [r rows
+            :let [installed (get-in after [:by-id (:id r)])]]
+      (prove! (and installed (= (dissoc r :author-id :author-label) (dissoc installed :author-id :author-label))))
+      (inputs/validate-row! storage-view installed))
+    (view/collect-frozen route after)))
+
+
+(defn- verify!
+  [frozen trusted]
+  (let [{:keys [analysis]} (compile/compile-stored frozen route trusted)
+        {:keys [status public-input closures scopes]} analysis
+        envelope (only (filter :raw-envelope-parameters (vals closures)))
+        uses (filter #(= instance (:fn-id %)) (vals scopes))]
+    (prove! (and (= :checked status) (empty? (get-in public-input [:root :fields]))
+                 (= params (:raw-envelope-parameters envelope)) (= [:arg] (:parameters envelope))
+                 (= 38 (count uses)) (not-any? #(= current (:fn-id %)) (vals scopes))))))
+
+
+(defn- replay-group
+  [source plan {:keys [graph cuts births latest]} with-original trusted]
+  (let [birth (births handler)
+        earlier (revisions/structured-target-at source plan)
+        before (ordinary/index-target (earlier latest) {})
+        spec (with-original #(original (graph latest)))
+        writer (:writer spec)
+        stamp (stamp source plan writer)
+        lists (scoped/list-uses source (:by-id before) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                (:branch-id stamp))
+        scope (first (scoped/replay-address lists [(get-in spec [:reader :uses]) [handler-port]]))
+        changes (parts before spec scope)
+        installed (install source plan before stamp changes)
+        after (revisions/structured-target-at source installed)
+        latest-view (check-snapshot before (ordinary/index-target (after latest) {}) changes)
+        program #(select-keys % [:fns :fields :members :bindings :source-original-projections :source-scoped-references])]
+    (prove! (and (pos-int? birth) (= birth (:change-revision stamp))
+                 (= #{birth} (set (map births [route handler body services current selected lookup template])))
+                 (= 1 (count (:branch source))) (nil? (get-in source [:branch 0 :base-branch-id]))
+                 (empty? (:branch-merge source)) (contains? cuts latest)))
+    ;; Exactly equal physical graphs share one compilation proof across cuts.
+    (doseq [cut (subseq cuts >= birth < latest)]
+      (let [prior (ordinary/index-target (earlier cut) {})
+            current (ordinary/index-target (after cut) {})]
+        (prove! (and (= spec (with-original #(original (graph cut))))
+                     (= changes (parts prior spec scope))
+                     (= (program latest-view) (program (check-snapshot prior current changes)))))))
+    (verify! latest-view trusted)
+    (update installed :exceptions #(filterv (fn [issue]
+                                              (not= [:cross-reference-input (:id writer)]
+                                                    ((juxt :code :id) issue))) %))))
+
+
+(defn replay
+  "Restore the archived popover handler only when its complete mounted program,
+   callback keys and private service readers agree at every historical cut."
+  [source plan history with-original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (if (and (:graph history)
+             (some #(and (= route (:fn-id %)) (= handler (:ref-fn-id %)) (pending (:id %))) (:binding source)))
+      (try (replay-group source plan history with-original trusted)
+           (catch clojure.lang.ExceptionInfo error
+             (let [kind (:type (ex-data error))]
+               (if (or (= ::unproved kind) (contains? #{"input" "types" "compile"} (some-> kind namespace)))
+                 plan
+                 (throw error)))))
+      plan)))

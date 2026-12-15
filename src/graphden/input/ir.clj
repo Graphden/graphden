@@ -1305,6 +1305,7 @@
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
+                            (mapped-records/selected-record-check analysis expressions scopes address expected-type)
                             (sorted-distinct-input-type analysis expressions scopes address expected-type)
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
                             (list-domain/nullable-realized-list-type analysis expressions scopes address expected-type)

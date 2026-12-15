@@ -67,6 +67,7 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-service-indexes :as service-indexes]
+    [graphden.input.offline-service-popover :as service-popover]
     [graphden.input.offline-test-selection :as test-selection]
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-try-captures :as try-captures]
@@ -375,8 +376,9 @@
                          paired (paired-lists/replay source rendered original with-schema trusted)
                          forwarded (forwarded-inputs/replay source paired original with-schema trusted)
                          assets (cdn-script/replay source forwarded original with-schema trusted)
-                         services (service-indexes/replay source assets original with-schema trusted)]
-                     (history-revision/replay source services original with-schema trusted)))
+                         services (service-indexes/replay source assets original with-schema trusted)
+                         popover (service-popover/replay source services original with-schema trusted)]
+                     (history-revision/replay source popover original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

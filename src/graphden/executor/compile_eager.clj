@@ -726,6 +726,12 @@
   traced-call)
 
 
+(defn always-fresh-effects?
+  "Whether the invocation effects require bypassing the call cache."
+  [effects]
+  (boolean (some #{:time :random} effects)))
+
+
 (defn- call-with-cache
   "Invoke `(child fa ctx)` through the per-execute memo. Cache key is
    `[ref-id projected-fa]` where projected-fa is `fa` restricted to
@@ -752,8 +758,11 @@
   ([ref-id ref-frees child fa ctx]
    (call-with-cache ref-id ref-frees nil child fa ctx))
   ([ref-id ref-frees ref-name child fa ctx]
+   (call-with-cache ref-id ref-frees ref-name child fa ctx nil))
+  ([ref-id ref-frees ref-name child fa ctx always-fresh?]
    (let [^java.util.HashMap cache (::call-cache ctx)]
-     (if (or (nil? cache) (contains? @*always-fresh-fn-ids* ref-id))
+     (if (or (nil? cache)
+             (if (nil? always-fresh?) (contains? @*always-fresh-fn-ids* ref-id) always-fresh?))
        (traced-call ref-id ref-name #(child fa ctx))
        (let [k [ref-id (fa-key-for-cache ref-frees fa)]
              cached (java.util.HashMap/.get cache k)]
@@ -772,14 +781,16 @@
   "Invoke a canonical compiled dependency through the existing trace/memo
    seam. The caller supplies a non-forcing input key and an actual scoped
    specialization, never a public record view. Target ID remains the key head
-   so effectful eviction and always-fresh policy retain their meaning.
+   so effectful eviction retains its meaning. Checked use effects determine
+   freshness when available, including for different uses of the same target.
    This is not an authorization or execute entry point."
-  [{:keys [target-id specialization input-key name invocation-local-memo?]} child ctx]
+  [{:keys [target-id specialization input-key name invocation-local-memo? effects]} child ctx]
   (if invocation-local-memo?
     (traced-call target-id name #(child ctx))
     (call-with-cache target-id nil name
                      (fn [_ ctx] (child ctx))
-                     {::canonical-input [specialization input-key]} ctx)))
+                     {::canonical-input [specialization input-key]} ctx
+                     (when (set? effects) (always-fresh-effects? effects)))))
 
 
 (defn- has-impl?

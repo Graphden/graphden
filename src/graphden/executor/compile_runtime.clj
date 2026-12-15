@@ -474,15 +474,14 @@
    too — the set drives every `:ref` invocation's cache lookup, so it
    must reflect the current graph after a partial recompile."
   [fns]
-  (let [fresh-cats #{:time :random}
-        fresh-ids
+  (let [fresh-ids
         (into #{}
               (keep (fn [f]
                       ;; Registry entries key on the fn's IDENTITY — the
                       ;; row id in hand — so same-named fns in different
                       ;; namespaces each get their own freshness verdict.
                       (let [eff (:effects (reg/rich-type-of-id (:id f)))]
-                        (when (and eff (some fresh-cats eff))
+                        (when (ce/always-fresh-effects? eff)
                           (:id f)))))
               fns)]
     (ce/set-always-fresh-fn-ids! fresh-ids)))

@@ -19,6 +19,7 @@
     [graphden.input.runtime :as input]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
 
@@ -552,6 +553,33 @@
     (binding [eager/*always-fresh-fn-ids* (atom #{})]
       (is (= (run-old "same") (run-new "same" "same") [["same" "same"] ["same"]]))
       (is (= [["one" "two"] ["one" "two"]] (run-new "one" "two"))))))
+
+
+(deftest checked-effects-control-freshness-without-a-rich-registry
+  (let [definitions {:root {:input {:left :int :right :int} :return :any
+                            :bindings {[:left] {:ref :wrapper :id :left-use}
+                                       [:right] {:ref :wrapper :id :right-use}}}
+                     :wrapper {:input {:x :int} :return :int :bindings {[:x] {:ref :source}}}
+                     :source {:input {} :return :int}}
+        {:keys [context]} (fixture/model definitions :root)
+        source (fixture/id :source)
+        wrapper (fixture/id :wrapper)
+        left (fixture/id :left-use)
+        right (fixture/id :right-use)]
+    (doseq [[effects expected] [[#{:time} [1 2]] [#{:random} [1 2]] [#{} [1 1]]]]
+      (let [calls (atom 0)
+            implementations (-> (fixture/implementations definitions {:root pair :wrapper echo
+                                                                      :source (fn [_ _] (swap! calls inc))})
+                                (assoc-in [source :root-entry :effects] effects))
+            checked (analysis/analyze-effective-input context (fixture/id :root)
+                                                      {:implementations implementations
+                                                       :check-expression check/check-input-binding
+                                                       :infer-signature check/infer-input-signature})
+            compiled (compile/compile-checked checked {:context context :implementations implementations})]
+        (is (= [effects effects] (mapv #(get-in checked [:scopes [%] :signature :effects]) [left right])))
+        ;; A stale global entry must not make a checked pure use fresh.
+        (binding [eager/*always-fresh-fn-ids* (atom (if (seq effects) #{} #{source wrapper}))]
+          (is (= expected (invoke compiled))))))))
 
 
 (deftest ref-results-are-not-dereferenced-or-called-twice

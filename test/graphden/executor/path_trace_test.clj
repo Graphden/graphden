@@ -87,7 +87,9 @@
         (is (= 1 (call shared)))
         (is (= 2 (call (assoc shared :invocation-local-memo? true))))
         (is (= 1 (call shared)))
-        (is (= [false false true] (mapv :cache-hit? (entries trace))))))))
+        (is (= 3 (call (assoc shared :effects #{:time}))))
+        (is (= 1 (call (assoc shared :effects #{}))))
+        (is (= [false false true false true] (mapv :cache-hit? (entries trace))))))))
 
 
 (deftest records-fresh-call-when-bound-and-in-set-test

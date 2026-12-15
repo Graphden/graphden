@@ -173,7 +173,7 @@
                                                   (when (get-in frame [:present child])
                                                     [name (get-in frame [:cells child])])))
                               fields))))
-      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list?]} (get-in frame [:ir :scopes scope])
+      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list? effects]} (get-in frame [:ir :scopes scope])
                     registry-key (when (contains? (get-in frame [:ir ::memo/form-registry-reads]) scope)
                                    (:form-registry-key frame))
                     local-memo? (and (:invocation-local-memo? frame) (nil? registry-key))]
@@ -183,7 +183,7 @@
                   ;; Independent resolver bindings must run their own effects.
                   (invoke-scope frame scope ctx)
                   (eager/invoke-compiled
-                    {:target-id target-id :name name :invocation-local-memo? local-memo?
+                    {:target-id target-id :name name :invocation-local-memo? local-memo? :effects effects
                      :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
                      :input-key (or registry-key (when-not local-memo? (memo/invocation-input-key frame scope)))}
                     #(invoke-scope frame scope %) ctx))))))

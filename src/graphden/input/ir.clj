@@ -3139,11 +3139,14 @@
                                     (lower-tree analysis routes [(first root) use-path] (:configured-contract node) []))
                                   (:scopes analysis)))
         scopes (into {} (map (fn [[use-path node]]
-                               (let [scope [(first root) use-path]]
-                                 [scope (assoc (implementation! analysis expressions scope
-                                                                (get implementations (:fn-id node)) compile-cells?)
-                                               :target-id (:fn-id node)
-                                               :name (get target-names (:fn-id node)))]))) (:scopes analysis))]
+                               (let [scope [(first root) use-path]
+                                     effects (when (true? (get-in analysis [:coverage :signatures]))
+                                               (get-in node [:signature :effects]))]
+                                 [scope (cond-> (assoc (implementation! analysis expressions scope
+                                                                        (get implementations (:fn-id node)) compile-cells?)
+                                                       :target-id (:fn-id node)
+                                                       :name (get target-names (:fn-id node)))
+                                          (set? effects) (assoc :effects effects))]))) (:scopes analysis))]
     (when-not (and (= root [(:fn-id analysis) []]) (contains? scopes root))
       (reject! :root-scope-mismatch {}))
     (doseq [[address {:keys [source]}] routes]

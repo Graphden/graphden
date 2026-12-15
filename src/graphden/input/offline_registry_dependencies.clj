@@ -151,7 +151,9 @@
             (update-in [:changes :fn] revise-row type-row :constraint encoded)
             (update-in [:changes :fn] revise-row current :return-type-fn-id type-id)
             (update-in [:changes :fn-version] revise-row type-version :constraint encoded)
-            (update-in [:changes :fn-version] revise-row version :return-type-fn-id type-id))))))
+            (update-in [:changes :fn-version] revise-row version :return-type-fn-id type-id)
+            (assoc-in [:mapping :return-type-origins producer]
+                      {:source-type-fn-id nil :target-type-fn-id type-id :source-versions {(:id version) nil}}))))))
 
 
 (defn replay

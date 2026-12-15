@@ -54,6 +54,10 @@
         getters (into #{} (map :getter) claims)
         versions (into #{} (map (comp :id :birth)) claims)
         bindings (into #{} (map :writer) claims)
+        origins (into {} (map (fn [{:keys [getter birth]}]
+                                [getter {:source-type-fn-id nil :target-type-fn-id id
+                                         :source-versions {(:id birth) nil}}]))
+                      claims)
         stamp (:stamp (first claims))
         type-row {:id id :parent-ids [] :constraint collection-type}
         type-version (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
@@ -72,6 +76,7 @@
       (-> plan
           (update-in [:changes :fn] (partial replace getters :id :return-type-fn-id))
           (update-in [:changes :fn-version] (partial replace versions :id :return-type-fn-id))
+          (update-in [:mapping :return-type-origins] merge origins)
           (update-in [:additions :input-binding] (partial replace bindings :id :type-override-fn-id))
           (update-in [:additions :input-binding-version] (partial replace bindings :input-binding-id :type-override-fn-id))
           (update-in [:additions :fn] conj type-row)

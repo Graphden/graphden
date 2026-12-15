@@ -20,13 +20,13 @@
 
 
 (defn- version-index
-  [source]
+  [source entities]
   (into {}
         (map (fn [kind]
                (let [{:keys [version-entity version-id-field]} (resolution/entity-config kind)]
                  [kind (update-vals (group-by version-id-field (source version-entity))
                                     #(sort-by :created-at %))])))
-        kinds))
+        entities))
 
 
 (defn- rows-at
@@ -40,6 +40,23 @@
                         (merge row (resolution/extract-version-data event id-key))))
                     row)))
           (source kind))))
+
+
+(defn structured-target-at
+  "Resolve the structured target's versioned rows at a single-branch cutoff.
+   The migration snapshot also includes identity rows whose current payload
+   can differ from the selected version."
+  [source plan]
+  (let [entities [:fn :fn-slot :input-binding]
+        tables (into (conj entities :slot)
+                     (map (comp :version-entity resolution/entity-config)) entities)
+        target (migration/target-snapshot (select-keys source tables)
+                                          (update-vals (select-keys plan [:changes :additions]) #(select-keys % tables)))
+        histories (version-index target entities)]
+    (fn [cut]
+      (reduce (fn [current entity]
+                (assoc current entity (rows-at target entity (histories entity) cut)))
+              (select-keys target [:slot]) entities))))
 
 
 (defn- archived-rows
@@ -81,7 +98,7 @@
                        versions))
       (let [cuts (into (sorted-set) (map :change-revision) versions)
             latest (last cuts)
-            histories (version-index source)
+            histories (version-index source kinds)
             archive (delay (when (seq package-namespaces)
                              (archived-rows source histories package-namespaces)))
             paths (ns-path/path-map (:ns source))

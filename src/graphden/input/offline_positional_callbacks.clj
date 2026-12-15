@@ -172,7 +172,7 @@
 
 
 (defn- verify
-  [graph root before after claims]
+  [before after claims]
   (let [targets (into #{} (mapcat :removed) claims)]
     (and (= :checked (:status before) (:status after))
          (= (:dependencies before) (:dependencies after))
@@ -180,7 +180,6 @@
          ;; callback. It now receives the argument from its checked projection.
          (= (callback-abis before targets) (callback-abis after))
          (lexical/surviving-leaves-match? before after targets)
-         (same-public-inputs? graph root after)
          (no-captured-reader-left? after targets)
          (every? (fn [{:keys [from primary targets]}]
                    (and (= [] (get-in after [:closures from :external-captures]))
@@ -204,7 +203,7 @@
 
 
 (defn- replay-root
-  [source plan history trusted root]
+  [source plan history trusted root finish]
   (let [original ((:graph history) (:latest history))
         target (migration/target-snapshot source plan)
         rows (index-rows (:input-binding target))
@@ -225,10 +224,19 @@
                                 (projections/install-projections p target (mapv second group) [stamp]))
                               plan (sort-by (comp :id key) (group-by first writes)))
             after (analyze (migration/target-snapshot source candidate))]
-        (if (verify original root before after claims)
-          (assoc-in candidate [:mapping :positional-callback-captures root] (set (map :from claims)))
-          plan))
+        (or (when (verify before after claims)
+              (finish original after
+                      (assoc-in candidate [:mapping :positional-callback-captures root] (set (map :from claims)))))
+            plan))
       plan)))
+
+
+(defn replay-with-complete-surface
+  "Allow a caller to finish an atomic replay after the positional readers
+   are proved. The finishing stage owns the final public input check."
+  [source plan history trusted root finish]
+  (replay-root source plan history trusted root
+               (fn [_ _ candidate] (finish candidate))))
 
 
 (defn replay
@@ -236,7 +244,9 @@
   [source plan history trusted roots]
   (if (and (:graph history) (seq roots))
     (reduce (fn [current root]
-              (try (replay-root source current history trusted root)
+              (try (replay-root source current history trusted root
+                                (fn [original after candidate]
+                                  (when (same-public-inputs? original root after) candidate)))
                    (catch clojure.lang.ExceptionInfo error
                      (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                        current

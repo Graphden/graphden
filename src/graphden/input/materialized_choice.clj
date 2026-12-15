@@ -23,10 +23,24 @@
        (or (= [:list :jsonb] type) (domain/shallow-element-type? (types/list-elem type)))))
 
 
+(defn- realized-field?
+  [type]
+  (or (= [:map :text :text] type) (checked-list-field? type)))
+
+
+(defn- realized-literal?
+  [value type]
+  (cond
+    (types/list-type? type) (vector? value)
+    (= [:map :text :text] type) (map? value)
+    (= :empty-map type) (and (map? value) (empty? value))
+    :else false))
+
+
 (defn- materialized-result-type
   [analysis expressions scopes address expected result-read?]
-  (let [arms (types/union-members expected)
-        heavy (set (mapcat #(for [[key type] % :when (checked-list-field? type)] key) (filter map? arms)))
+  (let [arms (if (types/record-type? expected) [expected] (types/union-members expected))
+        heavy (set (mapcat #(for [[key type] % :when (realized-field? type)] key) (filter map? arms)))
         port (fn [scope k] [scope (get-in scopes [scope :argument-paths k])])
         src (fn [addr]
               (let [scope (first addr) node (get-in analysis [:scopes (second scope)]) e (expressions addr)
@@ -50,9 +64,9 @@
         literal (fn [addr] (let [e (expressions addr)] (when (= :literal (:op e)) e)))
         producer (when (seq arms) (source-scope address))
         construct (natives (:fn-id (native producer)))]
-    (when (and (seq arms) (or (seq heavy) (= :reduce construct)) (types/union-type? expected) (every? types/record-type? arms)
+    (when (and (seq arms) (or (seq heavy) (= :reduce construct)) (every? types/record-type? arms)
                (every? #(every? (fn [[k t]]
-                                  (if (heavy k) (checked-list-field? t)
+                                  (if (heavy k) (realized-field? t)
                                       (or (types/primitive? t) (= [:map :text :any] t)))) %) arms)
                (= expected (get-in analysis [:scopes (second producer) :signature :return]))
                (or (not result-read?)
@@ -61,14 +75,15 @@
                       (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type])))
                (#{:if :try :reduce} construct))
       (letfn [(eager?
-                [addr seen]
+                [addr type seen]
                 (when (and addr (not (seen addr)))
                   (let [child (source-scope addr)
-                        next? #(eager? % (conj seen addr))]
-                    (or (vector? (:value (literal addr)))
+                        next? #(eager? % type (conj seen addr))]
+                    (or (realized-literal? (:value (literal addr)) type)
                         (when-let [from (src addr)] (next? from))
                         (case (natives (:fn-id (native child)))
-                          :vec true
+                          :vec (types/list-type? type)
+                          :const (next? (port child :value))
                           :if (every? #(next? (port child %)) [:then :else])
                           false)))))
               (known?
@@ -80,12 +95,16 @@
                         arg #(port child %)]
                     (cond
                       (literal addr) (let [v (:value e)]
-                                       (or (not (map? v)) (every? #(or (not (contains? v %)) (vector? (get v %))) heavy)))
+                                       (or (not (map? v))
+                                           (every? (fn [key]
+                                                     (or (not (contains? v key))
+                                                         (some #(realized-literal? (get v key) (get % key)) arms))) heavy)))
                       (src addr) (next? (src addr))
                       (not entry) false
                       (:materialized-result? entry)
-                      (and (= output (zipmap heavy (repeat [:list :jsonb])))
-                           (= output (types/resolve-alias (:return entry))))
+                      (and (types/record-type? output) (= output (types/resolve-alias (:return entry)))
+                           (or (= output (zipmap heavy (repeat [:list :jsonb])))
+                               (every? #(= [:map :text :text] (get output %)) heavy)))
                       :else
                       (case op
                         :if (every? #(next? (arg %)) [:then :else])
@@ -99,9 +118,10 @@
                         :const (next? (arg :value))
                         :throw true
                         :assoc (let [k (:value (literal (arg :key)))]
-                                 (and (keyword? k) (next? (arg :map)) (or (not (heavy k)) (eager? (arg :value) #{}))))
+                                 (and (keyword? k) (next? (arg :map))
+                                      (or (not (heavy k)) (eager? (arg :value) (get output k) #{}))))
                         :zipmap (when-let [operands (zipmap/closed-record-operands analysis expressions scopes child output)]
-                                  (every? #(or (not (contains? operands %)) (eager? (operands %) #{})) heavy))
+                                  (every? #(or (not (contains? operands %)) (eager? (operands %) (get output %) #{})) heavy))
                         :cond (when-let [builder (source-scope (arg :clauses))]
                                 (let [receipt (get-in analysis [:scopes (second builder) :signature-source :generated-list])
                                       xs (mapv #(port builder %) (:operands receipt))]
@@ -113,8 +133,8 @@
 
 
 (defn result-type
-  "Keep the normal union validator when every result constructs its list fields
-   eagerly. Follow only checked value edges, closures and exact projections."
+  "Keep the normal record or union validator when its collection fields have
+   already been realized. Follow checked value edges and exact projections."
   [analysis expressions scopes address expected]
   (materialized-result-type analysis expressions scopes address expected true))
 

@@ -35,7 +35,19 @@
     (let [guard (validator/build domain)]
       (is (= {:ok false} (guard {:ok false})))
       (is (= {:nodes [{}]} (guard {:nodes [{}]})))
-      (is (thrown? clojure.lang.ExceptionInfo (guard {:nodes [(Object.)]}))))))
+      (is (thrown? clojure.lang.ExceptionInfo (guard {:nodes [(Object.)]}))))
+    (let [record {:headers [:map :text :text]}
+          graph (-> analysis
+                    (assoc-in [:scopes [] :bindings source :expected-type] record)
+                    (assoc-in [:scopes [] :bindings source :reference :actual-type] record)
+                    (assoc-in [:scopes [edge] :signature :return] record))
+          cells (-> expr
+                    (assoc-in [source :type] record)
+                    (assoc-in [then :value] {:headers {"content-type" "text/plain"}})
+                    (assoc-in [else :value] {:headers {}}))
+          prove #(choice/result-type graph % {child signature} source record)]
+      (is (= record (prove cells)))
+      (is (nil? (prove (assoc-in cells [then :value :headers] lazy-nodes)))))))
 
 
 (deftest fold-validates-only-proven-materialized-results

@@ -1815,6 +1815,10 @@
                          (lookup-native-record? analysis expressions scopes entry)
                          (projected-closed-record-argument? analysis expressions scopes entry)
                          (and (= :container-materialization trigger) (empty? additional-types)
+                              (validatable-record? expected-type)
+                              (when-let [source (materialized-record-source analysis expressions address expected-type)]
+                                (materialized-choice/result-type analysis expressions scopes source expected-type)))
+                         (and (= :container-materialization trigger) (empty? additional-types)
                               (= expected-type (get-in expressions [address :type])) (validatable-record? expected-type)
                               (or (dictionary-selections address)
                                   (let [[scope path] address]

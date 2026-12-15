@@ -1016,6 +1016,7 @@
         (when (lookup-with-empty-list-default? analysis expressions scopes source)
           (mapped-records/->ComputedElements element))))))
 
+
 (defn- captured-reference-index?
   [analysis [[root reader] field :as address] [scope source-field :as source] expected]
   (let [{:keys [binding-id origin-fn-id expected-type expression reference]}
@@ -1040,6 +1041,7 @@
              (some #(and (= [address source actual] ((juxt :from :source :actual-type) %))
                          (not (:nil-when-absent? %)))
                    (:projections analysis)))))))
+
 
 (defn- routed-reference-index-read
   [analysis expressions address expected]
@@ -2675,11 +2677,16 @@
   (when (and (= #{} (types/fn-effects callable-type))
              (captures/direct-unary-sites? parameters call-sites))
     (let [filter-id (ids/fn-id "core.hof" :filter)
+          map-id (ids/fn-id "core.hof" :map)
           walk-id (ids/fn-id "core.collections" :postwalk)]
       (when (or (and (= [(ids/slot-id filter-id :pred)] path)
                      (list-domain/native? analysis scopes scope filter-id
                                           '{:pred [:fn {:item a} :bool #{} :unknown]
                                             :coll [:union :null [:list a]]} '[:list a] #{}))
+                (and (= [(ids/slot-id map-id :func)] path)
+                     (list-domain/native? analysis scopes scope map-id
+                                          '{:func [:fn {:item a} b :any :unknown]
+                                            :coll [:union :null [:list a]]} '[:list b] #{}))
                 (and (= 1 (count call-sites)) (= [(ids/slot-id walk-id :f)] path)
                      (list-domain/native? analysis scopes scope walk-id
                                           '{:f [:fn {:value v} v :any :unknown] :coll :any} :any #{})))
@@ -2691,7 +2698,7 @@
   [analysis scopes [scope path] callable-type]
   (let [id (ids/fn-id "web.crud" :_project-graph-cohort)
         input {:cohort {:rows [:list {:id :uuid :name [:union :null :text]
-                                     :namespace-id [:union :null :uuid] :description [:union :null :text]}]
+                                      :namespace-id [:union :null :uuid] :description [:union :null :text]}]
                         :paths [:map :uuid :text] :limit [:refine :int [:>= 0]]}}
         result {:ids [:list :uuid] :truncated? :bool}]
     (and (= [(ids/slot-id id :selector)] path)

@@ -222,6 +222,28 @@
       (reject! :concealed-export-binding))))
 
 
+(def ^:private primitive-names
+  (into {} (map (fn [[k id]] [id k])) (ids/primitive-fn-ids)))
+
+
+(defn- projection-types
+  "An archived local projection can pin the exact type of its source field.
+   Resolve the portable type name from the installed declaration alone."
+  [{:keys [contract fields fns] :as ctx} local]
+  (into {}
+        (keep (fn [{:keys [expression-kind projection-path target-path projection-scope-path]
+                    id :type-override-fn-id}]
+                (when (and id (= "projection" expression-kind))
+                  (when-not (and (= [] projection-scope-path) (= 1 (count projection-path) (count target-path))
+                                 (= id (:type-id (descriptor/node-at contract projection-path))
+                                    (get-in fields [(first projection-path) :type-fn-id]))
+                                 (nil? (get-in fns [id :input-type-fn-id])))
+                    (reject! :unsupported-export-binding))
+                  [(field-path contract target-path)
+                   {:type (or (primitive-names id) (qualified-name ctx id)) :type-override-fn-id id}])))
+        local))
+
+
 (defn- recover-body
   [frozen paths by-owner owner]
   (let [contract (descriptor/resolve-contract frozen owner)
@@ -238,8 +260,11 @@
         bind (reduce (fn [result row]
                        (assoc-in result (field-path contract (:target-path row)) (local-value ctx row))) {} local)
         bind (reduce-kv (fn [result path use] (assoc-in result (field-path contract path) (:form use))) bind uses)
-        definition (assoc (declaration ctx) :bind (scoped/emit-bindings bind routes refs))]
-    (verify-module! definition (context-for ctx uses routes refs) uses owned)
+        pins (projection-types ctx local)
+        types (into {} (map (juxt :type identity)) (vals pins))
+        definition (cond-> (assoc (declaration ctx) :bind (scoped/emit-bindings bind routes refs))
+                     (seq pins) (assoc :configure (update-vals pins #(select-keys % [:type]))))]
+    (verify-module! definition (assoc (context-for ctx uses routes refs) :resolve-config-type types) uses owned)
     {:definition definition :covered (into operands (map :id) owned)}))
 
 

@@ -186,3 +186,54 @@
     (is (true? (codec/verify-stock! installed resolved paths bodies)))
     (let [replaced (frozen (assoc-in data [:input-binding 1 :id] (random-uuid)))]
       (is (thrown? clojure.lang.ExceptionInfo (codec/verify-stock! installed replaced paths bodies))))))
+
+
+(defn- projected-record
+  [type-id]
+  (let [input (migration/input-type-record {:id consumer})
+        item (ids/slot-id consumer :item)
+        record (ids/fn-id module-path :record)
+        label (ids/slot-id record :label)
+        text (ids/primitive-fn-id :text)]
+    (-> (graph)
+        (assoc :ns [{:id module-id :name module-path}])
+        (assoc-in [:fn 2 :input-type-fn-id] (:id input))
+        (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :any))
+        (update :fn conj input {:id text :name "text" :parent-ids []}
+                {:id (ids/primitive-fn-id :any) :name "any" :parent-ids []}
+                {:id record :namespace-id module-id :name "record" :parent-ids []})
+        (update :slot conj {:id item :name "item" :type-fn-id type-id :required true}
+                {:id label :name "label" :type-fn-id text :required true})
+        (update :fn-slot conj (member record label 0) (member (:id input) field 0) (member (:id input) item 1))
+        (assoc-in [:input-binding 1] {:id link :fn-id consumer :scope-path [] :target-path [field]
+                                      :expression-kind "projection" :value-present false
+                                      :projection-scope-path [] :projection-path [item] :type-override-fn-id type-id}))))
+
+
+(deftest local-projection-preserves-the-installed-source-type
+  (let [text (ids/primitive-fn-id :text)
+        record (ids/fn-id module-path :record)]
+    (doseq [[id name] [[text :text] [record (keyword module-path "record")]]]
+      (let [data (projected-record id)
+            installed (catalog data)
+            snapshot (frozen data)
+            definitions (filterv :bind (round-trip (export-installed data installed)))
+            body (first (filter #(= :consumer (:name %)) definitions))
+            verify #(codec/verify-stock! installed %1 paths %2)]
+        (is (= {:value [:project [:item]]} (:bind body)))
+        (is (= {[:value] {:type name}} (:configure body)))
+        (is (true? (verify snapshot definitions)))
+        (doseq [changed [(dissoc body :configure) (assoc-in body [:configure [:value] :type] :int)]]
+          (is (thrown? clojure.lang.ExceptionInfo (verify snapshot (replace {body changed} definitions)))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (verify (frozen (assoc-in data [:input-binding 1 :id] (random-uuid))) definitions)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (codec/checked-body (assoc-in snapshot [:bindings link :type-override-fn-id]
+                                            (if (= id text) record text)) paths consumer)))))
+    (testing "a pinned record cannot disclose a nested secret field"
+      (let [hidden (random-uuid)
+            data (assoc-in (projected-record record) [:slot 2 :type-fn-id] hidden)
+            resolved (assoc-in (frozen data) [:type-bodies hidden] [:secret :text])]
+        (is (= :concealed-export-binding
+               (try (codec/checked-body resolved paths consumer)
+                    (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))))

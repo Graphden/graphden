@@ -404,28 +404,30 @@
 
 
 (defn- export-reference
-  [ctx frozen paths id]
+  [ctx frozen paths graph-owners id]
   (let [{:keys [name namespace-id input-type-fn-id]} (get-in frozen [:fns id])
         path (paths namespace-id)]
+    ;; A generated editor ID can be resolved by name when its declaration
+    ;; travels in the same graph bundle.
     (when-not (and (string? path) (string? name) (uuid? input-type-fn-id)
-                   (= id (ids/fn-id path (keyword name))))
+                   (or (contains? graph-owners id) (= id (ids/fn-id path (keyword name)))))
       (reject! :unsupported-export-reference))
     (when-let [guard (:execute-guard ctx)] (guard ctx id))
     [:ref (keyword path name)]))
 
 
 (defn- export-binding
-  [ctx frozen paths graph owner contract graph? raw]
+  [ctx frozen paths graph owner contract graph-owners raw]
   (let [row (or (structured/own-command-row owner raw) (reject! :unsupported-export-binding))
-        {:keys [target-path value ref-fn-id]} ((if graph? graph-binding-row literal-row) row)
+        {:keys [target-path value ref-fn-id]} ((if graph-owners graph-binding-row literal-row) row)
         path (command-path contract target-path)]
     (when-not (and (every? simple-keyword? path) (structured/editable-binding? frozen graph (:id row)))
       (reject! :unsupported-export-binding))
-    [path (if ref-fn-id (export-reference ctx frozen paths ref-fn-id) [:value value])]))
+    [path (if ref-fn-id (export-reference ctx frozen paths graph-owners ref-fn-id) [:value value])]))
 
 
 (defn- export-child
-  [ctx storage paths frozen owner graph? definition]
+  [ctx storage paths frozen owner graph-owners definition]
   (let [{:keys [parent-ids input-type-fn-id description]} (get-in frozen [:fns owner])
         [parent] parent-ids
         {parent-name :name namespace-id :namespace-id} (get-in frozen [:fns parent])
@@ -439,7 +441,7 @@
       (reject! :unsupported-export-owner))
     (let [contract (descriptor/resolve-contract frozen parent)
           graph (run/compiled-analysis ctx frozen owner)
-          field (partial export-binding ctx frozen paths graph owner contract graph?)]
+          field (partial export-binding ctx frozen paths graph owner contract graph-owners)]
       (when-not (= :checked (:status graph)) (reject! :unsupported-export-owner))
       (cond-> (assoc (select-keys definition [:namespace :name])
                      :parent (keyword parent-path parent-name)
@@ -464,14 +466,14 @@
 
 
 (defn- export-children
-  [{:keys [storage] :as ctx} definitions owners paths graph?]
+  [{:keys [storage] :as ctx} definitions owners paths graph-owners]
   (assert-authenticated!)
   (let [frozen (view/collect-roots storage (vals owners) (tenancy/browser-source-policy storage))
         by-owner (group-by :fn-id (vals (:bindings frozen)))
         indexed (assoc frozen :bindings by-owner)
         result (mapv (fn [{path :namespace :keys [name] :as definition}]
                        (if-let [owner (when (keyword? name) (owners [path (clojure.core/name name)]))]
-                         (export-child ctx storage paths (view/collect-frozen owner indexed) owner graph? definition)
+                         (export-child ctx storage paths (view/collect-frozen owner indexed) owner graph-owners definition)
                          definition))
                      definitions)]
     (registry-module result)
@@ -487,7 +489,7 @@
       (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
             owners (export-owners storage definitions paths)]
         (if (seq owners)
-          (export-children (assoc ctx :storage storage) definitions owners paths false)
+          (export-children (assoc ctx :storage storage) definitions owners paths nil)
           definitions)))))
 
 
@@ -497,7 +499,7 @@
 
 
 (defn- export-whole-batch
-  [ctx paths definitions entries]
+  [ctx paths definitions graph-owners entries]
   (let [owners (into {}
                      (map (fn [[key rows]]
                             (when-not (and (= 1 (count rows)) (= 1 (count (definitions key))))
@@ -505,7 +507,7 @@
                             [key (:id (first rows))]))
                      entries)
         selected (mapv (comp first definitions key) entries)]
-    (map (juxt definition-key identity) (export-children ctx selected owners paths true))))
+    (map (juxt definition-key identity) (export-children ctx selected owners paths graph-owners))))
 
 
 (defn export-whole-definitions
@@ -513,16 +515,17 @@
    The caller supplies the same visible rows used to build the legacy envelope."
   [ctx definitions fn-rows paths]
   (let [primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
-        authorable (filter (fn [{:keys [id parent-ids input-type-fn-id]}]
-                             (and input-type-fn-id (= 1 (count parent-ids))
-                                  (= input-type-fn-id (primitive-types (first parent-ids)))
-                                  (not (owned/owned-fn-id? id))))
-                           fn-rows)
+        authorable (filterv (fn [{:keys [id parent-ids input-type-fn-id]}]
+                              (and input-type-fn-id (= 1 (count parent-ids))
+                                   (= input-type-fn-id (primitive-types (first parent-ids)))
+                                   (not (owned/owned-fn-id? id))))
+                            fn-rows)
+        graph-owners (into #{} (map :id) authorable)
         visible-owners (group-by (fn [{:keys [namespace-id name]}] [(paths namespace-id) name]) authorable)
         definitions-by-name (group-by definition-key definitions)
         namespaces (group-by (comp first key) visible-owners)
         batches (mapcat #(partition-all 128 %) (vals namespaces))
-        replacements (into {} (mapcat (partial export-whole-batch ctx paths definitions-by-name)) batches)]
+        replacements (into {} (mapcat (partial export-whole-batch ctx paths definitions-by-name graph-owners)) batches)]
     (mapv (fn [definition] (get replacements (definition-key definition) definition)) definitions)))
 
 

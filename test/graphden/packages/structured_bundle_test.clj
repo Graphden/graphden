@@ -2,6 +2,8 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.crud.structured-authoring :as authoring]
+    [graphden.crud.structured-input-bind :as bind]
     [graphden.executor.browser-source :as browser-source]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
@@ -173,3 +175,50 @@
                                                                                                  (assoc ctx :storage snapshot))))))
             authored (filterv #(contains? #{"people" "guests"} (:namespace %)) definitions)]
         (is (= (set graph) (set authored)))))))
+
+
+(deftest graph-export-rebases-references-between-editor-created-children
+  (let [storage (setup/create-versioned-test-storage)
+        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
+        token (str (random-uuid))
+        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
+        request {:headers {"authorization" (str "Bearer " token)}}
+        run #(principal/with-standalone-request ctx request %)
+        source-id (ids/fn-id "people" :ada)
+        consumer-id (ids/fn-id "guests" :member)
+        fields {:id [:value "1"] :name [:value "Ada"] :email [:value "ada@example.test"]}
+        bind! (fn [command]
+                (let [{:keys [expected-state]} (bind/preview ctx command)]
+                  (bind/bind! ctx (assoc command :expected-state expected-state))))]
+    (run
+      (fn []
+        (let [paths (loader/sync-namespaces! storage #{"people" "guests"})
+              parent {:parent-ids [lesson/root]}
+              source (:id (authoring/create! ctx storage (assoc parent :name "ada" :namespace-id (paths "people"))))
+              consumer (:id (authoring/create! ctx storage (assoc parent :name "member" :namespace-id (paths "guests"))))]
+          (is (uuid? source))
+          (is (uuid? consumer))
+          (is (not= source source-id))
+          (is (not= consumer consumer-id))
+          (doseq [[field [_ value]] fields]
+            (is (:committed (bind! {:fn-id source :path [:profile field] :value value}))))
+          (is (:committed (bind! {:fn-id consumer :path [:profile] :ref-fn-id source})))
+          (let [definitions (browser-source/with-read-snapshot
+                              storage
+                              (fn [snapshot]
+                                (export/export-graph snapshot identity
+                                                     (partial structured/export-whole-definitions
+                                                              (assoc ctx :storage snapshot)))))
+                authored (filterv #(contains? #{"people" "guests"} (:namespace %)) definitions)]
+            (is (= #{(assoc profile :namespace "people" :bind {:profile fields})
+                     (assoc profile :namespace "guests" :name :member :bind {:profile [:ref :people/ada]})}
+                   (set authored)))
+            (is (= :owner-conflict
+                   (try (sync/sync-graph-bundle! storage authored ctx)
+                        (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+            (let [target (setup/create-versioned-test-storage)
+                  target-base (:base-fns (sync/register-base-fns-from-packages! target packages))
+                  import! #(sync/sync-graph-bundle! target authored (assoc ctx :storage target :base-fns target-base))]
+              (is (= #{source-id consumer-id} (set (import!)) (set (import!))))
+              (is (= [source-id] (mapv :ref-fn-id (sp/query-entities target :input-binding {:fn-id consumer-id})))))))))))

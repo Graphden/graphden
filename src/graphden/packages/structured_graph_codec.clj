@@ -75,11 +75,13 @@
 
 
 (defn- declaration
-  [{:keys [fns owner contract] :as ctx}]
+  [{:keys [fns owner contract] :as ctx} uses]
   (let [{:keys [description parent-ids return-type-fn-id lambda-params expects-effects branch-local?]} (fns owner)
         ref (qualified-name ctx owner)
         input (into {} (map (fn [{:keys [name] :as field}]
-                              [name (select-keys field [:type :description :required])])) (:fields contract))]
+                              (let [use (uses [(:id field)])]
+                                [name (cond-> (select-keys field [:type :description :required])
+                                        (seq (:type-names use)) (assoc :type (get-in use [:field :type])))]))) (:fields contract))]
     (when-not (and (= 1 (count parent-ids))
                    (not-any? some? (vals (apply dissoc (fns owner) declaration-keys)))
                    (not-any? #(contains? % :default) (tree-seq :fields :fields contract)))
@@ -117,20 +119,28 @@
 
 (defn- list-use
   [{:keys [owner contract fields] :as ctx} {:keys [id target-path ref-fn-id] :as edge} origin]
-  (let [{:keys [owner-id builder-id binding-id target-id return-id list-type append-only?]} origin
-        field {:type list-type :type-id return-id}
+  (let [{:keys [owner-id builder-id binding-id target-id return-id list-type append-only? nominal-element? element-id]} origin
         declaration (descriptor/node-at contract target-path)]
     (when-not (and append-only? (not (types/contains-secret? list-type))
                    (not (types/contains-hide-result-marker? list-type)) (= owner owner-id) (= ref-fn-id builder-id)
                    (= [target-id] target-path) (= id binding-id (ids/binding-id owner target-id))
                    (= return-id (:type-id declaration)))
       (reject! :unsupported-export-list))
-    (let [rows (list-rows ctx owner id builder-id)
+    ;; Evaluate disclosure on the resolved type. Materialization needs
+    ;; the named element to preserve the installed operand type ID.
+    (let [nominal (when nominal-element?
+                    (when-not (and (nil? (get-in ctx [:fns element-id :input-type-fn-id]))
+                                   (or (= :sequence (:type declaration)) (= list-type (:type declaration))))
+                      (reject! :unsupported-export-list))
+                    (qualified-name ctx element-id))
+          type-names (if nominal {nominal element-id} {})
+          field {:type (if nominal [:list nominal] list-type) :type-id return-id}
+          rows (list-rows ctx owner id builder-id)
           fragment (lists/recover (assoc (builder/origin owner target-id) :resolved-identity? true :tail :append-only)
-                                  field {} rows)
+                                  field type-names rows)
           refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :fn-id (:items fragment)))
           labels (into {} (map (fn [id] [id (keyword (:name (fields id)))])) (keep :source-id (:items fragment)))]
-      {:records (conj (vec rows) (binding-record edge)) :field field
+      {:records (conj (vec rows) (binding-record edge)) :field field :type-names type-names
        :form (builder/emit-fragment fragment refs labels) :refs refs})))
 
 
@@ -150,9 +160,9 @@
   [uses parsed]
   (when-not (= (set (keys uses)) (set (keys (:list-builders parsed))))
     (reject! :export-list-drift))
-  (doseq [[path {:keys [records field]}] uses]
+  (doseq [[path {:keys [records field type-names]}] uses]
     (let [[fragment] (get-in parsed [:list-builders path :fragments])
-          regenerated (lists/materialize-chain [(assoc fragment :resolved-identity? true)] field {})
+          regenerated (lists/materialize-chain [(assoc fragment :resolved-identity? true)] field type-names)
           ordered #(sort-by (juxt :kind :id) %)]
       (when-not (migration/same-edn? (ordered records) (ordered regenerated))
         (reject! :export-list-drift)))))
@@ -162,7 +172,7 @@
   [{:keys [owner contract fns bindings snapshot-id] :as ctx}
    {:keys [expression-kind scope-path target-path projection-scope-path projection-path] :as row}]
   (let [[link] scope-path
-        {caller :fn-id via :target-path child :ref-fn-id} (bindings link)]
+        {caller :fn-id via :target-path child :ref-fn-id} (some-> (bindings link) rows/normalize)]
     (when-not (and (= "projection" expression-kind) (= [] projection-scope-path)
                    (= 1 (count scope-path) (count via) (count target-path) (count projection-path))
                    (= caller owner) (uuid? child) (= [] (get-in bindings [link :scope-path])))
@@ -189,6 +199,7 @@
                        #(mapv (fn [field] (merge field (get-in uses [[(:id field)] :field]))) %))
      :declaration-records [(assoc row :kind :fn)] :origin-ledger {}
      :name->id (into {} (map (fn [[id ref]] [ref id])) references)
+     :list-type-names (into {} (mapcat :type-names) (vals uses))
      :list-history (update-vals uses (constantly [])) :scoped-inputs routes
      :binding-id (fn [_ path] (reduce ids/binding-id owner path))}))
 
@@ -254,7 +265,7 @@
         owned (by-owner owner)
         _ (rows/state owned)
         _ (check-disclosure! frozen contract owned)
-        uses (list-uses ctx owned)
+        uses (context/call-with-types frozen #(list-uses ctx owned))
         operands (into #{} (comp (mapcat :records) (filter #(= :input-binding (:kind %))) (map :id)) (vals uses))
         {local true scoped false} (group-by #(empty? (:scope-path %)) (remove (comp operands :id) owned))
         routes (into {} (map (partial projection ctx)) scoped)
@@ -265,7 +276,7 @@
         bind (reduce-kv (fn [result path use] (assoc-in result (field-path contract path) (:form use))) bind uses)
         pins (projection-types ctx local)
         types (into {} (map (juxt :type identity)) (vals pins))
-        definition (cond-> (assoc (declaration ctx) :bind (scoped/emit-bindings bind routes refs))
+        definition (cond-> (assoc (declaration ctx uses) :bind (scoped/emit-bindings bind routes refs))
                      (seq pins) (assoc :configure (update-vals pins #(select-keys % [:type]))))]
     (verify-module! definition (assoc (context-for ctx uses routes refs) :resolve-config-type types) uses owned)
     {:definition definition :covered (into operands (map :id) owned)}))

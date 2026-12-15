@@ -194,6 +194,9 @@
         bodies [body (codec/checked-body resolved paths source)]]
     (is (= [:project [:prefix]] (get-in body [:bind [:value :value]])))
     (is (true? (codec/verify-stock! installed resolved paths bodies)))
+    (testing "a stored reference edge may have a JSONB string UUID path"
+      (is (true? (codec/verify-stock! installed (assoc-in resolved [:bindings link :target-path] [(str field)])
+                                      paths bodies))))
     (let [replaced (frozen (assoc-in data [:input-binding 1 :id] (random-uuid)))]
       (is (thrown? clojure.lang.ExceptionInfo (codec/verify-stock! installed replaced paths bodies))))))
 
@@ -290,3 +293,46 @@
     (is (true? (codec/verify-stock! installed (frozen data) paths definitions)))
     (testing "a dependency hidden by the view policy blocks the entire export"
       (is (thrown? clojure.lang.ExceptionInfo (export! (remove #(= source (:id %)) (:fn data))))))))
+
+
+(deftest named-list-elements-preserve-their-installed-type
+  (let [element (ids/fn-id module-path :element)
+        qualified (keyword module-path "element")
+        form [:list-builder {:tail :append-only :items [[:value "Ada"] [:value 42]]}]
+        fragment (merge (builder/origin source field)
+                        (builder/parse-fragment source-binding form {})
+                        {:resolved-identity? true})
+        list-type {:type [:list qualified] :type-id (ids/primitive-fn-id :sequence)}
+        records (lists/materialize-chain [fragment] list-type {qualified element})
+        base (-> (graph)
+                 (assoc :ns [{:id module-id :name module-path}])
+                 (assoc-in [:slot 0 :type-fn-id] (:type-id list-type))
+                 (update :fn conj {:id element :namespace-id module-id :name "element"
+                                   :parent-ids [] :constraint [:union :text :int]}
+                         {:id (:type-id list-type) :name "sequence" :parent-ids []})
+                 (assoc :input-binding []))
+        data (reduce (fn [g row] (update g (:kind row) conj (dissoc row :kind))) base records)
+        snapshot (frozen data)
+        installed (catalog data)
+        definitions (filterv :bind (round-trip (export-installed data installed)))
+        body (first (filter #(= :source (:name %)) definitions))
+        item (ids/slot-id (:builder-id fragment) :item-0)]
+    (is (= form (get-in body [:bind :value])))
+    (is (= [:list qualified] (get-in body [:input :value :type])))
+    (is (true? (codec/verify-stock! installed snapshot paths definitions)))
+    (testing "a matching erased list FK does not prove the nominal declaration"
+      (let [changed (assoc-in body [:input :value :type] [:list :any])]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (codec/verify-stock! installed snapshot paths (replace {body changed} definitions)))))
+      (doseq [changed [(assoc-in snapshot [:fields item :type-fn-id] (ids/primitive-fn-id :any))
+                       (assoc-in snapshot [:fns element :name] "other")
+                       (assoc-in snapshot [:bindings (ids/binding-list-item-id source-binding 0) :id] (random-uuid))]]
+        (is (thrown? clojure.lang.ExceptionInfo (codec/checked-body changed paths source)))))
+    (testing "disclosure follows the resolved element and the frozen marker policy"
+      (doseq [marker [:secret :ui-view]]
+        (let [hidden (-> snapshot
+                         (assoc-in [:markers marker] {:monotone? true :hide-result? true})
+                         (assoc-in [:type-bodies element] [marker :text]))]
+          (is (= :unsupported-export-list
+                 (try (codec/checked-body hidden paths source)
+                      (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))))

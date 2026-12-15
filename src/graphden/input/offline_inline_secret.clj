@@ -1,5 +1,5 @@
 (ns graphden.input.offline-inline-secret
-  "Recover the archived inline Vault receipt and its guarded try invocation."
+  "Recover the archived Vault receipt and its guarded try invocation."
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
@@ -14,25 +14,43 @@
 
 
 (def ^:private secret (partial ids/fn-id "app.secrets"))
-(def ^:private route (ids/fn-id "app.routes" :api-secret-inline-binding))
-(def ^:private data (secret :_create-inline-binding-data))
-(def ^:private attempt (secret :_inline-bind-apply))
-(def ^:private receipt (secret :_anon-6a781058060446fe))
-(def ^:private native (secret :_inline-secret-facts))
-(def ^:private guarded (migration/derived-id :secret-inline-apply attempt))
 (def ^:private assertion (ids/fn-id "core.logic" :ensure-type))
-(def ^:private facts #uuid "85f84984-be11-5632-b170-dfade002daa2")
-(def ^:private writer (ids/binding-id receipt facts))
 (def ^:private request #uuid "fc57ca38-b9f6-323a-ab07-45e1e6e737a0")
-(def ^:private parsed #uuid "78c03d86-9e99-532b-bad9-00b1ba0a317a")
-(def ^:private journal (ids/slot-id native :journal))
-(def ^:private argument (ids/slot-id native :parsed))
-(def ^:private parser (ids/binding-id data parsed))
 
 
-(def ^:private domain
-  {:fn-id [:union :null :uuid] :slot-id [:union :null :uuid]
-   :path [:union :null :text] :value [:union :null [:secret :text]]})
+(defn- handler
+  [{:keys [receipt facts native attempt data parsed leaf] :as config}]
+  (assoc config
+         :writer (ids/binding-id receipt facts)
+         :parser (ids/binding-id data parsed)
+         :guarded (migration/derived-id :secret-inline-apply attempt)
+         :journal (ids/slot-id native :journal)
+         :ports (cond-> [[(ids/slot-id native :parsed) parsed]]
+                  leaf (conj [(ids/slot-id native :leaf-id) leaf]))))
+
+
+(def ^:private inline
+  (handler {:route (ids/fn-id "app.routes" :api-secret-inline-binding)
+            :data (secret :_create-inline-binding-data) :attempt (secret :_inline-bind-apply)
+            :receipt (secret :_anon-6a781058060446fe) :native (secret :_inline-secret-facts)
+            :parser-fn (secret :_inline-bind-parsed) :readers 4
+            :facts #uuid "85f84984-be11-5632-b170-dfade002daa2"
+            :parsed #uuid "78c03d86-9e99-532b-bad9-00b1ba0a317a"
+            :domain {:fn-id [:union :null :uuid] :slot-id [:union :null :uuid]
+                     :path [:union :null :text] :value [:union :null [:secret :text]]}}))
+
+
+(def ^:private named
+  (handler {:route (secret :create-secret-handler) :envelope #uuid "3de8150b-ecae-5aec-90e0-e801f986ff08"
+            :data (secret :_create-secret-data) :attempt (secret :_create-secret-apply)
+            :receipt (secret :_anon-9aa446222c4394ea) :native (secret :_create-secret-facts)
+            :parser-fn (secret :_create-secret-parsed) :readers 7
+            :facts #uuid "2c9eaa16-76f9-5571-8626-f60bdfaa209f"
+            :parsed #uuid "3760f35a-f9c3-586b-9918-f7baa8f63c5f"
+            :leaf #uuid "cc008b5b-c7ee-5b20-9aa5-5edfe2c7cb65"
+            :domain {:nm [:union :null :text] :ns-id [:union :null :uuid]
+                     :path [:union :null :text] :value [:union :null [:secret :text]]
+                     :description [:union :null :text] :custom-metadata :jsonb}}))
 
 
 (def ^:private stamps [:branch-id :change-id :change-revision :created-at :author-id :author-label])
@@ -40,7 +58,7 @@
 
 (defn- prove!
   [ok]
-  (when-not ok (throw (ex-info "Unverified inline secret capture" {:type ::unproved}))))
+  (when-not ok (throw (ex-info "Unverified secret capture" {:type ::unproved}))))
 
 
 (defn- only
@@ -50,12 +68,12 @@
 
 
 (defn- sites
-  [graph uses]
+  [graph uses {:keys [receipt facts writer native] n :readers}]
   (let [row (get-in graph [:binding-by-fn-slot [receipt facts]])
         _ (prove! (= [writer native] ((juxt :id :ref-fn-id) row)))
         trace (routes/reference-reader-index graph receipt row {})
         readers (into #{} (comp (filter #(= writer (:binding-id (key %)))) (mapcat val)) (:readers-by-origin trace))]
-    (prove! (and (:complete? trace) (= 4 (count readers))))
+    (prove! (and (:complete? trace) (= n (count readers))))
     (mapv #(scoped/replay-address uses [(:uses %) [(:slot-id %)]]) (sort-by :uses readers))))
 
 
@@ -66,20 +84,25 @@
    :value-present false :projection-scope-path [] :projection-path [field]})
 
 
-(defn- receipt-rows
-  [addresses]
+(defn- checked-port
+  [{:keys [writer receipt]} [argument field] domain]
   (let [check (migration/derived-id :archived-secret-port receipt argument)
         scope [writer check]
         value (ids/slot-id assertion :value)
         type-slot (ids/slot-id assertion :type)]
-    (into [(projection data [parser] [request] request)
-           (projection receipt [writer] [journal] journal)
-           {:id check :fn-id receipt :scope-path [writer] :target-path [argument]
-            :expression-kind "ref" :ref-fn-id assertion :value-present false}
-           (projection receipt scope [value] parsed)
-           {:id (migration/derived-id check type-slot) :fn-id receipt :scope-path scope
-            :target-path [type-slot] :expression-kind "value" :value-present true :value domain}]
-          (map (fn [[scope path]] (projection receipt scope path facts))) addresses)))
+    [{:id check :fn-id receipt :scope-path [writer] :target-path [argument]
+      :expression-kind "ref" :ref-fn-id assertion :value-present false}
+     (projection receipt scope [value] field)
+     {:id (migration/derived-id check type-slot) :fn-id receipt :scope-path scope
+      :target-path [type-slot] :expression-kind "value" :value-present true :value domain}]))
+
+
+(defn- receipt-rows
+  [{:keys [data parser receipt writer journal facts ports domain] :as config} addresses]
+  (into [(projection data [parser] [request] request)
+         (projection receipt [writer] [journal] journal)]
+        (concat (mapcat #(checked-port config %1 %2) ports [domain :uuid])
+                (map (fn [[scope path]] (projection receipt scope path facts)) addresses))))
 
 
 (defn- member-rows
@@ -95,13 +118,13 @@
 (defn- guarded-call
   "The standalone try has no request. Only the original successful cond arm
    receives parsed data. Keep its journal local to that invocation."
-  [{:keys [by-id bindings]}]
+  [{:keys [by-id bindings]} {:keys [attempt writer data ports journal guarded]}]
   (let [call (only (filter #(= attempt (:ref-fn-id %)) (vals by-id)))
         downstream (filter #(= writer (peek (:scope-path %))) (vals by-id))
-        annotation (only (remove :expression-kind downstream))
-        supplied (only (filter #(= [parsed] (:projection-path %)) downstream))
+        annotations (filter (complement :expression-kind) downstream)
+        supplied (filter #(= data (:fn-id %)) downstream)
         log-read (only (filter #(= [journal] (:projection-path %)) downstream))
-        body (remove #(= (:id annotation) (:id %)) (bindings attempt))
+        body (remove (set annotations) (bindings attempt))
         renamed (into {} (map #(vector (:id %) (migration/derived-id :inline-body guarded (:id %)))) body)
         rebase (fn [path] (mapv #(get renamed % %) path))
         journal-link (update log-read :scope-path pop)
@@ -109,19 +132,26 @@
                     (let [row (if (= (:id row) (:id log-read)) journal-link row)]
                       (cond-> (assoc row :id (renamed (:id row)) :fn-id guarded :scope-path (rebase (:scope-path row)))
                         (:projection-scope-path row) (update :projection-scope-path rebase))))]
-    (prove! (and (<= 2 (count (:scope-path supplied))) (= 3 (count downstream)) (= 5 (count body))
-                 (= [attempt [argument] false] ((juxt :fn-id :target-path :value-present) annotation))
-                 (= [data [argument] "projection" []] ((juxt :fn-id :target-path :expression-kind :projection-scope-path) supplied))
+    (prove! (and (= (inc (* 2 (count ports))) (count downstream)) (= 5 (count body))
+                 (= (count annotations) (count supplied) (count ports))
                  (= [attempt [journal] "projection" []] ((juxt :fn-id :target-path :expression-kind :projection-scope-path) log-read))
-                 (= (:scope-path annotation) (:scope-path log-read) (subvec (:scope-path supplied) 2))
-                 (= (:id call) (second (:scope-path supplied)))
-                 (= [(:id supplied)] (mapv :id (filter #(some #{(:id call)} (:scope-path %)) (vals by-id))))))
+                 (= (set supplied) (set (filter #(some #{(:id call)} (:scope-path %)) (vals by-id))))))
     {:copies (mapv duplicate body)
-     :edits {(:id call) {:ref-fn-id guarded}
-             (:id annotation) {:scope-path (pop (:scope-path annotation)) :target-path [parsed]
-                               :expression-kind "value" :value-present true :value nil}
-             (:id log-read) {:scope-path (:scope-path journal-link)}
-             (:id supplied) {:scope-path (rebase (pop (:scope-path supplied))) :target-path [parsed]}}}))
+     :edits (reduce
+              (fn [edits [argument field]]
+                (let [annotation (only (filter #(= [argument] (:target-path %)) annotations))
+                      source (only (filter #(= [argument] (:target-path %)) supplied))
+                      scope (:scope-path source)]
+                  (prove! (and (= [attempt false] ((juxt :fn-id :value-present) annotation))
+                               (= ["projection" [] [field]] ((juxt :expression-kind :projection-scope-path :projection-path) source))
+                               (<= 2 (count scope)) (= (:id call) (second scope))
+                               (= (:scope-path annotation) (:scope-path log-read) (subvec scope 2))))
+                  (assoc edits
+                         (:id annotation) {:scope-path (pop (:scope-path annotation)) :target-path [field]
+                                           :expression-kind "value" :value-present true :value nil}
+                         (:id source) {:scope-path (rebase (pop scope)) :target-path [field]})))
+              {(:id call) {:ref-fn-id guarded}
+               (:id log-read) {:scope-path (:scope-path journal-link)}} ports)}))
 
 
 (defn- address
@@ -130,11 +160,14 @@
 
 
 (defn- install
-  [plan target addresses stamp]
-  (let [{:keys [copies edits]} (guarded-call target)
-        added (into (receipt-rows addresses) (map #(dissoc % :author-id :author-label :org-id)) copies)
-        members (concat (member-rows target receipt [facts parsed journal])
-                        (member-rows target data [request]))
+  [plan target addresses stamp {:keys [receipt facts ports journal data attempt guarded writer envelope route] :as config}]
+  (let [{:keys [copies edits]} (guarded-call target config)
+        added (into (cond-> (receipt-rows config addresses)
+                      envelope (conj (projection route [envelope] [request] request)))
+                    (map #(dissoc % :author-id :author-label :org-id)) copies)
+        members (concat (member-rows target receipt (conj (into [facts] (map second ports)) journal))
+                        (member-rows target data [request])
+                        (when envelope (member-rows target route [request])))
         template (only (filter #(= attempt (:id %)) (get-in plan [:changes :fn])))
         private-fn (assoc template :id guarded :name nil :description nil)
         private-version (-> (only (filter #(= attempt (:fn-id %)) (get-in plan [:changes :fn-version])))
@@ -168,8 +201,9 @@
         (update :exceptions #(filterv (fn [e] (not= [:cross-reference-input writer] ((juxt :code :id) e))) %)))))
 
 
-(defn- inline-plan
-  [source plan {:keys [graph latest cuts births]} with-original trusted]
+(defn- handler-plan
+  [source plan {:keys [graph latest cuts births]} with-original trusted
+   {:keys [receipt attempt route data writer native domain parser parser-fn facts guarded envelope] :as config}]
   (let [branch (:id (only (:branch source)))
         before (ordinary/index-target ((revisions/structured-target-at source plan) latest) {})
         raw (only (filter #(= writer (:id %)) (:binding source)))
@@ -177,23 +211,25 @@
                                                :writers {writer (filter #(= writer (:binding-id %)) (:binding-version source))}
                                                :functions {receipt (filter #(= receipt (:fn-id %)) (:fn-version source))}} raw)
         uses (scoped/list-uses source (:by-id before) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
-        addresses (with-original #(sites (graph latest) uses))
+        addresses (with-original #(sites (graph latest) uses config))
         owners [receipt attempt data route]
         birth (births receipt)]
     (prove! (and stamp (some? birth) (= native (:ref-fn-id raw)) (= domain (get-in trusted [native :signature :args :parsed]))
-                 (= (secret :_inline-bind-parsed) (get-in before [:by-id parser :ref-fn-id]))
+                 (or (nil? envelope) (= [route [] "ref" data]
+                                        ((juxt :fn-id :scope-path :expression-kind :ref-fn-id) (get-in before [:by-id envelope]))))
+                 (= parser-fn (get-in before [:by-id parser :ref-fn-id]))
                  (= [receipt [] [facts] "ref" native]
                     ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) (get-in before [:by-id writer])))
                  (every? #(= birth (births %)) owners)
                  (not-any? #(some #{attempt} (:parent-ids %)) (:fn source))))
-    (let [candidate (install plan before addresses stamp)
+    (let [candidate (install plan before addresses stamp config)
           resolve-at (revisions/structured-target-at source candidate)]
       (doseq [cut (subseq cuts >= birth)]
         (let [original (graph cut)
               target (ordinary/index-target (resolve-at cut) {})
               storage (assoc target :bindings (:by-id target))]
-          (prove! (= addresses (with-original #(sites original uses))))
-          (doseq [owner [receipt attempt data guarded] row (get-in target [:bindings owner])]
+          (prove! (= addresses (with-original #(sites original uses config))))
+          (doseq [owner (cond-> [receipt attempt data guarded] envelope (conj route)) row (get-in target [:bindings owner])]
             (inputs/validate-row! storage row))
           (doseq [id owners]
             (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id target) id trusted))]
@@ -203,12 +239,12 @@
       candidate)))
 
 
-(defn replay
-  "Restore the original inline receipt only when all archived calls and input surfaces agree."
-  [source plan history with-original trusted]
+(defn- replay-one
+  "Restore the original receipt only when all archived calls and input surfaces agree."
+  [source plan history with-original trusted {:keys [writer] :as config}]
   (if (and (:graph history) (some #(= [:cross-reference-input writer] ((juxt :code :id) %)) (:exceptions plan)))
     (try
-      (inline-plan source plan history with-original trusted)
+      (handler-plan source plan history with-original trusted config)
       (catch clojure.lang.ExceptionInfo error
         (if (or (= ::unproved (:type (ex-data error)))
                 (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
@@ -216,3 +252,9 @@
           plan
           (throw error))))
     plan))
+
+
+(defn replay
+  "Check the named and inline write handlers independently of their sibling routes."
+  [source plan history with-original trusted]
+  (reduce #(replay-one source %1 history with-original trusted %2) plan [inline named]))

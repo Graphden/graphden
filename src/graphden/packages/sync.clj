@@ -314,6 +314,13 @@
                                               (throw (ex-info "Package binding removal failed" {:type :package-error/primitive-admission})))))))))
 
 
+(defn- checked-package-native-declarations
+  [primitives impls]
+  (when (seq primitives)
+    (fn [signatures]
+      (update-vals primitives #(primitive/checked-records % impls signatures)))))
+
+
 (defn- sync-package-bases!
   [storage definitions ns-id-map all-name->id impls primitives]
   (if (empty? primitives)
@@ -327,8 +334,7 @@
         (writer/with-write [storage :graph]
                            (let [written (registry-core/sync-defs-to-storage!
                                            storage definitions ns-id-map all-name->id
-                                           (fn [signatures]
-                                             (update-vals primitives #(primitive/checked-records % impls signatures))))]
+                                           (checked-package-native-declarations primitives impls))]
                              (reconcile-literal-children! storage primitives)
                              (doseq [{:keys [fn-id id] :as row} (sort-by (comp count :scope-path) bindings)]
                                ;; JSONB stores path UUIDs as strings. Send that
@@ -337,6 +343,59 @@
                                  (input-access/with-binding-write fn-id id
                                                                   #(sp/upsert-entities storage :input-binding [data]))))
                              written))))))
+
+
+(defn- check-package-base-declarations!
+  [packages]
+  (validate-no-name-collisions! packages)
+  (arithmetic/assert-ledgers! packages)
+  (validate-route-handler-shapes! packages)
+  (primitive/declarations (:base-fn-defs packages)))
+
+
+(defn- register-package-base-runtime!
+  [{:keys [fn-defs base-fn-defs] :as packages} extra-base-fns]
+  (let [all-name->id (compute-all-fn-name-ids packages)
+        package-base-fns (registry/compute-base-fns-map base-fn-defs)
+        base-fns (merge package-base-fns extra-base-fns)]
+    (owned/record-owned-ids! (vals all-name->id))
+    (owned/record-owned-ids! (vals (records/primitive-fn-ids)))
+    (owned/record-owned-impls!
+      (into {}
+            (map (fn [[fn-name fn-def]]
+                   [(records/fn-id (:namespace fn-def) fn-name)
+                    (get package-base-fns fn-name)]))
+            base-fn-defs))
+    ;; Resolve refinements before recording native signatures.
+    (register-type-aliases! fn-defs)
+    (doseq [[fn-name impl] base-fns]
+      (exec/register-base-fn! fn-name impl))
+    {:all-name->id all-name->id :base-fns base-fns}))
+
+
+(defn- with-package-native-metadata
+  [info base-fn-defs primitives native-signatures]
+  (update info :base-fns vary-meta assoc
+          ::owned/native-signatures native-signatures
+          ::arithmetic/scalar-comparison (when (get-in primitives [:neq :in-place-definition])
+                                           (:neq base-fn-defs))
+          ::owned/list-implementations (when-let [modules (seq (keep :list-module (vals primitives)))]
+                                         (into {} (mapcat (requiring-resolve 'graphden.input.pinned-list-runtime/implementations)) modules))
+          ::owned/primitive-input-types (primitive-input-types primitives)))
+
+
+(defn prepare-base-fns-from-packages!
+  "Prepare runtime implementations and their physical ABI from trusted loader
+   output. Registers process runtime data without reading or writing storage.
+   Returns `{:all-name->id :base-fns}`. Publication of graph rows is separate."
+  [{:keys [base-fn-defs] :as packages}]
+  (let [primitives (check-package-base-declarations! packages)
+        _ (primitive/check-implementations! primitives base-fn-defs nil)
+        {:keys [all-name->id base-fns] :as info} (register-package-base-runtime! packages nil)
+        {:keys [native-signatures]} (registry-core/prepare-native-declarations!
+                                      base-fn-defs all-name->id
+                                      (checked-package-native-declarations primitives base-fns))]
+    (with-package-native-metadata info base-fn-defs primitives native-signatures)))
 
 
 (defn register-base-fns-from-packages!
@@ -353,68 +412,23 @@
   ([storage packages]
    (register-base-fns-from-packages! storage packages nil))
   ([storage packages extra-base-fns]
-   ;; Fail loud BEFORE any DB write if a base-fn and a fn-def share a name,
-   ;; or a bare route's handler declares a wire-breaking :lambda-params.
-   (validate-no-name-collisions! packages)
-   (arithmetic/assert-ledgers! packages)
-   (validate-route-handler-shapes! packages)
-   ;; Trusted-bootstrap batch ceiling — same rationale as the binding in
-   ;; `sync-fn-entities-from-packages!` (which see): `*max-batch-size*`
-   ;; guards USER writes; the bundled sync legitimately writes every
-   ;; ns/base-fn row in single batches and must not die as the set grows.
-   (binding [sp-config/*max-batch-size* (max sp-config/*max-batch-size* 100000)]
-     (let [base-fn-defs (:base-fn-defs packages)
-           primitives (primitive/declarations base-fn-defs)
-           _ (when (seq primitives)
-               (when-not (and (vs/versioned-storage? storage) (uuid? (vs/current-branch-id storage)))
-                 (throw (ex-info "Package primitive requires versioned storage" {:type :package-error/primitive-admission})))
-               (primitive/check-implementations! primitives base-fn-defs extra-base-fns))
-           ;; Sync namespace entities first (creates ns hierarchy in DB)
-           ns-id-map (pkg/sync-namespaces! storage (:namespaces packages)
-                                           (:ns-descriptions packages))
-           ;; Full name→id map covering base-fns + composed fn-defs so
-           ;; either sync can resolve a reference into the other set.
-           all-name->id (compute-all-fn-name-ids packages)
-           ;; Map of {fn-name → impl} threaded through to `:exec/context`
-           ;; via integrant — sidesteps the process-global registry so
-           ;; concurrent test-scope start! calls can't race on the atom.
-           ;; `extra-base-fns` is merged on top of package impls. Same
-           ;; map is also pushed into the global registry for back-compat
-           ;; with direct `exec/get-base-fn` / REPL callers.
-           package-base-fns (registry/compute-base-fns-map base-fn-defs)
-           base-fns-map (merge package-base-fns extra-base-fns)]
-       (registry/sync-primitives! storage)
-       ;; Feed the package-write guard: every deterministic id this sync
-       ;; is about to write (base-fns + composed fn-defs + primitives)
-       ;; becomes API-read-only — see `graphden.packages.owned`.
-       (owned/record-owned-ids! (vals all-name->id))
-       (owned/record-owned-ids! (vals (records/primitive-fn-ids)))
-       (owned/record-owned-impls!
-         (into {}
-               (map (fn [[fn-name fn-def]]
-                      [(records/fn-id (:namespace fn-def) fn-name)
-                       (get package-base-fns fn-name)]))
-               base-fn-defs))
-       ;; Register refinement type-aliases BEFORE base-fn rich-type
-       ;; recording so `:http-server :args {:port :port}` stores the
-       ;; structural `[:refine :int …]` form, not the bare keyword.
-       (register-type-aliases! (:fn-defs packages))
-       (doseq [[fn-name impl] base-fns-map]
-         (exec/register-base-fn! fn-name impl))
-       (let [written (sync-package-bases! storage base-fn-defs ns-id-map all-name->id base-fns-map primitives)]
-         ;; Include parser-emitted anonymous type rows, using the writer's
-         ;; actual identities after any existing-row remap. Only trusted
-         ;; package bootstrap does this; tenant sync-bundle! never does.
+   ;; Check the declarations before inserting namespace entities.
+   (let [primitives (check-package-base-declarations! packages)
+         base-fn-defs (:base-fn-defs packages)]
+     ;; The bundled sync writes namespace and base rows in trusted batches.
+     (binding [sp-config/*max-batch-size* (max sp-config/*max-batch-size* 100000)]
+       (when (seq primitives)
+         (when-not (and (vs/versioned-storage? storage) (uuid? (vs/current-branch-id storage)))
+           (throw (ex-info "Package primitive requires versioned storage" {:type :package-error/primitive-admission})))
+         (primitive/check-implementations! primitives base-fn-defs extra-base-fns))
+       (let [ns-id-map (pkg/sync-namespaces! storage (:namespaces packages) (:ns-descriptions packages))
+             _ (registry/sync-primitives! storage)
+             {:keys [all-name->id base-fns] :as info} (register-package-base-runtime! packages extra-base-fns)
+             written (sync-package-bases! storage base-fn-defs ns-id-map all-name->id base-fns primitives)]
+         ;; A writer can remap anonymous type identities to an existing row.
          (owned/record-owned-ids! (::fn-core/written-fn-ids (meta written)))
-         {:ns-id-map ns-id-map
-          :all-name->id all-name->id
-          :base-fns (vary-meta base-fns-map assoc
-                               ::owned/native-signatures (::registry-core/registered-signatures (meta written))
-                               ::arithmetic/scalar-comparison (when (get-in primitives [:neq :in-place-definition])
-                                                                (:neq base-fn-defs))
-                               ::owned/list-implementations (when-let [modules (seq (keep :list-module (vals primitives)))]
-                                                              (into {} (mapcat (requiring-resolve 'graphden.input.pinned-list-runtime/implementations)) modules))
-                               ::owned/primitive-input-types (primitive-input-types primitives))})))))
+         (with-package-native-metadata (assoc info :ns-id-map ns-id-map) base-fn-defs primitives
+           (::registry-core/registered-signatures (meta written))))))))
 
 
 (defn- ancestor-parents

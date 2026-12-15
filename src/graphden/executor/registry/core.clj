@@ -1118,6 +1118,22 @@
     (into (records/parse-module forms extra-name->id) (mapcat val admitted))))
 
 
+(defn prepare-native-declarations!
+  "Register rich signatures and lower trusted declarations for storage or boot."
+  [defs extra-name->id checked-declarations]
+  (validate-all-defs! defs)
+  (let [signatures (into {}
+                         (map (fn [[fn-name definition]]
+                                (let [id (records/fn-id (:namespace definition) fn-name)
+                                      registered (record-rich-types! id fn-name definition)]
+                                  [id (get-in registered [:by-id id])])))
+                         defs)
+        native (when checked-declarations (checked-declarations signatures))
+        records-list (native-declaration-records defs extra-name->id native)]
+    {:records records-list
+     :native-signatures (native-abi/with-physical-abis signatures records-list)}))
+
+
 (defn sync-defs-to-storage!
   "Sync fn-defs to storage via the records-parser pipeline. Both
    base-fn defs ({fn-name → fn-def} from the loader) and type-rows
@@ -1138,20 +1154,11 @@
   ([storage defs ns-id-map extra-name->id]
    (sync-defs-to-storage! storage defs ns-id-map extra-name->id nil))
   ([storage defs ns-id-map extra-name->id checked-declarations]
-   (validate-all-defs! defs)
-   (let [signatures (into {}
-                          (map (fn [[fn-name definition]]
-                                 (let [id (records/fn-id (:namespace definition) fn-name)
-                                       registered (record-rich-types! id fn-name definition)]
-                                   [id (get-in registered [:by-id id])])))
-                          defs)
-         native (when checked-declarations (checked-declarations signatures))
-         records-list (native-declaration-records defs extra-name->id native)
-         trusted-signatures (native-abi/with-physical-abis signatures records-list)
-         name->id (composition/write-records! storage records-list ns-id-map)]
+   (let [{:keys [records native-signatures]} (prepare-native-declarations! defs extra-name->id checked-declarations)
+         name->id (composition/write-records! storage records ns-id-map)]
      ;; A package boot can retain the exact signature from its registration
      ;; even if another branch publishes a rich type while storage sync runs.
-     (vary-meta name->id assoc ::registered-signatures trusted-signatures))))
+     (vary-meta name->id assoc ::registered-signatures native-signatures))))
 
 
 (defn sync-primitives!

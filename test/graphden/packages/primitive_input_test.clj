@@ -7,11 +7,15 @@
     [graphden.auth.provider :as auth]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.list-builder :as list-builder]
     [graphden.input.migration :as migration]
     [graphden.input.pinned-list :as pinned]
+    [graphden.input.stored-implementations :as stored]
     [graphden.packages.loader :as loader]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.sync :as packages]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
     [graphden.system.init.packages]
@@ -79,6 +83,36 @@
                                             "packages/inputfixture/power/partial.edn" path)))]
       (ig/init-key :app/packages {:package-names ["core" "web" "app" "inputfixture"]
                                   :primitive-inputs [admission pin]}))))
+
+
+(deftest prepares-admitted-native-runtime-without-installing-graph-rows
+  (let [storage (:storage golden/*bootstrap*)
+        corpus (ig/init-key :app/packages {:package-names ["core" "web" "app" "inputfixture"]
+                                           :primitive-inputs [admission power-admission]})
+        input (migration/derived-id :input-type root)
+        field (ids/slot-id root :number)
+        binding-id (ids/binding-id child field)
+        checkpoint (fn []
+                     [(sp/query-entities storage :ns {:name "inputfixture"})
+                      (sp/read-entities storage :fn [root child input])
+                      (sp/read-entity storage :slot field)
+                      (sp/read-entity storage :input-binding binding-id)])
+        before (checkpoint)
+        prepared (exec/with-isolated-rich-types
+                   (fn []
+                     (let [{:keys [base-fns] :as info} (packages/prepare-base-fns-from-packages! corpus)
+                           signature (get-in (meta base-fns) [::owned/native-signatures root])
+                           native-root (get (stored/boot-native-roots base-fns {:fns {root {:name "fixture-floor"}}}) root)]
+                       (is (= (:args signature) (:args (registry/rich-type-of-id root))))
+                       (is (= field (get-in signature [:physical-abi :arguments :number :field-id])))
+                       (is (= signature (:signature native-root)))
+                       (is (identical? (:impl native-root) (:floor base-fns)))
+                       info)))]
+    (is (= before (checkpoint)))
+    (let [installed (ig/init-key :exec/base-fns {:storage storage :packages corpus})]
+      (is (true? (= prepared (select-keys installed [:all-name->id :base-fns]))))
+      (is (= (meta (:base-fns prepared)) (meta (:base-fns installed))))
+      (is (= input (:input-type-fn-id (sp/read-entity storage :fn root)))))))
 
 
 (deftest pinned-classpath-declaration-syncs-and-executes

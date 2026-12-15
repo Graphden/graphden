@@ -380,8 +380,9 @@
                          services (service-indexes/replay source assets original with-schema trusted)
                          popover (service-popover/replay source services original with-schema trusted)
                          history-inputs (history-revision/replay source popover original with-schema trusted)
-                         branched (branch-inputs/replay source history-inputs original with-schema trusted)]
-                     (registry-import/replay-verified source branched original trusted)))
+                         branched (branch-inputs/replay source history-inputs original with-schema trusted)
+                         imported (registry-import/replay-verified source branched original trusted)]
+                     (rendered-page/replay-contact source imported original with-schema trusted (:prepared field-domains))))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

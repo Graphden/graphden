@@ -6,6 +6,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-contact :as contact]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
@@ -347,7 +348,7 @@
 
 
 (defn- preview-option-rewrites
-  [source plan target {:keys [graph cuts births] :as history} owner]
+  [source plan target {:keys [graph cuts births] :as history} owner names]
   (let [handler (ids/fn-id "app.page" :html-page-handler)
         [through & others] (filter #(= [rendered [] "ref"] ((juxt :ref-fn-id :scope-path :expression-kind) %))
                                    (get-in target [:bindings handler]))
@@ -361,7 +362,7 @@
                (every? (fn [cut]
                          (let [old (graph cut)]
                            (and (= [handler] (get-in old [:fn-map owner :parent-ids]))
-                                (empty? (:names (surface/surface-names owner old)))
+                                (= names (:names (surface/surface-names owner old)))
                                 (matches-readers? old owner rebased writers {}))))
                        (subseq cuts >= (births owner))))
       (let [shifted (into {}
@@ -404,7 +405,7 @@
     (or (when (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))
                    (contains? (:fns target) route))
           (when-let [{:keys [rows roots owners]} (asset-body-rewrites source plan target history)]
-            (when-let [options (preview-option-rewrites source plan target history owner)]
+            (when-let [options (preview-option-rewrites source plan target history owner [])]
               (let [rewrites (merge rows options)]
                 (when-let [rewritten (rewrite-archived-inputs plan target rewrites)]
                   (let [issues? (fn [{:keys [entity code id]}]
@@ -646,3 +647,9 @@
                         (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                           (throw error)))))))))
           plan))))
+
+
+(defn replay-contact
+  "Restore the inherited page options and preserve both contact-form methods."
+  [source plan history with-original trusted prepared]
+  (contact/replay source plan history with-original trusted prepared preview-option-rewrites rewrite-archived-inputs))

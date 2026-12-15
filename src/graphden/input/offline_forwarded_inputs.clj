@@ -164,8 +164,8 @@
 
 (defn checked?
   "Check specific forwarded ports or pass a map of old to current field IDs
-   to verify the full named interface and
-   inherited writers, including native root operands and list items."
+   to verify the full named interface and inherited writers. Use :public for
+   named inputs when a separate proof already covers inherited writers."
   [graph index owner ports list-uses with-original trusted]
   (try
     (let [analysis (:analysis (compile/compile-stored (view/collect-frozen owner index) owner trusted))
@@ -177,8 +177,11 @@
            (with-original
              (fn []
                (let [names (:names (surface/surface-names owner graph))
-                     complete? (map? ports)
-                     selected (if complete? (all-ports graph owner analysis names ports) ports)
+                     complete? (or (map? ports) (= :public ports))
+                     selected (cond
+                                (map? ports) (all-ports graph owner analysis names ports)
+                                (= :public ports) (take (count names) (all-ports graph owner analysis names {}))
+                                :else ports)
                      entries (surface/surface-entries owner graph)
                      markers (zipmap names (repeatedly #(Object.)))
                      trace (memoize #(routes/forwarding-origin-index graph owner (surface/translate-arguments entries %)))]

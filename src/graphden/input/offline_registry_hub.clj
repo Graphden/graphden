@@ -282,3 +282,114 @@
         roots (mapv (partial ids/fn-id "app.registry")
                     [:_hub-fetch-response :_hub-push-response :hub-fetch-bundle :hub-push-bundle!])]
     (reduce #(restore-names source %1 history with-original trusted %2) restored roots)))
+
+
+(def ^:private registry (partial ids/fn-id "app.registry"))
+(def ^:private pull (registry :_sync-pull-fetched))
+(def ^:private fetch-bundle (registry :hub-fetch-bundle))
+(def ^:private fetch-response (registry :_hub-fetch-response))
+
+
+(defn- pull-field-members
+  [index owner]
+  (let [input (get-in index [:fns owner :input-type-fn-id])]
+    (into {} (keep (fn [{:keys [slot-id] :as member}]
+                     (let [field (get-in index [:fields slot-id :name])]
+                       (when (contains? #{"hub-url" "branch"} field) [field member]))))
+          (get-in index [:members input]))))
+
+
+(defn- pull-writers
+  [graph branch url]
+  (let [writers (mapv #(get-in graph [:binding-by-fn-slot [pull %]]) [branch url])]
+    (when (and (= [fetch-bundle] (get-in graph [:fn-map pull :parent-ids]))
+               (= #{:request} (:accepted (surface/surface-names pull graph)))
+               (= [(registry :_sync-pull-source) (ids/fn-id "core.system" :deploy-hub-url)]
+                  (mapv :ref-fn-id writers)))
+      writers)))
+
+
+(defn- projection-shape
+  [{:keys [expression-kind target-path projection-scope-path projection-path value-present] :as row}]
+  (when (and (= ["projection" [] false] [expression-kind projection-scope-path value-present])
+             (= 1 (count target-path) (count projection-path))
+             (not-any? some? (map row [:type-override-fn-id :required :description :terminal :public-name
+                                       :ref-fn-id :value :resolver-fn-id])))
+    [target-path projection-path]))
+
+
+(defn- redundant-pull-projections
+  [index fields]
+  (let [rows (:bindings index)
+        split (fn [callee scope]
+                (when-let [n (first (keep-indexed (fn [n id]
+                                                    (when (= callee (get-in index [:by-id id :ref-fn-id])) (inc n))) scope))]
+                  [(subvec scope 0 n) (subvec scope n)]))
+        projects? (fn [owner scope shape]
+                    (some #(and (= scope (:scope-path %)) (= shape (projection-shape %))) (rows owner)))]
+    (filterv (fn [{:keys [scope-path] :as row}]
+               (when-let [[_ from :as shape] (projection-shape row)]
+                 (when-let [[prefix suffix] (split fetch-response scope-path)]
+                   (and (contains? fields (first from)) (seq suffix)
+                        (projects? fetch-bundle prefix [from from])
+                        (or (projects? fetch-response suffix shape)
+                            (when-let [[prefix suffix] (split base suffix)]
+                              (and (seq suffix) (projects? fetch-response prefix [from from])
+                                   (projects? base suffix shape))))))))
+             (rows pull))))
+
+
+(defn- pull-plan
+  [source plan member stamp rows]
+  (let [ids (set (map :id rows))
+        address (juxt (juxt :fn-id :scope-path) :target-path)
+        origins (get-in plan [:mapping :binding-origins])
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        persisted (into #{} (map :id) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
+        member-version (only (filter #(= (:id member) (:fn-slot-id %)) (get-in plan [:additions :fn-slot-version])))
+        mark (juxt :branch-id :change-id :change-revision)
+        stamped? #(and % (nil? (:deleted-at %)) (= (mark %) (mark stamp)))
+        default (fn [id-key entries]
+                  (mapv #(cond-> % (= (:id member) (id-key %)) (assoc :input-default {:value nil})) entries))]
+    (when (and (contains? (set (map :id (get-in plan [:additions :fn-slot]))) (:id member))
+               (nil? (:input-default member)) (nil? (:input-default member-version))
+               (stamped? member-version) (not-any? #(= (:id member) (:id %)) (:fn-slot source))
+               (= 18 (count ids) (count rows))
+               (every? #(and (not (persisted (:id %))) (= (:id %) (origins (address %)))
+                             (stamped? (only (versions (:id %))))) rows))
+      (-> plan
+          (update-in [:additions :fn-slot] (partial default :id))
+          (update-in [:additions :fn-slot-version] (partial default :fn-slot-id))
+          (update-in [:additions :input-binding] #(filterv (complement (comp ids :id)) %))
+          (update-in [:additions :input-binding-version] #(filterv (complement (comp ids :input-binding-id)) %))
+          (update-in [:mapping :binding-origins] #(apply dissoc % (map address rows)))))))
+
+
+(defn replay-pull
+  "Keep the inherited optional branch and its existing port relays on the Pull mount."
+  [source plan {:keys [graph latest cuts births]} with-original trusted]
+  (or (when (and graph (pos-int? (births pull)))
+        (let [index (ordinary/index-target source plan)
+              members (pull-field-members index fetch-bundle)
+              branch (get-in members ["branch" :slot-id])
+              url (get-in members ["hub-url" :slot-id])
+              member (get (pull-field-members index pull) "branch")
+              active (subseq cuts >= (births pull))
+              original (with-original #(pull-writers (graph latest) branch url))
+              stamps {:branch (get-in source [:branch 0 :id])
+                      :functions (group-by :fn-id (:fn-version source))
+                      :writers (group-by :binding-id (:binding-version source))}
+              events (mapv (partial ordinary/archived-writer-stamp stamps) original)]
+          (when (and (uuid? branch) (uuid? url) (= branch (:slot-id member))
+                     (= {:value nil} (get-in members ["branch" :input-default]))
+                     (= [defaults/nullable-text-id false] ((juxt :type-fn-id :required) (get-in index [:fields branch])))
+                     (= 2 (count events)) (every? some? events)
+                     (with-original #(every? (fn [cut] (= original (pull-writers (graph cut) branch url))) active)))
+            (let [rows (redundant-pull-projections index #{branch url})]
+              (when (= {[branch] 12 [url] 6} (frequencies (map :projection-path rows)))
+                (when-let [candidate (pull-plan source plan member (first events) rows)]
+                  (let [at (revisions/structured-target-at source candidate)]
+                    (when (every? #(closed-surface? (registry :api-sync-pull) #{} trusted
+                                                    (ordinary/index-target (at %) {})) active)
+                      candidate))))))))
+      plan))

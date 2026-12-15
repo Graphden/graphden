@@ -136,6 +136,21 @@
   (boolean (closed-record-operands analysis expressions scopes scope type)))
 
 
+(defn heterogeneous-values-read-type
+  "Keep every checked value type when a closed zipmap builds a record."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [record (get-in analysis [:scopes (second scope) :signature :return])]
+    (when (and (= [(ids/slot-id zipper :vals)] path) (= expected (get-in expressions [address :type])))
+      (when-let [operands (closed-record-fields analysis expressions scopes scope record)]
+        (let [combined [:list (types/make-union (vals record))]]
+          (when (and (not (types/subtype? combined expected)) (types/subtype? expected combined)
+                     (every? (fn [[key operand]]
+                               (let [bound (get-in analysis [:scopes (second (first operand)) :bindings operand])]
+                                 (= (record key) (get-in expressions [operand :type]) (get-in bound [:reference :actual-type]))))
+                             operands))
+            combined))))))
+
+
 (defn case-clauses-read-type
   "Keep each field's check when a case dispatches over a heterogeneous zipmap."
   [analysis expressions scopes [scope path :as address] expected]

@@ -1203,6 +1203,9 @@
                                     (when (validatable-record? type) type))))
                             (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)
                             (zipmap/shallow-dictionary-read-type analysis expressions scopes address expected-type)))
+                      (when (empty? additional-types)
+                        (when-let [type (zipmap/heterogeneous-values-read-type analysis expressions scopes address expected-type)]
+                          (when (validatable-type? type) type)))
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)

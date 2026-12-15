@@ -126,3 +126,31 @@
     (is (nil? (proof (model deep deep) deep)))
     (is (nil? (proof (assoc-in (model shallow shallow) [:scopes producer :root-entry :effects] #{:db})
                      shallow)))))
+
+
+(deftest closed-zipmap-validates-heterogeneous-values-from-the-checked-record
+  (let [owner (random-uuid)
+        scope [owner []]
+        record {:name :text :kind :keyword}
+        expected [:list :text]
+        address [scope [(ids/slot-id (ids/fn-id "core.collections" :zipmap) :vals)]]
+        model (with-values-list {} scope owner [:name :kind] record true)
+        builder (get-in model [:expressions address :scope])
+        operands (get-in model [:scopes builder :argument-paths])
+        op-address (fn [item] [builder (operands item)])
+        model (-> model
+                  (assoc-in [:expressions address :type] expected)
+                  (assoc-in [:analysis :scopes [] :bindings address :expected-type] expected)
+                  (assoc-in [:analysis :scopes [] :bindings address :reference :actual-type] expected)
+                  (assoc-in [:analysis :scopes (second builder) :signature :return] expected))
+        model (reduce-kv (fn [state item type]
+                           (let [at (op-address item)]
+                             (-> state
+                                 (assoc-in [:expressions at] {:op :literal :type type})
+                                 (assoc-in [:analysis :scopes (second builder) :bindings at :reference :actual-type] type))))
+                         model {:item-0 :text :item-1 :keyword})
+        proof (fn [{:keys [analysis expressions scopes]}]
+                (zip/heterogeneous-values-read-type analysis expressions scopes address expected))]
+    (is (= [:list [:union :keyword :text]] (proof model)))
+    (is (nil? (proof (assoc-in model [:expressions (op-address :item-1) :type] :any))))
+    (is (nil? (proof (assoc-in model [:expressions (op-address :tail) :op] :supplied))))))

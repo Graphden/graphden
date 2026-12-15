@@ -20,6 +20,7 @@
     [graphden.fleet.router :as fleet-router]
     [graphden.http-host.lifecycle :as http-host]
     [graphden.input.route-mounts :as mounts]
+    [graphden.input.stock-catalog :as stock-catalog]
     [graphden.input.stock-source :as stock-source]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.records.ids :as ids]
@@ -138,6 +139,11 @@
     (cond-> {}
       orgs (assoc :executor-orgs orgs)
       (some? byo-executor?) (assoc :byo-executor? (env/env-truthy? byo-executor?)))))
+
+
+(defmethod ig/init-key :exec/stock-catalog
+  [_ {:keys [storage receipt expected-digest package-names]}]
+  (stock-catalog/installed-catalog receipt expected-digest package-names (vs/current-branch-id storage)))
 
 
 (defmethod ig/init-key :exec/context

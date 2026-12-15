@@ -3,7 +3,7 @@
   (:require
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.migration :as migration]
-    [graphden.input.offline :as offline]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.remote.core :as remote]
     [graphden.tenancy.context :as tenancy]
@@ -49,7 +49,7 @@
     (reject! :stock-installation-mismatch))
   (when (seq (:exceptions plan))
     (reject! :migration-incomplete))
-  (when-not (= artifact (offline/artifact source {:package-names package-names}))
+  (when-not (= artifact ((requiring-resolve 'graphden.input.offline/artifact) source {:package-names package-names}))
     (reject! :stock-artifact-mismatch))
   (let [target (migration/target-snapshot source plan)
         [branch & duplicates] (filter #(= branch-id (:id %)) (:branch target))]
@@ -65,4 +65,33 @@
       (when-not (and (every? public-rows? [fns members bindings (vals slots)])
                      (= slot-ids (set (keys slots))))
         (reject! :stock-relationship-mismatch))
-      {:branch branch-id :fn fns :slot (vec (vals slots)) :fn-slot members :input-binding bindings})))
+      {:branch branch-id
+       :fn (vec (sort-by :id fns))
+       :slot (vec (sort-by :id (vals slots)))
+       :fn-slot (vec (sort-by :id members))
+       :input-binding (vec (sort-by :id bindings))})))
+
+
+(defn installation-receipt
+  "Record the verified package catalog for an installation. The deployment
+   supplies its digest from the installer along with the receipt."
+  [artifact admission]
+  {:format :graphden/stock-installation-v1
+   :package-names (:package-names admission)
+   :catalog (from-checked-artifact artifact admission)})
+
+
+(defn installation-digest
+  [receipt]
+  (ids/digest-hex "SHA-256" (migration/canonical-edn receipt)))
+
+
+(defn installed-catalog
+  "Read a deployment-pinned catalog for the current package set and branch."
+  [{:keys [format package-names catalog] :as receipt} expected-digest packages branch]
+  (when-not (and (= :graphden/stock-installation-v1 format)
+                 (= packages package-names)
+                 (uuid? branch) (= branch (:branch catalog))
+                 (string? expected-digest) (= expected-digest (installation-digest receipt)))
+    (reject! :stock-installation-mismatch))
+  catalog)

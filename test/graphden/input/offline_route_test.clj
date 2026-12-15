@@ -18,9 +18,11 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.storage.protocol.core :as sp]
+    [graphden.system.init.exec]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.core :as types]
-    [graphden.versioning.storage.core :as vs]))
+    [graphden.versioning.storage.core :as vs]
+    [integrant.core :as ig]))
 
 
 (use-fixtures :once (setup/create-container-fixture))
@@ -97,7 +99,11 @@
                         owners (into #{} (map :id) (concat (:fn original) (get-in plan [:additions :fn])))
                         admission {:source-fingerprint (migration/fingerprint original)
                                    :package-names ["core" "app-base"] :branch-id branch :owner-ids owners}
-                        catalog (stock-catalog/from-checked-artifact (offline/decode (offline/encode artifact)) admission)]
+                        receipt (stock-catalog/installation-receipt (offline/decode (offline/encode artifact)) admission)
+                        boot {:receipt (offline/decode (offline/encode receipt))
+                              :expected-digest (stock-catalog/installation-digest receipt)
+                              :package-names (:package-names admission)}
+                        catalog (:catalog receipt)]
                     (is (contains? (into #{} (map :id) (:fn catalog)) bare-type))
                     (is (= :stock-artifact-mismatch
                            (try (stock-catalog/from-checked-artifact (assoc artifact :target-fingerprint "changed") admission)
@@ -108,13 +114,20 @@
                     (is (= {:status :applied} (offline/apply! base artifact)))
                     (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
                     (let [reopened (vs/->VersionedStorage base branch)
-                          cold (assoc (new-ctx) :storage reopened :stock-source (stock-source/bind-catalog reopened catalog))
+                          config (assoc boot :storage reopened)
+                          installed (ig/init-key :exec/stock-catalog config)
+                          cold (assoc (new-ctx) :storage reopened :stock-source (stock-source/bind-catalog reopened installed))
                           frozen (stock-source/with-snapshot cold #(view/collect %1 root %2))
                           {:keys [invoke]} (compiled/compile-stored frozen root trusted)
                           open (view/collect storage route (tenancy/browser-source-policy storage))
                           run (:invoke (compiled/compile-stored open route trusted))
                           args {:path "/open" :method "get" :items {:item-1 {:value {:handler handler}}}}
                           result (run args cold)]
+                      (is (= catalog installed))
+                      (is (thrown? clojure.lang.ExceptionInfo
+                            (ig/init-key :exec/stock-catalog (update-in config [:receipt :catalog :fn] pop))))
+                      (is (thrown? clojure.lang.ExceptionInfo
+                            (ig/init-key :exec/stock-catalog (assoc config :package-names ["core"]))))
                       (is (= before (calls-after-route-returns #(invoke {} cold))))
                       (is (empty? @requests))
                       (is (= before-open (calls-after-route-returns (constantly result))))

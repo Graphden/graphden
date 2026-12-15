@@ -14,6 +14,7 @@
     [graphden.input.mcp-request-memo :as mcp-request]
     [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.raw-ring-lookup :as raw-ring]
+    [graphden.input.registry-import-memo :as registry-import]
     [graphden.input.runtime :as input]
     [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
@@ -255,6 +256,7 @@
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)
                               (branch-merge/operations-for-request plan analysis)
+                              (registry-import/operations-for-request plan analysis)
                               (mcp-request/operations-for-request plan analysis))
         _ (doseq [[address [test selected]] (::mcp-guard/required analysis)]
             (let [key (get branch-operations test)]

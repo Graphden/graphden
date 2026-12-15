@@ -35,6 +35,7 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.record-write :as record-write]
     [graphden.input.recursion-abi :as recursion]
+    [graphden.input.registry-bundle-reads :as registry-bundle]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
     [graphden.input.surface :as surface]
@@ -1168,6 +1169,8 @@
                     expected-type)
                   (or (when (empty? additional-types)
                         (execution-trace/mcp-read-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (registry-bundle/read-type analysis expressions scopes address expected-type))
                       (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
                       (when (empty? additional-types)
                         (native-prepend-tail-type analysis expressions scopes address expected-type))

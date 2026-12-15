@@ -500,6 +500,41 @@
     (is (not (realized? nested)))))
 
 
+(deftest projected-hiccup-literals-retain-the-complete-list-validator
+  (let [[owner writer field port] (repeatedly 4 random-uuid)
+        root [owner []]
+        source [root [field]]
+        reader [root [port]]
+        domain [:list [:union :bool :float :hiccup-raw-string :int :null :text [:list :any]]]
+        check (fn [value row-value path]
+                (let [row {:id writer :fn-id owner :target-path [field] :expression-kind "value"
+                           :value-present true :value row-value}
+                      expressions {source {:op :literal :type domain :value value}
+                                   reader {:op :read :type domain :source source}}
+                      bindings {source {:binding-id writer :origin-fn-id owner :expected-type domain
+                                        :expression {:kind :value :value value}
+                                        :reference {:mode :literal :actual-type [:list :any]}}
+                                reader {:expression {:kind :projection :scope root :path path}
+                                        :reference {:mode :projection :source source}}}
+                      model {::ir/input-bindings {writer row} :scopes {[] {:bindings bindings}}}]
+                  (#'ir/projected-stored-list-read model expressions {} reader domain)))
+        deferred (lazy-seq (throw (ex-info "Unexpected force" {})))
+        custom (reify clojure.lang.IPersistentVector
+                 (seq [_] (throw (ex-info "Unexpected traversal" {})))
+
+                 (count [_] (throw (ex-info "Unexpected count" {}))))
+        head [[:meta {:charset "utf-8"}] nil 1.0 "title" [:span deferred]]
+        validated (check head head [field])]
+    (is (= domain validated))
+    (is (identical? head (validator/validate! validated head)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! validated (conj head :invalid))))
+    (doseq [value [deferred custom [deferred] [custom] (conj head :invalid)]]
+      (is (nil? (check value value [field]))))
+    (is (nil? (check head (assoc head 4 [:span []]) [field])))
+    (is (nil? (check head head [port])))
+    (is (not (realized? deferred)))))
+
+
 (deftest native-lookup-checks-a-dictionary-selected-from-a-typed-record
   (let [[owner writer] (repeatedly 2 random-uuid)
         root [owner []]

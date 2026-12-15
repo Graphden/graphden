@@ -893,11 +893,17 @@
         (or boolean-read (get-in input [:reference :actual-type]))))))
 
 
+(def ^:private hiccup-list
+  [:list (types/make-union [:null :text :int :float :bool [:list :any] :hiccup-raw-string])])
+
+
 (defn- checked-stored-list-literal?
   [value domain]
-  ;; A heterogeneous vector of keyword maps can infer as [:list :any].
-  ;; Walk only materialized maps. Values stay opaque under the full validator.
+  ;; Heterogeneous literals may infer as [:list :any]. Only inspect concrete
+  ;; vectors for Hiccup. Nested tag contents and map values remain opaque.
   (when (or (list-domain/shallow-element-type? (types/list-elem domain))
+            (and (= domain hiccup-list) (= clojure.lang.PersistentVector (class value))
+                 (every? #(or (not (sequential? %)) (= clojure.lang.PersistentVector (class %))) value))
             (and (= [:list [:map :keyword :any]] domain) (vector? value)
                  (every? #(and (map? %) (not (record? %))) value)))
     (try
@@ -945,9 +951,15 @@
                     element)))))
           :literal
           (when (and (= :literal (:mode reference)) (= "value" (:expression-kind row))
-                     (:value-present row) (vector? value) (= value (:value row))
-                     (or (types/subtype? (:actual-type reference) expected)
-                         (checked-stored-list-literal? value domain)))
+                     (:value-present row) (vector? value)
+                     (if (= domain hiccup-list)
+                       ;; Structural equality can force the contents of a Hiccup node.
+                       (and (identical? value (:value row))
+                            (or (types/subtype? (:actual-type reference) expected)
+                                (checked-stored-list-literal? value domain)))
+                       (and (= value (:value row))
+                            (or (types/subtype? (:actual-type reference) expected)
+                                (checked-stored-list-literal? value domain)))))
             expected)
           nil)))))
 
@@ -968,6 +980,8 @@
               :invoke (let [type (:type expression)]
                         (when (or (= type domain) (= type expected))
                           (stored-list-read analysis expressions scopes source type)))
+              :literal (when (= hiccup-list expected (get-in expressions [address :type]))
+                         (stored-list-read analysis expressions scopes source expected))
               :supplied (when (or (supplied-read-type expression domain)
                                   (supplied-read-type expression expected))
                           expected)
@@ -1657,7 +1671,7 @@
 
 
 (defn- checked-projection-source
-  [analysis expressions address expected bound & [supplied?]]
+  [analysis expressions address expected bound & [list-source?]]
   (loop [at address seen #{}]
     (when-not (seen at)
       (let [{:keys [op source nil-when-absent?]} (expressions at)
@@ -1673,7 +1687,12 @@
           (when (and (seq seen) (not (bound at)) (= :value (get-in binding [:reference :mode]))
                      (= :ref (get-in binding [:expression :kind])))
             at)
-          :supplied (when (and supplied? (seq seen) (not (bound at))) at)
+          :literal (when (and list-source? (= hiccup-list expected) (seq seen) (not (bound at))
+                              (= :literal (get-in binding [:reference :mode]))
+                              (= :value (get-in binding [:expression :kind]))
+                              (identical? (get-in binding [:expression :value]) (get-in expressions [at :value])))
+                     at)
+          :supplied (when (and list-source? (seq seen) (not (bound at))) at)
           nil)))))
 
 

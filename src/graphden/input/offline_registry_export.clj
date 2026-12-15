@@ -1,6 +1,7 @@
 (ns graphden.input.offline-registry-export
   "Restore the namespace export's archived argument transport at each cutoff."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
@@ -19,6 +20,8 @@
 (def ^:private graph-map (ids/fn-id "core.hof" :map))
 (def ^:private callback-field (ids/slot-id graph-map :func))
 (def ^:private fn-def-field (ids/slot-id secrets :fn-def))
+(def ^:private panel-bundle (ids/fn-id "app.registry" :_pkg-publish-bundle))
+(def ^:private panel-request (ids/slot-id panel-bundle :request))
 
 
 (defn- only
@@ -27,8 +30,14 @@
 
 
 (defn- analyze
-  [index trusted]
-  (:analysis (compile/analyze-stored (view/collect-frozen export index) export trusted)))
+  [index owner trusted]
+  (:analysis (compile/analyze-stored (view/collect-frozen owner index) owner trusted)))
+
+
+(defn- list-uses
+  [source index]
+  (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                    (get-in source [:branch 0 :id])))
 
 
 (defn- reader-key
@@ -80,6 +89,34 @@
    :projection-scope-path source-path :projection-path [source-field] :value-present false})
 
 
+(defn- writer-stamp
+  [source writer]
+  (ordinary/archived-writer-stamp
+    {:branch (get-in source [:branch 0 :id])
+     :writers (group-by :binding-id (:binding-version source))
+     :functions (group-by :fn-id (:fn-version source))}
+    writer))
+
+
+(defn- install-port
+  [source plan index {:keys [stamp input field origin rows]}]
+  (let [slot (:id field)
+        member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot
+                :position (inc (reduce max -1 (keep :position (get-in index [:members input]))))}
+        version (assoc (merge member (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
+                       :id (migration/derived-id origin (:id member) (:id stamp))
+                       :fn-slot-id (:id member))
+        staged (-> plan
+                   (update-in [:additions :slot] conj field)
+                   (update-in [:additions :fn-slot] conj member)
+                   (update-in [:additions :fn-slot-version] conj version))
+        target (ordinary/index-target source staged)
+        candidate (reduce #(ordinary/append-archived-projection %1 target stamp %2) staged rows)]
+    (when (= (count rows) (- (count (get-in candidate [:additions :input-binding]))
+                             (count (get-in plan [:additions :input-binding]))))
+      candidate)))
+
+
 (defn- restore-reader
   [graph index lists analysis readers marker [[base path] [slot :as fields]]]
   (when (and (= export base) (= 1 (count fields)))
@@ -110,10 +147,9 @@
 (defn- export-readers
   [{:keys [source trusted history with-original]} plan cut target-at stamp]
   (let [index (ordinary/index-target (target-at cut) {})
-        analysis (analyze index trusted)
+        analysis (analyze index export trusted)
         graph ((:graph history) cut)
-        branch (get-in source [:branch 0 :id])
-        lists (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
+        lists (list-uses source index)
         addresses (sort (open-addresses analysis))]
     (with-original
       (fn []
@@ -153,19 +189,14 @@
   [{:keys [source trusted history with-original]} plan target-at cuts]
   (let [cut (last cuts)
         index (ordinary/index-target (target-at cut) {})
-        analysis (analyze index trusted)
+        analysis (analyze index export trusted)
         [{:keys [binding-id from]} sites scope] (callback-scope analysis)
         owner (get-in analysis [:scopes (second (first from)) :fn-id])
         parent (get-in analysis [:scopes (second (first from)) :signature-source :base-fn-id])
         writer (only (filter #(= binding-id (:id %)) (:binding source)))
-        stamp (ordinary/archived-writer-stamp
-                {:branch (get-in source [:branch 0 :id])
-                 :writers (group-by :binding-id (:binding-version source))
-                 :functions (group-by :fn-id (:fn-version source))}
-                writer)
+        stamp (writer-stamp source writer)
         input (get-in index [:fns secrets :input-type-fn-id])
-        lists (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-                                (get-in source [:branch 0 :id]))
+        lists (list-uses source index)
         actual (set (map (fn [{[[_ p] [slot]] :target}] {:path (subvec p (count scope)) :slot slot}) sites))
         reader-proof (fn [graph]
                        (let [marker (Object.)
@@ -187,21 +218,9 @@
                (not (get-in index [:fields fn-def-field]))
                (with-original #(every? (fn [revision] (= actual (reader-proof ((:graph history) revision)))) cuts)))
       (when-let [{:keys [type rows]} (callback-relay-rows index actual)]
-        (let [field {:id fn-def-field :name "fn-def" :type-fn-id type :required false}
-              member {:id (ids/fn-slot-id input fn-def-field) :fn-id input :slot-id fn-def-field
-                      :position (inc (reduce max -1 (keep :position (get-in index [:members input]))))}
-              version (assoc (merge member (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label]))
-                             :id (migration/derived-id :archived-export-secret-member (:id member) (:id stamp))
-                             :fn-slot-id (:id member))
-              staged (-> plan
-                         (update-in [:additions :slot] conj field)
-                         (update-in [:additions :fn-slot] conj member)
-                         (update-in [:additions :fn-slot-version] conj version))
-              target (ordinary/index-target source staged)
-              candidate (reduce #(ordinary/append-archived-projection %1 target stamp %2) staged rows)]
-          (when (= (count rows) (- (count (get-in candidate [:additions :input-binding]))
-                                   (count (get-in plan [:additions :input-binding]))))
-            candidate))))))
+        (install-port source plan index
+                      {:stamp stamp :input input :rows rows :origin :archived-export-secret-member
+                       :field {:id fn-def-field :name "fn-def" :type-fn-id type :required false}})))))
 
 
 (defn- installed-versions
@@ -229,6 +248,80 @@
          (not-any? (comp seq :external-captures) (vals (:closures analysis))))))
 
 
+(defn- panel-request-sites
+  [graph index lists]
+  (let [marker (Object.)
+        observed (trace graph panel-bundle {:request marker})
+        readers (marker-readers observed marker)
+        port (fn [reader]
+               (let [[scope _ slot] (reader-key lists reader)] [[panel-bundle scope] [slot]]))]
+    (when (and (:complete? observed)
+               (= #{:request} (:accepted (surface/surface-names panel-bundle graph)))
+               (= 3 (count readers))
+               (every? #(ordinary/exact-list-reader? index graph %) readers))
+      (into #{} (map port) readers))))
+
+
+(defn- restore-panel-request
+  [{:keys [source trusted history with-original]} plan cuts target-at]
+  (let [index (ordinary/index-target (target-at (last cuts)) {})
+        analysis (analyze index panel-bundle trusted)
+        input (get-in index [:fns panel-bundle :input-type-fn-id])
+        writer (only (filter #(= [panel-bundle root-field] ((juxt :fn-id :slot-id) %)) (:binding source)))
+        stamp (writer-stamp source writer)
+        leaves (into #{} (comp (filter #(= :input-field (:kind %))) (map :address))
+                     (vals (get-in analysis [:public-input :routes])))
+        graphs (:graph history)
+        lists (list-uses source index)]
+    (when (and stamp (= 3 (count leaves)) (uuid? input)
+               (not (get-in index [:fields panel-request]))
+               (with-original #(every? (fn [cut]
+                                         (= leaves (panel-request-sites (graphs cut) index lists)))
+                                       cuts)))
+      (let [field {:id panel-request :name "request" :type-fn-id (ids/primitive-fn-id :any) :required false}
+            rows (mapv (fn [[[_ scope] [slot]]]
+                         (projection :archived-panel-export-request-reader panel-bundle scope slot [] panel-request))
+                       (sort leaves))]
+        (install-port source plan index {:stamp stamp :input input :field field
+                                         :rows rows :origin :archived-panel-export-request-member})))))
+
+
+(defn- preserve-export-alias
+  [{:keys [source trusted history with-original] :as context} plan cuts target-at]
+  (let [latest (last cuts)
+        graph ((:graph history) latest)
+        branch (get-in source [:branch 0 :id])
+        members (filter #(= export (:fn-id %)) (:fn-slot source))
+        [member & others] (filter #(get-in graph [:slot-map (:slot-id %) :source-slot-id]) members)
+        [event & later] (filter #(= (:id member) (:fn-slot-id %)) (:fn-slot-version source))]
+    (when (and member (empty? others) event (empty? later)
+               (= root-field (:slot-id member) (:slot-id event)) (= branch (:branch-id event))
+               (= export (:fn-id event)) (= (first cuts) (:change-revision event)) (nil? (:deleted-at event)))
+      (let [completed (if (contains? (:fn-map graph) panel-bundle)
+                        (restore-panel-request context plan cuts target-at)
+                        plan)]
+        (when completed
+          (let [at (revisions/structured-target-at source completed)
+                compatible? (fn [cut]
+                              (let [original ((:graph history) cut)
+                                    index (ordinary/index-target (at cut) {})
+                                    heirs (filter #(some #{export} (lookups/inheritance-chain* % original))
+                                                  (keys (:fn-map original)))]
+                                (every? (fn [owner]
+                                          (let [accepted (with-original #(:accepted (surface/surface-names owner original)))
+                                                {:keys [analysis]} (compile/compile-stored (view/collect-frozen owner index)
+                                                                                           owner trusted)]
+                                            (and (= accepted (into #{} (map :name) (get-in analysis [:public-input :root :fields])))
+                                                 (not-any? (comp seq :external-captures) (vals (:closures analysis))))))
+                                        heirs)))]
+            (when (every? compatible? cuts)
+              (-> completed
+                  (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:id member))
+                  (update :exceptions #(filterv (fn [e]
+                                                  (not= [:rename-projection-required :fn export]
+                                                        ((juxt :code :entity :id) e))) %))))))))))
+
+
 (defn- finish-replay
   [{:keys [source trusted history] :as context} cuts plan]
   (let [target-at (revisions/structured-target-at source plan)
@@ -254,7 +347,7 @@
                               (update-in [:mapping :binding-origins] into (map address all-rows)))
                 covered (revisions/structured-target-at source candidate)]
             (when (every? #(export-compiled? covered trusted %) cuts)
-              candidate)))))))
+              (or (preserve-export-alias context candidate cuts covered) candidate))))))))
 
 
 (defn replay

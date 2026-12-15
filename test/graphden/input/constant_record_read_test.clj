@@ -26,7 +26,7 @@
           analysis {::ir/input-bindings {writer row}
                     :scopes {[] {:signature-source abi :signature {:return type} :bindings {address binding}}}}
           expressions {address {:op :literal :type type :value value}}
-          check #(#'ir/constant-record-operand-type %1 %2 %3 address type)
+          check #(#'ir/stored-record-operand-type %1 %2 %3 address type)
           entry {:kind :value-type :trigger :field-read :expected-type type :address address}]
       (is (= type (#'ir/read-validator analysis expressions {scope abi} {} entry)))
       (is (= value (validator/validate! type value)))

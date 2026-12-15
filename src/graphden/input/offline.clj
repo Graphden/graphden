@@ -67,6 +67,7 @@
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
     [graphden.input.offline-version-resolution :as version-resolution]
+    [graphden.input.offline-whole-export :as whole-export]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
@@ -357,8 +358,9 @@
                                                           (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])
                          hub (registry-hub/replay source try-values original with-schema trusted)
                          parsed (query-parser/replay source hub original with-schema trusted)
-                         resolved (form-resolver/replay source parsed original with-schema trusted)]
-                     (export-list-inputs/replay source resolved original with-schema trusted)))
+                         resolved (form-resolver/replay source parsed original with-schema trusted)
+                         list-inputs (export-list-inputs/replay source resolved original with-schema trusted)]
+                     (whole-export/replay source list-inputs original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -27,6 +27,7 @@
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-forwarded-inputs :as forwarded-inputs]
     [graphden.input.offline-history-revision :as history-revision]
+    [graphden.input.offline-inspector-return :as inspector-return]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
@@ -381,8 +382,9 @@
                          popover (service-popover/replay source services original with-schema trusted)
                          history-inputs (history-revision/replay source popover original with-schema trusted)
                          branched (branch-inputs/replay source history-inputs original with-schema trusted)
-                         imported (registry-import/replay-verified source branched original trusted)]
-                     (rendered-page/replay-contact source imported original with-schema trusted (:prepared field-domains))))
+                         imported (registry-import/replay-verified source branched original trusted)
+                         inspected (inspector-return/replay source imported original trusted)]
+                     (rendered-page/replay-contact source inspected original with-schema trusted (:prepared field-domains))))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
@@ -444,9 +446,10 @@
 
 (defn- editable-function-fields
   [plan entity rows & [source]]
-  (let [parent-change (when (= entity :fn) (registry-import/verified-parent source plan))
-        proved (when parent-change
-                 (set (filter #(= parent-change (:id %)) (concat (:fn source) (get-in plan [:changes :fn])))))
+  (let [parent-changes (when (= entity :fn)
+                         (into #{} (keep #(% source plan)) [registry-import/verified-parent inspector-return/verified-parent]))
+        proved (when (seq parent-changes)
+                 (into #{} (filter (comp parent-changes :id)) (concat (:fn source) (get-in plan [:changes :fn]))))
         origins (get-in plan [:mapping :return-type-origins])
         nullaries (get-in plan [:mapping :inferred-nullary-handlers] #{})
         owner (case entity :fn :id :fn-version :fn-id)
@@ -470,7 +473,8 @@
 
 (defn- write-plan!
   ([storage plan]
-   (write-plan! storage plan (when (get-in plan [:mapping :registry-adoption]) (snapshot storage))))
+   (write-plan! storage plan (when (some #(get-in plan [:mapping %]) [:registry-adoption :inspector-return])
+                               (snapshot storage))))
   ([storage {:keys [changes additions] :as plan} source]
    (doseq [entity addition-order
            rows (partition-all storage-config/*max-batch-size* (get additions entity))]

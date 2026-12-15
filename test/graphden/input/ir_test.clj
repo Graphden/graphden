@@ -312,7 +312,25 @@
                                :bindings {address {:reference {:mode :value :actual-type expected}}}}}}
         check #(#'ir/field-read-type % address expected :invoke)]
     (is (= expected (mapped/computed-list-type (check analysis))))
-    (is (= expected (check (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] [:list :any]))))))
+    (is (= expected (check (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] [:list :any]))))
+    (let [id (ids/fn-id "core.collections" :list)
+          edge (random-uuid)
+          child [owner [edge]]
+          abi {:base-fn-id id :argument-paths {:items [(ids/slot-id id :items)]}
+               :root-entry {:fn-id id :namespace "core.collections" :name :list
+                            :args {:items [:list :any]} :return [:list :any] :effects #{}}}
+          producer (-> analysis
+                       (assoc-in [:scopes [] :bindings address]
+                                 {:binding-id edge :expression {:kind :ref :fn-id id}
+                                  :reference {:mode :value :actual-type [:list :any]}})
+                       (assoc-in [:scopes [edge]] {:fn-id id :signature-source abi}))
+          expressions {address {:op :invoke :scope child :target-id id :binding-id edge :type expected}}
+          proof #(#'ir/hiccup-list-read producer % {child abi} address expected)
+          guard (mapped/build-check (proof expressions))
+          children (guard (cons "hello" (lazy-seq (list {:bad true}))))]
+      (is (= "hello" (first children)))
+      (is (thrown? clojure.lang.ExceptionInfo (second children)))
+      (is (nil? (proof (assoc-in expressions [address :binding-id] (random-uuid))))))))
 
 
 (deftest captured-request-keeps-extra-keys-at-the-native-nested-lookup

@@ -364,8 +364,9 @@
                          list-inputs (export-list-inputs/replay source resolved original with-schema trusted)
                          graph-export (whole-export/replay source list-inputs original with-schema trusted)
                          selectors (semver-replay/replay source graph-export original with-schema trusted)
-                         imported (registry-import/replay source selectors original with-schema trusted)]
-                     (registry-hub/replay-pull source imported original with-schema trusted)))
+                         imported (registry-import/replay source selectors original with-schema trusted)
+                         pulled (registry-hub/replay-pull source imported original with-schema trusted)]
+                     (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

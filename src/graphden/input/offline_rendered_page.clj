@@ -1,12 +1,14 @@
 (ns graphden.input.offline-rendered-page
   "Carry the four archived HTML options through render-hiccup and its descendants."
   (:require
+    [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -541,3 +543,106 @@
                       (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                         (throw error)))))))))
         plan)))
+
+
+(defn- rendered-reader
+  [target graph owner {:keys [id slot-id] :as writer}]
+  (when (empty? (:accepted (surface/surface-names owner graph)))
+    (let [trace (routes/literal-reader-index graph owner writer)
+          [reader & more] (mapcat val (filter #(= id (:binding-id (key %))) (:readers-by-origin trace)))
+          [a b] (:uses reader)
+          callback (get-in target [:by-id a])
+          call (get-in target [:by-id b])
+          handler (:ref-fn-id callback)
+          callee (:ref-fn-id call)
+          field (keyword (get-in graph [:slot-map slot-id :name]))
+          port (cond
+                 (= callee rendered) (migration/derived-id :public-html-field (if (= :body field) (:slot-id reader) slot-id))
+                 (= callee (ids/fn-id "app.page" :html-fragment-rendered)) slot-id)
+          input (get-in target [:fns callee :input-type-fn-id])
+          matches? (fn [caller row]
+                     (let [[slot & others] (:target-path row)
+                           old (lookups/closest-binding-for-slot caller slot graph)]
+                       (and (empty? others) (= "ref" (:expression-kind row))
+                            (= (mapv old [:id :fn-id :ref-fn-id]) (mapv row [:id :fn-id :ref-fn-id])))))]
+      (when (and field port (:complete? trace) (empty? more) (seq (:scope-path callback))
+                 (= [[owner (first (:target-path callback)) handler a]] (:callbacks reader))
+                 (= [] (get-in graph [:fn-map handler :lambda-params]) (:scope-path call))
+                 (matches? owner callback) (matches? handler call)
+                 (= [port] (keep (fn [{:keys [slot-id]}]
+                                   (when (= (name field) (get-in target [:fields slot-id :name])) slot-id))
+                                 (get-in target [:members input]))))
+        (let [marker (Object.)
+              args (surface/translate-arguments (surface/surface-entries callee graph) {field marker})
+              supplied (routes/forwarding-origin-index graph callee args)
+              observed (filter #(identical? marker (get-in % [:origin :value])) (:reads supplied))]
+          (when (and (:complete? supplied)
+                     (= [(-> reader (update :uses subvec 2) (assoc :callbacks []))] (map :reader observed)))
+            ;; Include the complete original item and path in the history comparison.
+            #{{:uses [a b] :callbacks (:callbacks reader) :fn-id callee :slot-id port ::reader reader}}))))))
+
+
+(defn- scoped-literal
+  [target {:keys [writer member heirs reads] :as claim}]
+  (when (and claim (empty? heirs) (= 1 (count reads)))
+    (let [{:keys [scope-path target-path] :as row} (first reads)
+          scope (into (get-in target [:by-id (first scope-path) :scope-path]) scope-path)
+          slot (first target-path)]
+      (assoc claim
+             :member (assoc member :id (ids/fn-slot-id (:fn-id member) slot) :slot-id slot)
+             :reads [(assoc row :id (migration/derived-id :archived-ordinary-lexical-reader writer scope target-path)
+                            :scope-path scope :projection-path target-path)]))))
+
+
+(defn- checked-literals?
+  [base claims trusted target]
+  (and (ordinary/verifies-inherited-values? base claims trusted target)
+       (every? (fn [owner]
+                 (let [{:keys [analysis]} (compile/compile-stored (view/collect-frozen owner target) owner trusted)]
+                   (and (= :checked (:status analysis))
+                        (empty? (get-in analysis [:public-input :root :fields]))
+                        (= {[] {:kind :input-record :type {}}} (get-in analysis [:public-input :routes])))))
+               (set (map :owner claims)))))
+
+
+(defn replay-closed-callback-literals
+  "Restore closed route literals on the rendered call inside the moved callback."
+  [source plan {:keys [graph latest cuts] :as history} with-original trusted]
+  (if-not graph
+    plan
+    (let [issues (into #{} (keep #(when (= [:binding :cross-reference-input] ((juxt :entity :code) %)) (:id %))) (:exceptions plan))
+          writers (filterv #(and (issues (:id %)) (:value-present %) (nil? (:type-override-fn-id %))) (:binding source))
+          target (ordinary/index-target source plan)
+          trace (partial rendered-reader target)
+          selected (with-original
+                     #(let [current (graph latest)]
+                        (filterv (fn [{:keys [fn-id slot-id]}]
+                                   (trace current fn-id (get-in current [:binding-by-fn-slot [fn-id slot-id]]))) writers)))
+          claims (mapv (partial scoped-literal target)
+                       (with-original #(ordinary/inherited-capture-claims source target history trace selected)))
+          complete? (fn [group] (contains? #{#{"title" "head" "scripts" "body"} #{"fragment"}} (set (map :name group))))
+          [branch & more] (:branch source)]
+      (or (when (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))
+                     (seq claims) (every? some? claims) (= 1 (count (set (map (comp birth :stamp) claims))))
+                     (every? complete? (vals (group-by :owner claims))))
+            (when-let [rows (archived-rows source plan target (set (map :writer claims)))]
+              (let [moved (into {} (keep (fn [{:keys [writer member]}]
+                                           (let [path [(:slot-id member)]]
+                                             (when (not= path (:target-path (rows writer)))
+                                               [writer (assoc (rows writer) :target-path path)])))) claims)]
+                (when-let [staged (rewrite-archived-inputs plan target moved)]
+                  (let [base (update target :by-id merge moved)
+                        verify (partial checked-literals? base claims trusted)]
+                    (try
+                      (when-let [candidate (ordinary/install-group source staged claims verify)]
+                        (let [resolved (revisions/structured-target-at source candidate)
+                              versioned (reduce (fn [index {:keys [writer stamp]}]
+                                                  (update-in index [:by-id writer] merge (select-keys stamp [:author-id :author-label])))
+                                                base claims)]
+                          (when (every? #(checked-literals? versioned claims trusted (ordinary/index-target (resolved %) {}))
+                                        (subseq cuts >= (get-in claims [0 :stamp :change-revision])))
+                            candidate)))
+                      (catch clojure.lang.ExceptionInfo error
+                        (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                          (throw error)))))))))
+          plan))))

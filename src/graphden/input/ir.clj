@@ -672,6 +672,17 @@
         :any))))
 
 
+(defn- hiccup-list-read
+  [analysis expressions scopes address expected]
+  ;; A native list can forward a checked lazy item sequence. Check each
+  ;; child against the declared hiccup domain as the renderer consumes it.
+  (when (and (types/list-type? expected) (= expected (hiccup-children-type analysis address)))
+    (when-let [producer (list-domain/value-scope analysis expressions address)]
+      (when (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
+                                 {:items [:list :any]} [:list :any] #{})
+        (mapped-records/->ComputedElements (types/list-elem expected))))))
+
+
 (defn- field-read-type
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
@@ -1261,6 +1272,8 @@
                         (merge-in-map-read-type analysis expressions scopes closures address expected-type))
                       (when (empty? additional-types)
                         (vec-effects-read-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (hiccup-list-read analysis expressions scopes address expected-type))
                       (field-read-type analysis address expected-type op)
                       (declared-data-read-type analysis address expected-type op)
                       (generated-operand-read-type analysis expressions address expected-type)

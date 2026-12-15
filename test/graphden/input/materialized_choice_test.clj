@@ -36,3 +36,73 @@
       (is (= {:ok false} (guard {:ok false})))
       (is (= {:nodes [{}]} (guard {:nodes [{}]})))
       (is (thrown? clojure.lang.ExceptionInfo (guard {:nodes [(Object.)]}))))))
+
+
+(deftest fold-validates-only-proven-materialized-results
+  (let [[root use-fold fold use-step step field] (repeatedly 6 random-uuid)
+        root-scope [root []]
+        fold-scope [root [use-fold]]
+        step-scope [root [use-fold use-step]]
+        source [root-scope [field]]
+        native (fn [module name args result]
+                 (let [id (ids/fn-id module name)]
+                   {:base-fn-id id :root-entry {:fn-id id :namespace module :name name
+                                                :args args :return result :effects #{}}
+                    :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}))
+        fold-abi (native "core.hof" :reduce '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a)
+        step-abi (native "core.logic" :const '{:value a} 'a)
+        init [fold-scope (get-in fold-abi [:argument-paths :init])]
+        reducer [fold-scope (get-in fold-abi [:argument-paths :func])]
+        step-value [step-scope (get-in step-abi [:argument-paths :value])]
+        item-type [:union :keyword :null]
+        expected (types/make-union [{:missing [:list item-type]} {:ok :bool}])
+        invoke {:op :invoke :binding-id use-fold :target-id fold :scope fold-scope :type expected}
+        expressions {source invoke
+                     init {:op :literal :value {:missing [:dependency]}}
+                     reducer {:op :closure :binding-id use-step :target-id step :scope step-scope}
+                     step-value {:op :literal :value {:ok false}}}
+        analysis {:scopes {[] {:bindings {source {:binding-id use-fold :expected-type expected
+                                                  :expression {:kind :ref :fn-id fold}
+                                                  :reference {:mode :value :actual-type expected}}}}
+                           [use-fold] {:fn-id fold :signature-source fold-abi :signature {:return expected}
+                                       :bindings {reducer {:binding-id use-step :expression {:kind :ref :fn-id step}}}}
+                           [use-fold use-step] {:fn-id step :signature-source step-abi}}}
+        scopes {fold-scope fold-abi step-scope step-abi}
+        prove (fn [cells] (choice/result-type analysis cells scopes source expected))
+        unrealized (lazy-seq (throw (AssertionError. "Forced a lazy field")))]
+    (is (= expected (prove expressions)))
+    (is (nil? (prove (assoc-in expressions [init :value :missing] unrealized))))
+    (is (nil? (prove (assoc-in expressions [step-value :value :missing] unrealized))))
+    (is (nil? (prove (assoc-in expressions [reducer :op] :supplied))))
+    (is (nil? (choice/result-type analysis expressions
+                                  (assoc-in scopes [fold-scope :root-entry :effects] #{:db})
+                                  source expected)))
+    (let [[seed-fn use-seed seed-slot] (repeatedly 3 random-uuid)
+          slot [seed-slot]
+          seed [fold-scope slot]
+          seed-scope [root [use-fold use-seed]]
+          seed-value [seed-scope (get-in step-abi [:argument-paths :value])]
+          seed-type {:missing [:list item-type]}
+          step-type {:ok :bool}
+          graph (-> analysis
+                    (assoc :dependencies [{:from source :to fold-scope :mode :value}])
+                    (assoc-in [:scopes [use-fold] :bindings init]
+                              {:expected-type step-type
+                               :reference {:mode :projection :source seed}
+                               :expression {:kind :projection :scope fold-scope :path slot}})
+                    (assoc-in [:scopes [use-fold] :bindings seed]
+                              {:binding-id use-seed :expression {:kind :ref :fn-id seed-fn}
+                               :reference {:mode :value}})
+                    (assoc-in [:scopes [use-fold use-step] :signature :return] step-type)
+                    (assoc-in [:scopes [use-fold use-seed]]
+                              {:fn-id seed-fn :signature-source step-abi :signature {:return seed-type}}))
+          cells (-> expressions
+                    (assoc-in [source :type] :any)
+                    (assoc init {:op :read :type step-type :source seed}
+                           seed {:op :invoke :type step-type :binding-id use-seed :target-id seed-fn :scope seed-scope}
+                           seed-value {:op :literal :value {:missing [:dependency]}}))
+          prove-seed (fn [expr at] (choice/fold-seed-type graph expr (assoc scopes seed-scope step-abi) at step-type))]
+      (is (= seed-type (prove-seed cells init) (prove-seed cells seed)))
+      (is (nil? (prove-seed (assoc-in cells [seed-value :value :missing] unrealized) init)))
+      (is (nil? (prove-seed (assoc-in cells [init :nil-when-absent?] true) init)))
+      (is (nil? (prove-seed cells reducer))))))

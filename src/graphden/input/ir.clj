@@ -1082,6 +1082,41 @@
           expected)))))
 
 
+(defn- projected-selected-record-type
+  "Keep the record check where a stored projection consumes a native select-keys result."
+  [analysis expressions scopes address expected]
+  (when (and (validatable-record? expected) (every? validator/shallow-type? (vals expected)))
+    (when-let [source (checked-projection-source analysis expressions address expected #{})]
+      (when-let [producer (list-domain/value-scope analysis expressions source)]
+        (let [id (ids/fn-id "core.collections" :select-keys)
+              node (get-in analysis [:scopes (second producer)])
+              binding (get-in analysis [:scopes (second (first source)) :bindings source])
+              selected (get-in node [:signature :resolved-bindings :ks :list-elements])
+              fields (mapv :value selected)]
+          (when (and (= expected (get-in binding [:reference :actual-type]) (get-in node [:signature :return]))
+                     (list-domain/native? analysis scopes producer id
+                                          '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{})
+                     (seq fields) (= (count selected) (count expected)) (= (set fields) (set (keys expected)))
+                     (every? #(= [:keyword true] ((juxt :type :value-present) %)) selected))
+            expected))))))
+
+
+(defn- native-prepend-tail-type
+  "Keep a verified heterogeneous tail on a native cons. The element inferred
+   from its head must not constrain the tail's explicit stored list domain."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [id (ids/fn-id "core.collections" :cons)
+        broad [:list :any]]
+    (when (and (= path [(ids/slot-id id :coll)]) (types/list-type? expected)
+               (= broad (:type (expressions address)))
+               (list-domain/native? analysis scopes scope id '{:item a :coll [:list a]} '[:list a] #{}))
+      (let [node (get-in analysis [:scopes (second scope)])
+            binding (get-in node [:bindings address])]
+        (when (and (= broad (get-in node [:signature :return]) (get-in binding [:reference :actual-type]))
+                   (= broad (metadata/asserted-read-type node binding broad)))
+          broad)))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -1099,6 +1134,11 @@
                   (or (when (empty? additional-types)
                         (execution-trace/mcp-read-type analysis expressions scopes address expected-type))
                       (callback-input/read-type (::callback-input/primary-reads analysis) address expected-type)
+                      (when (empty? additional-types)
+                        (native-prepend-tail-type analysis expressions scopes address expected-type))
+                      (when (empty? additional-types)
+                        (when-let [type (materialized-choice/fold-seed-type analysis expressions scopes address expected-type)]
+                          (when (validatable-type? type) type)))
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
                             (when (types/record-type? expected-type)
@@ -1150,6 +1190,8 @@
                       (when (and (empty? additional-types)
                                  (projected-call-record-source analysis expressions scopes address expected-type))
                         expected-type)
+                      (when (empty? additional-types)
+                        (projected-selected-record-type analysis expressions scopes address expected-type))
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
                             (when (empty? additional-types)

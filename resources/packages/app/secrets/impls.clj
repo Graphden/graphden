@@ -5,9 +5,28 @@
   (:require
     [graphden.crud.request :as request]
     [graphden.crud.secrets :as secrets]
+    [graphden.crud.structured-secret :as structured]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
     [graphden.storage.protocol.core :as sp]))
+
+
+(defbase _secret-input-at
+  [owner-id slot-id]
+  (cr/record-effect! :db)
+  (structured/binding-at (request/require-storage ctx) owner-id slot-id))
+
+
+(defbase _secret-input-by-id
+  [binding-id]
+  (cr/record-effect! :db)
+  (structured/binding-by-id (request/require-storage ctx) binding-id))
+
+
+(defbase _delete-secret-input
+  [owner-id binding-id]
+  (cr/record-effect! :db)
+  (structured/delete-secret! ctx owner-id binding-id))
 
 
 (defbase _create-secret-facts
@@ -82,7 +101,10 @@
 
 
 (def impls
-  {:_create-secret-facts     {:impl _create-secret-facts :taint-propagate? true}
+  {:_secret-input-at _secret-input-at
+   :_secret-input-by-id _secret-input-by-id
+   :_delete-secret-input _delete-secret-input
+   :_create-secret-facts     {:impl _create-secret-facts :taint-propagate? true}
    :_inline-secret-facts       {:impl _inline-secret-facts :taint-propagate? true}
    :_rollback-secret-failure        {:impl _rollback-secret-failure :taint-propagate? true}
    :_rotate-secret-not-owned?     {:impl _rotate-secret-not-owned? :taint-propagate? true}

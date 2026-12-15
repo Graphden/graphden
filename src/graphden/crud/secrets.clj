@@ -23,6 +23,8 @@
     [graphden.crud.entities :as crud-entities]
     [graphden.crud.package-guard :as pkg-guard]
     [graphden.crud.request :as request]
+    [graphden.crud.structured-input-bind :as bind]
+    [graphden.crud.structured-secret :as structured-secret]
     [graphden.crud.type-check :as tc]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -179,6 +181,11 @@
           (try (vault/delete-secret vault-client (second entry))
                (catch Exception e (log-rollback-failure :vault-delete e))))
 
+        :input-delete
+        (let [[_ row version] entry]
+          (try (structured-secret/rollback! ctx row version)
+               (catch Exception e (log-rollback-failure :input-binding e))))
+
         :storage-delete
         (let [[_ et id] entry]
           (try (sp/delete-entity storage et id)
@@ -207,11 +214,12 @@
         before @journal]
     (when pooled? (tx/assert-owns-commit! storage))
     (let [result (try
-                   (writer/call-with-write
-                     storage mutation
-                     (fn [bound]
-                       (res/call-with-fresh-memos
-                         #(reserve! (assoc ctx :storage bound)))))
+                   (let [write! (fn [bound]
+                                  (res/call-with-fresh-memos
+                                    #(reserve! (assoc ctx :storage bound))))]
+                     (if (vcore/versioned-storage? storage)
+                       (bind/with-input-write storage write!)
+                       (writer/call-with-write storage mutation write!)))
                    (catch Exception e
                      (when pooled? (reset! journal before))
                      (throw e))
@@ -221,6 +229,19 @@
       (doseq [[entity-type row] (:rows result)]
         (crud-entities/publish-write! ctx storage entity-type row))
       result)))
+
+
+(defn- reserve-binding!
+  [{:keys [storage] :as ctx} journal {:keys [fn-id id] :as data}]
+  (let [owner (sp/read-entity storage :fn fn-id)
+        data (assoc data :resolver-fn-id (vault-get-fn-id ctx))]
+    (if (:input-type-fn-id owner)
+      (let [[row version] (structured-secret/create! ctx data)]
+        (swap! journal conj [:input-delete row version])
+        [:fn owner])
+      (let [row (crud-entities/create-entity :binding data ctx)]
+        (swap! journal conj [:storage-delete :binding id])
+        [:binding row]))))
 
 
 (defn create-secret-facts!
@@ -251,13 +272,9 @@
                              (seq description) (assoc :description description))
                            bound-ctx)
                   _ (swap! journal conj [:storage-delete :fn fn-id])
-                  binding-row (crud-entities/create-entity
-                                :binding
-                                {:id binding-id :fn-id fn-id :slot-id path-slot-id
-                                 :value path :resolver-fn-id (vault-get-fn-id bound-ctx)}
-                                bound-ctx)]
-              (swap! journal conj [:storage-delete :binding binding-id])
-              {:path path :rows [[:fn fn-row] [:binding binding-row]]})))]
+                  publication (reserve-binding! bound-ctx journal
+                                                {:id binding-id :fn-id fn-id :slot-id path-slot-id :value path})]
+              {:path path :rows (distinct [[:fn fn-row] publication])})))]
     ;; Vault only after the row exists (loser never reaches here).
     (vault/put-secret vault-client path value)
     (swap! journal conj [:vault-delete path])
@@ -297,13 +314,9 @@
             (let [storage (request/require-storage bound-ctx)
                   _ (refuse-package-owner! storage fn-id)
                   path (claim-path! storage (:path parsed))
-                  row (crud-entities/create-entity
-                        :binding
-                        {:id binding-id :fn-id fn-id :slot-id slot-id
-                         :value path :resolver-fn-id (vault-get-fn-id bound-ctx)}
-                        bound-ctx)]
-              (swap! journal conj [:storage-delete :binding binding-id])
-              {:path path :rows [[:binding row]]})))]
+                  publication (reserve-binding! bound-ctx journal
+                                                {:id binding-id :fn-id fn-id :slot-id slot-id :value path})]
+              {:path path :rows [publication]})))]
     ;; Vault only after the row exists — the rollback's `:vault-delete`
     ;; then only ever removes a path THIS request claimed.
     (vault/put-secret vault-client path value)

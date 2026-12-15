@@ -193,7 +193,7 @@
                                           (assert-write-valid! storage et data
                                                                (or proven-acyclic? generated-fn-id?))
                                           (if (= :fn et)
-                                            (authoring/create! ctx storage (dissoc data :_admin-secret-create))
+                                            (authoring/create! ctx storage data)
                                             (sp/create-entity storage et (dissoc data :_admin-secret-create))))))]
         (when publish? (publish-write! ctx storage et result))
         result))))

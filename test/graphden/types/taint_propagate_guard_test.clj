@@ -81,7 +81,7 @@
     :_reconcile-services-apply :_rotate-secret-not-owned?
     ;; Rotation consumes a secret, but its result is a Vault version number;
     ;; history returns actor/status metadata only. Neither returns secret data.
-    :_rotate-secret-write :_secret-rotation-rows
+    :_rotate-secret-write :_secret-rotation-rows :_secret-input-at :_secret-input-by-id :_delete-secret-input
     :_seq-append-load-binding :_seq-move-load-item :_seq-remove-load-item
     :_seq-update-load-item :_slot-effective-type-raw
     :_tests-discover :_tests-execute-selected :_tests-status-facts

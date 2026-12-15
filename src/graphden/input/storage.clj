@@ -66,13 +66,14 @@
 (defn binding-proof
   "Identify the checked semantic expression and its branch winners for one named write."
   [storage action row binding-version]
-  (let [target (when (not= :remove action) (:ref-fn-id row))
+  (let [target (when (not= :remove action) (or (:ref-fn-id row) (:resolver-fn-id row)))
         branch (vs/current-branch-id storage)
         target-version (when target (get (resolution/resolve-version-ids (vs/unwrap storage) :fn [target] branch) target))]
     (when (and target (nil? target-version))
       (throw (ex-info "The selected reference is unavailable" {:type :authz/forbidden})))
     {:action action :binding-version binding-version :target-version target-version
      :expression (cond-> (select-keys row [:expression-kind :value-present :value :ref-fn-id :scope-path :target-path])
+                   (:resolver-fn-id row) (assoc :resolver-fn-id (:resolver-fn-id row))
                    (:public-name row) (assoc :public-name (:public-name row)))}))
 
 

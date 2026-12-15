@@ -116,24 +116,42 @@
     (deny!)))
 
 
+(defn- secret-leaf-contract?
+  [ctx frozen parent]
+  (when (= parent (records/fn-id "web.vault" :secret-leaf))
+    (let [graph (run/compiled-analysis ctx frozen parent)
+          route (get-in graph [:public-input :routes [:in]])
+          signature (get-in graph [:scopes [] :signature])]
+      (and (= :checked (:status graph))
+           (empty? (:bindings frozen))
+           (= #{[] [:in]} (set (keys (get-in graph [:public-input :routes]))))
+           (= [[parent []] [(records/slot-id parent :in)]] (:address route))
+           (= [:secret :text] (:type route) (:return signature))
+           (= #{:network} (:effects signature))))))
+
+
 (defn create!
   "Derive the child input inside the ordinary authorized writer."
   [ctx storage {:keys [parent-ids] :as data}]
   (assert-public-input! :fn data)
-  (if (structured-parents? storage parent-ids)
-    (let [[parent & more] parent-ids]
-      (when-not (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-                     (empty? more) (every? #{:id :name :parent-ids :namespace-id :description} (keys data)))
-        (deny!))
-      (let [frozen (view/collect storage parent (tenancy/browser-source-policy storage))
-            input (get-in frozen [:fns parent :input-type-fn-id])
-            id (or (:id data) (random-uuid))
-            child (assoc data :id id :input-type-fn-id input)]
-        (when-not (and (package-contract? ctx frozen parent) (run/authorable-package-root? ctx frozen parent)
-                       (not (owned/owned-fn-id? id)) (nil? (sp/read-entity (vs/unwrap storage) :fn id)))
+  (let [admin-secret? (true? (:_admin-secret-create data))
+        data (dissoc data :_admin-secret-create)]
+    (if (structured-parents? storage parent-ids)
+      (let [[parent & more] parent-ids]
+        (when-not (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
+                       (empty? more) (every? #{:id :name :parent-ids :namespace-id :description} (keys data)))
           (deny!))
-        (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input}]
-          (child-call storage :write child
-                      #(do (writer/assert-creation-authorized! storage child (vs/current-branch-id storage))
-                           (sp/create-entity storage :fn child))))))
-    (sp/create-entity storage :fn data)))
+        (let [frozen (view/collect storage parent (tenancy/browser-source-policy storage))
+              input (get-in frozen [:fns parent :input-type-fn-id])
+              id (or (:id data) (random-uuid))
+              child (assoc data :id id :input-type-fn-id input)]
+          (when-not (and (if admin-secret?
+                           (secret-leaf-contract? ctx frozen parent)
+                           (and (package-contract? ctx frozen parent) (run/authorable-package-root? ctx frozen parent)))
+                         (not (owned/owned-fn-id? id)) (nil? (sp/read-entity (vs/unwrap storage) :fn id)))
+            (deny!))
+          (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input}]
+            (child-call storage :write child
+                        #(do (writer/assert-creation-authorized! storage child (vs/current-branch-id storage))
+                             (sp/create-entity storage :fn child))))))
+      (sp/create-entity storage :fn data))))

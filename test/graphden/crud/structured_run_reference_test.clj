@@ -3,8 +3,11 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.clients.vault :as vault]
     [graphden.crud.entities.list :as entity-list]
+    [graphden.crud.secrets :as secrets]
     [graphden.crud.structured-run :as run]
+    [graphden.crud.structured-secret :as structured-secret]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
@@ -17,6 +20,7 @@
     [graphden.storage.tx :as tx]
     [graphden.system.branch-router :as router]
     [graphden.system.init.packages]
+    [graphden.tenancy.context :as tenancy]
     [graphden.test-infra.golden-app :as golden]
     [integrant.core :as ig]
     [org.httpkit.client :as http]
@@ -203,3 +207,53 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Arithmetic result is NaN" (invoke args ctx)))
         (is (= "failed" (:status response)) (pr-str response)))
       (finally (stop)))))
+
+
+(deftest secret-resolver-writes-and-compensates-only-the-new-input
+  (let [{:keys [storage ctx]} golden/*bootstrap*
+        leaf (ids/fn-id "web.vault" :secret-leaf)
+        resolver (ids/fn-id "web.vault" :vault-get)
+        slot (ids/slot-id leaf :in)
+        corpus (ig/init-key :app/packages {:package-names ["core" "web" "app"]})
+        {:keys [base-fns]} (exec/with-isolated-rich-types #(packages/prepare-base-fns-from-packages! corpus))
+        ctx (assoc ctx :base-fns base-fns :vault {:address "http://unused-vault" :token "test"})
+        owner (random-uuid)
+        request {:fn-id owner :slot-id slot :value "synthetic" :path "fixture/inline"}
+        journal (atom [])
+        puts (atom 0)]
+    (binding [access/*offline?* true]
+      (stage-native! storage resolver)
+      (stage-native! storage leaf)
+      (sp/create-entity storage :fn {:id owner :name "vault-input-test" :parent-ids [leaf]
+                                     :input-type-fn-id (:input-type-fn-id (sp/read-entity storage :fn leaf))}))
+    (binding [tenancy/*current-principal* {:authenticated? true :user-id "fixture"}
+              vault/*impl-override* {:put-secret (fn [_ _ _]
+                                                   (when (= 1 (swap! puts inc))
+                                                     (throw (ex-info "put failed" {}))))
+                                     :put-metadata (fn [& _])}]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"put failed"
+            (secrets/create-inline-binding-facts! request journal ctx)))
+      (secrets/rollback-secret-failure! journal (ex-info "put failed" {}) ctx)
+      (is (empty? (sp/query-entities storage :input-binding {:fn-id owner})))
+      (let [result (secrets/create-inline-binding-facts! request (atom []) ctx)
+            row (sp/read-entity storage :input-binding (:id result))]
+        (is (= [resolver "fixture/inline" owner] ((juxt :resolver-fn-id :value :fn-id) row)))
+        (is (empty? (sp/query-entities storage :binding {:fn-id owner})))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (secrets/create-inline-binding-facts! request (atom []) ctx)))
+        (is (= 2 @puts)))
+      (let [result (secrets/create-secret-facts! {:nm "stored-vault-test" :path "fixture/named"
+                                                  :value "synthetic"} leaf (atom []) ctx)
+            rows (sp/query-entities storage :input-binding {:fn-id (:id result)})]
+        (is (= [[resolver "fixture/named"]] (mapv (juxt :resolver-fn-id :value) rows)))
+        (is (empty? (sp/query-entities storage :binding {:fn-id (:id result)})))
+        (is (= 3 @puts))
+        (let [id (:id (first rows))
+              visible (structured-secret/binding-at storage (:id result) slot)]
+          (is (= id (:id visible)))
+          (is (= visible (structured-secret/binding-by-id storage id)))
+          (is (thrown? clojure.lang.ExceptionInfo (structured-secret/delete-secret! ctx owner id)))
+          (is (true? (structured-secret/delete-secret! ctx (:id result) id)))
+          (is (nil? (sp/read-entity storage :fn (:id result))))
+          (is (nil? (structured-secret/binding-at storage (:id result) slot)))
+          (is (nil? (structured-secret/binding-by-id storage id))))))))

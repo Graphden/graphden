@@ -126,6 +126,15 @@
          (types/subtype? returned expected))))
 
 
+(defn- asserted-record?
+  [analysis expressions scopes producer expected]
+  (let [id (ids/fn-id "core.logic" :ensure-type)
+        address [producer [(ids/slot-id id :type)]]]
+    (and (domain/native? analysis scopes producer id {:value :any :type :any} :any #{})
+         (= {:kind :value :value expected} (get-in analysis [:scopes (second producer) :bindings address :expression]))
+         (= [:literal expected] ((juxt :op :value) (expressions address))))))
+
+
 (defn- checked-result?
   [analysis expressions scopes invocation producer expected-type]
   (let [returned (get-in analysis [:scopes (second producer) :signature :return])
@@ -136,6 +145,7 @@
     (or (and exact? plain?
              (or (and (true? materialized-result?) (domain/native? analysis scopes producer fn-id args return effects)
                       (= expected-type (types/resolve-alias return)))
+                 (asserted-record? analysis expressions scopes producer expected-type)
                  (checked-call-result? analysis expressions scopes producer expected-type)))
         (and (or plain? (every? shallow-zipmap-field? (vals expected-type)))
              (or exact? (narrower-zipmap-edge? analysis expressions invocation returned expected-type))

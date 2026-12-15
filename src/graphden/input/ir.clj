@@ -1025,6 +1025,34 @@
               nil)))))))
 
 
+(def ^:private rotation-events
+  [:list {:actor-id :text :actor-label :text :status :text :vault-version [:union :int :null]
+          :failure-type [:union :null :text] :occurred-at :timestamptz}])
+
+
+(defn- projected-rotation-events
+  "The audit reader projects its six public columns into a vector. Keep the
+   full row validator at the read where the sequence alias lost its element type."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (and (= rotation-events expected) (= (first scope) (ids/fn-id "app.routes" :api-secret-rotation-history)))
+    (let [{:keys [source type]} (expressions address)
+          bound (get-in analysis [:scopes (second scope) :bindings address])
+          reader (ids/fn-id "app.secrets" :_secret-rotation-rows)]
+      (when (and (= expected type (:expected-type bound))
+                 (= [:list :any] (get-in bound [:reference :actual-type]))
+                 source (ancestor-scope? (first source) scope)
+                 (= source (checked-projection-source analysis expressions address expected #{}))
+                 (list-domain/native? analysis scopes scope (ids/fn-id "core.collections" :reverse)
+                                      '{:coll [:list a]} '[:list a] #{}))
+        (when-let [producer (list-domain/value-scope analysis expressions source)]
+          (when (and (= reader (get-in analysis [:scopes (second producer) :fn-id]))
+                     (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+                     (list-domain/native? analysis scopes producer reader
+                                          {:target-kind :text :target-id [:union :null :uuid]} expected #{:db})
+                     (validatable-type? expected))
+            expected))))))
+
+
 (defn- projected-registry-read
   [analysis expressions scopes address expected]
   (when (= [:list [:list :any]] expected)
@@ -1392,6 +1420,8 @@
                         (projected-stored-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-registry-read analysis expressions scopes address expected-type))
+                      (when (and (= :read op) (empty? additional-types))
+                        (projected-rotation-events analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (lookup-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)

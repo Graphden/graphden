@@ -447,6 +447,12 @@
                  (= [module-ns name] ["core.collections" :update-vals])
                  (= return :any)
                  (= args '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}))
+        {:argument :m :path [(ids/slot-id fn-id :m)]})
+      (when (and (= fn-id (ids/fn-id "core.collections" :select-keys))
+                 (= [module-ns name] ["core.collections" :select-keys])
+                 (= #{} (:effects entry))
+                 (= return [:map :keyword :any])
+                 (= args '{:m [:union :null [:map a :any]] :ks [:list :keyword]}))
         {:argument :m :path [(ids/slot-id fn-id :m)]})))
 
 
@@ -455,7 +461,7 @@
   [graph [[_ scope :as owner] path] expected]
   (let [node (get-in graph [:scopes scope])
         {:keys [root-entry base-fn-id argument-paths]} (:signature-source node)
-        {argument :argument native-path :path} (dictionary-reader-argument root-entry 'a)
+        {argument :argument native-path :path} (dictionary-argument root-entry)
         implementation (variables/implementation-scope base-fn-id owner)
         variable (variables/type-in-scope implementation 'a)]
     (when (and argument (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))

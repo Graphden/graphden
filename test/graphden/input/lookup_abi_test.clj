@@ -59,6 +59,26 @@
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 
+(deftest native-key-selection-uses-only-its-private-map-key-binder
+  (let [source (native-source "core.collections" :select-keys
+                              '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any])
+        id (:base-fn-id source)
+        scope [(random-uuid) []]
+        address [scope (get-in source [:argument-paths :m])]
+        implementation (variables/implementation-scope id scope)
+        binder (variables/type-in-scope implementation 'a)
+        expected [:union :null [:map binder :any]]
+        node {:signature-source source :signature {:return [:map :keyword :any]}}
+        graph {:scopes {[] node} :substitution {}}]
+    (is (= [:union :null [:map :any :any]] (lookup/native-dictionary-check-domain graph address expected)))
+    (is (nil? (lookup/native-dictionary-check-domain
+                (assoc-in graph [:scopes [] :signature :return] [:map binder :any]) address expected)))
+    (is (nil? (lookup/native-dictionary-check-domain
+                (assoc graph :substitution {binder :keyword}) address expected)))
+    (is (nil? (lookup/native-dictionary-check-domain
+                (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:db}) address expected)))))
+
+
 (deftest optional-list-input-keeps-the-empty-native-map-enumeration
   (let [[root binding field] (repeatedly 3 random-uuid)
         scope [root [binding]]

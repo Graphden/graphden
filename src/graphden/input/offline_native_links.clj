@@ -176,6 +176,19 @@
           field)))))
 
 
+(defn- nullable-native-port?
+  [fn-map old physical binding]
+  (let [{:keys [constraint parent-ids] :as descriptor} (fn-map (:type-fn-id physical))
+        members (set (types/union-members constraint))
+        value-type (first (disj members :null))]
+    (and descriptor (empty? parent-ids)
+         (not-any? descriptor [:base-fn-id :element-fn-id :return-type-fn-id :input-type-fn-id])
+         (nil? (:type-override-fn-id binding))
+         (= 2 (count members)) (contains? members :null)
+         (types/primitive? value-type)
+         (= (:type-fn-id old) (ids/primitive-fn-id value-type)))))
+
+
 (defn- stale-port
   [{:keys [graph native-ids native-fields children occupied]} {:keys [fn-id slot-id] :as binding}]
   (let [{:keys [fn-map slot-map fn-slots-by-fn]} graph
@@ -188,6 +201,7 @@
                (nil? (:org-id binding)) (nil? (:org-id (fn-map fn-id)))
                (= (:name old) (:name physical))
                (or (= (:type-fn-id old) (:type-fn-id physical))
+                   (nullable-native-port? fn-map old physical binding)
                    (and (= (:type-fn-id physical) (ids/primitive-fn-id :any))
                         (or (= (:type-fn-id old) (ids/primitive-fn-id :sequence))
                             (and (= (:type-fn-id old) (ids/primitive-fn-id :jsonb))

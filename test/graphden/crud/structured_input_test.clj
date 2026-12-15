@@ -50,6 +50,18 @@
                   (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
 
 
+(deftest occupied-record-editor-draft-preserves-presence
+  (let [record {:fields [{:name :profile :public-name "person"
+                          :fields [{:name :name :public-name "label"}
+                                   {:name :nickname :public-name "alias"}]}]}
+        project #(#'structured/public-record-literal record %)]
+    (is (= {:value {:person {:label "Ada" :extra nil}}}
+           (project {:profile {:name "Ada" :extra nil}})))
+    (is (= {:value {:person {:alias nil}}} (project {:profile {:nickname nil}})))
+    (is (= {:value {:person nil}} (project {:profile nil})))
+    (is (nil? (project {:profile {:nickname "configured" :alias "extra"}})))))
+
+
 (deftest stored-mixed-literal-remains-editable-after-runtime-validated-binding
   (let [[root use field-id binding-id] (repeatedly 4 random-uuid)
         target [field-id]

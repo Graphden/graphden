@@ -203,6 +203,37 @@
               [[fn-id scope-path] target-path]))))))
 
 
+(defn- public-record-literal
+  [{:keys [fields]} value]
+  (if (and (map? value) (seq fields))
+    (let [aliases (into {} (keep (fn [{:keys [name public-name]}]
+                                   (let [label (some-> public-name keyword)]
+                                     (when (and label (not= name label)) [name label]))))
+                        fields)
+          unchanged (reduce dissoc value (keys aliases))]
+      ;; Bind and Edit use public names. An existing extra key at an alias
+      ;; cannot round-trip through that command, so omit the editable draft.
+      (when-not (some #(contains? unchanged %) (vals aliases))
+        (reduce (fn [{projected :value} {:keys [name] :as field}]
+                  (if (contains? value name)
+                    (if-let [{child :value} (public-record-literal field (get value name))]
+                      {:value (assoc projected (get aliases name name) child)}
+                      (reduced nil))
+                    {:value projected}))
+                {:value unchanged}
+                fields)))
+    {:value value}))
+
+
+(defn- occupied-editor-literal
+  [graph row modes]
+  (let [{:keys [scope-path target-path value]} (rows/normalize row)
+        contract (get-in graph [:scopes scope-path :configured-contract])]
+    (when-let [node (descriptor/find-node contract target-path)]
+      (when-let [{:keys [value]} (public-record-literal node value)]
+        (wire-values/edit-literal modes value)))))
+
+
 (defn- occupied-editor-fields
   [storage ctx graph]
   (let [fields (visible-occupied-fields ctx graph)
@@ -219,7 +250,7 @@
                            modes (assoc :scalar-input-modes modes)
                            (used id) (assoc :has-scoped-bindings true)
                            (and (not (used id)) (= "value" (:expression-kind row)))
-                           (merge (wire-values/edit-literal modes (:value row)))
+                           (merge (occupied-editor-literal graph row modes))
                            (and (not (used id)) target)
                            (assoc :edit-ref (select-keys target [:id :name]))))))) fields)))
 

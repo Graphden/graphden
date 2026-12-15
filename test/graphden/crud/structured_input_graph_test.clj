@@ -6,6 +6,7 @@
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
     [graphden.input.access :as access]
+    [graphden.input.wire-values :as wire-values]
     [graphden.packages.records.ids :as record-ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
@@ -17,15 +18,19 @@
 
 
 (defn- seed-owner!
-  [storage]
-  (let [inner (sp/create-entity storage :fn {:name "profile-transport-fixture"})
-        input (sp/create-entity storage :fn {:name "input-transport-fixture"})
+  [storage fixture-name extra-fields]
+  (let [inner (sp/create-entity storage :fn {:name (str fixture-name "-profile")})
+        input (sp/create-entity storage :fn {:name (str fixture-name "-input")})
         profile (sp/create-entity storage :slot {:name "profile" :type-fn-id (:id inner)})
         name-field (sp/create-entity storage :slot {:name "name" :type-fn-id (:text (record-ids/primitive-fn-ids))})
-        owner (sp/create-entity storage :fn {:name "owner-transport-fixture" :input-type-fn-id (:id input)})]
+        owner (sp/create-entity storage :fn {:name fixture-name :input-type-fn-id (:id input)})]
     (sp/create-entities storage :fn-slot
-                        [{:fn-id (:id input) :slot-id (:id profile) :position 0}
-                         {:fn-id (:id inner) :slot-id (:id name-field) :position 0}])
+                        (into [{:fn-id (:id input) :slot-id (:id profile) :position 0}
+                               {:fn-id (:id inner) :slot-id (:id name-field) :position 0}]
+                              (map-indexed (fn [index field]
+                                             {:fn-id (:id inner) :position (inc index)
+                                              :slot-id (:id (sp/create-entity storage :slot field))}))
+                              extra-fields))
     (:id owner)))
 
 
@@ -79,7 +84,7 @@
 
 (deftest authenticated-fixture-routes-roundtrip-test
   (let [storage (:storage golden/*bootstrap*)
-        owner (binding [access/*offline?* true] (seed-owner! storage))
+        owner (binding [access/*offline?* true] (seed-owner! storage "leaf-transport-fixture" []))
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :auth-provider (auth/single-token-provider token)})
         _ (runtime/rebuild! ctx)
@@ -159,3 +164,40 @@
           (is (= 400 (:status (send-command app token "preview" (assoc edit-profile :value ["map" [] []])))))
           (is (= 200 (:status (send-command app token "apply" (prepare! app token edit-profile)))))
           (is (= {:name "null"} (:value (sp/read-entity storage :input-binding (parse-uuid profile-id))))))))))
+
+
+(deftest whole-record-edit-reopens-with-current-field-names-test
+  (binding [access/*offline?* true]
+    (let [storage (:storage golden/*bootstrap*)
+          owner (seed-owner! storage "record-transport-fixture" [{:name "nickname" :type-fn-id (record-ids/primitive-fn-id :null)}])
+          token (str (random-uuid))
+          ctx (exec/create-context {:storage storage :auth-provider (auth/single-token-provider token)})
+          _ (runtime/rebuild! ctx)
+          app (router/create-router ctx "_app-ring-response")
+          command {:fn-id (str owner)}
+          commit! (fn [proposal]
+                    (let [proposal (merge command proposal)
+                          response (send-command app token "apply" (prepare! app token proposal))]
+                      (is (= 200 (:status response)))
+                      (decode response)))]
+      (commit! {:action "rename" :path ["profile" "name"] :new-name "display-name"})
+      (commit! {:action "rename" :path ["profile" "nickname"] :new-name "alias"})
+      (let [literal (fn [name] {:alias nil :display-name name})
+            tagged #(-> (wire-values/edit-literal nil %) :edit-value)
+            id (:binding-id (commit! {:action "bind" :path ["profile"] :value-format "tagged"
+                                      :value (tagged (literal "before"))}))
+            read-editor #(first (:occupied (input-view app token owner)))
+            before (read-editor)
+            prefill (wire-values/decode-typed-literal (:edit-value before))]
+        (is (= {:name "before" :nickname nil} (:value (sp/read-entity storage :input-binding (parse-uuid id)))))
+        (is (= "tagged" (:edit-value-format before)))
+        (is (= (literal "before") prefill))
+        (is (= 422 (:status (send-command app token "preview"
+                                          (merge command {:action "edit" :binding-id id :value {:name "after" :nickname nil}})))))
+        (commit! {:action "edit" :binding-id id :value-format "tagged"
+                  :value (tagged (assoc prefill :display-name "after"))})
+        (let [after (read-editor)]
+          (is (= id (:binding-id after)))
+          (is (not= (:version-id before) (:version-id after)))
+          (is (= (literal "after") (wire-values/decode-typed-literal (:edit-value after)))))
+        (is (= {:name "after" :nickname nil} (:value (sp/read-entity storage :input-binding (parse-uuid id)))))))))

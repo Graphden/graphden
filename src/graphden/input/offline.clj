@@ -45,6 +45,7 @@
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-export :as registry-export]
+    [graphden.input.offline-registry-hub :as registry-hub]
     [graphden.input.offline-registry-install :as registry-install]
     [graphden.input.offline-registry-publish :as registry-publish]
     [graphden.input.offline-registry-relays :as registry-relays]
@@ -343,14 +344,15 @@
                          previous (registry-publish/replay-previous-inputs source exported original with-schema trusted)
                          json (registry-publish/replay-json-mount source previous original with-schema trusted)
                          panel (registry-publish/replay-panel-mount source json original with-schema trusted)
-                         relayed (registry-relays/replay source panel original with-schema trusted)]
-                     (try-captures/replay source relayed original with-schema trusted
-                                          [(ids/fn-id "app.routes" :api-secrets-root)
-                                           (ids/fn-id "app.routes" :api-secret-delete)
-                                           (ids/fn-id "app.routes" :api-secret-inline-binding)
-                                           (ids/fn-id "app.routes" :api-secret-rotate-value)
-                                           (ids/fn-id "app.routes" :api-secret-binding-rotate)
-                                           (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])))
+                         relayed (registry-relays/replay source panel original with-schema trusted)
+                         try-values (try-captures/replay source relayed original with-schema trusted
+                                                         [(ids/fn-id "app.routes" :api-secrets-root)
+                                                          (ids/fn-id "app.routes" :api-secret-delete)
+                                                          (ids/fn-id "app.routes" :api-secret-inline-binding)
+                                                          (ids/fn-id "app.routes" :api-secret-rotate-value)
+                                                          (ids/fn-id "app.routes" :api-secret-binding-rotate)
+                                                          (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])]
+                     (registry-hub/replay source try-values original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

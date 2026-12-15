@@ -23,6 +23,7 @@
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-forward :as forward]
+    [graphden.input.offline-forwarded-inputs :as forwarded-inputs]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
@@ -367,8 +368,9 @@
                          selectors (semver-replay/replay source graph-export original with-schema trusted)
                          imported (registry-import/replay source selectors original with-schema trusted)
                          pulled (registry-hub/replay-pull source imported original with-schema trusted)
-                         rendered (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)]
-                     (paired-lists/replay source rendered original with-schema trusted)))
+                         rendered (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)
+                         paired (paired-lists/replay source rendered original with-schema trusted)]
+                     (forwarded-inputs/replay source paired original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

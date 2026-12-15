@@ -79,7 +79,8 @@
                        types)}))
 
 
-(defn- normalization
+(defn normalization
+  "Project a nullable list into a native map reader, normalizing nil to an empty input."
   [root target-field source-field scope]
   (let [id (migration/derived-id :archived-export-list-reader root scope target-field)
         value-slot (ids/slot-id coalesce :value)

@@ -489,6 +489,17 @@
     (is (nil? (check [:headers "Connection"] [:headers "Accept"])))))
 
 
+(deftest materialized-keyword-map-list-retains-its-complete-element-check
+  (let [domain [:list [:map :keyword :any]]
+        nested (lazy-seq (throw (ex-info "Unexpected force" {})))
+        check #(#'ir/checked-stored-list-literal? % domain)]
+    (is (check [{:a 1 :nested nested} {:b "x"}]))
+    (is (nil? (check (lazy-seq (list {:a 1})))))
+    (is (nil? (check [{:a 1} nil])))
+    (is (false? (check [{:a 1} {"b" 2}])))
+    (is (not (realized? nested)))))
+
+
 (deftest native-lookup-checks-a-dictionary-selected-from-a-typed-record
   (let [[owner writer] (repeatedly 2 random-uuid)
         root [owner []]

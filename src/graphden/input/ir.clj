@@ -895,7 +895,11 @@
 
 (defn- checked-stored-list-literal?
   [value domain]
-  (when (list-domain/shallow-element-type? (types/list-elem domain))
+  ;; A heterogeneous vector of keyword maps can infer as [:list :any].
+  ;; Walk only materialized maps. Values stay opaque under the full validator.
+  (when (or (list-domain/shallow-element-type? (types/list-elem domain))
+            (and (= [:list [:map :keyword :any]] domain) (vector? value)
+                 (every? #(and (map? %) (not (record? %))) value)))
     (try
       (validator/validate! domain value)
       true

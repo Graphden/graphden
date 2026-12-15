@@ -36,6 +36,7 @@
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-operand-domains :as operand-domains]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
+    [graphden.input.offline-paired-lists :as paired-lists]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
     [graphden.input.offline-picker :as picker]
     [graphden.input.offline-positional :as positional]
@@ -365,8 +366,9 @@
                          graph-export (whole-export/replay source list-inputs original with-schema trusted)
                          selectors (semver-replay/replay source graph-export original with-schema trusted)
                          imported (registry-import/replay source selectors original with-schema trusted)
-                         pulled (registry-hub/replay-pull source imported original with-schema trusted)]
-                     (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)))
+                         pulled (registry-hub/replay-pull source imported original with-schema trusted)
+                         rendered (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)]
+                     (paired-lists/replay source rendered original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

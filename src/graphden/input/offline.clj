@@ -53,6 +53,7 @@
     [graphden.input.offline-registry-publish :as registry-publish]
     [graphden.input.offline-registry-relays :as registry-relays]
     [graphden.input.offline-registry-semver :as registry-semver]
+    [graphden.input.offline-registry-semver-replay :as semver-replay]
     [graphden.input.offline-registry-update :as registry-update]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-representation-dispatch :as representations]
@@ -359,8 +360,9 @@
                          hub (registry-hub/replay source try-values original with-schema trusted)
                          parsed (query-parser/replay source hub original with-schema trusted)
                          resolved (form-resolver/replay source parsed original with-schema trusted)
-                         list-inputs (export-list-inputs/replay source resolved original with-schema trusted)]
-                     (whole-export/replay source list-inputs original with-schema trusted)))
+                         list-inputs (export-list-inputs/replay source resolved original with-schema trusted)
+                         graph-export (whole-export/replay source list-inputs original with-schema trusted)]
+                     (semver-replay/replay source graph-export original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

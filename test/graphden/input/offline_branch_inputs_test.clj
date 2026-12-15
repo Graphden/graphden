@@ -63,3 +63,13 @@
     (is (thrown? clojure.lang.ExceptionInfo (move [version version])))
     (is (thrown? clojure.lang.ExceptionInfo (move [(assoc version :position 0)])))
     (is (thrown? clojure.lang.ExceptionInfo (move [(assoc version :deleted-at (java.util.Date.))])))))
+
+
+(deftest command-replay-preserves-an-existing-mounted-caller
+  (let [[route] @#'branch/command-routes
+        before {:fns {route {:id route}}}
+        after (assoc before :changed? true)]
+    (with-redefs-fn {#'branch/executable-route? (fn [index id _] (and (= route id) (not (:changed? index))))}
+      #(is (thrown? clojure.lang.ExceptionInfo (#'branch/preserve-command-routes! before after {}))))
+    (with-redefs-fn {#'branch/executable-route? (constantly true)}
+      #(is (nil? (#'branch/preserve-command-routes! before after {}))))))

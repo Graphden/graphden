@@ -31,6 +31,12 @@
         [:_set-branch-review-policy-row :set-branch-review-policy! :_branch-rp-apply-set]))
 
 
+(def ^:private command-routes
+  (mapv (partial ids/fn-id "app.routes")
+        [:api-branches-root :api-branch-merge :api-branch-policy :api-branch-propose
+         :api-branch-archive :api-branch-review-policy :api-branch-comments]))
+
+
 (def ^:private address (juxt :fn-id :scope-path :target-path))
 
 
@@ -189,6 +195,23 @@
           originals)))
 
 
+(defn- executable-route?
+  [index route trusted]
+  (try
+    (fn? (:invoke (compile/compile-stored (view/collect-frozen route index) route trusted)))
+    (catch clojure.lang.ExceptionInfo error
+      (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        false
+        (throw error)))))
+
+
+(defn- preserve-command-routes!
+  [before after trusted]
+  (doseq [route command-routes
+          :when (and (get-in before [:fns route]) (executable-route? before route trusted))]
+    (prove! (executable-route? after route trusted))))
+
+
 (defn- replay-group
   [source plan {:keys [births graph latest cuts]} with-original trusted commands]
   (let [birth (get births (first commands))]
@@ -209,6 +232,7 @@
                                       (:id row)))) (get-in candidate [:additions :input-binding]))
           at (revisions/structured-target-at source candidate)
           lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))]
+      (preserve-command-routes! index (ordinary/index-target (at latest) {}) trusted)
       (doseq [cut (subseq cuts >= birth)]
         (let [after (ordinary/index-target (at cut) {})
               storage (assoc after :bindings (:by-id after))

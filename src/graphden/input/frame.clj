@@ -173,17 +173,19 @@
                                                   (when (get-in frame [:present child])
                                                     [name (get-in frame [:cells child])])))
                               fields))))
-      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list?]} (get-in frame [:ir :scopes scope])]
+      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list?]} (get-in frame [:ir :scopes scope])
+                    registry-key (when (contains? (get-in frame [:ir ::memo/form-registry-reads]) scope)
+                                   (:form-registry-key frame))
+                    local-memo? (and (:invocation-local-memo? frame) (nil? registry-key))]
                 (executor/check-cancel!)
                 (if resolver-call?
                   ;; The stored-value callable runs once in its binding cell.
                   ;; Independent resolver bindings must run their own effects.
                   (invoke-scope frame scope ctx)
                   (eager/invoke-compiled
-                    {:target-id target-id :name name :invocation-local-memo? (:invocation-local-memo? frame)
+                    {:target-id target-id :name name :invocation-local-memo? local-memo?
                      :specialization (cond-> [base-fn-id argument-paths] delayed-list? (conj :delayed-list))
-                     :input-key (when-not (:invocation-local-memo? frame)
-                                  (memo/invocation-input-key frame scope))}
+                     :input-key (or registry-key (when-not local-memo? (memo/invocation-input-key frame scope)))}
                     #(invoke-scope frame scope %) ctx))))))
 
 
@@ -236,7 +238,11 @@
                          :lifetime (if parent (:lifetime parent)
                                        (when (seq (:closures ir))
                                          {:thread (Thread/currentThread) :open? (volatile! true)}))}
-                  (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {})))
+                  (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {}))
+                  ;; The authored registry lookup has no arguments. Its reads
+                  ;; in recursive form callbacks share their request's memo.
+                  (seq (::memo/form-registry-reads ir))
+                  (assoc :form-registry-key (or (:form-registry-key parent) (Object.))))
           ;; An authored Hub Try can read the same request before and inside a
           ;; callback. Keep its equal compiled arguments within this root call.
           frame (cond-> frame
@@ -245,8 +251,8 @@
           frame (if (:invocation-local-memo? frame)
                   frame
                   (assoc frame :input-keys (if parent
-                                            (memo/scope-key-reader frame)
-                                            (memo/scope-keys frame))))]
+                                             (memo/scope-key-reader frame)
+                                             (memo/scope-keys frame))))]
       (vreset! frozen frame)
       frame)))
 

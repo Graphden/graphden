@@ -222,6 +222,29 @@
             scopes))))
 
 
+(defn- form-registry-read-scopes
+  [{:keys [root-scope expressions scopes]} analysis]
+  (let [form (partial ids/fn-id "app.forms")
+        registry (form :_form-registry)
+        roots #{(ids/fn-id "app.routes" :api-value-form) (form :value-form-handler)}
+        readers #{(form :_control-leaf-target) (form :_render-exact-target)}]
+    (when (and (roots (first root-scope)) (owned/owned-fn-id? registry))
+      (into #{}
+            (keep (fn [[[scope :as address] {:keys [target-id]}]]
+                    (when (= registry target-id)
+                      (let [[_ path] scope
+                            child (list-domain/value-scope analysis expressions address)]
+                        (when (and child
+                                   (= (get-in analysis [:scopes path :fn-id])
+                                      (get-in analysis [:scopes path :bindings address :origin-fn-id]))
+                                   (some (fn [length]
+                                           (readers (get-in analysis [:scopes (subvec path 0 length) :fn-id])))
+                                         (range (count path)))
+                                   (list-domain/native? analysis scopes child registry {} [:list :any] #{:db}))
+                          child)))))
+            expressions))))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
@@ -241,11 +264,13 @@
             (ir/reject! :decoded-bundle-program-required {:address address}))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
+        form-registry-reads (form-registry-read-scopes plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
                (seq history-reads) (assoc ::history-reads history-reads)
                (seq branch-operations) (assoc ::branch-operations branch-operations)
                (seq test-runs) (assoc ::test-runs test-runs)
-               (seq registry-reads) (assoc ::registry-reads registry-reads))]
+               (seq registry-reads) (assoc ::registry-reads registry-reads)
+               (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads))]
     (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]

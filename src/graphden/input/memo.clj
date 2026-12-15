@@ -266,15 +266,37 @@
           [other-columns json-columns])))))
 
 
-(defn- dictionary-value-type
-  [ir [scope path] type value]
+(defn- lookup-collection-type
+  [ir [scope path] type]
   (let [id (ids/fn-id "core.collections" :get)]
-    (if (and (map? value) (= [(ids/slot-id id :coll)] path)
+    (if (and (= [(ids/slot-id id :coll)] path)
              (list-domain/native-source? (get-in ir [:scopes scope]) id
                                          '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
                                            :key :any :default :any} :any #{}))
       (variables/canonical-value-binders type)
       type)))
+
+
+(defn- empty-lookup-fallback
+  [ir scope]
+  (let [id (ids/fn-id "core.collections" :get)
+        native (get-in ir [:scopes scope])
+        address (fn [port] [scope (get-in native [:argument-paths port])])
+        coll (address :coll)
+        key (address :key)
+        fallback (address :default)
+        leaf #(get-in ir [:expressions %])
+        checks (fn [address]
+                 [(get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])])
+        fallback-cell (leaf fallback)]
+    (when (and (list-domain/native-source? native id
+                                           '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                                             :key :any :default :any} :any #{})
+               (= {:op :literal :value {}} (select-keys (leaf coll) [:op :value]))
+               (= {:op :literal :value :missing} (select-keys (leaf key) [:op :value]))
+               (= :read (:op fallback-cell)) (:source fallback-cell)
+               (not-any? fallback-cell [:nil-when-absent? :presence-source]))
+      [fallback (mapv checks [coll key fallback])])))
 
 
 (defn scope-key-reader
@@ -307,15 +329,17 @@
                                 default default-source projected-root-writer? memo-value-owner]
                          ::list-domain/keys [tail-cell?]}
                         expression
-                        type (or memo-type type)
+                        type (lookup-collection-type ir address (or memo-type type))
                         known (if (= :supplied op) (get supplied address default) value)
+                        fallback (when (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
+                                   (empty-lookup-fallback ir scope))
                         value (cond
                                 (not (get present address)) [:absent]
                                 (= :read op) (let [source-key (token anchor source)]
                                                (cond
                                                  (seq memo-read-checks) [::checked-read type source-key memo-read-checks]
                                                  (#{:value ::postgres-json-row} (first source-key))
-                                                 [(first source-key) (dictionary-value-type ir address type (last source-key)) (last source-key)]
+                                                 [(first source-key) type (last source-key)]
                                                  (#{::host-input ::host-read} (first source-key))
                                                  [::host-read type source-key (get-in ir [:value-obligations address])
                                                   (get-in ir [:container-obligations address])]
@@ -338,6 +362,11 @@
                                      (contains? (::raw-ring/dictionary-selections ir) address))
                                 [::dictionary-selection target-id type (arguments anchor scope)
                                  (get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])]
+                                fallback
+                                (let [[default-address checks] fallback]
+                                  [::empty-lookup-fallback binding-id target-id type checks
+                                   (get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])
+                                   (token memo-value-owner default-address)])
                                 (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
                                 [::writer-cell type (get cells address)]
                                 (and (= :invoke op) projected-root-writer? (nil? invocation-key)) [::writer-cell type (get cells address)]
@@ -381,7 +410,7 @@
                                 [:value (if (and (= :literal op) (= {} known))
                                           ;; An authored empty map has no entries to validate against a scoped binder.
                                           (variables/canonical-value-binders type)
-                                          (dictionary-value-type ir address type known))
+                                          type)
                                  known]
                                 ;; Large typed callback inputs keep the key of their checked
                                 ;; invocation cell. Nested readers inherit that same cell.

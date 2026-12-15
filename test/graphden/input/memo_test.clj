@@ -45,6 +45,39 @@
     (is (not= (keys left) (keys different)))))
 
 
+(deftest projected-empty-lookups-share-the-proved-fallback-without-forcing-it
+  (let [id (ids/fn-id "core.collections" :get)
+        root (random-uuid)
+        owner [root []]
+        left [root [:left]] right [root [:right]]
+        source [owner [:source]] other [owner [:other]]
+        writer (random-uuid)
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+        get-abi {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name :get
+                                             :args args :return :any :effects #{}} :argument-paths paths}
+        get-scope (fn [[owner path]] [owner (conj path :fallback)])
+        expressions (into {source {:op :supplied :type :text} other {:op :supplied :type :text}}
+                          (mapcat (fn [reader]
+                                    (let [scope (get-scope reader)]
+                                      [[[reader [:x]] {:op :read :type :any :source [reader [:value]]}]
+                                       [[reader [:value]] {:op :invoke :type :any :scope scope :target-id id :binding-id writer
+                                                           :memo-value-owner owner}]
+                                       [[scope (:coll paths)] {:op :literal :value {} :type (get args :coll)}]
+                                       [[scope (:key paths)] {:op :literal :value :missing :type :any}]
+                                       [[scope (:default paths)] {:op :read :type :any :source source}]]))) [left right])
+        f (-> (frame expressions {left {:x [:x]} right {:x [:x]}})
+              (assoc :supplied {source "same" other "other"})
+              (update-in [:ir :scopes] assoc (get-scope left) get-abi (get-scope right) get-abi))
+        matches? (fn [fixture] (let [keys (memo/scope-keys fixture)] (= (keys left) (keys right))))
+        fallback [(get-scope right) (:default paths)]]
+    (is (matches? f))
+    (is (not (matches? (assoc-in f [:ir :expressions fallback :source] other))))
+    (is (not (matches? (assoc-in f [:ir :expressions fallback :nil-when-absent?] true))))
+    (is (not (matches? (assoc-in f [:ir :value-obligations fallback] [:text]))))
+    (is (not (matches? (assoc-in f [:ir :expressions [(get-scope right) (:coll paths)] :value] {:missing "override"}))))))
+
+
 (deftest stored-execution-query-keys-use-the-whole-mounted-request
   (let [handler [[:root []] [:handler]]
         first-read [[:root [:method :left]] [:request]]

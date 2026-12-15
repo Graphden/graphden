@@ -41,13 +41,14 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
+    [graphden.input.offline-registry-semver :as registry-semver]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
-    [graphden.input.offline-test-selection :as test-selection]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
+    [graphden.input.offline-test-selection :as test-selection]
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
@@ -134,9 +135,8 @@
 
 
 (defn- package-plan
-  [source packages with-schema reader-history reserved-writers]
-  (let [field-domains (when packages (types/package-fields packages source))
-        structural-aliases (when field-domains (types/structural-aliases field-domains source))
+  [source packages field-domains with-schema reader-history reserved-writers]
+  (let [structural-aliases (when field-domains (types/structural-aliases field-domains source))
         form-aliases (select-keys structural-aliases annotations/form-parser-fields)
         structural-aliases (apply dissoc structural-aliases annotations/form-parser-fields)
         nominals (when field-domains
@@ -287,7 +287,7 @@
                mcp-request (parser-wrappers/replay-mcp-request source defaults original)
                mcp-result (ordinary-captures/replay-mcp-result-member source mcp-request original)]
            (forward/replay-checked-native-reader-families source mcp-result with-schema trusted
-                                                           {:lists list-result :domains field-domains})))
+                                                          {:lists list-result :domains field-domains})))
       inherited)))
 
 
@@ -295,10 +295,11 @@
   [source package-names]
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
     (let [packages (when (seq package-names) (loader/load-packages package-names))
+          field-domains (when packages (types/package-fields packages source))
           with-schema (scoped/original-schema packages)
           reader-history (scoped/original-revisions source packages)
           reserved (or (when packages (with-schema #(rendered-page/pending-writers source @reader-history))) #{})
-          build #(package-plan source packages with-schema reader-history %)
+          build #(package-plan source packages field-domains with-schema reader-history %)
           candidate (build reserved)
           ;; If the family cannot be installed atomically, keep the general
           ;; replay available for any writers it can independently prove.
@@ -308,6 +309,9 @@
                     (callback-maps/remove-redundant-callback-projections source)
                     (callback-maps/replay-execution-forwarding source)
                     (callback-maps/compact-selectors source))
+          plan (if field-domains
+                 (with-schema #(registry-semver/replay source plan @reader-history field-domains))
+                 plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

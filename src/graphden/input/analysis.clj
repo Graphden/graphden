@@ -2,6 +2,7 @@
   "Offline structural analysis with explicit checker and closure coverage.
    Never evaluates references, reconstructs flat :args, or mutates registries."
   (:require
+    [graphden.input.archived-alias-reads :as alias-reads]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.captures :as captures]
     [graphden.input.checking :as checking]
@@ -157,7 +158,10 @@
              terminal (or append-only-tail
                           (get legacy-list-ends scope)
                           (lists/certified-terminal-row ctx fn-id scope contract implementation))
-             local (callback-map/with-forwarding ctx scope (filterv #(empty? (:scope-path %)) owned))
+             local (->> owned
+                        (filterv #(empty? (:scope-path %)))
+                        (callback-map/with-forwarding ctx scope)
+                        (alias-reads/with-precedence ctx scope))
              terminal-overridden? (when terminal
                                     (some #(and (= (:target-path terminal) (:target-path %))
                                                 (or (nil? append-only-tail) (rows/occupied? %))) local))

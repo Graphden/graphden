@@ -69,6 +69,33 @@
            :parse-service-from-form function-reader :parse-service-create-from-form service-field})))
 
 
+(def ^:private semver-inputs
+  ;; The archived selector tests nil and equality, then stringifies the input.
+  (let [spec {:before :nullable-text :before-id (ids/fn-id "core.refinements" :nullable-text)
+              :after :any :restore-from-original? true}
+        candidates {:before [:list :any] :before-id (ids/primitive-fn-id :sequence)
+                    :after [:union :null [:list :any]] :after-required false :restore-from-original? true}
+        filter-versions (field "app.registry" :_anon-9247da050c44fc74 :versions)
+        check-nil (field "app.registry" :_anon-8c0e7d364095c6c6 :spec)
+        equality (field "core.logic" :equal? :a)]
+    {(field "app.registry" :semver-pick :spec)
+     (assoc spec :source check-nil :before-required true :after-required false :declared-input? true)
+     (field "app.registry" :semver-pick :versions)
+     (assoc candidates :source filter-versions :before-required true :default-nil? true :declared-input? true)
+     check-nil (assoc spec :source (field "core.logic" :nil? :value) :before-required false)
+     (field "app.registry" :_anon-d79177f35d5eb471 :spec)
+     (assoc spec :source (field "core.strings" :to-str :value) :before-required false)
+     (field "app.registry" :_anon-9e620e2be119798a :spec)
+     (assoc spec :source equality :before-required false)
+     (field "app.registry" :_anon-2c56738567def25c :spec)
+     (assoc spec :source equality :before-required false)
+     (field "app.registry" :_pkgv-resolved :pkg-version)
+     (assoc spec :source (field "app.registry" :semver-pick :spec) :before-required false :declared-input? true)
+     (field "app.registry" :_anon-8776c103bf99015e :pkg-name)
+     {:before :text :before-id (ids/primitive-fn-id :text) :after :any
+      :before-required false :source (field "core.collections" :assoc :value) :restore-from-original? true}}))
+
+
 (def ^:private field-revisions
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
@@ -187,7 +214,9 @@
     :source (field "web.errors" :_jer-env :envelope) :default-nil? true}})
 
 
-(def ^:private revisions (into field-revisions form-parsers))
+(def ^:private revisions
+  (merge field-revisions form-parsers
+         (update-vals semver-inputs #(assoc % :migration-stage :registry-semver))))
 
 
 (def ^:private nullable-collections

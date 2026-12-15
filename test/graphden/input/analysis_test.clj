@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.analysis :as analysis]
+    [graphden.input.archived-alias-reads :as alias-reads]
     [graphden.input.context :as context]
     [graphden.packages.records.ids :as ids]))
 
@@ -20,6 +21,33 @@
 (defn- bind-row
   [owner field expression]
   (merge {:id (random-uuid) :fn-id owner :scope-path [] :target-path [field]} expression))
+
+
+(deftest archived-alias-precedence-requires-the-exact-inherited-projection
+  (let [[owner parent use leaf field primary alias] (repeatedly 7 random-uuid)
+        path [use leaf]
+        projection (fn [id from scope]
+                     (assoc (bind-row id field {:expression-kind "projection"
+                                                :projection-path [from]
+                                                :projection-scope-path []
+                                                :value-present false})
+                            :scope-path scope))
+        replacement (projection owner alias path)
+        original (projection parent primary [leaf])
+        receipt (alias-reads/declaration {(:id replacement) (:id original)})
+        ctx {:fns {owner {:constraint receipt} parent {:constraint true}}
+             :bindings (into {} (map (juxt :id identity)) [replacement original])}
+        local [(assoc original :origin-fn-id parent :origin-use-path [use])
+               (assoc replacement :origin-fn-id owner :origin-use-path [])]
+        select (fn [context scope rows] (alias-reads/with-precedence context [owner scope] rows))
+        unrelated (assoc (first local) :id (random-uuid))]
+    (is (= [(second local)] (select ctx path local)))
+    (is (= local (select ctx [leaf] local)))
+    (is (= local (select (assoc-in ctx [:fns owner :constraint]
+                                   (alias-reads/declaration {(:id replacement) (:id unrelated)}))
+                         path local)))
+    (is (= local (select (assoc-in ctx [:bindings (:id original) :required] true) path local)))
+    (is (= (conj local unrelated) (select ctx path (conj local unrelated))))))
 
 
 (deftest local-occupancy-does-not-claim-type-checking-without-adapter-test

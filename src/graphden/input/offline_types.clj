@@ -39,8 +39,10 @@
                                      type (or (when (some? spec) (if (vector? spec) spec (slots/arg-spec-type spec)))
                                               (slots/slot-type-of owner field defs-by-name)
                                               (when-let [source-slot (:source-slot-id row)]
-                                                (let [inherited (slots/rename-source-type owner field defs-by-name)]
-                                                  (if (:restore-from-original? (history/revision row))
+                                                (let [inherited (slots/rename-source-type owner field defs-by-name)
+                                                      revision (history/revision row)]
+                                                  (if (and (:restore-from-original? revision)
+                                                           (nil? (:migration-stage revision)))
                                                     (history/alias-declaration-type source-slot inherited)
                                                     inherited))))
                                      prior (history/prior-declaration-type slot-id type)]
@@ -465,7 +467,7 @@
 
 
 (defn- published-field-revision
-  [{:keys [fn-versions fns names paths root versions]}
+  [{:keys [fn-versions fns names paths root versions migration-stage]}
    {:keys [type type-id module row membership]}]
   (let [token (when (history/revision-id row)
                 (history/token (with-meta row {::history/logical-type type})))
@@ -474,7 +476,7 @@
         stamps [:branch-id :change-id :change-revision]
         [birth & more] (versions (:id membership))
         lineage (fn-versions owner)]
-    (when (and root revision
+    (when (and root revision (= migration-stage (:migration-stage revision))
                (or (migration/same-edn? type (:after revision))
                    (and (:restore-from-original? revision)
                         (migration/same-edn? type (:before revision))))
@@ -507,16 +509,31 @@
                :binding-physical (record-types/resolve-type-ref (:after revision) names))))))
 
 
+(defn- field-history-context
+  [names source]
+  (let [[branch & other-branches] (:branch source)
+        topology (when (and (empty? other-branches) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+                   (:id branch))]
+    {:root topology :names names :versions (group-by :fn-slot-id (:fn-slot-version source))
+     :fn-versions (group-by :fn-id (:fn-version source))
+     :fns (into {} (map (juxt :id identity)) (:fn source))
+     :paths (ns-path/path-map (:ns source))}))
+
+
+(defn staged-field-aliases
+  "Prove the published field revisions reserved for a specific replay stage."
+  [{:keys [fields names]} source migration-stage]
+  (let [ctx (assoc (field-history-context names source) :migration-stage migration-stage)]
+    (into {}
+          (keep (fn [[id {:keys [row] :as field}]]
+                  (when (= migration-stage (:migration-stage (history/revision row)))
+                    (when-let [policy (revised-alias ctx field)] [id policy]))))
+          fields)))
+
+
 (defn structural-aliases
   [{:keys [fields names native-ids] :as domains} source]
-  (let [versions (group-by :fn-slot-id (:fn-slot-version source))
-        [branch & other-branches] (:branch source)
-        topology (when (and (empty? other-branches) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
-                   (:id branch))
-        history-context {:root topology :names names :versions versions
-                         :fn-versions (group-by :fn-id (:fn-version source))
-                         :fns (into {} (map (juxt :id identity)) (:fn source))
-                         :paths (ns-path/path-map (:ns source))}]
+  (let [{:keys [versions] :as history-context} (field-history-context names source)]
     (into (merge (generic-native-aliases domains source) (pinned-callable-aliases domains source))
           (keep (fn [[id {:keys [type type-id module row membership canonical?] :as field}]]
                   (cond
@@ -526,7 +543,8 @@
 
                     (and (:source-slot-id row)
                          (let [revision (history/revision row)]
-                           (or (contains? revision :after-required) (:restore-from-original? revision))))
+                           (and (nil? (:migration-stage revision))
+                                (or (contains? revision :after-required) (:restore-from-original? revision)))))
                     (when-let [policy (revised-alias history-context field)] [id policy])
 
                     (and (:source-slot-id row)
@@ -678,8 +696,8 @@
                                                     copies (copy-versions id)]
                                                 (and (= (count old) (count copies))
                                                      (= (into {} (map (fn [version]
-                                                                       [(migration/derived-id :membership-version owner (:id version))
-                                                                        (stamp version)])) old)
+                                                                        [(migration/derived-id :membership-version owner (:id version))
+                                                                         (stamp version)])) old)
                                                         (into {} (map (juxt :id stamp)) copies))))))
                                        (not (history/resolve-token type)))
                               [id [slot-id {:type type :physical type-id :declared-input? true}]]))))

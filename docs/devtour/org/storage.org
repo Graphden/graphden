@@ -25,13 +25,13 @@ Adds the inactive structured-input storage: stable UUID field paths and a separa
 :PROPERTIES:
 :CUSTOM_ID: storage/apply!
 :FILE: src/graphden/input/offline.clj
-:LINE: 407
+:LINE: 411
 :MINS: 2.3
 :END:
 
 Rehearses an additive migration on a stopped database copy. The artifact preserves raw history, shared binding origins and exact timestamps. Apply verifies its plan and source fingerprint under the graph writer lock, checks every branch, and commits atomically. Nested callbacks certify the original parameter readers at each invocation path, including the history of the physical types and bindings. When a full reader trace exceeds its limit, the literal writer can use a bounded transfer graph that reconstructs every original reference path. Unsupported semantic forms block the complete artifact; this does not enable a new production writer. Restore refuses to erase changes made after the rehearsal.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:407]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:411]]
 - see also :: [[file:storage.org::#storage/validate-view!][validate-view!]]
 - referenced from :: [[file:storage.org::#storage/evidence][evidence]]
 

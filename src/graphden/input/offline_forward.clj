@@ -154,7 +154,7 @@
         native (if direct? source (stored (:source-slot-id source)))
         base (get-in fields [(:id native) :membership :fn-id])
         erased? (and restored? (= (ids/primitive-fn-id :any) (:type-fn-id source) (:type-fn-id native)))]
-    (when (and source native (= (:name field) (:name source))
+    (when (and source native (nil? (:migration-stage revision)) (= (:name field) (:name source))
                (= (:org-id field) (:org-id source) (:org-id native))
                (= (:type-fn-id field) (:before-id revision))
                (or erased? (= (:type-fn-id source) (:type-fn-id field)))

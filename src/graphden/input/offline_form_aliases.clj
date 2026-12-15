@@ -78,8 +78,9 @@
   {:expression-kind "projection" :projection-scope-path [] :projection-path [field]})
 
 
-(defn- two-selectors
-  [target owner input first-field second-name]
+(defn two-selectors
+  "Build both presence orders, optionally retaining an already declared alias."
+  [target owner input first-field second-name & [{:keys [reuse-alias?]}]]
   (let [any (ids/primitive-fn-id :any)
         second-field (ids/slot-id owner second-name)
         names [:$form-value :$form-alias :$form-presence :$prefer-form-value :$prefer-form-alias]
@@ -89,17 +90,22 @@
         records (parse/inline-record-rows-for-return-type declared {:any any})
         record-id (:id (some #(when (= :fn (:kind %)) %) records))
         existing (get-in target [:members input])
+        named (filter #(= (name second-name) (get-in target [:fields (:slot-id %) :name])) existing)
+        alias-row (get-in target [:fields second-field])
+        retained? (and reuse-alias? (= [second-field] (mapv :slot-id named))
+                       (= first-field (:source-slot-id alias-row)) (false? (:required alias-row))
+                       (nil? (:input-default (first named))))
         position (inc (reduce max -1 (keep :position existing)))
         row (partial new-row owner)
-        new-fields (mapv (fn [id field-name type] {:id id :name (name field-name) :type-fn-id type :required false})
-                         (conj hidden second-field) (conj names second-name) [any any record-id any any any])
+        new-fields (cond-> (mapv (fn [id field-name type] {:id id :name (name field-name) :type-fn-id type :required false})
+                                 hidden names [any any record-id any any])
+                     (not retained?) (conj {:id second-field :name (name second-name) :type-fn-id any :required false}))
         members (mapv (fn [{:keys [id]} offset]
                         {:id (ids/fn-slot-id input id) :fn-id input :slot-id id :position (+ position offset)})
                       new-fields (range (count new-fields)))
         record-rows (update-vals (group-by :kind records) #(mapv (fn [r] (dissoc r :kind)) %))]
-    (when (and record-id
-               (not-any? (fn [member] (= (name second-name) (get-in target [:fields (:slot-id member) :name]))) existing)
-               (not-any? #(get-in target [:fields %]) (conj hidden second-field)))
+    (when (and record-id (or retained? (and (empty? named) (nil? alias-row)))
+               (not-any? #(get-in target [:fields %]) hidden))
       {:selectors [prefer-alias prefer-value]
        :rows (-> record-rows
                  (update :slot into new-fields)

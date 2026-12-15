@@ -374,6 +374,18 @@
           (apply dissoc entry concealed-entry-fields))))))
 
 
+(defn inspector-return-type
+  "Return the result type the current viewer may see in the inspector."
+  [ctx fn-id]
+  (when fn-id
+    (when-let [{:keys [parent-ids input-type-fn-id] :as row}
+               (sp/read-entity (request/require-storage ctx) :fn fn-id)]
+      (when (seq (:fns (tctx/apply-graph-read-filter {:fns [row]})))
+        (or (when (and (seq parent-ids) input-type-fn-id (impl-visible? row))
+              (structured-input/checked-return-type ctx fn-id))
+            (:return (registry/rich-type-of-id fn-id)))))))
+
+
 (def ^:private light-fn-fields
   "The per-fn columns the editor's sidebar / picker / search views
    actually read. Every other column (slots, bindings, and the bulk of

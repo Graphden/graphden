@@ -3,12 +3,16 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.crud.entities.list :as entity-list]
     [graphden.crud.structured-run :as run]
     [graphden.executor.compile-runtime :as runtime]
     [graphden.executor.interface :as exec]
+    [graphden.executor.registry.core :as registry]
+    [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.sync :as packages]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.system.branch-router :as router]
@@ -35,6 +39,36 @@
     (sp/create-entity storage :fn input)
     (sp/create-entities storage :fn-slot (mapv #(migration/input-membership-record root %) members))
     (sp/update-entity storage :fn id {:input-type-fn-id (:id input)})))
+
+
+(deftest inspector-returns-reads-the-checked-result-without-composed-registry
+  (let [{:keys [storage ctx]} golden/*bootstrap*
+        native (arithmetic :abs)
+        [root input] (repeatedly 2 random-uuid)
+        corpus (ig/init-key :app/packages {:package-names ["core" "web" "app"]})
+        {:keys [base-fns]} (exec/with-isolated-rich-types #(packages/prepare-base-fns-from-packages! corpus))
+        rich (atom {:by-id {} :by-name {}})
+        ctx (assoc ctx :base-fns base-fns :rich-types-atom rich)
+        render (fn [part owner]
+                 (setup/exec-with-storage ctx storage (golden/fn-id part)
+                                          {:request {:query-params {"fn-id" (str owner)}}}))]
+    (binding [access/*offline?* true]
+      (tx/in-transaction
+        storage
+        (fn [st]
+          (stage-native! st native)
+          (sp/create-entity st :fn {:id input :name "inspector-number-input"})
+          (sp/create-entity st :fn {:id root :name "inspector-number" :parent-ids [native] :input-type-fn-id input})
+          (sp/create-entity st :fn-slot {:fn-id input :slot-id (ids/slot-id native :number) :position 0}))))
+    (binding [registry/*rich-types-override* rich]
+      (is (nil? (registry/rich-type-of-id root)))
+      (is (= :numeric (render :_insp-return root)))
+      (is (some #{":numeric"} (tree-seq coll? seq (render :_iov-returns-row-shown root))))
+      (is (nil? (render :_insp-return (random-uuid))))
+      (with-redefs [entity-list/impl-visible? (constantly false)]
+        (is (nil? (render :_insp-return root)))
+        (registry/record-rich-types-raw! root :inspector-number {:return :int :resolved-bindings {:hidden :value}})
+        (is (= :int (render :_insp-return root)))))))
 
 
 (defn- install-graph!

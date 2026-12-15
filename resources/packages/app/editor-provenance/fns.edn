@@ -1543,8 +1543,8 @@
    :args {:coll :_insp-rule-owner :key {:value :name} :default nil}}
 
   {:name :_insp-return
-   :parent :get
-   :args {:coll :_insp-entry :key {:value :return} :default nil}}
+   :parent :_inspector-return-type
+   :args {:fn-id {:ref :_insp-fn-id :type :nullable-uuid}}}
 
   {:name :_insp-return-text
    :description "Return-type provenance: attribute to the rule-owning base-fn when one computes it, else show the declared/computed return type."

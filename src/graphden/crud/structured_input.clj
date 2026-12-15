@@ -307,3 +307,24 @@
           [field & more] (filter #(= binding-id (:binding-id %)) occupied)]
       (when (and (= :available status) (empty? more) (= version-id (:version-id field)))
         (:type field)))))
+
+
+(defn checked-return-type
+  "Read a public, closed result type from an authorized structured snapshot."
+  [ctx root]
+  (try
+    (source/with-snapshot
+      (:storage ctx)
+      (fn [storage authorize!]
+        (let [frozen (read-view/collect storage root authorize!)
+              checked (run/compiled-analysis (assoc ctx :storage storage) frozen root)
+              result (get-in checked [:scopes [] :signature :return])]
+          (when result
+            (context/call-with-types
+              frozen
+              #(when-not (or (concealed-type? result) (types/type-any? types/type-var? result)
+                             (types/has-execution-vars? result))
+                 result))))))
+    (catch clojure.lang.ExceptionInfo error
+      (run/rejection error)
+      nil)))

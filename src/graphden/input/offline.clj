@@ -324,8 +324,11 @@
                          dependencies (registry-dependencies/replay source operands original field-domains trusted)
                          calls (registry-dependency-calls/replay source dependencies original trusted)
                          typed (operand-domains/replay source calls field-domains trusted {:graph-arguments? true})
-                         updated (registry-update/replay source typed original)]
-                     (html/replay-omitted-hiccup-attributes source updated original trusted)))
+                         updated (registry-update/replay source typed original)
+                         attributes (html/replay-omitted-hiccup-attributes source updated original trusted)
+                         ports (ordinary-captures/replay-optional-callback-ports
+                                 source attributes original with-schema trusted form-captures/public-arguments)]
+                     (ordinary-captures/replay-recursive-captures source ports original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -84,33 +84,34 @@
 
 (defn- recovered
   [{:keys [fns fields members by-id]} history original stamps-context list-uses occupied trace-readers
-   {:keys [id fn-id slot-id ref-fn-id value-present value] :as writer} & [initializer-proof?]]
+   {:keys [id fn-id slot-id ref-fn-id value-present value type-override-fn-id] :as writer} & [initializer-proof?]]
   (let [input (:input-type-fn-id (fns fn-id))
         name (:name (fields slot-id))
         present (get members input)
         effective (get-in original [:binding-by-fn-slot [fn-id slot-id]])
         legacy (surface/surface-names fn-id original)
         exposed? (and (string? name) (contains? (:accepted legacy) (keyword name)))
+        type-port? (and (false? value-present) (nil? ref-fn-id) (uuid? type-override-fn-id))
         row (by-id id)]
     (when (and (uuid? input) (contains? fns input) (string? name)
                (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :list-append :list-closed]))
                effective
                (not-any? #(= name (:name (fields (:slot-id %)))) present)
-               (or initializer-proof? (not exposed?))
-               (= [id fn-id [] [slot-id] (if value-present "value" "ref") ref-fn-id value (:type-override-fn-id writer)]
+               (if type-port? exposed? (or initializer-proof? (not exposed?)))
+               (= [id fn-id [] [slot-id] (cond value-present "value" ref-fn-id "ref") ref-fn-id value type-override-fn-id]
                   (mapv row [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value :type-override-fn-id])))
       (when-let [stamp (archived-writer-stamp stamps-context writer)]
         (when-let [physical (trace-readers original fn-id effective)]
           (let [initializer-fields (into #{} (map ::initializer-field) physical)
                 initializer (when (= 1 (count initializer-fields)) (first initializer-fields))]
-            (when (and (or (uuid? initializer) (not exposed?))
+            (when (and (or type-port? (uuid? initializer) (not exposed?))
                        (revisions/same-readers? history fn-id writer physical trace-readers))
               (let [ports (into #{} (map (fn [{:keys [uses slot-id fn-id] :as reader}]
                                            (conj (scoped/replay-address list-uses [uses [slot-id]]) fn-id (::default-source? reader)))) physical)]
                 (when (every? (fn [[scope path reader]]
                                 (and (= reader (:ref-fn-id (by-id (peek scope))))
                                      (not (occupied [fn-id scope path])))) ports)
-                  {:owner fn-id :writer id :stamp stamp :name name :inputs (set (:names legacy))
+                  {:owner fn-id :writer id :stamp stamp :name name :inputs (set (:names legacy)) :type-port? type-port?
                    :initializer-field initializer
                    :position (inc (reduce max -1 (map :position present)))
                    :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
@@ -455,6 +456,129 @@
    can be analyzed. An independent missing field retains its diagnostic."
   [base claims trusted target]
   (= (into #{} (map :owner) claims) (verified-inherited-value-owners base claims trusted target)))
+
+
+(defn- reader-prefix?
+  [prefix {:keys [uses]}]
+  (and (<= (count prefix) (count uses)) (= prefix (subvec uses 0 (count prefix)))))
+
+
+(defn- supplied-port-readers
+  [graph owner field]
+  (when (contains? (:accepted (surface/surface-names owner graph)) field)
+    (let [marker (Object.)
+          arguments (surface/translate-arguments (surface/surface-entries owner graph) {field marker})
+          trace (routes/forwarding-origin-index graph owner arguments)]
+      (when (:complete? trace)
+        (into #{} (keep (fn [{:keys [reader origin]}]
+                          (when (identical? marker (:value origin)) reader))) (:reads trace))))))
+
+
+(defn relay-readers
+  "Route all reads of the same captured writer through an existing named port
+   only when supplying that port reaches exactly those original readers."
+  [target graph readers]
+  (let [read-id (juxt :fn-id :slot-id :uses :item-id :item-owner :list-slot-id :item-position)
+        sites (into #{} (mapcat (fn [{:keys [uses slot-id]}]
+                                  (map #(vector (subvec uses 0 %) slot-id) (range 1 (count uses))))) readers)]
+    (reduce
+      (fn [current [prefix slot-id]]
+        (let [callee (get-in target [:by-id (peek prefix) :ref-fn-id])
+              input-type (get-in target [:fns callee :input-type-fn-id])
+              field (get-in target [:fields slot-id :name])
+              matches (filterv #(and (= slot-id (:slot-id %)) (reader-prefix? prefix %)) current)]
+          (if (and (seq matches) (string? field) (get-in graph [:fn-map callee])
+                   (not-any? ::default-source? matches)
+                   (some #(= slot-id (:slot-id %)) (get-in target [:members input-type])))
+            (let [observed (into #{} (map read-id) (supplied-port-readers graph callee (keyword field)))
+                  expected (into #{} (map #(read-id (update % :uses subvec (count prefix)))) matches)]
+              (if (and (seq observed) (= expected observed))
+                (conj (reduce disj current matches) {:fn-id callee :slot-id slot-id :uses prefix
+                                                     :callbacks (:callbacks (first matches))})
+                current))
+            current)))
+      readers (sort-by (juxt (comp count first) first second) sites))))
+
+
+(defn- supplied-profile-matches?
+  [graph owner field source-keys selected [args translated]]
+  (if-let [supplied (find args field)]
+    (let [trace (routes/forwarding-origin-index graph owner translated)]
+      (and (:complete? trace)
+           (= selected (into #{}
+                             (keep (fn [{:keys [reader origin]}]
+                                     (when (and (= :supplied (:kind origin)) (source-keys (:input-key origin))
+                                                (identical? (val supplied) (:value origin)))
+                                       reader))) (:reads trace)))))
+    true))
+
+
+(defn- optional-port-readers
+  [target argument-profiles graph owner {:keys [slot-id]}]
+  (let [field (some-> (get-in target [:fields slot-id :name]) keyword)]
+    (when (and field (not (true? (get-in graph [:slot-map slot-id :required])))
+               (contains? (:accepted (surface/surface-names owner graph)) field))
+      (when-let [{:keys [entries markers profiles]} (argument-profiles graph owner)]
+        (let [selected (supplied-port-readers graph owner field)
+              absent (set (:readers (routes/absent-reader-ownership graph owner)))
+              source-keys (set (keys (surface/translate-arguments entries {field (markers field)})))]
+          (when (and (seq selected) (some (comp seq :callbacks) selected)
+                     (every? absent selected)
+                     (every? (fn [{:keys [fn-id slot-id item-id] :as reader}]
+                               (and (nil? item-id) (seq (routes/native-reader-slots graph reader))
+                                    (some #(= slot-id (:slot-id %))
+                                          (get-in target [:members (get-in target [:fns fn-id :input-type-fn-id])]))))
+                             selected)
+                     (every? (partial supplied-profile-matches? graph owner field source-keys selected) profiles))
+            selected))))))
+
+
+(defn replay-optional-callback-ports
+  "Restore optional lexical input annotations whose archived readers include
+   a checked callback. Preserve omitted, nil and independently supplied values."
+  [source plan {:keys [graph latest] :as history} with-original trusted argument-profiles]
+  (if graph
+    (let [base (index-target source plan)
+          original (graph latest)
+          children (into #{} (mapcat :parent-ids) (:fn source))
+          issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+          trace (memoize (partial optional-port-readers base argument-profiles))
+          candidates (with-original
+                       #(sort-by first
+                                 (keep (fn [{:keys [id fn-id ref-fn-id value-present type-override-fn-id] :as row}]
+                                         (when (and (issues id) (not (children fn-id)) (nil? ref-fn-id)
+                                                    (false? value-present) (uuid? type-override-fn-id))
+                                           (when-let [reads (seq (trace original fn-id row))]
+                                             [(count reads) row]))) (:binding source))))]
+      (reduce (fn [product [_ writer]]
+                (let [target (if (identical? plan product) base (index-target source product))
+                      relayed (fn [graph owner writer] (relay-readers target graph (trace graph owner writer)))
+                      claims (with-original #(inherited-capture-claims source target history relayed [writer]))]
+                  (or (install-group source product claims (partial verifies-inherited-values? target claims trusted)) product)))
+              plan candidates))
+    plan))
+
+
+(defn replay-recursive-captures
+  "Keep occupied lexical fields read by the checked native fix step."
+  [source plan {:keys [graph latest] :as history} with-original trusted]
+  (let [fix (ids/fn-id "core.recursion" :fix)
+        step (ids/slot-id fix :step)
+        original (when graph (graph latest))
+        issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filterv (fn [{:keys [id fn-id ref-fn-id value-present]}]
+                           (and original (issues id) (or value-present ref-fn-id)
+                                (= fix (:id (lookups/root-fn fn-id (:fn-map original) original)))))
+                         (:binding source))]
+    (if (seq writers)
+      (let [base (index-target source plan)
+            step-reader? (fn [graph {:keys [callbacks]}]
+                           (when-let [[caller field] (first callbacks)]
+                             (and (= step field) (= fix (:id (lookups/root-fn caller (:fn-map graph) graph))))))
+            trace (memoize (fn [graph owner writer] (relay-readers base graph (readers step-reader? graph owner writer))))
+            claims (with-original #(filterv some? (inherited-capture-claims source base history trace writers)))]
+        (or (install-group source plan claims (partial verifies-inherited-values? base claims trusted)) plan))
+      plan)))
 
 
 (defn- replay-writers

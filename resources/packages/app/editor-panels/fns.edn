@@ -257,19 +257,15 @@
   {:name :_plint-supp-binding-id
    :parent :get :args {:coll :_plint-supp-binding :key {:value :id} :default nil}}
 
-  {:name :_plint-supp-value
-   :parent :get :args {:coll :_plint-supp-binding :key {:value :value} :default {:value []}}}
-
+  {:name :_lint-suppression-fn-ids :list :text}
+  {:name :_lint-suppression-entry
+   :type {:rule :nullable-text :fn-ids :_lint-suppression-fn-ids}}
   {:name :_plint-suppressed
-   :description "The entries marked not-an-issue — `[]` while no `lint-suppressions` fn exists."
-   :parent :if
-   :args {:test :_plint-supp-fn-nil?
-          :then {:value []}
-          :else :_plint-supp-value}}
+   :description "The active branch's suppression entries, including archived values."
+   :args {}
+   :return-type [:list :_lint-suppression-entry]
+   :effects #{:db}}
 
-  ;; --- rendering — parametrised by `:warnings` so the GET and the two
-  ;;     POSTs (which must render AFTER their write, from the list they
-  ;;     just wrote) share one chain without re-reading a thunk-once store.
   {:name :_plint-f-rule
    :parent :get :args {:coll {:as :item} :key {:value :rule} :default {:value ""}}}
   {:name :_plint-f-msg
@@ -383,19 +379,21 @@
           :then :_api-lint-not-modified
           :else :_api-lint-ok}}
 
-  ;; --- POST suppress / restore: apply the write, then render from the
-  ;;     list just written (the store's thunk was forced BEFORE the write). ---
+  ;; --- POST suppress / restore ----------------------------------------
   {:name :_plint-q-rule
-   :parent :query-param :args {:param-name {:value "rule"}}}
+   :parent :query-param
+   :return-type :nullable-text
+   :args {:param-name {:value "rule"}}}
   {:name :_plint-q-ids
-   :description "`?fn-ids=a,b` split — `:query-param` is `:nullable-text`, the `:coalesce` keeps `:str-split`'s `:text` slot proven."
+   :description "The selected finding's comma-separated function identifiers."
    :parent :str-split
    :args {:string {:parent :coalesce
                    :args {:value {:parent :query-param :args {:param-name {:value "fn-ids"}}}
                           :default {:value ""}}}
-          :separator {:value ","}}}
+          :separator {:value ","}
+          :limit {:value nil}}}
   {:name :_plint-entry
-   :description "The finding's key as the store keeps it — `{:rule <text> :fn-ids [<uuid-text> …]}`."
+   :description "The rule and function identifiers that make up a suppression key."
    :parent :zipmap
    :args {:keys [{:value :rule} {:value :fn-ids}]
           :vals [:_plint-q-rule :_plint-q-ids]}}
@@ -458,6 +456,25 @@
    :args {:entity-type {:value "binding"}
           :id :_plint-supp-binding-id
           :data {:parent :zipmap :args {:keys [{:value :value}] :vals [:_plint-supp-removed]}}}}
+  {:name :_plint-structured-store?
+   :description "Whether the installed const uses structured input storage."
+   :args {}
+   :return-type :bool
+   :effects #{:db}}
+
+  {:name :_plint-change-suppressions
+   :description "Apply one suppression change and return the committed list from this branch."
+   :args {:action {:type :keyword}
+          :rule {:type :nullable-text}
+          :fn-ids {:type :_lint-suppression-fn-ids}}
+   :return-type [:list :_lint-suppression-entry]
+   :effects #{:db}}
+  {:name :_plint-v2-suppress
+   :parent :_plint-change-suppressions
+   :args {:action {:value :suppress} :rule :_plint-q-rule :fn-ids :_plint-q-ids}}
+  {:name :_plint-v2-restore
+   :parent :_plint-change-suppressions
+   :args {:action {:value :restore} :rule :_plint-q-rule :fn-ids :_plint-q-ids}}
   ;; ---------------------------------------------------------------------
   ;; STATS partial (Phase C) — GET /partials/stats. The CURRENT org's run
   ;; statistics over a 7-day window: headline totals, a per-day trend

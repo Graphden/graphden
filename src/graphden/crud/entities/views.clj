@@ -5,6 +5,7 @@
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.fn-execution.errors :as execution-errors]
     [graphden.crud.graph-refs :as refs]
+    [graphden.crud.inspector-lint-values :as lint-values]
     [graphden.crud.secret-shape :as secret-shape]
     [graphden.crud.types-api :as types-api]
     [graphden.executor.compile.bindings :as bindings]
@@ -122,27 +123,15 @@
      :views (vec-of ->uuid (or (:views filters) (:also filters)))}))
 
 
-(defn- suppression-keys
-  "Read the same branch-local root const used by the Lint panel."
-  [{:keys [fns bindings]}]
-  (let [owner (some #(when (and (= "lint-suppressions" (:name %))
-                                (nil? (:namespace-id %))) (:id %)) fns)
-        entries (some #(when (= owner (:fn-id %)) (:value %)) bindings)]
-    (into #{}
-          (map (fn [entry]
-                 [(keyword (:rule entry)) (vec (sort (map str (:fn-ids entry))))]))
-          entries)))
-
-
 (defn- problem-members
-  [ctx base]
+  [ctx]
   {:failed (delay (into #{} (map :fn-id)
                         (execution-errors/unresolved-failure-rows
                           ctx (or (:pool (:pg-storage ctx))
                                   (:pool (vs/unwrap (:storage ctx))))
                           (tenancy/current-org) 7)))
    :lint (delay (into #{} (mapcat :fn-ids)
-                      (lint/lint-branch ctx (suppression-keys base))))})
+                      (lint/lint-branch ctx (lint-values/suppression-keys ctx))))})
 
 
 (defn- view-filter-preds
@@ -458,7 +447,7 @@
         kinds (into #{} (mapcat :kinds) filters)
         problems (into #{} (mapcat :problems) filters)
         kinds-of (when (seq kinds) (select-keys (kind-preds env storage) kinds))
-        memberships (when (seq problems) (problem-members ctx base))
+        memberships (when (seq problems) (problem-members ctx))
         problem-ids (into {} (keep (fn [kind]
                                      (when-let [members (get memberships kind)]
                                        [kind @members]))) problems)
@@ -511,7 +500,7 @@
   [ctx filters]
   (let [storage (:storage ctx)
         env (entity-list/filter-env ctx)
-        env (assoc env :problem-members (problem-members ctx (:base env)))
+        env (assoc env :problem-members (problem-members ctx))
         by-id (into {} (map (juxt :id identity)) (explorer-views-decoded env))
         {:keys [filters missing-views unsupported-views empty-view?]} (expand-view-filters by-id filters)
         preds (into [] (mapcat #(view-filter-preds env storage %)) filters)

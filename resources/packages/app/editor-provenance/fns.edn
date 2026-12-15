@@ -1710,12 +1710,23 @@
           :else {:value [:span {:class "gd-insp-lint" :hidden "1"}]}}}
 
   ;; --- the inspector-side suppress / restore routes ---------------------
+  {:name :_insp-lint-render-with-suppressions
+   :lambda-params [:suppressed]
+   :parent :render-hiccup
+   :args {:hiccup {:parent :_insp-lint-opt
+                   :args {:suppressed {:as :suppressed :type [:list :_lint-suppression-entry]}}}}}
   {:name :_insp-lint-html-after-suppress
    :parent :render-hiccup
    :args {:hiccup {:parent :_insp-lint-opt :args {:suppressed :_plint-supp-appended}}}}
-  {:name :_insp-lint-suppress-then-html
+  {:name :_insp-lint-suppress-legacy
    :parent :do
    :args {:steps [:_plint-entry :_plint-suppress-applied :_insp-lint-html-after-suppress]}}
+  {:name :_insp-lint-suppress-then-html
+   :parent :if
+   :args {:test :_plint-structured-store?
+          :then {:parent :call
+                 :args {:func :_insp-lint-render-with-suppressions :arg :_plint-v2-suppress}}
+          :else :_insp-lint-suppress-legacy}}
   {:name :_partial-inspector-lint-suppress-handler
    :lambda-params [:request]
    :description "Ring handler for POST /partials/inspector-lint/suppress?fn-id=F&rule=R&fn-ids=a,b — record the finding as not-an-issue (same store as the drawer), respond with the selected fn's refreshed Lint section."
@@ -1724,9 +1735,15 @@
   {:name :_insp-lint-html-after-restore
    :parent :render-hiccup
    :args {:hiccup {:parent :_insp-lint-opt :args {:suppressed :_plint-supp-removed}}}}
-  {:name :_insp-lint-restore-then-html
+  {:name :_insp-lint-restore-legacy
    :parent :do
    :args {:steps [:_plint-entry :_plint-restore-applied :_insp-lint-html-after-restore]}}
+  {:name :_insp-lint-restore-then-html
+   :parent :if
+   :args {:test :_plint-structured-store?
+          :then {:parent :call
+                 :args {:func :_insp-lint-render-with-suppressions :arg :_plint-v2-restore}}
+          :else :_insp-lint-restore-legacy}}
   {:name :_partial-inspector-lint-restore-handler
    :lambda-params [:request]
    :description "Ring handler for POST /partials/inspector-lint/restore?fn-id=F&rule=R&fn-ids=a,b — drop the entry, respond with the refreshed Lint section."

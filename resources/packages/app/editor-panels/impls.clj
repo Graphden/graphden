@@ -1,9 +1,8 @@
 (ns graphden.packages.app.editor-panels.impls
-  "Impls for the sidebar panel partials. One thin boundary defbase —
-   the type-diagnostics read joins the in-memory per-branch store
-   (`graphden.types.diagnostics`) with fn names from storage; all
-   rendering is graph fn-defs in `fns.edn`."
+  "Storage boundaries for sidebar panels. Rendering is composed in fns.edn."
   (:require
+    [graphden.crud.inspector-lint-store :as lint-store]
+    [graphden.crud.inspector-lint-values :as lint-values]
     [graphden.crud.request :as request]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
@@ -74,7 +73,28 @@
   (lint-graph/lint-branch ctx suppression-keys))
 
 
+(defbase lint-suppression-entries
+  []
+  (cr/record-effect! :db)
+  (lint-values/entries ctx))
+
+
+(defbase structured-lint-store?
+  []
+  (cr/record-effect! :db)
+  (lint-store/structured-store? ctx))
+
+
+(defbase lint-suppression-change
+  [action rule fn-ids]
+  (cr/record-effect! :db)
+  (lint-store/change! ctx action {:rule rule :fn-ids fn-ids}))
+
+
 (def impls
   {:branch-diagnostics-flat branch-diagnostics-flat
    :branch-lint-raw-findings {:impl branch-lint-raw-findings :taint-propagate? true}
+   :_plint-suppressed lint-suppression-entries
+   :_plint-structured-store? structured-lint-store?
+   :_plint-change-suppressions {:impl lint-suppression-change :taint-propagate? true}
    :request-capabilities request-capabilities})

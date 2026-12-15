@@ -71,7 +71,11 @@
                (= [id fn-id [] [slot-id] "ref" ref-fn-id physical]
                   ((juxt :id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id) row))
                (not-any? some? (map writer [:org-id :resolver-fn-id :terminal :required :list-append :list-closed])))
-      {:source writer :row row :definition definition :type type})))
+      (let [domain (types/resolve-alias type)]
+        ;; Persist the closed schema when the authored alias expands to the
+        ;; exact trusted argument domain, retaining the physical FK.
+        {:source writer :row row :definition definition
+         :type (if (= domain (:type argument)) domain type)}))))
 
 
 (defn- constraint

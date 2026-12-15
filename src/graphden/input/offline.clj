@@ -33,6 +33,8 @@
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
     [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-inspector :as inspector]
+    [graphden.input.offline-inspector-lint-routes :as inspector-lint-routes]
+    [graphden.input.offline-inspector-lint-store :as inspector-lint-store]
     [graphden.input.offline-inspector-return :as inspector-return]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
@@ -391,8 +393,9 @@
                          contacted (rendered-page/replay-contact source inspected original with-schema trusted (:prepared field-domains))
                          history-mounted (history-requests/replay source contacted original with-schema trusted)
                          rollups (usage-rollups/replay source history-mounted original with-schema trusted)
-                         optional (usage-optionality/replay source rollups original with-schema trusted)]
-                     (inline-secret/replay source optional original with-schema trusted)))
+                         optional (usage-optionality/replay source rollups original with-schema trusted)
+                         lint-routes (inspector-lint-routes/replay source optional original trusted)]
+                     (inline-secret/replay source lint-routes original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
@@ -455,11 +458,14 @@
 (defn- editable-function-fields
   [plan entity rows & [source]]
   (let [parent-changes (when (= entity :fn)
-                         (into #{} (keep #(% source plan)) [registry-import/verified-parent inspector-return/verified-parent]))
+                         (into (or (inspector-lint-routes/verified-writer-parents source plan) #{})
+                               (keep #(% source plan))
+                               [registry-import/verified-parent inspector-return/verified-parent inspector-lint-store/verified-parent]))
         proved (when (seq parent-changes)
                  (into #{} (filter (comp parent-changes :id)) (concat (:fn source) (get-in plan [:changes :fn]))))
         origins (get-in plan [:mapping :return-type-origins])
         nullaries (get-in plan [:mapping :inferred-nullary-handlers] #{})
+        request-handler (inspector-lint-routes/verified-request-handler source plan)
         owner (case entity :fn :id :fn-version :fn-id)
         return-ids (case entity
                      :fn (set (keys origins))
@@ -468,7 +474,7 @@
             (cond-> (assoc (select-keys row [:id :constraint]) :input-type-fn-id (:input-type-fn-id row))
               (contains? proved row) (assoc :parent-ids (:parent-ids row))
               (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row))
-              (nullaries (owner row)) (assoc :lambda-params (:lambda-params row)))) rows)))
+              (or (nullaries (owner row)) (= request-handler (owner row))) (assoc :lambda-params (:lambda-params row)))) rows)))
 
 
 (defn- write-function-fields!
@@ -481,7 +487,7 @@
 
 (defn- write-plan!
   ([storage plan]
-   (write-plan! storage plan (when (some #(get-in plan [:mapping %]) [:registry-adoption :inspector-return])
+   (write-plan! storage plan (when (some #(get-in plan [:mapping %]) [:registry-adoption :inspector-return :inspector-lint-store])
                                (snapshot storage))))
   ([storage {:keys [changes additions] :as plan} source]
    (doseq [entity addition-order

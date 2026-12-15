@@ -26,6 +26,11 @@
          :_branch-policy-apply-set :_branch-propose-apply-set :_branch-archive-apply-set]))
 
 
+(def ^:private review-policy-commands
+  (mapv (partial ids/fn-id "app.branches")
+        [:_set-branch-review-policy-row :set-branch-review-policy! :_branch-rp-apply-set]))
+
+
 (def ^:private address (juxt :fn-id :scope-path :target-path))
 
 
@@ -92,7 +97,7 @@
 
 
 (defn- plan-commands
-  [index graph with-original trusted]
+  [index graph with-original trusted commands]
   (loop [[owner & more] commands current index changes []]
     (if owner
       (let [names (with-original #(:names (surface/surface-names owner graph)))
@@ -120,7 +125,7 @@
 
 
 (defn- additions
-  [source index changes]
+  [source index changes commands]
   (let [owners (into {} (map #(vector (get-in index [:fns % :input-type-fn-id]) %)) commands)
         history (group-by :fn-id (:fn-version source))
         stamp (fn [id]
@@ -143,8 +148,8 @@
 
 
 (defn- install
-  [source plan index changes]
-  (let [added (additions source index changes)
+  [source plan index changes commands]
+  (let [added (additions source index changes commands)
         ids (map :id (mapcat val added))
         used (set ids)
         moves (into {} (keep :move) changes)
@@ -169,7 +174,7 @@
 
 
 (defn- optional-fields
-  [graph index]
+  [graph index commands]
   (let [fields (:fields index)
         originals (for [owner commands
                         {:keys [slot-id]} (get-in graph [:fn-slots-by-fn owner])
@@ -185,15 +190,15 @@
 
 
 (defn- replay-group
-  [source plan {:keys [births graph latest cuts]} with-original trusted]
+  [source plan {:keys [births graph latest cuts]} with-original trusted commands]
   (let [birth (get births (first commands))]
     (prove! (and (pos-int? birth) (= #{birth} (set (map births commands))) (<= birth latest) (contains? cuts latest)
                  (= 1 (count (:branch source))) (nil? (get-in source [:branch 0 :base-branch-id]))
                  (empty? (:branch-merge source))))
     (let [index (ordinary/index-target ((revisions/structured-target-at source plan) latest) {})
-          changes (plan-commands index (graph latest) with-original trusted)
-          proposed (install source plan index changes)
-          fields (optional-fields (graph latest) index)
+          changes (plan-commands index (graph latest) with-original trusted commands)
+          proposed (install source plan index changes commands)
+          fields (optional-fields (graph latest) index commands)
           replacements (update-vals fields :id)
           candidate (defaults/install-defaults source proposed index fields)
           _ (prove! candidate)
@@ -218,19 +223,24 @@
       candidate)))
 
 
-(defn replay
-  "Restore the five command families together. Leave the entire plan untouched
-   on an occupied address, a changed history or a different public reader."
-  [source plan history with-original trusted]
+(defn- replay-candidate
+  [source history with-original trusted plan commands]
   (let [family (set commands)
         pending? (fn [{:keys [id code entity]}]
                    (and (= :fn entity) (= :rename-projection-required code) (family id)))]
     (if-not (and (:graph history) (= family (set (map :id (filter pending? (:exceptions plan))))))
       plan
       (try
-        (update (replay-group source plan history with-original trusted) :exceptions #(filterv (complement pending?) %))
+        (update (replay-group source plan history with-original trusted commands) :exceptions #(filterv (complement pending?) %))
         (catch clojure.lang.ExceptionInfo error
           (let [type (:type (ex-data error))]
             (if (or (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))
               plan
               (throw error))))))))
+
+
+(defn replay
+  "Restore each command group only when its addresses, history and public
+   readers agree. A rejected group leaves its own diagnoses open."
+  [source plan history with-original trusted]
+  (reduce (partial replay-candidate source history with-original trusted) plan [commands review-policy-commands]))

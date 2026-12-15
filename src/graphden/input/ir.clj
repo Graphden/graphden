@@ -860,6 +860,23 @@
                                   '{:coll [:union :null [:list a]]} '[:union :null a] #{}))))))
 
 
+(defn- untyped-sentinel-operand?
+  [analysis expressions scopes [scope path :as address] expected]
+  (when-let [side (and (= :keyword expected) (equal-fields path))]
+    (let [node (get-in analysis [:scopes (second scope)])
+          peer (if (= :a side) :b :a)
+          literal (get-in node [:bindings [scope [(ids/slot-id equal-id peer)]]])
+          input (get-in node [:bindings address])
+          source (list-domain/value-scope analysis expressions address)]
+      (and (empty? (:metadata-proofs node)) (= expected (:expected-type input))
+           (= [:value :any] ((juxt :mode :actual-type) (:reference input)))
+           (= {:kind :value :value :keep} (:expression literal))
+           (= {:mode :literal :actual-type :keyword} (:reference literal))
+           (list-domain/native? analysis scopes scope equal-id equal-args :bool #{})
+           (list-domain/native? analysis scopes source (ids/fn-id "core.logic" :const) '{:value a} 'a #{})
+           (= :any (get-in analysis [:scopes (second source) :signature :return]))))))
+
+
 (defn- literal-lookup-comparison-read-type
   [analysis expressions scopes [scope path :as address] expected]
   (when-let [side (and (types/primitive? expected) (equal-fields path))]
@@ -1285,6 +1302,7 @@
                             (zipmap/direct-lookup-read-type analysis expressions scopes address expected-type)))
                       (produced-vector-read-type analysis expressions scopes address expected-type)
                       (serialized-map-list-type analysis expressions scopes address expected-type)
+                      (when (untyped-sentinel-operand? analysis expressions scopes address expected-type) :any)
                       (literal-lookup-comparison-read-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)
                         (merge-in-map-read-type analysis expressions scopes closures address expected-type))

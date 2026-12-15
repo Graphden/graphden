@@ -940,6 +940,16 @@
       (is (= :any (comparison-read analysis expressions)))
       (is (nil? (comparison-read (assoc-in analysis [:scopes [picked] :signature :return] :text) expressions)))
       (is (nil? (comparison-read analysis (assoc-in expressions [address :binding-id] (random-uuid))))))
+    (let [constant (entry "core.logic" :const '{:value a} 'a)
+          analysis (-> graph
+                       (assoc-in [:scopes [picked] :signature-source] constant)
+                       (assoc-in [:scopes [] :bindings peer] (literal :keyword :keep)))
+          expressions {address {:op :invoke :scope getter :binding-id picked :target-id target}}
+          check #(#'ir/untyped-sentinel-operand? % expressions (assoc scopes getter constant) address :keyword)]
+      (is (check analysis))
+      (is (not (check (assoc-in analysis [:scopes [] :bindings peer] (literal :keyword :other)))))
+      (is (not (check (assoc-in analysis [:scopes [] :metadata-proofs] {:proof {:address address}}))))
+      (is (not (check (assoc-in analysis [:scopes [picked] :signature :return] :keyword)))))
     (doseq [[domain value] [[:text "known"] [:bool true] [:int 7] [:uuid (random-uuid)]]]
       (let [typed (-> graph
                       (assoc-in [:substitution (variables/type-in-scope scope 'a)] domain)

@@ -1,5 +1,5 @@
 (ns graphden.input.offline-operand-domains
-  "Restore authored JSON collection types erased from archived reference operands."
+  "Restore authored collection types erased from archived reference operands."
   (:require
     [graphden.input.binding-domains :as domains]
     [graphden.input.migration :as migration]
@@ -10,7 +10,6 @@
     [graphden.util.ns-path :as ns-path]))
 
 
-(def ^:private json-sequence [:list :jsonb])
 (def ^:private sequence-id (ids/primitive-fn-id :sequence))
 (def ^:private revision-stamp (juxt :branch-id :change-id :change-revision))
 
@@ -27,6 +26,17 @@
     (when (and canonical? definition (= parent (:fn-id definition) (:fn-id membership))
                (= slot-id (:id row) (:slot-id membership)))
       {:fn-id parent :name (:name definition) :type type :field-id slot-id :type-id (:type-fn-id row)})))
+
+
+(defn- fits-native-list?
+  [type {:keys [type-id] contract :type}]
+  (and (= sequence-id type-id) (types/list-type? type)
+       (not (types/type-any? (some-fn types/fn-type? types/type-var?) type))
+       (some (fn [arm]
+               (and (types/list-type? arm)
+                    (let [fit (types/unify arm type)]
+                      (and (map? fit) (types/subtype? type (types/resolve fit arm))))))
+             (or (types/union-members contract) [contract]))))
 
 
 (defn- claim

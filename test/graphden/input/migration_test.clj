@@ -27,16 +27,18 @@
 
 
 (deftest persist-and-restore-only-proved-nullary-handler-parameters
-  (let [[handler version other] (repeatedly 3 random-uuid)
+  (let [[handler version other descriptor] (repeatedly 4 random-uuid)
         plan {:mapping {:inferred-nullary-handlers #{handler}}}
         updates (partial #'offline/editable-function-fields plan)]
-    (is (= [{:id handler :lambda-params []} {:id other}]
-           (updates :fn [{:id handler :lambda-params []} {:id other :lambda-params ["request"]}])))
-    (is (= [{:id version :lambda-params []}]
+    (is (= [{:id handler :input-type-fn-id nil :lambda-params []}
+            {:id other :input-type-fn-id descriptor}]
+           (updates :fn [{:id handler :lambda-params []}
+                         {:id other :input-type-fn-id descriptor :lambda-params ["request"]}])))
+    (is (= [{:id version :input-type-fn-id nil :lambda-params []}]
            (updates :fn-version [{:id version :fn-id handler :lambda-params []}])))
-    (is (= [{:id handler :lambda-params nil}]
+    (is (= [{:id handler :input-type-fn-id nil :lambda-params nil}]
            (updates :fn [{:id handler}])))
-    (is (= [{:id version :lambda-params nil}]
+    (is (= [{:id version :input-type-fn-id nil :lambda-params nil}]
            (updates :fn-version [{:id version :fn-id handler :lambda-params nil}])))))
 
 

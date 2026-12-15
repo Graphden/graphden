@@ -607,6 +607,57 @@
   ([storage module ctx] (structured-bundle/install! storage module ctx)))
 
 
+(defn- structured-graph?
+  [fn-defs]
+  (when-not (and (vector? fn-defs) (every? #(and (map? %) (keyword? (:name %))
+                                                 (or (nil? (:namespace %)) (string? (:namespace %)))) fn-defs))
+    (throw (ex-info "Graph import requires a vector of named definitions"
+                    {:type :package-error/input-format :code :invalid-graph-bundle})))
+  (some structured-bundle/structured-definition? fn-defs))
+
+
+(defn preflight-graph-bundle!
+  "Check a graph import's structured bodies and owner identities. A nonempty
+   set of structured IDs excludes the entire bundle from identity adoption.
+   The writer rechecks this advisory result before installing any definition."
+  [storage fn-defs ctx]
+  (if (structured-graph? fn-defs)
+    (structured-bundle/preflight-graph! storage fn-defs ctx)
+    #{}))
+
+
+(defn- prepare-graph-legacy
+  "Parse the independent legacy declarations under the common graph lock.
+   A V1 parser cannot infer a V2 child's input contract. Reject cross-format
+   calls and synthetic owner collisions, including after anonymous ID remaps."
+  [storage legacy protected]
+  (input-format/require-legacy! {:fns legacy} "<graph>")
+  (let [{:keys [records] :as prepared} (fn-core/prepare-sync storage legacy)
+        guard (fn [storage rows]
+                (assert-legacy-owners! (assoc prepared :records rows))
+                (when (some (fn [{:keys [kind id parent-ids ref-fn-id resolver-fn-id]}]
+                              (or (and (= kind :fn) (protected id)) (some protected parent-ids)
+                                  (protected ref-fn-id) (protected resolver-fn-id))) rows)
+                  (throw (ex-info "Legacy records cannot target a structured graph declaration"
+                                  {:type :package-error/input-format :code :mixed-owner-reference})))
+                (refuse-bundle-rej! storage rows))]
+    (guard storage records)
+    (fn [namespaces]
+      (binding [fn-core/*before-write* guard]
+        (let [written (fn-core/write-records! storage records namespaces)]
+          (distinct (::fn-core/written-fn-ids (meta written))))))))
+
+
+(defn sync-graph-bundle!
+  "Import a whole graph's vector of definitions. A mixed import owns one
+   transaction and one namespace receipt. V2 children require explicit :bind
+   and may only bind local scalar literals on installed package primitives."
+  [storage fn-defs ctx]
+  (if (structured-graph? fn-defs)
+    (structured-bundle/install-graph! storage fn-defs ctx prepare-graph-legacy)
+    (sync-bundle! storage fn-defs)))
+
+
 (defn- ns-path-index
   "`{ns-id → dotted-path}` over storage's `:ns` rows (one read; a map, so
    it also calls as a resolver)."

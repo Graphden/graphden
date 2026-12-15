@@ -62,10 +62,8 @@
    A failed sync can leave partial namespace/function rows; callers that
    require compensation must track their own identities and clean up only
    those rows. Registry invalidation follows a successful sync.
-   Writes go through the SAME `sync-bundle!` the
-   package loader uses, so an AI's proposal or an imported bundle meets
-   the same constraints (cycles, name collisions, seals, type-check) as a
-   human's fns.edn. The two callers — the MCP `upsert-fn-defs` tool and
+   Writes go through the graph bundle writer. Both a proposal and an
+   imported bundle meet the ordinary name, seal and type-check rules. The two callers — the MCP `upsert-fn-defs` tool and
    the registry's bundle import — write to a NAMED branch while their
    request rides its own, so the sync's rich-type records are rebound to
    the TARGET's slice (else they land in, and via the sync world's
@@ -82,7 +80,7 @@
       #(recheck/call-with-ctx-slices
          target-ctx
          (fn []
-           (let [fn-ids (pkg-sync/sync-bundle! storage defs)]
+           (let [fn-ids (pkg-sync/sync-graph-bundle! storage defs target-ctx)]
              (exec-ctx/invalidate-graph-cache! target-ctx fn-ids)
              (recheck/record-imported-fn-types! target-ctx branch-id fn-ids)
              (when-let [router (br/current-router)]

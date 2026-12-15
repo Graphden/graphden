@@ -686,9 +686,12 @@
    not a re-loadable fn-def."
   ([storage] (export-graph storage identity))
   ([storage conceal]
-   (let [raw (read-graph storage)]
-     (records->fn-defs (rows->records (without-concealed-fns raw (conceal raw))
-                                      (ns-id->path-map storage))))))
+   (export-graph storage conceal (fn [definitions _ _] definitions)))
+  ([storage conceal finish]
+   (let [raw (read-graph storage)
+         visible (without-concealed-fns raw (conceal raw))
+         paths (ns-id->path-map storage)]
+     (finish (records->fn-defs (rows->records visible paths)) (:fns visible) paths))))
 
 
 (defn subtree-fn-ids

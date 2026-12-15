@@ -8,6 +8,7 @@
     [clojure.tools.logging :as log]
     [graphden.crud.entities :as entities]
     [graphden.crud.request :as request]
+    [graphden.executor.browser-source :as browser-source]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.defbase :refer [defbase]]
@@ -47,7 +48,14 @@
    export)."
   []
   (cr/record-effect! :db)
-  (export/export-graph (request/require-storage ctx) entities/apply-view-impl-filter))
+  (let [storage (request/require-storage ctx)]
+    (if (seq (:graphden.packages.owned/primitive-input-types (meta (:base-fns ctx))))
+      (browser-source/with-read-snapshot
+        storage
+        (fn [snapshot]
+          (export/export-graph snapshot entities/apply-view-impl-filter
+                               (partial structured/export-whole-definitions (assoc ctx :storage snapshot)))))
+      (export/export-graph storage entities/apply-view-impl-filter))))
 
 
 (defbase structured-export-fn-defs
@@ -639,7 +647,12 @@
    pull-after-push dedup). Returns the adopted names."
   [branch-id fn-defs]
   (cr/record-effect! :db)
-  (pkg-sync/adopt-bundle-identities! (branch-storage ctx branch-id) (vec fn-defs)))
+  (let [storage (branch-storage ctx branch-id)
+        definitions (vec fn-defs)
+        structured-owners (pkg-sync/preflight-graph-bundle! storage definitions ctx)]
+    (if (seq structured-owners)
+      []
+      (pkg-sync/adopt-bundle-identities! storage definitions))))
 
 
 (defbase prune-bundle-scope!

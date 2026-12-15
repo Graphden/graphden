@@ -19,11 +19,13 @@
     [graphden.input.storage :as input-storage]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
+    [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
+    [graphden.types.validator :as validator]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.core :as vs]))
 
@@ -49,13 +51,20 @@
   (ids/fn-id (namespace parent) parent))
 
 
+(defn structured-definition?
+  "Recognize structured syntax, including unsupported forms that must never
+   fall through to the legacy parser."
+  [definition]
+  (and (map? definition) (boolean (some #(contains? definition %) [:bind :input :configure :input-format]))))
+
+
 (defn registry-module
   "Recognize the existing Registry vector only by explicit structured syntax.
    This writer admits one namespace of direct children with external parents.
    Namespace relocation changes only the owner identities, never literal data."
   ([fns] (registry-module fns nil))
   ([fns relocate]
-   (when (some #(and (map? %) (some (partial contains? %) [:bind :input :configure :input-format])) fns)
+   (when (some structured-definition? fns)
      (let [path (:namespace (first fns))]
        (when-not (and (vector? fns) (string? path)
                       (every? #(and (map? %) (= path (:namespace %)) (map? (:bind %))
@@ -212,6 +221,102 @@
                                (select-keys (meta namespaces) [:created-namespaces]))))))
 
 
+(defn- check-graph-identities!
+  "Mixed imports never repoint or purge an identity before commit. Both
+   formats must match stored names, IDs and ownership in both directions."
+  [storage definitions protected]
+  (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
+        names (into {} (map (fn [{path :namespace fn-name :name}]
+                              [[(not-empty path) (name fn-name)] (ids/fn-id path fn-name)]))
+                    definitions)
+        by-name (sp/query-entities storage :fn {:name (vec (distinct (map second (keys names))))})
+        by-id (sp/read-entities storage :fn (vec (vals names)))]
+    (doseq [{:keys [id namespace-id name input-type-fn-id]} (concat by-name (vals by-id))
+            :let [expected (names [(paths namespace-id) name])]
+            :when (or expected (contains? by-id id))]
+      (when-not (and (= expected id) (or (nil? namespace-id) (contains? paths namespace-id))
+                     (= (contains? protected id) (some? input-type-fn-id)))
+        (reject! :owner-conflict)))))
+
+
+(defn- check-graph-module
+  [ctx storage {path :namespace :as source}]
+  (let [definitions (parse-module ctx storage source)
+        ids (mapv :fn-id definitions)
+        owners (sp/read-entities storage :fn ids)]
+    (when (or (some owned/owned-fn-id? ids) (legacy-body? storage ids))
+      (reject! :owner-conflict))
+    (doseq [{:keys [bindings contract]} definitions
+            binding bindings
+            :let [{:keys [target-path value]} (literal-row binding)]]
+      (validator/validate! (:type (descriptor/node-at contract target-path)) value))
+    (when (and (seq owners)
+               (not (complete? ctx storage (filterv #(contains? owners (:fn-id %)) definitions) owners path)))
+      (reject! :body-mismatch))
+    definitions))
+
+
+(defn- check-independent-legacy!
+  "Reserve both bare and qualified names before parsing V1. Otherwise a bare
+   keyword can be a literal on first import and a V2 call on retry. Only walk
+   actual reference positions, leaving explicit :value data untouched."
+  [structured legacy]
+  (when (some structured-definition? (parse/expand-inline-anons-in-module legacy))
+    (reject! :unsupported-inline-declaration))
+  (let [reserved (parse/name->id-index {} structured)
+        check-ref (fn [ref]
+                    (when (contains? reserved ref) (reject! :mixed-owner-reference))
+                    ref)]
+    (doseq [definition legacy]
+      (rebase/rewrite-references definition check-ref))))
+
+
+(defn- graph-plan
+  [storage fn-defs ctx]
+  (assert-authenticated!)
+  (let [{structured true legacy false} (group-by structured-definition? fn-defs)
+        ids (mapv #(ids/fn-id (:namespace %) (:name %)) fn-defs)
+        _ (when-not (= (count ids) (count (set ids))) (reject! :duplicate-owner))
+        batches (mapcat #(partition-all 128 %) (vals (group-by :namespace structured)))
+        modules (mapv (comp registry-module vec) batches)
+        _ (check-independent-legacy! structured legacy)
+        ctx (assoc ctx :storage storage)
+        definitions (into [] (mapcat #(check-graph-module ctx storage %)) modules)
+        protected (set (map :fn-id definitions))]
+    (check-graph-identities! storage fn-defs protected)
+    {:definitions definitions :protected protected :legacy legacy :declared ids}))
+
+
+(defn preflight-graph!
+  "Return structured IDs that must never undergo legacy identity adoption.
+   The result is advisory. Installation repeats all checks under the writer."
+  [storage fn-defs ctx]
+  (browser-source/with-read-snapshot storage #(:protected (graph-plan % fn-defs ctx))))
+
+
+(defn install-graph!
+  "Own one commit for a mixed graph. Prepare legacy records on the same
+   snapshot before creating any namespaces. The returned legacy writer
+   receives the common namespace map and returns all its written IDs."
+  [storage fn-defs ctx prepare-legacy]
+  (bind/with-input-write
+    storage
+    (fn [snapshot]
+      (let [{:keys [definitions protected legacy declared]} (graph-plan snapshot fn-defs ctx)
+            write-legacy (when (seq legacy) (prepare-legacy snapshot legacy protected))
+            namespaces (loader/sync-namespaces! snapshot (into #{} (keep :namespace) fn-defs))
+            ctx (assoc ctx :storage snapshot)
+            installed (mapv (fn [definition]
+                              (let [id (get namespaces (:namespace definition))]
+                                (when-not (uuid? id) (reject! :namespace-refused))
+                                (install-definition! ctx snapshot id definition)))
+                            definitions)
+            written (if write-legacy (into installed (write-legacy namespaces)) installed)]
+        (when-not (every? (set written) declared) (reject! :incomplete-receipt))
+        (with-meta (into declared (remove (set declared)) written)
+          (select-keys (meta namespaces) [:created-namespaces]))))))
+
+
 (defn- export-binding
   [frozen graph owner contract raw]
   (let [row (or (structured/own-command-row owner raw) (reject! :unsupported-export-binding))
@@ -262,6 +367,21 @@
               by-name)))))
 
 
+(defn- export-children
+  [{:keys [storage] :as ctx} definitions owners paths]
+  (assert-authenticated!)
+  (let [frozen (view/collect-roots storage (vals owners) (tenancy/browser-source-policy storage))
+        by-owner (group-by :fn-id (vals (:bindings frozen)))
+        indexed (assoc frozen :bindings by-owner)
+        result (mapv (fn [{path :namespace :keys [name] :as definition}]
+                       (if-let [owner (when (keyword? name) (owners [path (clojure.core/name name)]))]
+                         (export-child ctx storage paths (view/collect-frozen owner indexed) owner definition)
+                         definition))
+                     definitions)]
+    (registry-module result)
+    result))
+
+
 (defn export-definitions
   "Encode structured bodies from one authorized snapshot before publishing."
   [ctx definitions]
@@ -271,20 +391,43 @@
       (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
             owners (export-owners storage definitions paths)]
         (if (seq owners)
-          (do
-            (assert-authenticated!)
-            (let [ctx (assoc ctx :storage storage)
-                  frozen (view/collect-roots storage (vals owners) (tenancy/browser-source-policy storage))
-                  by-owner (group-by :fn-id (vals (:bindings frozen)))
-                  indexed (assoc frozen :bindings by-owner)
-                  result (mapv (fn [{:keys [namespace name] :as definition}]
-                                 (if-let [owner (when (keyword? name) (owners [namespace (clojure.core/name name)]))]
-                                   (export-child ctx storage paths (view/collect-frozen owner indexed) owner definition)
-                                   definition))
-                               definitions)]
-              (registry-module result)
-              result))
+          (export-children (assoc ctx :storage storage) definitions owners paths)
           definitions)))))
+
+
+(defn- definition-key
+  [{path :namespace :keys [name]}]
+  [path (some-> name clojure.core/name)])
+
+
+(defn- export-whole-batch
+  [ctx paths definitions entries]
+  (let [owners (into {}
+                     (map (fn [[key rows]]
+                            (when-not (and (= 1 (count rows)) (= 1 (count (definitions key))))
+                              (reject! :ambiguous-export-owner))
+                            [key (:id (first rows))]))
+                     entries)
+        selected (mapv (comp first definitions key) entries)]
+    (map (juxt definition-key identity) (export-children ctx selected owners paths))))
+
+
+(defn export-whole-definitions
+  "Encode authorable structured children in an already authorized graph snapshot.
+   The caller supplies the same visible rows used to build the legacy envelope."
+  [ctx definitions fn-rows paths]
+  (let [primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
+        authorable (filter (fn [{:keys [id parent-ids input-type-fn-id]}]
+                             (and input-type-fn-id (= 1 (count parent-ids))
+                                  (= input-type-fn-id (primitive-types (first parent-ids)))
+                                  (not (owned/owned-fn-id? id))))
+                           fn-rows)
+        visible-owners (group-by (fn [{:keys [namespace-id name]}] [(paths namespace-id) name]) authorable)
+        definitions-by-name (group-by definition-key definitions)
+        namespaces (group-by (comp first key) visible-owners)
+        batches (mapcat #(partition-all 128 %) (vals namespaces))
+        replacements (into {} (mapcat (partial export-whole-batch ctx paths definitions-by-name)) batches)]
+    (mapv (fn [definition] (get replacements (definition-key definition) definition)) definitions)))
 
 
 (defn- replacement-map

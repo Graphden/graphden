@@ -74,3 +74,59 @@
       (is (= before (versions)))
       (is (empty? (sp/query-entities storage :binding {:fn-id owner})))
       (is (empty? (sp/query-entities storage :binding-list-item {}))))))
+
+
+(deftest mixed-graph-install-owns-one-commit-test
+  (let [storage (setup/create-versioned-test-storage)
+        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
+        token (str (random-uuid))
+        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
+        request {:headers {"authorization" (str "Bearer " token)}}
+        graph [{:namespace "archive" :name :label :type {:label :text}}
+               (assoc profile :namespace "people")
+               (assoc profile :namespace "guests" :bind {})]
+        [legacy bound free] (mapv #(ids/fn-id (:namespace %) (:name %)) graph)
+        run #(principal/with-standalone-request ctx request %)
+        preflight #(run (fn [] (sync/preflight-graph-bundle! storage % ctx)))
+        install #(run (fn [] (sync/sync-graph-bundle! storage % ctx)))
+        created #(sp/query-entities storage :ns {:name ["archive" "people" "guests"]})]
+    (testing "read-only preflight accepts literal and free children and rejects unsupported forms"
+      (is (= #{bound free} (preflight graph)))
+      (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [2 :bind :profile :name] [:ref :people/ada]))))
+      (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [0 :args :x] profile))))
+      (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [0 :args :x] :ada))))
+      (is (= #{bound free} (preflight (assoc-in graph [0 :args :x] {:value :ada}))))
+      (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in graph [2 :bind :profile :name] [:value 42]))))
+      (is (thrown? clojure.lang.ExceptionInfo (install (conj graph (assoc (first graph) :namespace "people" :name :ada)))))
+      (is (empty? (created))))
+    (testing "a denial after both children are visible rolls back the complete import"
+      (let [denied? (atom false)
+            deny-second (fn [{:keys [storage]} id]
+                          (when (and (#{bound free} id) (= 2 (count (sp/read-entities storage :fn [bound free]))))
+                            (reset! denied? true)
+                            (throw (ex-info "Second owner denied" {:type :authz/forbidden}))))]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (run #(sync/sync-graph-bundle! storage graph (assoc ctx :execute-guard deny-second)))))
+        (is @denied?)
+        (is (empty? (created)))
+        (is (empty? (sp/read-entities storage :fn [legacy bound free])))
+        (is (empty? (sp/query-entities storage :input-binding {:fn-id bound})))))
+    (testing "one receipt covers both formats and a retry creates no namespaces"
+      (let [receipt (install graph)
+            retry (install graph)]
+        (is (= [legacy bound free] receipt retry))
+        (is (= #{"archive" "people" "guests"} (set (map :name (:created-namespaces (meta receipt))))))
+        (is (empty? (:created-namespaces (meta retry))))
+        (is (= ["Ada"] (mapv :value (sp/query-entities storage :input-binding {:fn-id bound}))))
+        (is (empty? (sp/query-entities storage :input-binding {:fn-id free})))))
+    (testing "a legacy name claimed after preflight cannot trigger adoption or a duplicate"
+      (let [next-graph (assoc-in graph [0 :name] :other)
+            fresh (ids/fn-id "archive" :other)]
+        (is (= #{bound free} (preflight next-graph)))
+        (let [existing (sp/create-entity storage :fn {:id (random-uuid) :name "other"
+                                                      :namespace-id (:namespace-id (sp/read-entity storage :fn legacy))})]
+          (is (thrown? clojure.lang.ExceptionInfo (preflight next-graph)))
+          (is (thrown? clojure.lang.ExceptionInfo (install next-graph)))
+          (is (nil? (sp/read-entity storage :fn fresh)))
+          (is (= "other" (:name (sp/read-entity storage :fn (:id existing))))))))))

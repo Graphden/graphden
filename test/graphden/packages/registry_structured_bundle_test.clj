@@ -184,7 +184,8 @@
       (binding [tenancy/*seams-override* (atom (tenancy/seams-isolation-seed))]
         (tenancy/install-org-cap-fn! (constantly true))
         (is (zero? (rewrite ctx old)))
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"reference enumeration" (rewrite ctx new))))
+        (is (= :authz/forbidden (try (rewrite ctx new)
+                                     (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))
       (is (= before (winner edge))))
     (testing "a different residual contract cannot be substituted"
       (is (thrown? clojure.lang.ExceptionInfo (rewrite ctx changed)))

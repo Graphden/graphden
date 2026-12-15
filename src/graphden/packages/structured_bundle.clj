@@ -235,28 +235,45 @@
    preserve the public input contract. A missing successor is never a no-op."
   [storage replacements old]
   (let [new (or (get replacements old) (reject! :missing-successor))
-        owners (sp/read-entities storage :fn [old new])
-        contract #(select-keys (get owners %) [:parent-ids :input-type-fn-id])
-        rows (group-by :fn-id (sp/query-entities storage :input-binding {:fn-id [old new]}))]
+        frozen (view/collect-roots storage [old new] (tenancy/browser-source-policy storage))
+        contract #(select-keys (get-in frozen [:fns %]) [:parent-ids :input-type-fn-id])
+        rows (group-by :fn-id (vals (:bindings frozen)))]
     (when-not (and (not (legacy-body? storage [old]))
                    (= (contract old) (contract new))
                    (= (literal-shape old (rows old)) (literal-shape new (rows new))))
       (reject! :incompatible-successor))))
 
 
+(defn- reference-edges
+  [storage root targets]
+  (let [base (vs/unwrap storage)
+        ops (authority/operations base)
+        read-refs (:package-references ops)]
+    (cond
+      (fn? read-refs)
+      (let [branch (vs/current-branch-id storage)
+            scope {:operation :package-references :root root :targets targets}]
+        (authority/call base branch scope #(read-refs base branch root targets)))
+
+      (or ops (tenancy/tenancy-addon-active?) (not (tenancy/current-platform-tier?)))
+      (throw (ex-info "Structured reference enumeration is unavailable" {:type :authz/forbidden}))
+
+      :else (sp/query-entities storage :input-binding {:ref-fn-id targets}))))
+
+
 (defn- project-references
-  [storage namespaces targets]
-  (when (seq targets)
-    (let [query {:ref-fn-id targets}
-          refs (sp/query-entities storage :input-binding query)
-          owners (sp/read-entities storage :fn (mapv :fn-id refs))]
-      (when (some #(seq (sp/query-entities storage % query)) [:binding :binding-list-item])
-        (reject! :unsupported-legacy-reference))
-      (filterv (fn [{:keys [fn-id]}]
-                 (let [path (get namespaces (:namespace-id (get owners fn-id)))]
-                   (when (str/blank? path) (reject! :unknown-reference-owner))
-                   (not (str/includes? path "@"))))
-               refs))))
+  [storage namespaces root targets]
+  (when (empty? targets) (reject! :missing-source))
+  (let [query {:ref-fn-id targets}
+        refs (reference-edges storage root targets)
+        owners (sp/read-entities storage :fn (mapv :fn-id refs))]
+    (when (some #(seq (sp/query-entities storage % query)) [:binding :binding-list-item])
+      (reject! :unsupported-legacy-reference))
+    (filterv (fn [{:keys [fn-id]}]
+               (let [path (get namespaces (:namespace-id (get owners fn-id)))]
+                 (when (str/blank? path) (reject! :unknown-reference-owner))
+                 (not (str/includes? path "@"))))
+             refs)))
 
 
 (defn- reference-commands
@@ -268,7 +285,7 @@
                              namespaces)
         _ (when (empty? old-namespaces) (reject! :missing-source))
         targets (mapv :id (sp/query-entities storage :fn {:namespace-id old-namespaces}))
-        refs (project-references storage namespaces targets)]
+        refs (project-references storage namespaces old-root targets)]
     (doseq [old (distinct (map :ref-fn-id refs))]
       (check-replacement! storage replacements old))
     (mapv (fn [{:keys [fn-id id ref-fn-id]}]
@@ -277,11 +294,8 @@
 
 
 (defn rewrite-references!
-  "Repoint project references to a verified materialization. A tenant
-   source read is owner-scoped and cannot enumerate reverse references."
+  "Repoint project references to a verified materialization under the
+   branch writer. Decorated storage must authorize the reverse lookup."
   [ctx source old-root old-path]
   (assert-authenticated!)
-  (when (or (tenancy/tenancy-addon-active?) (not (tenancy/current-platform-tier?))
-            (authority/operations (vs/unwrap (:storage ctx))))
-    (throw (ex-info "Structured reference enumeration is unavailable" {:type :authz/forbidden})))
   (change/retarget-references! ctx (partial reference-commands ctx source old-root old-path)))

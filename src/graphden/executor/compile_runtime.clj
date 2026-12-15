@@ -1520,6 +1520,17 @@
        result))))
 
 
+(defn check-effect!
+  "Check the active effect allowance without recording an execution."
+  [category]
+  (when (and *allowed-effects* (not (contains? *allowed-effects* category)))
+    (throw (ex-info (str "Forbidden effect: " category
+                         " (allowed: " *allowed-effects* ")")
+                    {:type :execution/forbidden-effect
+                     :effect category
+                     :allowed *allowed-effects*}))))
+
+
 (defn record-effect!
   "Record that the calling impl is about to perform an effect of
    `category`. The vocabulary in use across the package layer is
@@ -1534,12 +1545,7 @@
    gate when unrestricted. Tracing into `*effect-trace*` is a no-op
    outside an execution trace context."
   [category]
-  (when (and *allowed-effects* (not (contains? *allowed-effects* category)))
-    (throw (ex-info (str "Forbidden effect: " category
-                         " (allowed: " *allowed-effects* ")")
-                    {:type :execution/forbidden-effect
-                     :effect category
-                     :allowed *allowed-effects*})))
+  (check-effect! category)
   (when *effect-trace*
     (swap! *effect-trace* conj category)))
 

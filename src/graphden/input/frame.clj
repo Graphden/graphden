@@ -42,7 +42,9 @@
                                  [name (delay (when (get-in frame [:present address])
                                                 @(get-in frame [:cells address])))]))) argument-paths)
                (legacy-arguments frame scope argument-paths))]
-    (impl args ctx)))
+    (impl args (cond-> ctx
+                 (contains? (get-in frame [:ir ::memo/registry-reads]) scope)
+                 (assoc ::executor/registry-version-reads (:registry-version-reads frame))))))
 
 
 (declare ^:private instantiate-frame ^:private invoke-frame)
@@ -227,13 +229,14 @@
                                       (if-let [check (get validators address)] (check value) value)))]
                    [address (input/field-cell read-value)]))
           cells (into (:cells inherited {}) (map cell) presence-program)
-          frame {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
-                 :input-sources (into (:input-sources inherited {}) input-sources)
-                 :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
-                 :invocation-local-memo? (:invocation-local-memo? parent)
-                 :lifetime (if parent (:lifetime parent)
-                               (when (seq (:closures ir))
-                                 {:thread (Thread/currentThread) :open? (volatile! true)}))}
+          frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
+                         :input-sources (into (:input-sources inherited {}) input-sources)
+                         :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
+                         :invocation-local-memo? (:invocation-local-memo? parent)
+                         :lifetime (if parent (:lifetime parent)
+                                       (when (seq (:closures ir))
+                                         {:thread (Thread/currentThread) :open? (volatile! true)}))}
+                  (some (or (::memo/registry-reads ir) #{}) scopes) (assoc :registry-version-reads (volatile! {})))
           frame (if (:invocation-local-memo? frame)
                   frame
                   (assoc frame :input-keys (if parent

@@ -1,11 +1,68 @@
 (ns graphden.input.query-request-memo-test
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.crud.entities :as entities]
+    [graphden.executor.compile-runtime :as executor]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
     [graphden.input.memo :as memo]
+    [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
+
+
+(deftest ^:serial install-version-reads-require-the-owned-recursive-scope
+  (let [root (ids/fn-id "app.registry" :api-packages-install)
+        step (ids/fn-id "app.registry" :_inst-step)
+        query (ids/fn-id "web.crud" :query-entities)
+        [invoke-step invoke-query outside-query field] (repeatedly 4 random-uuid)
+        callback [[root []] [field]]
+        frame [root [invoke-step]]
+        eligible [root [invoke-step invoke-query]]
+        other [root [outside-query]]
+        args {:entity-type :text :where [:map :keyword :any]}
+        paths (into {} (map #(vector % [(ids/slot-id query %)])) (keys args))
+        native {:base-fn-id query :argument-paths paths
+                :root-entry {:fn-id query :namespace "web.crud" :name :query-entities :args args
+                             :return [:list [:map :keyword :any]] :effects #{:db}}}
+        plan {:scopes {eligible native other native}
+              :closures {callback {:scope frame :recursive-parameters? true}}
+              :expressions {callback {:target-id step}
+                            [eligible (:entity-type paths)] {:op :literal :value "package-version"}
+                            [other (:entity-type paths)] {:op :literal :value "package-version"}}}
+        analysis {:fn-id root :scopes {(second eligible) {:signature-source native}
+                                       (second other) {:signature-source native}}}
+        selected (fn [body] (::memo/registry-reads (memo/with-query-read-keys body analysis)))]
+    (with-redefs [owned/owned-fn-id? #{root step}]
+      (is (= #{eligible} (selected plan)))
+      (is (nil? (selected (assoc-in plan [:closures callback :recursive-parameters?] false))))
+      (is (nil? (selected (assoc-in plan [:expressions [eligible (:entity-type paths)] :value] "package-install")))))
+    (with-redefs [owned/owned-fn-id? #{root}]
+      (is (nil? (selected plan))))))
+
+
+(deftest ^:serial repeated-version-lookups-keep-the-effect-check-and-frame-boundary
+  (let [query (get-in (loader/load-packages ["web"]) [:base-fn-defs :query-entities :impl])
+        read {:entity-type "package-version" :where {:name "example" :version "1.0.0"}}
+        calls (atom [])
+        effects (atom [])
+        one {::executor/registry-version-reads (volatile! {})}
+        two {::executor/registry-version-reads (volatile! {})}]
+    (with-redefs [entities/list-entities (fn [type where _]
+                                           (swap! calls conj [type where])
+                                           [{:version (:version where)}])]
+      (binding [executor/*allowed-effects* #{:db} executor/*effect-trace* effects]
+        (is (= [{:version "1.0.0"}] (query read one) (query read one)))
+        (is (= [[:db] [["package-version" (:where read)]]] [@effects @calls]))
+        (is (= [{:version "1.0.0"}] (query read two)))
+        (is (= [:db :db] @effects))
+        (is (= [{:version "1.1.0"}] (query (assoc-in read [:where :version] "1.1.0") one)))
+        (is (= [:db :db :db] @effects)))
+      (binding [executor/*allowed-effects* #{} executor/*effect-trace* effects]
+        (is (= :execution/forbidden-effect
+               (try (query read one) (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
+        (is (= [:db :db :db] @effects)))
+      (is (= 3 (count @calls))))))
 
 
 (deftest request-entity-lookup-keys-use-the-owning-invocation

@@ -43,8 +43,21 @@
 
 (defbase query-entities-fn
   [entity-type where]
-  (cr/record-effect! :db)
-  (entities/list-entities entity-type where ctx))
+  (let [read! (fn [] (cr/record-effect! :db) (entities/list-entities entity-type where ctx))]
+    (if-let [reads (:graphden.executor.compile-runtime/registry-version-reads ctx)]
+      (do
+        (cr/check-effect! :db)
+        (let [fields (when (map? where) (set (keys where)))]
+          (if (and (= "package-version" entity-type) (#{#{:name} #{:name :version}} fields)
+                   (every? string? (vals where)))
+            (let [key (select-keys where fields)]
+              (if-let [cached (find @reads key)]
+                (val cached)
+                (let [rows (read!)]
+                  (vswap! reads assoc key rows)
+                  rows)))
+            (read!))))
+      (read!))))
 
 
 (defbase create-entity-fn

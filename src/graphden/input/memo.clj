@@ -17,6 +17,7 @@
     [graphden.input.runtime :as input]
     [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes])
@@ -168,6 +169,29 @@
     (arguments target 128)))
 
 
+(defn- registry-version-read-scopes
+  ;; The owned install loop resolves within one frame. A remote mirror
+  ;; steps into a new frame before it can read the newly published version.
+  [{:keys [closures expressions scopes]} analysis]
+  (when (and (= (ids/fn-id "app.registry" :api-packages-install) (:fn-id analysis))
+             (owned/owned-fn-id? (:fn-id analysis)))
+    (let [fix (ids/fn-id "app.registry" :_inst-step)
+          query (ids/fn-id "web.crud" :query-entities)
+          handlers (into #{} (keep (fn [[address {:keys [scope recursive-parameters?]}]]
+                                     (when (and recursive-parameters? (= fix (:target-id (expressions address)))) scope))) closures)]
+      (when (owned/owned-fn-id? fix)
+        (into #{}
+              (keep (fn [[scope {:keys [argument-paths]}]]
+                      (when (and (some #(inside? % scope) handlers)
+                                 (= {:op :literal :value "package-version"}
+                                    (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
+                                 (list-domain/native? analysis scopes scope query
+                                                      {:entity-type :text :where [:map :keyword :any]}
+                                                      [:list [:map :keyword :any]] #{:db}))
+                        scope)))
+              scopes)))))
+
+
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
@@ -186,10 +210,12 @@
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
         test-runs (test-run/reads plan analysis)
+        registry-reads (registry-version-read-scopes plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
                (seq history-reads) (assoc ::history-reads history-reads)
                (seq branch-operations) (assoc ::branch-operations branch-operations)
-               (seq test-runs) (assoc ::test-runs test-runs))]
+               (seq test-runs) (assoc ::test-runs test-runs)
+               (seq registry-reads) (assoc ::registry-reads registry-reads))]
     (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
       (assoc plan :query-read-keys
              (into {} (keep (fn [[scope {:keys [argument-paths]}]]

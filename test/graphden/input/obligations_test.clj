@@ -122,7 +122,7 @@
     (let [lookup-domain '[:union :null [:list :any] [:map a :any] [:set :any]]]
       (doseq [types [[:sequence lookup-domain] [lookup-domain :sequence]]]
         (is (= [:sequence] (mapv :expected-type (:obligations (separate types)))))))
-    (doseq [broad [[:list :any] [:union :null [:list :any]]]
+    (doseq [broad [:sequence [:list :any] [:union :null [:list :any]]]
             types [[narrow broad] [broad narrow]]]
       (is (= [narrow] (mapv :expected-type (:obligations (separate types))))))
     (doseq [other [[:list :text] [:list :keyword] '[:list a]]]

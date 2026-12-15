@@ -154,6 +154,9 @@
       ;; elements. That proves a broad union's unrestricted list arm too.
       (and (= :field-read trigger) (untyped-list-types narrow)
            (or (= :sequence broad) (check-implies? [:list :any] broad)))
+      ;; Keep the element guard. Both validators require a sequential value.
+      (and (= :field-read trigger) (= :sequence broad) (types/list-type? narrow)
+           (not (types/type-any? types/type-var? narrow)))
       (and (= :field-read trigger) (projected-unary-check-implies? graph address narrow broad))
       (when (and (types/union-type? broad)
                  (or (= :field-read trigger)

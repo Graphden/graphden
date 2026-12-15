@@ -20,20 +20,33 @@
   (when (empty? others) value))
 
 
+(defn- declared-argument
+  [canonical-fields definitions parent slot-id]
+  (let [{:keys [canonical? row membership type]} (canonical-fields slot-id)
+        definition (definitions parent)]
+    (when (and canonical? definition (= parent (:fn-id definition) (:fn-id membership))
+               (= slot-id (:id row) (:slot-id membership)))
+      {:fn-id parent :name (:name definition) :type type :field-id slot-id :type-id (:type-fn-id row)})))
+
+
 (defn- claim
-  [{:keys [definitions fns fields trusted paths by-id]} {:keys [fn-id slot-id ref-fn-id id] :as writer}]
+  [{:keys [definitions fns fields trusted paths by-id canonical-fields]} {:keys [fn-id slot-id ref-fn-id id] :as writer}]
   (let [definition (definitions fn-id)
         name (some-> (get-in fields [slot-id :name]) keyword)
         spec (get-in definition [:args name])
         function (fns fn-id)
         parent (only (:parent-ids function))
         signature (get-in trusted [parent :signature])
-        physical (get-in signature [:physical-abi :arguments name])
+        argument (if canonical-fields
+                   (when-not signature (declared-argument canonical-fields definitions parent slot-id))
+                   (merge (get-in signature [:physical-abi :arguments name])
+                          (select-keys signature [:fn-id :name])
+                          {:type (get-in signature [:args name])}))
         row (by-id id)]
-    (when (and (map? spec) (uuid? ref-fn-id) (= json-sequence (:type spec) (get-in signature [:args name]))
-               (= sequence-id (:type-override-fn-id writer) (:type-id physical))
-               (keyword? (:ref spec)) (= parent (:fn-id signature))
-               (= slot-id (:field-id physical)) (= (:parent definition) (:name signature))
+    (when (and (map? spec) (uuid? ref-fn-id) (= json-sequence (:type spec) (:type argument))
+               (= sequence-id (:type-override-fn-id writer) (:type-id argument))
+               (keyword? (:ref spec)) (= parent (:fn-id argument))
+               (= slot-id (:field-id argument)) (= (:parent definition) (:name argument))
                (= (:namespace definition) (paths (:namespace-id function)))
                (= [id fn-id [] [slot-id] "ref" ref-fn-id sequence-id]
                   ((juxt :id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id) row))
@@ -73,12 +86,13 @@
 
 (defn replay
   "Recover complete authored operand annotations with unchanged binding and version IDs."
-  [source plan {:keys [declarations prepared]} trusted]
+  [source plan {:keys [declarations prepared fields]} trusted & [{:keys [graph-arguments?]}]]
   (let [[branch & siblings] (:branch source)]
     (if (and (uuid? (:id branch)) (empty? siblings) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
       (let [target (ordinary/index-target source plan)
             context (assoc target :definitions (into {} (map (juxt :fn-id identity)) declarations)
-                           :paths (ns-path/path-map (:ns source)) :trusted trusted)
+                           :paths (ns-path/path-map (:ns source)) :trusted trusted
+                           :canonical-fields (when graph-arguments? fields))
             candidates (into [] (keep (partial claim context)) (:binding source))]
         (if (seq candidates)
           (let [parsed (parse/parse-prepared-module (assoc prepared :fn-defs (vec (distinct (map :definition candidates)))))

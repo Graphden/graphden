@@ -960,3 +960,73 @@
                              (every? #(not-any? :required-now? (public %)) closed-owners))
                     candidate))))))
         plan)))
+
+
+(defn- absent-child-attrs
+  [graph owner attrs children hiccup]
+  (let [attribute (get-in graph [:binding-by-fn-slot [owner attrs]])
+        list-row (get-in graph [:binding-by-fn-slot [owner children]])
+        candidates (into {}
+                         (keep (fn [{:keys [id ref-fn-id]}]
+                                 (when (and (= [hiccup] (get-in graph [:fn-map ref-fn-id :parent-ids]))
+                                            (nil? (get-in graph [:binding-by-fn-slot [ref-fn-id attrs]])))
+                                   [[id] ref-fn-id])))
+                         (get-in graph [:items-by-binding (:id list-row)]))]
+    (when (and (map? (:value attribute)) (true? (:value-present attribute)) (:list-append list-row) (seq candidates))
+      (let [names (:accepted (surface/surface-names owner graph))
+            entries (surface/surface-entries owner graph)
+            trace (fn [arguments]
+                    (let [{:keys [complete? reads]} (routes/forwarding-origin-index graph owner (surface/translate-arguments entries arguments))]
+                      (when complete?
+                        (into #{}
+                              (keep (fn [{:keys [reader origin]}]
+                                      (let [{:keys [uses slot-id fn-id callbacks item-id]} reader]
+                                        (when (and (= :absent (:kind origin)) (= attrs slot-id) (= fn-id (candidates uses))
+                                                   (empty? callbacks) (nil? item-id))
+                                          uses)))) reads))))
+            missing (when-not (names :attrs) (trace {}))]
+        (when (and (seq missing) (= (set (keys candidates)) missing)
+                   (= missing (trace (zipmap (sort names) (repeatedly #(Object.))))))
+          missing)))))
+
+
+(defn replay-omitted-hiccup-attributes
+  "Keep omitted child attributes local when the parent has its own attribute map."
+  [source plan {:keys [graph latest cuts]} trusted]
+  (let [hiccup (ids/fn-id "web.html" :hiccup)
+        signature (get-in trusted [hiccup :signature])
+        attrs (ids/slot-id hiccup :attrs)
+        children (ids/slot-id hiccup :children)
+        [branch & siblings] (:branch source)]
+    (if (and graph (uuid? (:id branch)) (empty? siblings) (nil? (:base-branch-id branch)) (empty? (:branch-merge source))
+             (= [hiccup #{} [:union :null [:map [:union :keyword :text] :any]]]
+                [(:fn-id signature) (:effects signature) (get-in signature [:args :attrs])]))
+      (let [original (graph latest)
+            stamps (group-by :fn-id (:fn-version source))
+            kinds [:input-binding :input-binding-version]
+            target (migration/target-snapshot (select-keys source kinds)
+                                              (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
+            emitted (into {} (map (juxt :id identity)) (:input-binding target))
+            occupied (into #{} (map address) (:input-binding target))
+            original-lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+            list-uses (scoped/list-uses source emitted original-lists (:id branch))]
+        (reduce (fn [current {:keys [id parent-ids]}]
+                  (let [[stamp & later] (stamps id)]
+                    (if (and (= [hiccup] parent-ids) stamp (empty? later) (= (:id branch) (:branch-id stamp))
+                             (nil? (:deleted-at stamp)))
+                      (if-let [sites (absent-child-attrs original id attrs children hiccup)]
+                        (if (and (every? list-uses (map first sites))
+                                 (every? #(= sites (absent-child-attrs (graph %) id attrs children hiccup))
+                                         (subseq cuts >= (:change-revision stamp))))
+                          (let [rows (mapv (fn [site]
+                                             (let [[scope path] (scoped/replay-address list-uses [site [attrs]])]
+                                               {:id (migration/derived-id :archived-hiccup-omitted-attributes id scope)
+                                                :fn-id id :scope-path scope :target-path path
+                                                :expression-kind "value" :value-present true :value nil})) (sort sites))]
+                            (if (some (comp occupied address) rows)
+                              current
+                              (install-projections current target rows [stamp])))
+                          current)
+                        current)
+                      current))) plan (sort-by :id (vals (:fn-map original)))))
+      plan)))

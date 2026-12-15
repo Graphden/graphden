@@ -1,0 +1,174 @@
+(ns graphden.input.offline-registry-update
+  "Replay the original materialization, pin and receipt readers of Registry updates."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as projections]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
+
+
+(def ^:private registry (partial ids/fn-id "app.registry"))
+(def ^:private pin-receipt (registry :package-pin-receipt))
+(def ^:private pin-writer (registry :_package-pin-row))
+(def ^:private package-name (ids/slot-id pin-receipt :pkg-name))
+(def ^:private result-reader (registry :_package-panel-receipt-json))
+(def ^:private json-data (ids/slot-id (ids/fn-id "core.system" :to-json-string) :data))
+
+
+(defn- only
+  [[value & others]]
+  (when (empty? others) value))
+
+
+(defn- address
+  [{:keys [fn-id scope-path target-path]}]
+  [[fn-id scope-path] target-path])
+
+
+(defn- project
+  [{:keys [list-uses]} owner source {:keys [uses slot-id]}]
+  (let [[scope path] (scoped/replay-address list-uses [uses [slot-id]])]
+    {:id (migration/derived-id :archived-registry-update-reader owner scope path)
+     :fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+     :projection-scope-path [] :projection-path [source] :value-present false}))
+
+
+(defn- supplied-readers
+  [owner receiver names graph]
+  (let [markers (zipmap (sort names) (repeatedly #(Object.)))
+        entries (surface/surface-entries owner graph)
+        supplied (surface/translate-arguments entries markers)
+        trace (routes/forwarding-origin-index graph owner supplied)
+        readers (for [{:keys [reader origin]} (:reads trace)
+                      [name mark] markers
+                      :when (identical? mark (:value origin))]
+                  [name reader])]
+    (when (and (:complete? trace) (= names (:accepted (surface/surface-names owner graph)))
+               (= names (set (map first readers)))
+               (every? (fn [[name {:keys [fn-id slot-id uses callbacks item-id] :as reader}]]
+                         (and (= receiver fn-id) (= (ids/slot-id receiver name) slot-id)
+                              (seq uses) (empty? callbacks) (nil? item-id)
+                              (= #{slot-id} (routes/native-reader-slots graph reader)))) readers))
+      (set readers))))
+
+
+(defn- stable
+  [{:keys [graph latest cuts]} stamp prove]
+  (when-let [value (prove (graph latest))]
+    (when (and stamp (every? #(= value (prove (graph %))) (subseq cuts >= (:change-revision stamp))))
+      value)))
+
+
+(defn- declared-projections
+  [{:keys [index history stamps] :as ctx} owner receiver names]
+  (let [input (get-in index [:fns owner :input-type-fn-id])
+        members (into #{} (map :slot-id) (get-in index [:members input]))
+        fields (into {} (map #(vector % (ids/slot-id owner %))) names)
+        stamp (only (get-in stamps [:functions owner]))]
+    (when (and stamp (nil? (:deleted-at stamp)) (= (:branch stamps) (:branch-id stamp))
+               (every? members (vals fields)))
+      (when-let [readers (stable history stamp (partial supplied-readers owner receiver names))]
+        {:stamp stamp :rows (mapv (fn [[name reader]] (project ctx owner (fields name) reader))
+                                  (sort-by (comp :uses second) readers))}))))
+
+
+(defn- writer-reads
+  [owner name graph]
+  (let [row (only (filter #(= name (get-in graph [:slot-map (:slot-id %) :name])) (get-in graph [:bindings-by-fn owner])))
+        trace (when row (routes/reference-reader-index graph owner row {}))]
+    (when (:complete? trace)
+      {:writer row :readers (into #{} (keep (fn [{:keys [reader origin]}]
+                                              (when (= (:id row) (:binding-id origin)) reader))) (:reads trace))})))
+
+
+(defn- archived-writer
+  [{:keys [history stamps index]} owner name]
+  (let [{:keys [graph latest]} history
+        {:keys [writer] :as proof} (writer-reads owner name (graph latest))]
+    (when-let [stamp (when writer (ordinary/archived-writer-stamp stamps writer))]
+      (let [stored (get-in index [:by-id (:id writer)])
+            slot (:slot-id writer)]
+        (when (and (= [owner [] [slot] "ref" (:ref-fn-id writer)]
+                      ((juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id) stored))
+                   (= proof (stable history stamp (partial writer-reads owner name))))
+          (assoc proof :stamp stamp))))))
+
+
+(defn- pin-rebase
+  [{:keys [index origin versioned old-ids] :as ctx} owner]
+  (when-let [{:keys [writer readers]} (archived-writer ctx owner "pkg-name")]
+    (let [destination (ids/slot-id pin-writer :pkg-name)
+          reader (only (filter #(= [pin-writer destination] ((juxt :fn-id :slot-id) %)) readers))]
+      (when (and reader (empty? (:callbacks reader)) (nil? (:item-id reader)) (< 1 (count (:uses reader))))
+        (let [read (project ctx owner (:slot-id writer) reader)
+              prior (get-in index [:by-id (origin (address read))])
+              version (only (versioned (:id prior)))
+              path (pop (:uses reader))
+              callee (get-in index [:by-id (peek path) :ref-fn-id])
+              new (project ctx owner (:slot-id writer) (assoc reader :uses path :slot-id package-name))
+              version-keys [:fn-id :scope-path :target-path :expression-kind :value-present :projection-path :projection-scope-path]]
+          (when (and prior version (not (old-ids (:id prior))) (nil? (:deleted-at version))
+                     (= (mapv prior version-keys) (mapv read version-keys) (mapv version version-keys))
+                     (= (registry :_upd-pin) callee) (nil? (origin (address new))))
+            [prior (merge prior (select-keys new [:scope-path :target-path]))]))))))
+
+
+(defn- receipt-projection
+  [{:keys [history] :as ctx} owner]
+  (when-let [{:keys [writer readers stamp]} (archived-writer ctx owner "outcome")]
+    (let [reader (only (remove :item-id readers))
+          step (only (filter :item-id readers))]
+      (when (and reader step (= result-reader (:fn-id reader)) (empty? (:callbacks reader))
+                 (empty? (:callbacks step)) (empty? (:uses step)) (= 0 (:item-position step))
+                 (= (:slot-id writer) (:slot-id step))
+                 (= #{json-data} (routes/native-reader-slots ((:graph history) (:latest history)) reader)))
+        {:stamp stamp :rows [(project ctx owner (:slot-id writer) (assoc reader :slot-id json-data))]}))))
+
+
+(defn- rebase
+  [plan pairs]
+  (let [moves (into {} (map (fn [[before after]] [(:id before) (select-keys after [:scope-path :target-path])])) pairs)
+        update-rows (fn [id-key rows] (mapv #(merge % (moves (id-key %))) rows))]
+    (-> plan
+        (update-in [:additions :input-binding] (partial update-rows :id))
+        (update-in [:additions :input-binding-version] (partial update-rows :input-binding-id))
+        (update-in [:mapping :binding-origins]
+                   (fn [origins]
+                     (reduce (fn [current [before after]]
+                               (-> current (dissoc (address before)) (assoc (address after) (:id after)))) origins pairs))))))
+
+
+(defn replay
+  "Keep one original value across the update and install callers' authenticated readers."
+  [source plan history]
+  (let [[branch & other] (:branch source)]
+    (if (and (:graph history) (uuid? (:id branch)) (empty? other) (nil? (:base-branch-id branch)) (empty? (:branch-merge source)))
+      (let [index (ordinary/index-target source plan)
+            original (:binding source)
+            ctx {:index index :history history :origin (get-in plan [:mapping :binding-origins])
+                 :old-ids (into #{} (map :id) (concat original (:binding-list-item source)))
+                 :versioned (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+                 :stamps {:branch (:id branch) :functions (group-by :fn-id (:fn-version source))
+                          :writers (group-by :binding-id (:binding-version source))}
+                 :list-uses (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) original) (:id branch))}
+            claims [(declared-projections ctx (registry :package-version-materialized?) (registry :_package-materialization-facts) #{:ns-root :fns :version})
+                    (declared-projections ctx pin-receipt pin-writer #{:pkg-name :pkg-version})
+                    (receipt-projection ctx (registry :_pkg-update-panel-handler))
+                    (receipt-projection ctx (registry :_pkg-install-panel-handler))]
+            pairs (mapv (partial pin-rebase ctx) [(registry :_update-result) (registry :_pkg-update-do)])]
+        (if (and (every? some? claims) (every? some? pairs))
+          (let [kinds [:input-binding :input-binding-version]
+                target (migration/target-snapshot (select-keys source kinds)
+                                                  (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
+                start (rebase plan pairs)
+                candidate (reduce (fn [current {:keys [rows stamp]}]
+                                    (projections/install-projections current target rows [stamp])) start claims)]
+            (if (= (reduce + (map (comp count :rows) claims))
+                   (- (count (get-in candidate [:additions :input-binding])) (count (get-in start [:additions :input-binding]))))
+              candidate
+              plan))
+          plan))
+      plan)))

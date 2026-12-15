@@ -185,6 +185,7 @@
                           (sort-by (comp site key) choices))]
         (when (every? some? entries)
           {:rows (update rows :input-binding into (map first entries))
+           :reader-sites (into #{} (map (comp (juxt :scope-path :target-path) first)) entries)
            :receipt (alias-reads/declaration (into {} (map (fn [[r id]] [(:id r) id])) entries))})))))
 
 
@@ -210,16 +211,14 @@
                              (= (:branch-id birth) (:branch-id alias-birth) (get-in source [:branch 0 :id]))
                              (nil? (:deleted-at birth)) (nil? (:deleted-at alias-birth)) (nil? (:constraint owner)))
                     (selector-rows target original))]
-      (if-let [{:keys [rows receipt]}
-               (when-let [base (append plan target {:input-binding rows} birth)]
-                 (when-let [alias (inherited-rows (ordinary/index-target source base) original source)]
-                   (when-let [complete (append base (ordinary/index-target source base) (:rows alias) alias-birth)]
-                     {:rows complete :receipt (:receipt alias)})))]
-        (-> rows
-            (update-in [:changes :fn] attach-receipt owner receipt)
-            (update-in [:changes :fn-version] attach-receipt alias-birth receipt))
-        plan)
-      plan)))
+      (when-let [base (append plan target {:input-binding rows} birth)]
+        (let [indexed (ordinary/index-target source base)]
+          (when-let [{:keys [rows reader-sites receipt]} (inherited-rows indexed original source)]
+            (when-let [complete (append base indexed rows alias-birth)]
+              {:plan (-> complete
+                         (update-in [:changes :fn] attach-receipt owner receipt)
+                         (update-in [:changes :fn-version] attach-receipt alias-birth receipt))
+               :reader-sites reader-sites})))))))
 
 
 (defn- receiver-path
@@ -272,6 +271,36 @@
                                        [[[owner (get rebases id scope)] path] id]))) %)))))
 
 
+(defn- remove-shadowed-reader-defaults
+  "Keep the alias selector's presence semantics at all of a call's readers."
+  [source plan reader-sites]
+  (let [target (ordinary/index-target source plan)
+        alias (ids/slot-id aliased :pkg-version)
+        archived (into #{} (map :id) (concat (:binding source) (:binding-list-item source)))
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        version-keys [:fn-id :scope-path :target-path :expression-kind :value-present :projection-path :projection-scope-path]
+        calls (into #{} (comp (filter #(= aliased (:ref-fn-id %))) (map :id)) (vals (:by-id target)))
+        candidates
+        (keep (fn [{:keys [id fn-id scope-path target-path] :as row}]
+                (when (and (not (archived id)) (input-rows/default-source? row)
+                           (= [alias] (:projection-path row)) (= [] (:projection-scope-path row))
+                           (false? (:value-present row))
+                           (not-any? some? (map row [:value :ref-fn-id :resolver-fn-id :type-override-fn-id :required :terminal :public-name])))
+                  (let [[cut & more] (keep-indexed (fn [i edge] (when (calls edge) (inc i))) scope-path)
+                        [version & later] (versions id)]
+                    (when (and cut (empty? more) version (empty? later) (nil? (:deleted-at version))
+                               (= (mapv row version-keys) (mapv version version-keys)))
+                      (let [site [(subvec scope-path cut) target-path]]
+                        (when (reader-sites site)
+                          {:id id :call [fn-id (subvec scope-path 0 cut)] :site site}))))))
+              (get-in plan [:additions :input-binding]))
+        removals (into {} (mapcat (fn [[_ rows]]
+                                    (when (= (zipmap reader-sites (repeat 1)) (frequencies (map :site rows)))
+                                      (map #(vector (:id %) []) rows))))
+                       (group-by :call candidates))]
+    (rebase-readers plan removals)))
+
+
 (defn- replay-package-name
   [source plan {:keys [graph latest]}]
   (let [original (when graph (graph latest))
@@ -322,10 +351,9 @@
   [source plan history field-domains]
   (let [policies (offline-types/staged-field-aliases field-domains source :registry-semver)]
     (if (= 8 (count policies))
-      (let [typed (offline-types/attach-aliases plan policies)
-            selected (replay-selector source typed history)]
-        (if (identical? selected typed)
-          plan
+      (let [typed (offline-types/attach-aliases plan policies)]
+        (if-let [{selected :plan :keys [reader-sites]} (replay-selector source typed history)]
           (let [resolved (replay-package-name source selected history)]
-            (if (identical? selected resolved) plan resolved))))
+            (if (identical? selected resolved) plan (remove-shadowed-reader-defaults source resolved reader-sites)))
+          plan))
       plan)))

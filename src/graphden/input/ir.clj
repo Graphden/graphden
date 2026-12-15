@@ -466,17 +466,25 @@
             expected))))))
 
 
-(defn- constant-record-operand-type
-  "Retain the record validator on the exact literal stored at a native const."
+(defn- stored-record-operand-type
+  "Retain the record validator on a stored literal read by const or a selected branch."
   [analysis expressions scopes [scope path :as address] expected]
-  (let [value (get-in expressions [address :value])]
-    (when (and (map? value) (not (record? value))
+  (let [{:keys [op type value]} (get expressions address)]
+    (when (and (= :literal op) (map? value) (not (record? value))
                (validatable-record? expected))
-      (let [{:keys [binding-id origin-fn-id expected-type]} (get-in analysis [:scopes (second scope) :bindings address])
-            row (get (::input-bindings analysis) binding-id)]
+      (let [{:keys [binding-id origin-fn-id expected-type expression reference]}
+            (get-in analysis [:scopes (second scope) :bindings address])
+            row (get (::input-bindings analysis) binding-id)
+            branch (ids/fn-id "core.logic" :if)]
         (when (and (= binding-id (:id row)) (= origin-fn-id (:fn-id row)) (= path (:target-path row))
                    (= "value" (:expression-kind row)) (true? (:value-present row)) (= value (:value row))
-                   (= expected expected-type (constant-record-type analysis expressions scopes address)))
+                   (= expected expected-type)
+                   (or (= expected (constant-record-type analysis expressions scopes address))
+                       (and (or (= [(ids/slot-id branch :then)] path) (= [(ids/slot-id branch :else)] path))
+                            (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b} '[:union a b] #{})
+                            (= {:kind :value :value value} expression)
+                            (= :literal (:mode reference))
+                            (= expected type (:actual-type reference) (literals/classify-literal value)))))
           expected)))))
 
 
@@ -1112,7 +1120,7 @@
                         (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type))
                       (when (and (= :literal op) (empty? additional-types))
                         (or (asserted-dictionary/literal-read-type analysis expressions scopes address expected-type)
-                            (constant-record-operand-type analysis expressions scopes address expected-type)))
+                            (stored-record-operand-type analysis expressions scopes address expected-type)))
                       (when (and (= :invoke op) (empty? additional-types))
                         (let [scope (second (first address))
                               bound (get-in analysis [:scopes scope :bindings address])
@@ -1743,7 +1751,7 @@
                 (assoc-in plan [:value-obligations address] [(mapped-records/->ComputedElements (types/list-elem expected-type))])
 
                 (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
-                     (constant-record-operand-type analysis expressions scopes address expected-type))
+                     (stored-record-operand-type analysis expressions scopes address expected-type))
                 (-> plan
                     (assoc-in [:value-obligations address] [expected-type])
                     (update :stored-record-literals (fnil conj #{}) address))

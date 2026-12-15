@@ -43,7 +43,9 @@
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
+    [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-semver :as registry-semver]
+    [graphden.input.offline-registry-update :as registry-update]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
@@ -318,8 +320,12 @@
                   #(let [original @reader-history
                          trusted (native-links/stored-native-roots packages)
                          versions (registry-semver/replay source plan original field-domains)
-                         operands (operand-domains/replay source versions field-domains trusted)]
-                     (registry-dependencies/replay source operands original field-domains trusted)))
+                         operands (operand-domains/replay source versions field-domains trusted)
+                         dependencies (registry-dependencies/replay source operands original field-domains trusted)
+                         calls (registry-dependency-calls/replay source dependencies original trusted)
+                         typed (operand-domains/replay source calls field-domains trusted {:graph-arguments? true})
+                         updated (registry-update/replay source typed original)]
+                     (html/replay-omitted-hiccup-attributes source updated original trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

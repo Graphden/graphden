@@ -1056,6 +1056,38 @@
     (is (nil? (read-type :test type :invoke)))))
 
 
+(deftest a-stored-conditional-record-keeps-its-branch-validator
+  (let [owner (random-uuid)
+        binding-id (random-uuid)
+        scope [owner []]
+        branch (ids/fn-id "core.logic" :if)
+        args '{:test :any :then a :else b}
+        paths (into {} (map #(vector % [(ids/slot-id branch %)])) (keys args))
+        source {:base-fn-id branch
+                :root-entry {:fn-id branch :namespace "core.logic" :name :if :args args :return '[:union a b] :effects #{}}
+                :argument-paths paths}
+        value {:materialized 0 :created-namespaces []}
+        type {:materialized :int :created-namespaces [:list :any]}
+        read-type (fn [argument row-value]
+                    (let [path (paths argument)
+                          address [scope path]
+                          bound {:binding-id binding-id :origin-fn-id owner :expected-type type
+                                 :expression {:kind :value :value value} :reference {:mode :literal :actual-type type}}
+                          row {:id binding-id :fn-id owner :target-path path
+                               :expression-kind "value" :value-present true :value row-value}
+                          analysis {:scopes {[] {:signature-source source :bindings {address bound}}}
+                                    ::ir/input-bindings {binding-id row}}]
+                      (#'ir/stored-record-operand-type analysis {address {:op :literal :value value :type type}}
+                                                       {scope source} address type)))]
+    (doseq [argument [:then :else]]
+      (let [check (read-type argument value)]
+        (is (= type check))
+        (is (= value (validator/validate! check value)))
+        (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check (assoc value :materialized "zero"))))))
+    (is (nil? (read-type :test value)))
+    (is (nil? (read-type :then (assoc value :materialized 1))))))
+
+
 (deftest a-fixed-keyword-list-producer-requires-the-complete-zipmap-key-list
   (let [abi (fn [module name args result]
               (let [id (ids/fn-id module name)]

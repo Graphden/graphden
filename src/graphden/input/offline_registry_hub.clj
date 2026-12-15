@@ -6,8 +6,8 @@
     [graphden.input.field-default :as defaults]
     [graphden.input.migration :as migration]
     [graphden.input.offline-form-aliases :as form-aliases]
-    [graphden.input.offline-form-captures :as forms]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-readers :as readers]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -152,31 +152,6 @@
     (restore-headers source url history with-original trusted)))
 
 
-(defn- named-readers
-  [graph owner]
-  (when-let [{:keys [entries markers profiles]} (forms/public-arguments graph owner)]
-    (let [readers (into {} (map (fn [field] [field (:readers (routes/supplied-reader-ownership graph owner field))]))
-                        (keys markers))
-          keys-by-field (into {} (map (fn [[field marker]]
-                                       [field (set (keys (surface/translate-arguments entries {field marker})))]))
-                              markers)
-          checks (into {} (mapcat (fn [[field sites]] (map #(vector % field) sites))) readers)
-          valid? (fn [[supplied translated]]
-                   (let [{:keys [complete? reads]} (routes/forwarding-origin-index graph owner translated)
-                         observed (filter #(contains? checks (:reader %)) reads)]
-                     (and complete? (= (frequencies (keys checks)) (frequencies (map :reader observed)))
-                          (every? (fn [{:keys [reader origin]}]
-                                    (let [field (checks reader)]
-                                      (if (contains? supplied field)
-                                        (and (= :supplied (:kind origin)) ((keys-by-field field) (:input-key origin))
-                                             (identical? (get supplied field) (:value origin)))
-                                        (= :absent (:kind origin))))) observed))))]
-      (when (and (seq profiles) (every? seq (vals readers))
-                 (= (count checks) (reduce + (map count (vals readers))))
-                 (every? valid? profiles))
-        readers))))
-
-
 (defn- physical-path
   [lists base-site reader]
   (when (and (seq (:uses reader)) (nil? (:item-id reader)))
@@ -245,7 +220,7 @@
         physical (when (and analysis writer)
                    (with-original
                      #(when-let [base-site (base-reader graph base writer)]
-                        (when-let [readers (named-readers graph owner)]
+                        (when-let [readers (readers/ownership graph owner)]
                           (update-vals readers
                                        (fn [sites]
                                          (into #{}

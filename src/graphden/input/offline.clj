@@ -40,6 +40,7 @@
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-preview-cards :as preview-cards]
     [graphden.input.offline-query :as query]
+    [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
@@ -351,8 +352,9 @@
                                                           (ids/fn-id "app.routes" :api-secret-inline-binding)
                                                           (ids/fn-id "app.routes" :api-secret-rotate-value)
                                                           (ids/fn-id "app.routes" :api-secret-binding-rotate)
-                                                          (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])]
-                     (registry-hub/replay source try-values original with-schema trusted)))
+                                                          (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])
+                         hub (registry-hub/replay source try-values original with-schema trusted)]
+                     (query-parser/replay source hub original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

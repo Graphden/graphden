@@ -5,6 +5,7 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
+    [graphden.input.hof-memo :as hof-memo]
     [graphden.input.memo :as memo]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
@@ -63,6 +64,41 @@
                (try (query read one) (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
         (is (= [:db :db :db] @effects)))
       (is (= 3 (count @calls))))))
+
+
+(deftest ^:serial owned-download-closures-are-keyed-by-program-and-captures
+  (let [root (ids/fn-id "app.registry" :api-packages-install)
+        download (ids/fn-id "app.registry" :_mrp-response)
+        try-id (ids/fn-id "core.system" :try)
+        request (ids/fn-id "web.http-client" :http-request)
+        try-scope [root [(random-uuid)]]
+        body [try-scope [(ids/slot-id try-id :body)]]
+        child [root (conj (second try-scope) (random-uuid))]
+        url [child [(ids/slot-id request :url)]]
+        method [child [(ids/slot-id request :method)]]
+        source [[root []] [(random-uuid)]]
+        try-args '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]}
+        try-abi {:base-fn-id try-id :target-id download
+                 :argument-paths (into {} (map #(vector % [(ids/slot-id try-id %)])) (keys try-args))
+                 :root-entry {:fn-id try-id :namespace "core.system" :name :try :args try-args :return '[:union a b] :effects #{}}}
+        plan {:scopes {try-scope try-abi
+                       child {:base-fn-id request :argument-paths {:method (second method)}
+                              :root-entry {:fn-id request :effects #{:network}}}}
+              :expressions {body {:op :closure :scope child :target-id request}
+                            url {:op :read :type :text :source source}
+                            method {:op :literal :type :text :value "get"}}
+              :closures {body {:scope child :parameters [] :call-sites []}}
+              :value-obligations {} :container-obligations {}
+              :frame-layouts {child {:scopes #{child} :required-addresses #{}}}}
+        analysis {:fn-id root :scopes {(second try-scope) {:signature-source try-abi}}}
+        profiles (fn [ir] (hof-memo/profiles ir analysis))]
+    (with-redefs [owned/owned-fn-id? #{root download}]
+      (is (= [source] (get-in (profiles plan) [body :external])))
+      (is (empty? (profiles (assoc-in plan [:scopes child :root-entry :effects] #{:io}))))
+      (is (empty? (profiles (assoc-in plan [:expressions method :value] "post"))))
+      (is (empty? (profiles (assoc-in plan [:scopes try-scope :target-id] (random-uuid))))))
+    (with-redefs [owned/owned-fn-id? #{root}]
+      (is (empty? (profiles plan))))))
 
 
 (deftest request-entity-lookup-keys-use-the-owning-invocation

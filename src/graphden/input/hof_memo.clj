@@ -1,8 +1,9 @@
 (ns graphden.input.hof-memo
-  "Compare checked callback programs at native collection readers without realizing their captures."
+  "Compare checked callback programs without realizing their captures."
   (:require
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.variables :as variables]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -15,6 +16,33 @@
         [[:map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
          [:filter :pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]
          [:sort-by :key-fn '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]]))
+
+
+(def ^:private try-id (ids/fn-id "core.system" :try))
+(def ^:private try-arguments '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]})
+(def ^:private install-route (ids/fn-id "app.registry" :api-packages-install))
+
+
+(def ^:private registry-downloads
+  #{(ids/fn-id "app.registry" :_mrp-response)
+    (ids/fn-id "app.registry" :_rrv-list-response)
+    (ids/fn-id "app.marketplace" :_rpc-response)})
+
+
+(def ^:private registry-download-effects
+  {(ids/fn-id "web.http-client" :http-request) #{:network}
+   (ids/fn-id "app.registry" :remote-auth-value) #{:env}})
+
+
+(defn- literal-get-method?
+  [expressions address]
+  (loop [at address seen #{}]
+    (when (and at (not (seen at)))
+      (let [{:keys [op value source nil-when-absent? presence-source]} (expressions at)]
+        (case op
+          :literal (= "get" value)
+          :read (when-not (or nil-when-absent? presence-source) (recur source (conj seen at)))
+          false)))))
 
 
 (defn- relative-scope
@@ -38,7 +66,7 @@
 
 
 (defn- callback-program
-  [{:keys [scopes by-scope value-obligations container-obligations]} {:keys [scope call-sites type] :as closure} expression local required]
+  [{:keys [scopes expressions by-scope value-obligations container-obligations]} {:keys [scope call-sites type] :as closure} expression local required allowed-effects]
   (let [relative (partial relative-scope scope)
         local-address (fn [[at fields]] [(relative at) fields])
         outside (volatile! [])
@@ -52,7 +80,13 @@
         methods (into {} (map (fn [at]
                                 [(relative at) (select-keys (scopes at) [:base-fn-id :target-id :argument-paths :root-entry
                                                                          :record-constructor? :delayed-list?])])) local)]
-    (when (and (every? #(= #{} (get-in % [:root-entry :effects])) (vals methods))
+    (when (and (every? (fn [at]
+                         (let [native (scopes at)
+                               effects (get-in native [:root-entry :effects])]
+                           (or (= #{} effects)
+                               (and (= effects (get allowed-effects (:base-fn-id native) #{}))
+                                    (or (not= #{:network} effects)
+                                        (literal-get-method? expressions [at (get-in native [:argument-paths :method])])))))) local)
                (not-any? (fn [[_ {:keys [op resolver-call?]}]] (or (= :closure op) resolver-call?)) entries))
       (let [names (volatile! {})
             normalize-type (fn [value]
@@ -77,7 +111,12 @@
   [plan analysis [[creator path :as address] {:keys [scope] :as closure}]]
   (let [{:keys [scopes expressions frame-layouts routed]} plan
         id (get-in scopes [creator :base-fn-id])
-        operator (operators id)
+        target (get-in scopes [creator :target-id])
+        download? (and (= try-id id) (= install-route (:fn-id analysis)) (owned/owned-fn-id? install-route)
+                       (registry-downloads target) (owned/owned-fn-id? target)
+                       (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
+        operator (if download? {:path path :args try-arguments :result '[:union a b]} (operators id))
+        allowed-effects (if (and download? (= [(ids/slot-id id :body)] path)) registry-download-effects {})
         expression (expressions address)
         layout (frame-layouts scope)
         local (set (:scopes layout))]
@@ -86,12 +125,12 @@
                (seq local) (every? (partial relative-scope scope) local)
                (not (:recursive-parameters? closure)) (empty? (:raw-envelope-parameters closure))
                (empty? (:enclosing-inputs closure)) (empty? (:literal-addresses closure)) (empty? (:record-addresses closure)))
-      (when-let [program (callback-program plan closure expression local (:required-addresses layout))]
+      (when-let [program (callback-program plan closure expression local (:required-addresses layout) allowed-effects)]
         [address program]))))
 
 
 (defn profiles
-  "Intern equal pure callback bodies only at native slots that invoke them as collection operands."
+  "Share equal callback bodies at checked collection slots and authored Registry downloads."
   [{:keys [closures expressions] :as plan} analysis]
   (let [reads (into #{} (mapcat (juxt :source :default-source)) (vals expressions))
         routed (into (disj reads nil)

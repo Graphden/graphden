@@ -80,7 +80,18 @@
                              (assoc-in [:scopes [] :bindings source :reference :actual-type] broad)
                              (assoc-in [:scopes [edge] :signature :return] broad))]
       (is (= domain (choice/realized-list-type typed-analysis typed-expressions scopes source carrier)))
-      (is (nil? (choice/realized-list-type typed-analysis typed-expressions scopes source :any))))))
+      (is (nil? (choice/realized-list-type typed-analysis typed-expressions scopes source :any))))
+    (let [reader [[root []] [(random-uuid)]]
+          projection {:kind :projection :scope (first source) :path (second source)}
+          binding-path [:scopes [] :bindings reader]
+          model (assoc-in analysis binding-path
+                          {:expression projection :expected-type domain
+                           :reference {:mode :projection :source source :actual-type [:list :any]}})
+          cells (assoc expressions reader {:op :read :source source :type domain})
+          prove #(choice/realized-list-type % cells {child signature} reader domain)]
+      (is (= domain (prove model)))
+      (is (nil? (prove (assoc-in model (into binding-path [:reference :source]) reader))))
+      (is (nil? (prove (assoc-in model [:scopes [edge] :signature :return] [:list :any])))))))
 
 
 (deftest fold-validates-only-proven-materialized-results

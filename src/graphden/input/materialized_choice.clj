@@ -3,7 +3,8 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (def ^:private natives
@@ -11,7 +12,8 @@
         [["core.logic" :if] ["core.logic" :const] ["core.logic" :cond] ["core.system" :try]
          ["core.system" :call] ["core.system" :throw] ["core.collections" :assoc]
          ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :get] ["core.collections" :sort]
-         ["core.collections" :vec] ["core.collections" :zipmap] ["core.hof" :map] ["core.hof" :reduce]]))
+         ["core.collections" :vec] ["core.collections" :zipmap]
+         ["core.hof" :filter] ["core.hof" :map] ["core.hof" :reduce]]))
 
 
 (def ^:private fold-id (ids/fn-id "core.hof" :reduce))
@@ -20,6 +22,7 @@
 (def ^:private lookup-arguments '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any})
 (def ^:private concat-arguments {:colls [:list [:list :any]]})
 (def ^:private vector-arguments '{:coll [:list a]})
+(def ^:private filter-arguments '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
 
 
 (defn- flat-record?
@@ -32,7 +35,8 @@
   [type]
   (when (types/list-type? type)
     (let [element (types/list-elem type)]
-      (or (#{:any :jsonb} element) (domain/shallow-element-type? element) (flat-record? element)))))
+      (or (#{:any :jsonb} element) (domain/shallow-element-type? element)
+          (validator/shallow-type? element) (flat-record? element)))))
 
 
 (defn- realized-field?
@@ -74,11 +78,17 @@
                  (let [entry (get-in scopes [scope :root-entry]) id (:fn-id entry)]
                    (when (and id (domain/native? analysis scopes scope id (:args entry) (:return entry) (:effects entry))) entry)))
         literal (fn [addr] (let [e (expressions addr)] (when (= :literal (:op e)) e)))
+        value-address (if (= :list read-kind)
+                        (loop [at address seen #{}]
+                          (when-not (seen at)
+                            (if-let [from (src at)] (recur from (conj seen at)) at)))
+                        address)
         producer (when (if (= :list read-kind) (checked-list-field? expected) (seq arms))
-                   (source-scope address))
-        construct (natives (:fn-id (native producer)))]
+                   (source-scope value-address))
+        construct (natives (:fn-id (native producer)))
+        result (get-in analysis [:scopes (second producer) :signature :return])]
     (when (and (if (= :list read-kind)
-                 (contains? #{:distinct :get :sort :vec} construct)
+                 (contains? #{:distinct :filter :get :sort :vec} construct)
                  (and (seq arms) (or (seq heavy) (= :reduce construct)) (every? types/record-type? arms)
                       (every? #(every? (fn [[k t]]
                                          (if (heavy k) (realized-field? t)
@@ -86,7 +96,12 @@
                                                  (and (types/refine-type? t) (types/primitive? (types/refine-base t))
                                                       (domain/shallow-element-type? (types/refine-base t)))))) %) arms)
                       (#{:if :try :call :reduce} construct)))
-               (= declared-result (get-in analysis [:scopes (second producer) :signature :return]))
+               (if (= address value-address)
+                 (= declared-result result)
+                 (let [source-binding (get-in analysis [:scopes (second (first value-address)) :bindings value-address])]
+                   (and (= result (get-in source-binding [:reference :actual-type]))
+                        (types/subtype? result expected)
+                        (types/subtype? result declared-result))))
                (or (= :fold read-kind)
                    (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
                      (and (= carrier (:type (expressions address)) (:expected-type binding))
@@ -171,6 +186,8 @@
                           :sort (and (= '{:coll [:union [:list a] [:set a]]} (:args entry))
                                      (= '[:list a] (:return entry)) (= #{} (:effects entry))
                                      (domain/shallow-element-type? (types/list-elem type)))
+                          :filter (and (= filter-arguments (:args entry)) (= '[:list a] (:return entry))
+                                       (= #{} (:effects entry)) (validator/shallow-type? (types/list-elem type)))
                           :const (next? (port child :value))
                           :if (every? #(next? (port child %)) [:then :else])
                           false)))))

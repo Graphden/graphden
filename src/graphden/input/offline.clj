@@ -32,6 +32,7 @@
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
+    [graphden.input.offline-operand-domains :as operand-domains]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
     [graphden.input.offline-picker :as picker]
@@ -41,6 +42,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
+    [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-semver :as registry-semver]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-representation-dispatch :as representations]
@@ -296,10 +298,12 @@
   (binding [callbacks/*implementation-calls* (IdentityHashMap.)]
     (let [packages (when (seq package-names) (loader/load-packages package-names))
           field-domains (when packages (types/package-fields packages source))
-          with-schema (scoped/original-schema packages)
-          reader-history (scoped/original-revisions source packages)
+          archived-packages (when packages (types/archived-native-packages packages field-domains source))
+          archived-domains (if (= archived-packages packages) field-domains (types/package-fields archived-packages source))
+          with-schema (scoped/original-schema archived-packages)
+          reader-history (scoped/original-revisions source archived-packages)
           reserved (or (when packages (with-schema #(rendered-page/pending-writers source @reader-history))) #{})
-          build #(package-plan source packages field-domains with-schema reader-history %)
+          build #(package-plan source archived-packages archived-domains with-schema reader-history %)
           candidate (build reserved)
           ;; If the family cannot be installed atomically, keep the general
           ;; replay available for any writers it can independently prove.
@@ -310,7 +314,12 @@
                     (callback-maps/replay-execution-forwarding source)
                     (callback-maps/compact-selectors source))
           plan (if field-domains
-                 (with-schema #(registry-semver/replay source plan @reader-history field-domains))
+                 ((scoped/original-schema packages)
+                  #(let [original @reader-history
+                         trusted (native-links/stored-native-roots packages)
+                         versions (registry-semver/replay source plan original field-domains)
+                         operands (operand-domains/replay source versions field-domains trusted)]
+                     (registry-dependencies/replay source operands original field-domains trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

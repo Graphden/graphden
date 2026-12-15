@@ -96,6 +96,20 @@
       :before-required false :source (field "core.collections" :assoc :value) :restore-from-original? true}}))
 
 
+(def ^:private registry-dependency-inputs
+  (let [name-type [:union :text :keyword]
+        list-type [:list name-type]
+        list-field {:before [:list :jsonb] :before-id (ids/primitive-fn-id :sequence)
+                    :after list-type :restore-from-original? true}
+        reader (field "app.registry" :_anon-cddce3a4499d18ac :dependencies)]
+    {(field "app.registry" :_registry-dependency-name :dependency)
+     {:before :jsonb :before-id (ids/primitive-fn-id :jsonb) :after name-type}
+     reader (assoc list-field :source (field "core.hof" :map :coll) :before-required false)
+     (field "app.registry" :missing-package-dependencies :dependencies)
+     (assoc list-field :source reader :before-required true :after [:union :null list-type]
+            :after-required false :default-nil? true :declared-input? true)}))
+
+
 (def ^:private field-revisions
   {subtype-candidate {:before :type-expression :before-id (ids/fn-id "core.refinements" :type-expression)
                       :after [:union :null :type-expression]}
@@ -216,7 +230,8 @@
 
 (def ^:private revisions
   (merge field-revisions form-parsers
-         (update-vals semver-inputs #(assoc % :migration-stage :registry-semver))))
+         (update-vals semver-inputs #(assoc % :migration-stage :registry-semver))
+         (update-vals registry-dependency-inputs #(assoc % :migration-stage :registry-dependencies))))
 
 
 (def ^:private nullable-collections

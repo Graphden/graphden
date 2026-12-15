@@ -64,16 +64,6 @@
   (get-in target [:by-id (peek scope) :ref-fn-id]))
 
 
-(defn- defaulted-versions
-  [row scope path]
-  (let [coalesce (ids/fn-id "core.logic" :coalesce)
-        input (row scope path {:expression-kind "ref" :ref-fn-id coalesce})
-        use (conj scope (:id input))]
-    [input
-     (row use [(ids/slot-id coalesce :value)] (projection versions))
-     (row use [(ids/slot-id coalesce :default)] {:expression-kind "value" :value-present true :value []})]))
-
-
 (defn- selector-rows
   [target graph]
   (let [version (Object.)
@@ -103,7 +93,7 @@
                (some #(= capture (:slot-id %)) spec-readers)
                (some #(= capture (:slot-id %)) (get-in target [:members (get-in target [:fns filter-owner :input-type-fn-id])])))
       (let [row (partial new-row selector)]
-        (into (defaulted-versions row use output) (aliases/optional-value-rows row use [capture] spec))))))
+        (into (aliases/empty-list-default-rows row use output versions) (aliases/optional-value-rows row use [capture] spec))))))
 
 
 (defn- priorities

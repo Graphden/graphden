@@ -868,7 +868,7 @@
 
   {:name :_registry-dependency-name
    :description "Strict Clojure Named conversion for declared dependency identifiers."
-   :args {:dependency {:type :jsonb}}
+   :args {:dependency {:type [:union :text :keyword]}}
    :return-type :text}
 
   {:name :_registry-dependency-rows

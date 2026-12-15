@@ -42,6 +42,18 @@
                                                :projection-scope-path [] :projection-path [field]})]))
 
 
+(defn empty-list-default-rows
+  "Deliver an optional list to an original consumer that expects a list."
+  [row scope path field]
+  (let [coalesce (ids/fn-id "core.logic" :coalesce)
+        input (row scope path {:expression-kind "ref" :ref-fn-id coalesce})
+        use (conj scope (:id input))]
+    [input
+     (row use [(ids/slot-id coalesce :value)] {:expression-kind "projection"
+                                               :projection-scope-path [] :projection-path [field]})
+     (row use [(ids/slot-id coalesce :default)] {:expression-kind "value" :value-present true :value []})]))
+
+
 (defn presence-selection-rows
   "Select an already declared value by presence in a record of optional fields."
   [row {:keys [destination record key preferred fallback]}]

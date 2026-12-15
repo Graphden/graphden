@@ -522,13 +522,38 @@
 
 (defn staged-field-aliases
   "Prove the published field revisions reserved for a specific replay stage."
-  [{:keys [fields names]} source migration-stage]
+  [{:keys [fields names native-ids]} source migration-stage]
   (let [ctx (assoc (field-history-context names source) :migration-stage migration-stage)]
     (into {}
-          (keep (fn [[id {:keys [row] :as field}]]
+          (keep (fn [[id {:keys [row membership] :as field}]]
                   (when (= migration-stage (:migration-stage (history/revision row)))
-                    (when-let [policy (revised-alias ctx field)] [id policy]))))
+                    (when-let [policy (if (and (nil? (:source-slot-id row)) (native-ids (:fn-id membership)))
+                                        (some-> (published-field-revision ctx field) (dissoc :revision) (assoc :native? true))
+                                        (revised-alias ctx field))]
+                      [id policy]))))
           fields)))
+
+
+(defn archived-native-packages
+  "Use the archived native declarations while proving the original reader graph.
+   The installed declarations still drive the staged V2 contract checks."
+  [packages {:keys [fields native-ids] :as domains} source]
+  (let [stages (into #{} (keep (fn [{:keys [row membership]}]
+                                 (when (native-ids (:fn-id membership))
+                                   (:migration-stage (history/revision row)))))
+                     (vals fields))
+        verified (into {} (mapcat #(staged-field-aliases domains source %)) stages)]
+    (reduce-kv (fn [current name definition]
+                 (let [owner (ids/fn-id (:namespace definition) name)]
+                   (reduce-kv (fn [out field spec]
+                                (if-let [revision (some-> (get-in verified [(ids/slot-id owner field) :type])
+                                                          history/resolve-token)]
+                                  (if (and (map? spec) (= (:type spec) (:after revision)))
+                                    (assoc-in out [:base-fn-defs name :args field :type] (:before revision))
+                                    out)
+                                  out))
+                              current (:args definition))))
+               packages (:base-fn-defs packages))))
 
 
 (defn structural-aliases
@@ -596,8 +621,20 @@
     constraint))
 
 
+(defn- merge-type-receipts
+  [existing constraint]
+  (let [fields (merge-field-receipts existing constraint)
+        bindings (nth constraint 2 [])]
+    (if (seq bindings)
+      (let [replaced (into #{} (map second) bindings)
+            retained (remove (comp replaced second) (nth existing 2 []))]
+        [receipt/binding-tag (second fields) (vec (sort-by second (into (vec retained) bindings)))])
+      fields)))
+
+
 (defn attach-aliases
-  [plan aliases & [{:keys [fields-only? field-member?] :or {field-member? (constantly true)}}]]
+  [plan aliases & [{:keys [fields-only? field-member? merge-receipts?]
+                    :or {field-member? (constantly true)}}]]
   (if-let [aliases (seq (filter (comp :type val) aliases))]
     (let [aliases (into {} aliases)
           revise (partial revise-projection-type aliases)
@@ -631,7 +668,10 @@
                    (mapv (fn [row]
                            (if-let [constraint (receipts (id-key row))]
                              (assoc row :constraint
-                                    (if fields-only? (merge-field-receipts (:constraint row) constraint) constraint))
+                                    (cond
+                                      fields-only? (merge-field-receipts (:constraint row) constraint)
+                                      merge-receipts? (merge-type-receipts (:constraint row) constraint)
+                                      :else constraint))
                              row)) rows))]
       (-> plan
           (update-in [:additions :fn-slot] defaulted)

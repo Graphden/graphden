@@ -141,6 +141,27 @@
     (is (not (matches? (assoc row :value []) fallback)))))
 
 
+(deftest branch-command-forwarding-retains-the-typed-callback-fallback
+  (let [[edge caller use field operand alternate type] (repeatedly 7 random-uuid)
+        command (ids/fn-id "app.branches" :set-branch-policy!)
+        generated {:id (migration/derived-id :branch-reader command [use] [field])
+                   :fn-id command :scope-path [use] :target-path [field]
+                   :expression-kind "projection" :value-present false
+                   :projection-path [operand] :projection-scope-path []}
+        fallback {:expression-kind "projection" :value-present false
+                  :projection-path [alternate] :projection-scope-path [caller]}
+        reader {:scope-path [caller edge use]}
+        descriptor {:name "write-policy" :type-fn-id type}
+        fields {operand descriptor alternate descriptor}
+        matches? (fn [fields reader generated fallback]
+                   (callback-map/branch-command-fallback? fields reader generated fallback))]
+    (is (matches? fields reader generated fallback))
+    (is (not (matches? fields reader (assoc generated :id (random-uuid)) fallback)))
+    (is (not (matches? fields reader generated (assoc fallback :projection-scope-path [edge]))))
+    (is (not (matches? fields reader generated (assoc fallback :resolver-fn-id edge))))
+    (is (not (matches? (assoc-in fields [alternate :type-fn-id] edge) reader generated fallback)))))
+
+
 (deftest mapper-captures-follow-only-their-version-resolver-relay
   (let [[edge caller use local outward] (repeatedly 5 random-uuid)
         mapper (ids/fn-id "storage.versioned" :_rv-mapped-rows)

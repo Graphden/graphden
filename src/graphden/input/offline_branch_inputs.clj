@@ -4,8 +4,10 @@
    original physical readers and writers at every revision."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-forwarded-inputs :as forwarded]
     [graphden.input.offline-ordinary-captures :as ordinary]
@@ -18,21 +20,15 @@
 
 ;; Resolve a referenced command before its caller. The anonymous step is the
 ;; review-state reset during merge. It has a literal nil and a delayed reader.
-(def ^:private commands
-  (mapv #(ids/fn-id "app.branches" %)
-        [:set-review-state! :set-branch-archived! :set-branch-policy! :create-branch!
-         :_add-branch-comment-row :add-branch-comment!
-         :_branch-comment-add :_create-branch-apply-row :_anon-3dea6295a681c3b7
-         :_branch-policy-apply-set :_branch-propose-apply-set :_branch-archive-apply-set]))
+(def ^:private commands (first callback-map/archived-branch-commands))
 
 
-(def ^:private review-policy-commands
-  (mapv (partial ids/fn-id "app.branches")
-        [:_set-branch-review-policy-row :set-branch-review-policy! :_branch-rp-apply-set]))
+(def ^:private review-policy-commands (second callback-map/archived-branch-commands))
 
 
 (def ^:private command-routes
-  (mapv (partial ids/fn-id "app.routes")
+  (into [(ids/fn-id "app.mcp" :mcp-route)]
+        (map (partial ids/fn-id "app.routes"))
         [:api-branches-root :api-branch-merge :api-branch-policy :api-branch-propose
          :api-branch-archive :api-branch-review-policy :api-branch-comments]))
 
@@ -223,8 +219,9 @@
           proposed (install source plan index changes commands)
           fields (optional-fields (graph latest) index commands)
           replacements (update-vals fields :id)
-          candidate (defaults/install-defaults source proposed index fields)
-          _ (prove! candidate)
+          defaulted (defaults/install-defaults source proposed index fields)
+          _ (prove! defaulted)
+          candidate (callbacks/replay-branch-command-forwarding source defaulted)
           copied (set (vals replacements))
           changed (into #{} (keep (fn [row]
                                     (when (or (some copied (:target-path row))

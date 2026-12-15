@@ -171,3 +171,35 @@
                 (assoc :bindings bindings)
                 (assoc-in [:fns owner] (callback-map/unpack row)))))))
     view (:fns view)))
+
+
+(defn- translate-fallback
+  [view owner receipt item field]
+  (let [selector (canonical-id (first item))
+        receipts {selector [receipt]}
+        operands (decode-selector view owner receipts item)]
+    (when (= (count ports) (count operands))
+      (let [updated (assoc-in item [3 1] (str field))]
+        (when (= (assoc-in operands [3 :projection-path] [field])
+                 (decode-selector view owner receipts updated))
+          updated)))))
+
+
+(defn retarget-fallbacks
+  "Translate only generated projection fallbacks. Lookup keys, including
+   UUID keys, still address the original callback envelope. Return nil if
+   any affected selector cannot be reconstructed at its stored address."
+  [view {:keys [id constraint] :as row} replacements]
+  (let [encoded (when (callback-map/packed? row) (get constraint 2))
+        replacement (fn [item] (get replacements (canonical-id (get-in item [3 1]))))]
+    (if (and (seq replacements) (vector? encoded) (some replacement encoded))
+      (let [[receipt] (callback-map/entries row)]
+        (when (and receipt (= 1 (count (second constraint)))
+                   (= (count encoded) (count (into #{} (map #(get % 0)) encoded))))
+          (let [updated (mapv (fn [item]
+                                (if-let [field (replacement item)]
+                                  (translate-fallback view id receipt item field)
+                                  item)) encoded)]
+            (when (every? some? updated)
+              (callback-map/pack row updated)))))
+      row)))

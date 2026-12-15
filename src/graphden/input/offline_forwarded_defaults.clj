@@ -1,6 +1,7 @@
 (ns graphden.input.offline-forwarded-defaults
   "Keep the original omitted nil value at forwarded lookup inputs."
   (:require
+    [graphden.input.callback-storage :as callbacks]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]))
@@ -69,6 +70,41 @@
       members)))
 
 
+(defn- retarget-packed
+  [source plan index replacements]
+  (let [view (assoc index :bindings (:by-id index))
+        changed (into {}
+                      (keep (fn [{:keys [id] :as row}]
+                              (let [updated (callbacks/retarget-fallbacks view row replacements)]
+                                (when (not= row updated)
+                                  [id (when (and (nil? (:org-id row))
+                                                 (= (:constraint row) (get-in index [:fns id :constraint])))
+                                        (:constraint updated))]))))
+                      (get-in plan [:changes :fn]))]
+    (if (empty? changed)
+      plan
+      (let [originals (group-by :fn-id (:fn-version source))
+            versions (group-by :fn-id (get-in plan [:changes :fn-version]))
+            stamp (juxt :id :fn-id :branch-id :change-id :change-revision :deleted-at)
+            verified? (fn [[owner constraint]]
+                        (let [[original & more] (originals owner)
+                              [version & later] (versions owner)]
+                          (and constraint original version (empty? more) (empty? later)
+                               (nil? (:deleted-at original)) (nil? (:constraint original))
+                               (= (:branch-id original) (get-in source [:branch 0 :id]))
+                               (= (stamp original) (stamp version))
+                               (= (:constraint version) (get-in index [:fns owner :constraint])))))
+            attach (fn [key rows]
+                     (mapv (fn [row]
+                             (if-let [constraint (changed (key row))]
+                               (assoc row :constraint constraint)
+                               row)) rows))]
+        (when (every? verified? changed)
+          (-> plan
+              (update-in [:changes :fn] (partial attach :id))
+              (update-in [:changes :fn-version] (partial attach :fn-id))))))))
+
+
 (defn install-defaults
   "Retarget copied memberships and their scoped references as one change.
    Return nil when an original membership or version cannot be authenticated."
@@ -91,14 +127,19 @@
                       (cond-> row
                         (some replacements (:target-path row)) (update :target-path retarget)
                         (some replacements (:projection-path row)) (update :projection-path retarget)))]
-        (-> plan
-            (update-in [:additions :slot] into (map fields (keys replacements)))
-            (update-in [:additions :fn-slot] #(mapv (fn [row] (member row :id)) %))
-            (update-in [:additions :fn-slot-version] #(mapv (fn [row] (member row :fn-slot-id)) %))
-            (update-in [:additions :input-binding] #(mapv binding %))
-            (update-in [:additions :input-binding-version] #(mapv binding %))
-            (update-in [:mapping :binding-origins]
-                       #(into {} (map (fn [[[scope path] id]] [[scope (retarget path)] id])) %)))))))
+        (when (every? (fn [[old new]]
+                        (and (true? (get-in index [:fields old :required]))
+                             (= new (optional-field-id old))
+                             (= (fields old) (assoc (get-in index [:fields old]) :id new :required false))))
+                      replacements)
+          (some-> (retarget-packed source plan index replacements)
+                  (update-in [:additions :slot] into (map fields (keys replacements)))
+                  (update-in [:additions :fn-slot] #(mapv (fn [row] (member row :id)) %))
+                  (update-in [:additions :fn-slot-version] #(mapv (fn [row] (member row :fn-slot-id)) %))
+                  (update-in [:additions :input-binding] #(mapv binding %))
+                  (update-in [:additions :input-binding-version] #(mapv binding %))
+                  (update-in [:mapping :binding-origins]
+                             #(into {} (map (fn [[[scope path] id]] [[scope (retarget path)] id])) %))))))))
 
 
 (defn replay

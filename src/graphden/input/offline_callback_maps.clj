@@ -1042,6 +1042,43 @@
       (seq pairs) (update-in [:changes :fn-version] (partial revise :fn-id)))))
 
 
+(defn replay-branch-command-forwarding
+  "Keep each proved request callback reader where a command gains a standalone operand."
+  [source plan]
+  (let [added (get-in plan [:additions :input-binding])
+        relays (into #{} (filter callback-map/branch-command-reader?) added)
+        destinations (into #{} (map :target-path) relays)]
+    (if-let [branch (when (seq relays) (original-branch source))]
+      (let [{:keys [functions members source-rows stored-fields] :as context} (route-context source plan branch)
+            targets (filterv (fn [{:keys [fn-id target-path ref-fn-id] :as reader}]
+                               (and (destinations target-path)
+                                    (seq (callback-map/entries (functions fn-id)))
+                                    (or (= selector ref-fn-id) (callback-map/original-capture? reader))))
+                             added)
+            owners (set (map :fn-id targets))
+            expanded (callback-storage/expand {:fns (select-keys functions owners)
+                                               :fields stored-fields
+                                               :members members
+                                               :bindings (:rows context)})
+            rows (:bindings expanded)
+            claims (keep (fn [{:keys [id fn-id scope-path target-path] :as reader}]
+                           (let [[[prefix relay] & extra] (remove (comp #{id} :id second)
+                                                                  (local-writers context fn-id [scope-path target-path]))
+                                 [[writer _ _ locals :as receipt] & others] (callback-map/entries (functions fn-id))
+                                 fallback (if (callback-map/original-capture? reader)
+                                            reader
+                                            (when (callback-storage/encode-selector expanded fn-id receipt reader)
+                                              (rows (callback-storage/operand-id id :fallback))))]
+                             (when (and (empty? extra) (empty? others) (contains? locals id)
+                                        (contains? relays relay) (< (count prefix) (count scope-path))
+                                        (stable-binding context (source-rows writer))
+                                        (callback-map/branch-command-fallback? stored-fields reader relay fallback))
+                               [fn-id [id (:id relay)]])))
+                         targets)]
+        (install-forwarding-claims plan claims))
+      plan)))
+
+
 (defn replay-form-forwarding
   "Record proven overlays where the form migration subsequently adds a relay."
   [source before plan]

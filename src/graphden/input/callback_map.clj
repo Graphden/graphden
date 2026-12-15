@@ -122,7 +122,10 @@
              (not-any? locals (vals claims))
              (every? (fn [[selector projection]]
                        (= projection (get prior selector projection))) claims))
-      (assoc row :constraint (declaration binding owner carrier locals (merge prior claims)))
+      (let [constraint (declaration binding owner carrier locals (merge prior claims))]
+        (assoc row :constraint (if (packed? row)
+                                 [packed-tag (second constraint) (get-in row [:constraint 2])]
+                                 constraint)))
       row)))
 
 
@@ -281,6 +284,24 @@
                 (some #(= id (migration/derived-id % fn-id scope-path target-path)) (branch-reader-kinds fn-id))))))
 
 
+(def archived-branch-commands
+  (mapv (fn [commands] (mapv (partial ids/fn-id "app.branches") commands))
+        [[:set-review-state! :set-branch-archived! :set-branch-policy! :create-branch!
+          :_add-branch-comment-row :add-branch-comment! :_branch-comment-add :_create-branch-apply-row
+          :_anon-3dea6295a681c3b7 :_branch-policy-apply-set :_branch-propose-apply-set :_branch-archive-apply-set]
+         [:_set-branch-review-policy-row :set-branch-review-policy! :_branch-rp-apply-set]]))
+
+
+(def ^:private branch-command-ids (into #{} cat archived-branch-commands))
+
+
+(defn branch-command-reader?
+  "Recognize the archived command's projection from its newly explicit operand."
+  [{:keys [id fn-id scope-path target-path] :as row}]
+  (and (branch-command-ids fn-id) (seq scope-path) (forwarding-source row)
+       (= id (migration/derived-id :branch-reader fn-id scope-path target-path))))
+
+
 (defn- version-resolver-source
   [bindings relative-scope {:keys [fn-id target-path projection-path]}]
   (let [mapper (ids/fn-id "storage.versioned" :_rv-mapped-rows)
@@ -338,6 +359,23 @@
           (mapv fallback [:projection-scope-path :projection-path :expression-kind :value-present]))
        (not-any? some? (map fallback [:org-id :type-override-fn-id :required :description
                                       :terminal :public-name :ref-fn-id :resolver-fn-id :value]))))
+
+
+(defn branch-command-fallback?
+  "Match an archived callback's scoped read of the same typed command operand."
+  [fields reader stored fallback]
+  (when (branch-command-reader? stored)
+    (let [source (:projection-scope-path fallback)
+          route (:scope-path reader)
+          original (get fields (first (:projection-path fallback)))
+          operand (get fields (first (:projection-path stored)))
+          identity (juxt :name :type-fn-id :org-id)]
+      (and (vector? source) (vector? route) (< (count source) (count route))
+           (= source (subvec route 0 (count source)))
+           (= 1 (count (:projection-path fallback)))
+           (exact-projection-fallback? source (:projection-path fallback) fallback)
+           (string? (:name original)) (uuid? (:type-fn-id original))
+           (nil? (:org-id original)) (= (identity original) (identity operand))))))
 
 
 (defn ordinary-lexical-reader?
@@ -539,9 +577,10 @@
   [ctx replacement old stored]
   (let [bindings (:bindings ctx)
         branch? (branch-reader? stored)
+        command? (branch-command-reader? stored)
         lexical? (or (ordinary-lexical-reader? bindings stored) (cohort-reader? bindings stored)
                      (execution-input-reader? stored) (generated-forwarding? stored))]
-    (when (or branch? lexical?)
+    (when (or branch? command? lexical?)
       (let [id (:id replacement)
             reader (some-> (get bindings id) rows/normalize)
             fallback (cond
@@ -558,6 +597,7 @@
         (when (and fallback (< offset (count old-scope)) (= prefix (subvec old-scope 0 offset)))
           (let [scope (subvec old-scope offset)]
             (or (and branch? (branch-fallback-matches? bindings scope stored fallback))
+                (and command? (branch-command-fallback? (:fields ctx) reader stored fallback))
                 (and lexical? (exact-projection-fallback? scope (:projection-path stored) fallback)))))))))
 
 

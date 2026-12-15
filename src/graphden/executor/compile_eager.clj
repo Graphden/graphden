@@ -360,21 +360,16 @@
 
 
 (defn- evict-preserving-effectful!
-  "Cap-eviction that DROPS pure entries but KEEPS single-fire effectful
-   ones (`effectful?` — a `ref-id → bool` predicate). A plain `.clear`
-   would drop an already-computed side-effecting entry and let its
-   effect re-fire on the next pull within the SAME execute; the
-   per-execute cache exists precisely to make such a ref single-fire.
-   Walks the key set once, removing each key (a `[ref-id projected-fa]`
-   vector) whose `ref-id` head is not effectful. Effectful refs per
-   execute are few, so what survives stays bounded in practice; in the
-   pathological all-effectful case the cache exceeds the cap rather
-   than sacrifice single-fire (correctness over the size bound)."
+  "Reclaim cache entries while retaining results of single-fire effects.
+   Checked calls carry their single-fire decision in the key.
+   `effectful?` resolves legacy keys by ref ID. Effectful entries may
+   exceed the cap to keep their effects single-fire within the execute."
   [^java.util.HashMap cache effectful?]
   (let [it (java.util.Set/.iterator (java.util.HashMap/.keySet cache))]
     (while (java.util.Iterator/.hasNext it)
-      (when-not (effectful? (nth (java.util.Iterator/.next it) 0))
-        (java.util.Iterator/.remove it)))))
+      (let [[ref-id _ single-fire?] (java.util.Iterator/.next it)]
+        (when-not (if (nil? single-fire?) (effectful? ref-id) single-fire?)
+          (java.util.Iterator/.remove it))))))
 
 
 ;; =============================================================================
@@ -735,9 +730,10 @@
 (defn- call-with-cache
   "Invoke `(child fa ctx)` through the per-execute memo. Cache key is
    `[ref-id projected-fa]` where projected-fa is `fa` restricted to
-   the ref-target's declared free args. Cache miss / absent cache /
-   always-fresh fn-id all fall through to a fresh call. `::nil`
-   sentinel distinguishes a cached `nil` from miss.
+   the ref-target's declared free args. Checked calls append a single-fire
+   flag so uses with different eviction policies have distinct entries.
+   A miss, absent cache, or always-fresh call invokes the child directly.
+   The `::nil` sentinel distinguishes a cached `nil` from miss.
 
    On reaching `call-cache-max-size` the cache evicts its PURE entries
    but keeps single-fire effectful ones (`evict-preserving-effectful!`)
@@ -759,12 +755,14 @@
    (call-with-cache ref-id ref-frees nil child fa ctx))
   ([ref-id ref-frees ref-name child fa ctx]
    (call-with-cache ref-id ref-frees ref-name child fa ctx nil))
-  ([ref-id ref-frees ref-name child fa ctx always-fresh?]
-   (let [^java.util.HashMap cache (::call-cache ctx)]
+  ([ref-id ref-frees ref-name child fa ctx effects]
+   (let [^java.util.HashMap cache (::call-cache ctx)
+         checked-effects? (set? effects)]
      (if (or (nil? cache)
-             (if (nil? always-fresh?) (contains? @*always-fresh-fn-ids* ref-id) always-fresh?))
+             (if checked-effects? (always-fresh-effects? effects) (contains? @*always-fresh-fn-ids* ref-id)))
        (traced-call ref-id ref-name #(child fa ctx))
-       (let [k [ref-id (fa-key-for-cache ref-frees fa)]
+       (let [k (cond-> [ref-id (fa-key-for-cache ref-frees fa)]
+                 checked-effects? (conj (boolean (some single-fire-effect-cats effects))))
              cached (java.util.HashMap/.get cache k)]
          (if (some? cached)
            (do (when-some [trace (active-path-trace ref-id)]
@@ -780,17 +778,15 @@
 (defn invoke-compiled
   "Invoke a canonical compiled dependency through the existing trace/memo
    seam. The caller supplies a non-forcing input key and an actual scoped
-   specialization, never a public record view. Target ID remains the key head
-   so effectful eviction retains its meaning. Checked use effects determine
-   freshness when available, including for different uses of the same target.
+   specialization, never a public record view. Checked use effects determine
+   freshness and eviction policy for each use of the target when available.
    This is not an authorization or execute entry point."
   [{:keys [target-id specialization input-key name invocation-local-memo? effects]} child ctx]
   (if invocation-local-memo?
     (traced-call target-id name #(child ctx))
     (call-with-cache target-id nil name
                      (fn [_ ctx] (child ctx))
-                     {::canonical-input [specialization input-key]} ctx
-                     (when (set? effects) (always-fresh-effects? effects)))))
+                     {::canonical-input [specialization input-key]} ctx effects)))
 
 
 (defn- has-impl?

@@ -99,6 +99,28 @@
           (alter-var-root max-size-var (constantly orig-max)))))))
 
 
+(deftest checked-single-fire-calls-survive-reclaim-without-rich-types
+  (binding [registry-core/*rich-types-override* (atom {:by-id {} :by-name {}})
+            ce/*always-fresh-fn-ids* (atom #{})]
+    (let [ctx {cache-key (java.util.HashMap.)}
+          calls (atom [])
+          invoke (fn [config value]
+                   (ce/invoke-compiled config (fn [_] (swap! calls conj (:effects config)) value) ctx))]
+      (doseq [[effects value] [[#{:db} nil] [#{:network} false]]]
+        (let [call {:target-id (random-uuid) :specialization :same-implementation :input-key []}
+              checked-effectful (assoc call :effects effects)
+              checked-pure (assoc call :effects #{})]
+          (reset! calls [])
+          (is (= :pure (invoke checked-pure :pure)))
+          (is (= value (invoke checked-effectful value)))
+          (dotimes [index (inc @max-size-var)]
+            (ce/invoke-compiled (assoc checked-pure :input-key [index]) (constantly :filler) ctx))
+          (testing "reclaim drops only the pure sibling sharing target and input"
+            (is (= value (invoke checked-effectful :ran-again)))
+            (is (= :recomputed (invoke checked-pure :recomputed)))
+            (is (= [#{} effects #{}] @calls))))))))
+
+
 ;; ---------------------------------------------------------------------------
 ;; Per-scope call-cache isolation — the CME + cross-request-leak fix.
 ;;

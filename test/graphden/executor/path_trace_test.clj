@@ -81,14 +81,14 @@
         ctx (fresh-ctx)
         result (atom 0)
         call (fn [config] (ce/invoke-compiled config (fn [_] (swap! result inc)) ctx))
-        shared {:target-id fn-id :specialization :test :input-key []}]
+        shared {:target-id fn-id :specialization :test :input-key [] :effects #{}}]
     (with-classes {}
       (binding [cr/*path-trace* trace ce/*traced-fn-ids* (atom #{fn-id})]
         (is (= 1 (call shared)))
         (is (= 2 (call (assoc shared :invocation-local-memo? true))))
         (is (= 1 (call shared)))
         (is (= 3 (call (assoc shared :effects #{:time}))))
-        (is (= 1 (call (assoc shared :effects #{}))))
+        (is (= 1 (call shared)))
         (is (= [false false true false true] (mapv :cache-hit? (entries trace))))))))
 
 

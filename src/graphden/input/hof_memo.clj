@@ -20,7 +20,11 @@
 
 (def ^:private try-id (ids/fn-id "core.system" :try))
 (def ^:private try-arguments '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]})
-(def ^:private install-route (ids/fn-id "app.registry" :api-packages-install))
+
+
+(def ^:private install-routes
+  #{(ids/fn-id "app.registry" :api-packages-install)
+    (ids/fn-id "app.registry" :api-packages-panel-install)})
 
 
 (def ^:private registry-downloads
@@ -112,7 +116,7 @@
   (let [{:keys [scopes expressions frame-layouts routed]} plan
         id (get-in scopes [creator :base-fn-id])
         target (get-in scopes [creator :target-id])
-        download? (and (= try-id id) (= install-route (:fn-id analysis)) (owned/owned-fn-id? install-route)
+        download? (and (= try-id id) (install-routes (:fn-id analysis)) (owned/owned-fn-id? (:fn-id analysis))
                        (registry-downloads target) (owned/owned-fn-id? target)
                        (contains? #{[(ids/slot-id id :body)] [(ids/slot-id id :on-throw)]} path))
         operator (if download? {:path path :args try-arguments :result '[:union a b]} (operators id))

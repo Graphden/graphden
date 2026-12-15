@@ -173,7 +173,9 @@
   ;; The owned install loop resolves within one frame. A remote mirror
   ;; steps into a new frame before it can read the newly published version.
   [{:keys [closures expressions scopes]} analysis]
-  (when (and (= (ids/fn-id "app.registry" :api-packages-install) (:fn-id analysis))
+  (when (and (contains? #{(ids/fn-id "app.registry" :api-packages-install)
+                          (ids/fn-id "app.registry" :api-packages-panel-install)}
+                        (:fn-id analysis))
              (owned/owned-fn-id? (:fn-id analysis)))
     (let [fix (ids/fn-id "app.registry" :_inst-step)
           query (ids/fn-id "web.crud" :query-entities)

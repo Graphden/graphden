@@ -13,10 +13,14 @@
     [graphden.packages.records.ids :as ids]))
 
 
-(def ^:private root (ids/fn-id "app.registry" :api-packages-install))
-(def ^:private panel-root (ids/fn-id "app.registry" :api-packages-panel-install))
+(def ^:private install-routes
+  (mapv (partial ids/fn-id "app.registry") [:api-packages-install :api-packages-panel-install]))
+
+
 (def ^:private lookup (ids/fn-id "core.collections" :get))
 (def ^:private fallback (ids/slot-id lookup :default))
+(def ^:private hiccup (ids/fn-id "web.html" :hiccup))
+(def ^:private children (ids/slot-id hiccup :children))
 
 
 (defn- prove!
@@ -87,7 +91,7 @@
 
 
 (defn- writer-source
-  [{:keys [lists raw index stamps before prefix]} {:keys [binding-id fn-id slot-id] :as origin} path]
+  [{:keys [root lists raw index stamps before prefix]} {:keys [binding-id fn-id slot-id] :as origin} path]
   (let [writer (raw binding-id)
         scope (use-path lists origin)
         address [[root (into prefix scope)] [slot-id]]]
@@ -100,18 +104,31 @@
     {:expression-kind "projection" :projection-scope-path scope :projection-path [slot-id]}))
 
 
-(defn- omitted-lookup
+(defn- omitted-value
   [trusted node field]
-  (let [signature (get-in trusted [lookup :signature])
-        argument (get-in signature [:physical-abi :arguments :default])]
-    (prove! (and (= fallback field) (= lookup (get-in node [:signature-source :base-fn-id]))
-                 (= [lookup :get :any #{}] ((juxt :fn-id :name :return :effects) signature))
-                 (= [fallback false] ((juxt :field-id :required) argument))))
-    {:expression-kind "value" :value-present true :value nil}))
+  (let [native (get-in node [:signature-source :base-fn-id])
+        signature (get-in trusted [native :signature])
+        abi (get-in signature [:physical-abi :arguments])
+        value (cond
+                (and (= [lookup fallback] [native field])
+                     (= [lookup :get :any #{}] ((juxt :fn-id :name :return :effects) signature))
+                     (= [fallback false] ((juxt :field-id :required) (:default abi))))
+                nil
+
+                ;; The native Hiccup constructor appends children with into.
+                ;; An empty list contributes the same children as omission.
+                (and (= [hiccup children] [native field])
+                     (= [hiccup :hiccup #{}] ((juxt :fn-id :name :effects) signature))
+                     (= [:list (:return signature)] (get-in signature [:args :children]))
+                     (= [children false] ((juxt :field-id :required) (:children abi))))
+                []
+
+                :else (prove! false))]
+    {:expression-kind "value" :value-present true :value value}))
 
 
 (defn- occurrence
-  [{:keys [prefix handler before reads trusted] :as context} {[[base scope] fields] :target}]
+  [{:keys [root prefix handler before reads trusted] :as context} {[[base scope] fields] :target}]
   (prove! (and (= base root) (prefix? prefix scope) (= 1 (count fields))))
   (let [path (subvec scope (count prefix))
         node (get-in before [:scopes scope])
@@ -123,7 +140,7 @@
         row {:id (migration/derived-id :archived-handler-read handler path field)
              :fn-id handler :scope-path path :target-path fields :value-present false}]
     (case (:kind origin)
-      :absent (merge row (omitted-lookup trusted node field))
+      :absent (merge row (omitted-value trusted node field))
       :writer (merge row (writer-source context origin path))
       :positional (assoc row ::positional hit)
       (prove! false))))
@@ -132,7 +149,7 @@
 (defn- parameter-source
   "Only a checked call site of the same original positional cell may
    supply the nested reader. Pick the shortest stable local route."
-  [{:keys [before prefix reads]} owner-path field {:keys [origin reader]}]
+  [{:keys [root before prefix reads]} owner-path field {:keys [origin reader]}]
   (let [[outer inner & others] (:callbacks reader)
         [owner slot _ id] inner
         frame [root (into prefix owner-path)]
@@ -152,10 +169,17 @@
     (prove! (first (sort-by (juxt count identity) sources)))))
 
 
+(defn- state-member-version
+  [stamp member]
+  (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
+         member {:fn-slot-id (:id member)
+                 :id (migration/derived-id :archived-state-member (:id member) (:id stamp))}))
+
+
 (defn- state-port
   "Keep the recursive parameter in its own frame. A closed local field
    forwards it to the inner callback without adding a public argument."
-  [{:keys [raw stamps index] :as context} rows]
+  [{:keys [raw stamps index plan] :as context} rows]
   (let [hits (map ::positional rows)
         [owner _ _ id] (unique! (map #(peek (get-in % [:reader :callbacks])) hits))
         writer (raw id)
@@ -173,11 +197,19 @@
                 :position (inc (reduce max -1 (map :position members)))}
         local {:id (migration/derived-id :archived-callback-state id alias)
                :fn-id owner :scope-path [] :target-path [alias] :expression-kind "projection"
-               :projection-scope-path source :projection-path [field] :value-present false}]
-    (prove! (and (= owner (:fn-id writer)) (uuid? input) (uuid? (:type-fn-id slot))
-                 (not (get-in index [:fields alias]))
-                 (not-any? #(= (:name slot) (get-in index [:fields (:slot-id %) :name])) members)))
-    {:slot slot :member member :stamp stamp :local local
+               :projection-scope-path source :projection-path [field] :value-present false}
+        existing (get-in index [:fields alias])
+        same-name (filter #(= (:name slot) (get-in index [:fields (:slot-id %) :name])) members)]
+    (prove! (and (= owner (:fn-id writer)) (uuid? input) (uuid? (:type-fn-id slot))))
+    (if existing
+      (let [installed (unique! same-name)]
+        (prove! (and (= slot existing)
+                     (= (dissoc member :position) (dissoc installed :position))
+                     (= local (get-in index [:by-id (:id local)]))
+                     (some #{(state-member-version stamp installed)} (get-in plan [:additions :fn-slot-version]))
+                     (some #{(ordinary/projection-version stamp local)} (get-in plan [:additions :input-binding-version])))))
+      (prove! (empty? same-name)))
+    {:slot slot :member member :stamp stamp :local local :existing? (some? existing)
      :rows (mapv #(assoc (dissoc % ::positional) :expression-kind "projection"
                          :projection-scope-path owner-path :projection-path [alias]) rows)}))
 
@@ -188,26 +220,27 @@
 
 
 (defn- add-state-port
-  [plan {:keys [slot member stamp]}]
-  (let [version (merge (select-keys stamp [:branch-id :change-id :change-revision :created-at :author-id :author-label])
-                       member {:fn-slot-id (:id member)
-                               :id (migration/derived-id :archived-state-member (:id member) (:id stamp))})]
+  [plan {:keys [slot member stamp existing?]}]
+  (if existing?
+    plan
     (-> plan
         (update-in [:additions :slot] conj slot)
         (update-in [:additions :fn-slot] conj member)
-        (update-in [:additions :fn-slot-version] conj version))))
+        (update-in [:additions :fn-slot-version] conj (state-member-version stamp member)))))
 
 
 (defn- install
-  [{:keys [source plan index trusted before external stamp]} [claims port]]
+  [{:keys [root source plan index trusted before external stamp]} [claims port]]
   (let [staged (add-state-port plan port)
         target (ordinary/index-target source staged)
         rows (sort-by :id (concat (remove ::positional claims) (:rows port)))
         append #(ordinary/append-archived-projection %1 target stamp %2)
-        candidate (reduce append (ordinary/append-archived-projection staged target (:stamp port) (:local port)) rows)
+        local (if (:existing? port) staged (ordinary/append-archived-projection staged target (:stamp port) (:local port)))
+        candidate (reduce append local rows)
         added (- (count (get-in candidate [:additions :input-binding])) (count (get-in plan [:additions :input-binding])))
-        removed (set (map :target external))]
-    (prove! (= added (inc (count removed)) (inc (count rows))))
+        removed (set (map :target external))
+        local-count (if (:existing? port) 0 1)]
+    (prove! (= added (+ local-count (count removed)) (+ local-count (count rows))))
     (let [after (ordinary/index-target source candidate)
           owner (get-in port [:local :fn-id])]
       (prove! (lexical/preserved-callbacks? (analyze index owner trusted) (analyze after owner trusted) #{}))
@@ -216,7 +249,7 @@
 
 
 (defn- cohort
-  [source plan history with-original trusted index before]
+  [root source plan history with-original trusted index before]
   (let [{:keys [graph cuts births]} history
         raw (into {} (map (juxt :id identity)) (:binding source))
         stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
@@ -227,7 +260,7 @@
         allocation (raw binding-id)
         handler (:ref-fn-id allocation)
         stamp (prove! (ordinary/archived-writer-stamp stamps allocation))
-        context {:source source :plan plan :before before :index index :trusted trusted
+        context {:root root :source source :plan plan :before before :index index :trusted trusted
                  :lists (scoped/list-uses source (:by-id index) lists (:branch stamps))
                  :prefix (second to) :raw raw :handler handler :allocation allocation
                  :stamps stamps :stamp stamp :external (:external-captures closure)}]
@@ -248,23 +281,30 @@
       (install context claims))))
 
 
+(defn- replay-mount
+  [source history with-original trusted plan root]
+  (try
+    (let [index (ordinary/index-target source plan)
+          before (analyze index root trusted)]
+      (cohort root source plan history with-original trusted index before))
+    (catch clojure.lang.ExceptionInfo error
+      (let [kind (:type (ex-data error))]
+        (if (or (= ::unproved kind) (contains? #{"input" "types" "compile"} (some-> kind namespace)))
+          plan
+          (throw error))))))
+
+
 (defn replay
-  "Recover the complete mounted install cohort or retain the incoming plan."
+  "Recover each complete archived Registry install mount."
   [source plan history with-original trusted]
-  (if (and (:graph history) (some #(= root (:id %)) (:fn source)))
-    (let [plan (try
-                 (ordinary/replay-reachable-value-captures source plan history with-original trusted [root panel-root])
-                 (catch clojure.lang.ExceptionInfo error
-                   (if (= "input" (some-> error ex-data :type namespace))
-                     plan
-                     (throw error))))]
-      (try
-        (let [index (ordinary/index-target source plan)
-              before (analyze index root trusted)]
-          (cohort source plan history with-original trusted index before))
-        (catch clojure.lang.ExceptionInfo error
-          (let [kind (:type (ex-data error))]
-            (if (or (= ::unproved kind) (contains? #{"input" "types" "compile"} (some-> kind namespace)))
-              plan
-              (throw error))))))
-    plan))
+  (let [present (into #{} (map :id) (:fn source))
+        mounts (filterv present install-routes)]
+    (if (and (:graph history) (seq mounts))
+      (let [values (try
+                     (ordinary/replay-reachable-value-captures source plan history with-original trusted mounts)
+                     (catch clojure.lang.ExceptionInfo error
+                       (if (= "input" (some-> error ex-data :type namespace))
+                         plan
+                         (throw error))))]
+        (reduce (partial replay-mount source history with-original trusted) values mounts))
+      plan)))

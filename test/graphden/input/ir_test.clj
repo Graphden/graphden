@@ -46,6 +46,27 @@
                       selector pure)))))
 
 
+(deftest a-native-filter-memoizes-each-whole-positional-reader-by-cell
+  (let [owner (random-uuid)
+        scope [owner []]
+        native (ids/fn-id "core.hof" :filter)
+        pred [(ids/slot-id native :pred)]
+        abi {:base-fn-id native
+             :root-entry {:fn-id native :namespace "core.hof" :name :filter
+                          :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                          :return '[:list a] :effects #{}}
+             :argument-paths {:pred pred :coll [(ids/slot-id native :coll)]}}
+        analysis {:scopes {[] {:signature-source abi}}}
+        readers (mapv (fn [_] [[owner [(random-uuid)]] [(random-uuid)]]) (range 2))
+        sites (mapv #(hash-map :target % :parameter :item :value-path []) readers)
+        callback [:fn {:item :any} :bool #{} :unknown]
+        prove (fn [type call-sites]
+                (#'ir/opaque-walk-arguments analysis {scope abi} [scope pred] type [:item] call-sites))]
+    (is (= readers (prove callback sites)))
+    (is (nil? (prove (assoc callback 3 #{:db}) sites)))
+    (is (nil? (prove callback (assoc-in sites [1 :value-path] [:nested]))))))
+
+
 (deftest type-defaults-cross-only-the-checked-immediate-callback-argument
   (let [[owner callback-id field source-id] (repeatedly 4 random-uuid)
         scope [owner []]

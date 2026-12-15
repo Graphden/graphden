@@ -2651,9 +2651,9 @@
                  external))))
 
 
-(defn- opaque-walk-argument
+(defn- opaque-walk-arguments
   [analysis scopes [scope path] callable-type parameters call-sites]
-  (when (and (= #{} (types/fn-effects callable-type)) (= 1 (count call-sites))
+  (when (and (= #{} (types/fn-effects callable-type))
              (captures/direct-unary-sites? parameters call-sites))
     (let [filter-id (ids/fn-id "core.hof" :filter)
           walk-id (ids/fn-id "core.collections" :postwalk)]
@@ -2661,10 +2661,10 @@
                      (list-domain/native? analysis scopes scope filter-id
                                           '{:pred [:fn {:item a} :bool #{} :unknown]
                                             :coll [:union :null [:list a]]} '[:list a] #{}))
-                (and (= [(ids/slot-id walk-id :f)] path)
+                (and (= 1 (count call-sites)) (= [(ids/slot-id walk-id :f)] path)
                      (list-domain/native? analysis scopes scope walk-id
                                           '{:f [:fn {:value v} v :any :unknown] :coll :any} :any #{})))
-        (:target (first call-sites))))))
+        (mapv :target call-sites)))))
 
 
 (defn- local-cohort-selector?
@@ -2783,7 +2783,7 @@
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
                                               returned-method?))
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
-                         opaque-argument (opaque-walk-argument analysis scopes address callable-type parameters call-sites)]
+                         opaque-arguments (opaque-walk-arguments analysis scopes address callable-type parameters call-sites)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
                                 (seq raw-envelope-parameters) (assoc :raw-envelope-parameters raw-envelope-parameters)
                                 recursive? (assoc :recursive-parameters? true)
@@ -2793,7 +2793,7 @@
                                 (seq enclosing-requests) (assoc :enclosing-requests enclosing-requests)
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
                                 (seq literals) (assoc :literal-addresses literals)
-                                opaque-argument (assoc :opaque-argument opaque-argument)
+                                opaque-arguments (assoc :opaque-arguments opaque-arguments)
                                 (local-cohort-selector? analysis scopes address callable-type)
                                 (assoc :invocation-local-memo? true)
                                 raw-method? (assoc :raw-ring-method? true)
@@ -3079,7 +3079,7 @@
               :expressions (recursion/lower-step-inputs analysis expressions closures) :scopes scopes
               :closures closures :frame-layouts layouts :presence-program program
               :record-parameter-leaves (into #{} (mapcat :record-parameter-leaves) (vals closures))
-              :opaque-walk-arguments (into #{} (keep :opaque-argument) (vals closures))
+              :opaque-walk-arguments (into #{} (mapcat :opaque-arguments) (vals closures))
               ::callback-input/primary-reads (::callback-input/primary-reads analysis)
               :required-addresses (get-in layouts [root :required-addresses])
               :parameters (get-in layouts [root :parameters])}))))

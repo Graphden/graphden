@@ -30,6 +30,7 @@
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.registry.interface :as registry]
     [graphden.input.access :as input-access]
+    [graphden.input.format :as input-format]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.loader :as pkg]
     [graphden.packages.owned :as owned]
@@ -37,6 +38,7 @@
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.records.slot-resolution :as slot-res]
+    [graphden.packages.structured-bundle :as structured-bundle]
     [graphden.packages.type-declaration :as type-declaration]
     [graphden.packages.type-seed :as type-seed]
     [graphden.services.port-check :as port-check]
@@ -530,7 +532,18 @@
     (throw (ex-info (:reason rej) rej))))
 
 
-(defn sync-bundle!
+(defn- assert-legacy-owners!
+  "Use the locked, revalidated branch snapshot to reject a V1 overwrite
+   before any namespace, parent or binding can change."
+  [{:keys [records basis]}]
+  (when (some (fn [{:keys [kind id]}]
+                (and (= :fn kind) (get-in basis [:records [:fn id] :input-type-fn-id])))
+              records)
+    (throw (ex-info "Legacy bundle cannot replace a structured owner"
+                    {:type :package-error/input-format :code :structured-owner}))))
+
+
+(defn- sync-legacy-bundle!
   "Sync a BUNDLE of fn-defs into `storage` and return the ids of EVERY
    fn row the sync wrote: namespace upsert (`pkg/sync-namespaces!`) →
    `fn-composition/sync-fns-to-storage!`, whose name→id result carries
@@ -558,13 +571,18 @@
    package sync does not come through here: a package is its author's
    own tree."
   [storage fn-defs]
+  (when (map? fn-defs)
+    (throw (ex-info "Module sync requires the executor context" {:type :package-error/input-format})))
+  (input-format/require-legacy! {:fns fn-defs} "<bundle>")
   (let [prepared (when-not fn-composition/*sync-fns-override*
                    (fn-core/prepare-sync storage fn-defs))]
     (writer/with-write [storage :graph]
                        (res/call-with-fresh-memos
                          (fn []
                            ;; Assert before namespace writes: a refused stale bundle is a no-op.
-                           (when prepared (fn-core/assert-prepared-current! storage prepared))
+                           (when prepared
+                             (fn-core/assert-prepared-current! storage prepared)
+                             (assert-legacy-owners! prepared))
                            (let [ns-id-map (pkg/sync-namespaces! storage (into #{} (keep :namespace) fn-defs))
                                  name->id (binding [fn-core/*before-write* refuse-bundle-rej!]
                                             (if prepared
@@ -577,6 +595,16 @@
                                      (or (::fn-core/written-fn-ids (meta name->id))
                                          (vals name->id)))
                                (select-keys (meta ns-id-map) [:created-namespaces]))))))))
+
+
+(defn sync-bundle!
+  "Sync legacy definitions or an explicit V2 module with the current executor
+   context. Return all written IDs and metadata for newly created namespaces.
+   The caller publishes this receipt after commit. Structured modules require
+   authenticated Extend access and accept only direct package children with
+   scalar literal bindings. Exact retries are idempotent."
+  ([storage fn-defs] (sync-legacy-bundle! storage fn-defs))
+  ([storage module ctx] (structured-bundle/install! storage module ctx)))
 
 
 (defn- ns-path-index

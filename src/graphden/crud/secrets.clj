@@ -128,9 +128,10 @@
    (`path-spellings`)? Two fns may bind the same vault path; the value
    goes only when the last reference is gone."
   [base-storage path]
-  (boolean (some :resolver-fn-id
-                 (sp/query-entities base-storage :binding-version
-                                    {:value (path-spellings path)}))))
+  (let [query {:value (path-spellings path)}]
+    (boolean (some (fn [entity]
+                     (some :resolver-fn-id (sp/query-entities base-storage entity query)))
+                   [:binding-version :input-binding-version]))))
 
 
 (defn- claim-path!
@@ -390,28 +391,30 @@
   (into #{}
         (comp (filter :resolver-fn-id)
               (filter (comp string? :value))
-              (map (fn [{:keys [value binding-id]}]
-                     {:path value :org (org-of binding-id)})))
+              (map (fn [{:keys [value binding-id input-binding-id]}]
+                     {:path value :org (org-of (or input-binding-id binding-id))})))
         binding-versions))
 
 
+(defn- paths-in-plane
+  [storage entity-name id binding-entity version-entity id-field]
+  (let [query (if (= :fn entity-name) {:fn-id id} {id-field id})
+        versions (sp/query-entities storage version-entity query)
+        binding-ids (into #{} (comp (filter :resolver-fn-id) (keep id-field)) versions)]
+    (when (seq binding-ids)
+      (let [owners (sp/query-entities storage binding-entity {:id (vec binding-ids)})]
+        (secret-refs versions (into {} (map (juxt :id :org-id)) owners))))))
+
+
 (defn secret-paths-of
-  "Vault secrets the entity about to be purged points at, as `secret-refs`:
-   a `:binding` through its version rows, or a `:fn` through the same rows
-   of the bindings it owns — each tagged with the org owning the binding
-   (its identity row). Read BEFORE the purge (the GC's `:before-purge`
-   seam), while the rows exist. Other entity kinds hold no secrets."
+  "Collect resolver paths before purge, using each binding's own identity
+   table for its org. A function can own bindings in both tables."
   [base-storage entity-name id]
-  (let [versions (case entity-name
-                   :binding (sp/query-entities base-storage :binding-version {:binding-id id})
-                   :fn      (sp/query-entities base-storage :binding-version {:fn-id id})
-                   [])
-        binding-ids (into [] (comp (filter :resolver-fn-id) (map :binding-id) (distinct)) versions)
-        org-of (if (seq binding-ids)
-                 (into {} (map (juxt :id :org-id))
-                       (sp/query-entities base-storage :binding {:id binding-ids}))
-                 {})]
-    (secret-refs versions org-of)))
+  (into (if (#{:fn :binding} entity-name)
+          (or (paths-in-plane base-storage entity-name id :binding :binding-version :binding-id) #{})
+          #{})
+        (when (#{:fn :input-binding} entity-name)
+          (paths-in-plane base-storage entity-name id :input-binding :input-binding-version :input-binding-id))))
 
 
 (defn- delete-orphan!

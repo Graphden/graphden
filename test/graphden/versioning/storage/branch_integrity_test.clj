@@ -5,6 +5,7 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.secrets :as secrets]
+    [graphden.input.access :as access]
     [graphden.schema.graph.schema :as gds]
     [graphden.schema.malli.core :as mds]
     [graphden.schema.protocol.protocol :as ds]
@@ -266,3 +267,32 @@
                       (is (= #{{:path "branch/pw" :org nil}}
                              (secrets/secret-refs @handed (constantly nil)))
                           "the caller gets the branch's secret bindings to reclaim the vault values")))))
+
+
+(deftest structured-secret-paths-survive-until-the-last-branch-is-deleted
+  (with-versioned
+    (fn [base v]
+      (let [resolver (sp/create-entity v :fn (assoc (fn-fields v) :name "vault-get"))
+            owner (sp/create-entity v :fn (assoc (fn-fields v) :name "db"))
+            slot (sp/create-entity v :slot {:name "pw" :type-fn-id (:id owner)})
+            left (fork v "left-secret")
+            right (fork v "right-secret")
+            row {:fn-id (:id owner) :scope-path [] :target-path [(:id slot)]
+                 :expression-kind "value" :value "shared/pw" :value-present true
+                 :resolver-fn-id (:id resolver)}
+            identity-row (binding [access/*offline?* true]
+                           (let [created (sp/create-entity base :input-binding (assoc row :org-id "tenant-a"))]
+                             (doseq [branch [left right]]
+                               (sp/create-entity base :input-binding-version
+                                                 (assoc row :input-binding-id (:id created)
+                                                        :branch-id (vs/current-branch-id branch)
+                                                        :created-at (java.time.Instant/now))))
+                             created))
+            handed (atom nil)]
+        (doseq [[entity id] [[:fn (:id owner)] [:input-binding (:id identity-row)]]]
+          (is (= #{{:path "shared/pw" :org "tenant-a"}} (secrets/secret-paths-of base entity id))))
+        (vs/delete-branch! v (vs/current-branch-id left) {:reclaim-secrets! #(reset! handed %)})
+        (is (= #{{:path "shared/pw" :org nil}} (secrets/secret-refs @handed (constantly nil))))
+        (is (secrets/path-still-referenced? base "/shared/pw"))
+        (vs/delete-branch! v (vs/current-branch-id right))
+        (is (false? (secrets/path-still-referenced? base "shared/pw")))))))

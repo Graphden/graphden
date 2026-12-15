@@ -1477,7 +1477,7 @@
         (when (seq ids)
           (sp/delete-entities st entity ids))))
     (sp/delete-entity st :branch branch-id)
-    (:binding own)))
+    (into (vec (:binding own)) (filter :resolver-fn-id) (:input-binding own))))
 
 
 (defn- delete-branch-rows!

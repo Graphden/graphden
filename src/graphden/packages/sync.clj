@@ -651,7 +651,8 @@
 (defn sync-graph-bundle!
   "Import a whole graph's vector of definitions. A mixed import owns one
    transaction and one namespace receipt. V2 children require explicit :bind
-   and may only bind local scalar literals on installed package primitives."
+   on installed package primitives. Bindings may use local scalar literals
+   and qualified references to authorized structured functions."
   [storage fn-defs ctx]
   (if (structured-graph? fn-defs)
     (structured-bundle/install-graph! storage fn-defs ctx prepare-graph-legacy)

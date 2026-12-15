@@ -10,6 +10,7 @@
     [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-run :as run]
     [graphden.executor.browser-source :as browser-source]
+    [graphden.executor.compile.deps :as dependencies]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.authority :as authority]
@@ -80,34 +81,35 @@
 
 
 (defn- declaration-context
-  [frozen {:keys [parent] :as definition}]
+  [frozen references {:keys [parent] :as definition}]
   (let [base (ids/fn-id (namespace parent) parent)
         input (get-in frozen [:fns base :input-type-fn-id])
         row (assoc (parse/composed-declaration-record definition [base] nil) :input-type-fn-id input)
         owner (:id row)]
     {:fn-id owner :scope [owner []] :input-type-id input
      :contract (descriptor/resolve-contract frozen base)
-     :name->id {} :origin-ledger {} :declaration-records [row]
+     :name->id references :origin-ledger {} :declaration-records [row]
      ;; A repeated record can reuse its leaf slots. Include the entire path.
      :binding-id (fn [_ path] (reduce ids/binding-id owner path))}))
 
 
 (defn- parse-module
-  [ctx storage {:keys [fns] :as source}]
-  (when-not (and (map? source) (every? #{:namespace :input-format :fns} (keys source))
-                 (string? (:namespace source)) (not (str/blank? (:namespace source)))
-                 (every? (complement str/blank?) (str/split (:namespace source) #"\." -1))
-                 (vector? fns) (seq fns) (every? map? fns))
-    (reject! :unsupported-module))
-  (let [parents (into #{} (map parent-id) fns)
-        installed (::owned/primitive-input-types (meta (:base-fns ctx)))]
-    (when-not (every? #(uuid? (get installed %)) parents) (reject! :unknown-parent))
-    (let [frozen (view/collect-roots storage parents (tenancy/browser-source-policy storage))]
-      (doseq [base parents]
-        (when-not (and (= (get installed base) (get-in frozen [:fns base :input-type-fn-id]))
-                       (run/authorable-package-root? ctx frozen base))
-          (reject! :unavailable-parent)))
-      (:definitions (module/parse-module-v2 source {:context-for (partial declaration-context frozen)})))))
+  ([ctx storage source] (parse-module ctx storage source {}))
+  ([ctx storage {:keys [fns] :as source} references]
+   (when-not (and (map? source) (every? #{:namespace :input-format :fns} (keys source))
+                  (string? (:namespace source)) (not (str/blank? (:namespace source)))
+                  (every? (complement str/blank?) (str/split (:namespace source) #"\." -1))
+                  (vector? fns) (seq fns) (every? map? fns))
+     (reject! :unsupported-module))
+   (let [parents (into #{} (map parent-id) fns)
+         installed (::owned/primitive-input-types (meta (:base-fns ctx)))]
+     (when-not (every? #(uuid? (get installed %)) parents) (reject! :unknown-parent))
+     (let [frozen (view/collect-roots storage parents (tenancy/browser-source-policy storage))]
+       (doseq [base parents]
+         (when-not (and (= (get installed base) (get-in frozen [:fns base :input-type-fn-id]))
+                        (run/authorable-package-root? ctx frozen base))
+           (reject! :unavailable-parent)))
+       (:definitions (module/parse-module-v2 source {:context-for (partial declaration-context frozen references)}))))))
 
 
 (defn- literal-row
@@ -118,7 +120,18 @@
   (dissoc row :kind))
 
 
-(defn- create-literal!
+(defn- graph-binding-row
+  [{:keys [expression-kind scope-path target-path ref-fn-id] :as row}]
+  (if (= "ref" expression-kind)
+    (do
+      (when-not (and (empty? scope-path) (seq target-path) (uuid? ref-fn-id)
+                     (false? (:value-present row)))
+        (reject! :unsupported-binding))
+      (dissoc row :kind))
+    (literal-row row)))
+
+
+(defn- create-binding!
   [storage {:keys [fn-id id] :as row}]
   (let [proof (input-storage/binding-proof storage :bind row nil)]
     (input-storage/binding-call storage :check fn-id id proof
@@ -127,6 +140,28 @@
                                           #(access/with-binding-write fn-id id
                                                                       (fn [] (sp/create-entity storage :input-binding row))))
       (reject! :binding-refused))))
+
+
+(defn- create-literal!
+  [storage row]
+  (create-binding! storage row))
+
+
+(defn- command-path
+  [contract field-path]
+  (mapv (fn [length] (:name (descriptor/node-at contract (subvec field-path 0 length))))
+        (range 1 (inc (count field-path)))))
+
+
+(defn- create-graph-binding!
+  [ctx storage contract {:keys [id fn-id ref-fn-id target-path] :as row}]
+  (if ref-fn-id
+    (let [frozen (bind/reference-context ctx storage fn-id ref-fn-id)
+          command {:fn-id fn-id :path (command-path contract target-path) :ref-fn-id ref-fn-id}
+          checked (bind/checked-row ctx frozen command id)]
+      (when-not (= row checked) (reject! :unsupported-binding))
+      (create-binding! storage checked))
+    (create-literal! storage row)))
 
 
 (defn- body-matches?
@@ -158,19 +193,21 @@
 
 
 (defn- complete?
-  [ctx storage definitions owners path]
-  (let [ids (keys owners)
-        namespaces (ns-path/path-map (browser-source/collect-namespaces storage {:fns (vals owners)}))
-        frozen (view/collect-roots storage ids (tenancy/browser-source-policy storage))
-        by-owner (group-by :fn-id (vals (:bindings frozen)))
-        indexed (assoc frozen :bindings by-owner)]
-    (and (not (legacy-body? storage ids))
-         (every? (fn [{:keys [fn-id bindings] :as definition}]
-                   (let [namespace-id (:namespace-id (get owners fn-id))]
-                     (and (= path (get namespaces namespace-id))
-                          (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
-                                         (mapv literal-row bindings) (get by-owner fn-id)))))
-                 definitions))))
+  ([ctx storage definitions owners path]
+   (complete? ctx storage definitions owners path literal-row))
+  ([ctx storage definitions owners path binding-row]
+   (let [ids (keys owners)
+         namespaces (ns-path/path-map (browser-source/collect-namespaces storage {:fns (vals owners)}))
+         frozen (view/collect-roots storage ids (tenancy/browser-source-policy storage))
+         by-owner (group-by :fn-id (vals (:bindings frozen)))
+         indexed (assoc frozen :bindings by-owner)]
+     (and (not (legacy-body? storage ids))
+          (every? (fn [{:keys [fn-id bindings] :as definition}]
+                    (let [namespace-id (:namespace-id (get owners fn-id))]
+                      (and (= path (get namespaces namespace-id))
+                           (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
+                                          (mapv binding-row bindings) (get by-owner fn-id)))))
+                  definitions)))))
 
 
 (defn materialization-facts
@@ -190,17 +227,20 @@
 
 
 (defn- install-definition!
-  [ctx storage namespace-id {:keys [fn-id bindings] :as definition}]
-  (let [child (child-row namespace-id definition)
-        expected (mapv literal-row bindings)]
-    (when-not (sp/read-entity storage :fn fn-id)
-      (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
-      (doseq [row expected] (create-literal! storage row)))
-    (let [frozen (bind/writable-context storage fn-id)
-          actual (filter #(= fn-id (:fn-id %)) (vals (:bindings frozen)))]
-      (when-not (body-matches? ctx frozen child expected actual)
-        (reject! :body-mismatch)))
-    fn-id))
+  ([ctx storage namespace-id definition]
+   (install-definition! ctx storage namespace-id definition false))
+  ([ctx storage namespace-id {:keys [fn-id bindings contract] :as definition} graph?]
+   (let [child (child-row namespace-id definition)
+         expected (mapv (if graph? graph-binding-row literal-row) bindings)]
+     (when-not (sp/read-entity storage :fn fn-id)
+       (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
+       (doseq [row expected]
+         (if graph? (create-graph-binding! ctx storage contract row) (create-literal! storage row))))
+     (let [frozen (bind/writable-context storage fn-id)
+           actual (filter #(= fn-id (:fn-id %)) (vals (:bindings frozen)))]
+       (when-not (body-matches? ctx frozen child expected actual)
+         (reject! :body-mismatch)))
+     fn-id)))
 
 
 (defn install!
@@ -240,18 +280,19 @@
 
 
 (defn- check-graph-module
-  [ctx storage {path :namespace :as source}]
-  (let [definitions (parse-module ctx storage source)
+  [ctx storage references {path :namespace :as source}]
+  (let [definitions (parse-module ctx storage source references)
         ids (mapv :fn-id definitions)
         owners (sp/read-entities storage :fn ids)]
     (when (or (some owned/owned-fn-id? ids) (legacy-body? storage ids))
       (reject! :owner-conflict))
     (doseq [{:keys [bindings contract]} definitions
             binding bindings
-            :let [{:keys [target-path value]} (literal-row binding)]]
+            :let [{:keys [target-path value ref-fn-id]} (graph-binding-row binding)]
+            :when (nil? ref-fn-id)]
       (validator/validate! (:type (descriptor/node-at contract target-path)) value))
     (when (and (seq owners)
-               (not (complete? ctx storage (filterv #(contains? owners (:fn-id %)) definitions) owners path)))
+               (not (complete? ctx storage (filterv #(contains? owners (:fn-id %)) definitions) owners path graph-binding-row)))
       (reject! :body-mismatch))
     definitions))
 
@@ -271,6 +312,49 @@
       (rebase/rewrite-references definition check-ref))))
 
 
+(defn- reference-names
+  [binding]
+  (cond
+    (map? binding) (mapcat reference-names (vals binding))
+    (and (vector? binding) (= :ref (first binding)))
+    (let [[_ ref-name] binding]
+      (when-not (and (= 2 (count binding)) (qualified-keyword? ref-name))
+        (reject! :unsupported-reference))
+      [ref-name])))
+
+
+(defn- graph-references
+  [ctx storage definitions]
+  (let [names (into #{} (mapcat (comp reference-names :bind)) definitions)
+        refs (into {} (map #(vector % (ids/fn-id (namespace %) %))) names)
+        declared (into #{} (map #(ids/fn-id (:namespace %) (:name %))) definitions)
+        external (remove (comp declared val) refs)]
+    (when (seq external)
+      (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
+            rows (sp/read-entities storage :fn (mapv val external))]
+        (doseq [[qualified id] external
+                :let [{:keys [namespace-id name input-type-fn-id]} (rows id)]]
+          (when-not (= [(namespace qualified) (clojure.core/name qualified)]
+                       [(paths namespace-id) name])
+            (reject! :unavailable-reference))
+          (when-not (uuid? input-type-fn-id) (reject! :unavailable-reference))
+          (when-let [guard (:execute-guard ctx)] (guard ctx id)))))
+    refs))
+
+
+(defn- graph-install-order
+  [definitions]
+  (let [by-id (into {} (map (juxt :fn-id identity)) definitions)
+        dependents (reduce (fn [order {:keys [fn-id bindings]}]
+                             (reduce (fn [order {:keys [ref-fn-id]}]
+                                       (if ref-fn-id (update order ref-fn-id (fnil conj #{}) fn-id) order))
+                                     order bindings))
+                           {} definitions)
+        {:keys [ordered cyclic]} (when (seq dependents) (dependencies/dependency-order dependents (keys by-id)))]
+    (when (seq cyclic) (reject! :cyclic-structured-reference))
+    (if ordered (mapv by-id ordered) definitions)))
+
+
 (defn- graph-plan
   [storage fn-defs ctx]
   (assert-authenticated!)
@@ -281,7 +365,9 @@
         modules (mapv (comp registry-module vec) batches)
         _ (check-independent-legacy! structured legacy)
         ctx (assoc ctx :storage storage)
-        definitions (into [] (mapcat #(check-graph-module ctx storage %)) modules)
+        references (graph-references ctx storage structured)
+        definitions (into [] (mapcat #(check-graph-module ctx storage references %)) modules)
+        definitions (graph-install-order definitions)
         protected (set (map :fn-id definitions))]
     (check-graph-identities! storage fn-defs protected)
     {:definitions definitions :protected protected :legacy legacy :declared ids}))
@@ -309,7 +395,7 @@
             installed (mapv (fn [definition]
                               (let [id (get namespaces (:namespace definition))]
                                 (when-not (uuid? id) (reject! :namespace-refused))
-                                (install-definition! ctx snapshot id definition)))
+                                (install-definition! ctx snapshot id definition true)))
                             definitions)
             written (if write-legacy (into installed (write-legacy namespaces)) installed)]
         (when-not (every? (set written) declared) (reject! :incomplete-receipt))
@@ -317,19 +403,29 @@
           (select-keys (meta namespaces) [:created-namespaces]))))))
 
 
+(defn- export-reference
+  [ctx frozen paths id]
+  (let [{:keys [name namespace-id input-type-fn-id]} (get-in frozen [:fns id])
+        path (paths namespace-id)]
+    (when-not (and (string? path) (string? name) (uuid? input-type-fn-id)
+                   (= id (ids/fn-id path (keyword name))))
+      (reject! :unsupported-export-reference))
+    (when-let [guard (:execute-guard ctx)] (guard ctx id))
+    [:ref (keyword path name)]))
+
+
 (defn- export-binding
-  [frozen graph owner contract raw]
+  [ctx frozen paths graph owner contract graph? raw]
   (let [row (or (structured/own-command-row owner raw) (reject! :unsupported-export-binding))
-        {:keys [target-path value]} (literal-row row)
-        path (mapv #(some-> (descriptor/find-node contract (subvec target-path 0 %)) :name)
-                   (range 1 (inc (count target-path))))]
+        {:keys [target-path value ref-fn-id]} ((if graph? graph-binding-row literal-row) row)
+        path (command-path contract target-path)]
     (when-not (and (every? simple-keyword? path) (structured/editable-binding? frozen graph (:id row)))
       (reject! :unsupported-export-binding))
-    [path [:value value]]))
+    [path (if ref-fn-id (export-reference ctx frozen paths ref-fn-id) [:value value])]))
 
 
 (defn- export-child
-  [ctx storage paths frozen owner definition]
+  [ctx storage paths frozen owner graph? definition]
   (let [{:keys [parent-ids input-type-fn-id description]} (get-in frozen [:fns owner])
         [parent] parent-ids
         {parent-name :name namespace-id :namespace-id} (get-in frozen [:fns parent])
@@ -343,7 +439,7 @@
       (reject! :unsupported-export-owner))
     (let [contract (descriptor/resolve-contract frozen parent)
           graph (run/compiled-analysis ctx frozen owner)
-          field (partial export-binding frozen graph owner contract)]
+          field (partial export-binding ctx frozen paths graph owner contract graph?)]
       (when-not (= :checked (:status graph)) (reject! :unsupported-export-owner))
       (cond-> (assoc (select-keys definition [:namespace :name])
                      :parent (keyword parent-path parent-name)
@@ -368,14 +464,14 @@
 
 
 (defn- export-children
-  [{:keys [storage] :as ctx} definitions owners paths]
+  [{:keys [storage] :as ctx} definitions owners paths graph?]
   (assert-authenticated!)
   (let [frozen (view/collect-roots storage (vals owners) (tenancy/browser-source-policy storage))
         by-owner (group-by :fn-id (vals (:bindings frozen)))
         indexed (assoc frozen :bindings by-owner)
         result (mapv (fn [{path :namespace :keys [name] :as definition}]
                        (if-let [owner (when (keyword? name) (owners [path (clojure.core/name name)]))]
-                         (export-child ctx storage paths (view/collect-frozen owner indexed) owner definition)
+                         (export-child ctx storage paths (view/collect-frozen owner indexed) owner graph? definition)
                          definition))
                      definitions)]
     (registry-module result)
@@ -391,7 +487,7 @@
       (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
             owners (export-owners storage definitions paths)]
         (if (seq owners)
-          (export-children (assoc ctx :storage storage) definitions owners paths)
+          (export-children (assoc ctx :storage storage) definitions owners paths false)
           definitions)))))
 
 
@@ -409,7 +505,7 @@
                             [key (:id (first rows))]))
                      entries)
         selected (mapv (comp first definitions key) entries)]
-    (map (juxt definition-key identity) (export-children ctx selected owners paths))))
+    (map (juxt definition-key identity) (export-children ctx selected owners paths true))))
 
 
 (defn export-whole-definitions

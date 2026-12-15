@@ -2,13 +2,16 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.executor.browser-source :as browser-source]
     [graphden.executor.interface :as exec]
     [graphden.executor.test-setup :as setup]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.compile :as compile]
     [graphden.input.read-view :as view]
+    [graphden.packages.export :as export]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-bundle :as structured]
     [graphden.packages.sync :as sync]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -93,7 +96,8 @@
         created #(sp/query-entities storage :ns {:name ["archive" "people" "guests"]})]
     (testing "read-only preflight accepts literal and free children and rejects unsupported forms"
       (is (= #{bound free} (preflight graph)))
-      (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [2 :bind :profile :name] [:ref :people/ada]))))
+      (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [2 :bind :profile :name] [:ref :ada]))))
+      (is (thrown? clojure.lang.ExceptionInfo (install (assoc-in graph [2 :bind :profile :name] [:ref :people/ada]))))
       (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [0 :args :x] profile))))
       (is (thrown? clojure.lang.ExceptionInfo (preflight (assoc-in graph [0 :args :x] :ada))))
       (is (= #{bound free} (preflight (assoc-in graph [0 :args :x] {:value :ada}))))
@@ -130,3 +134,42 @@
           (is (thrown? clojure.lang.ExceptionInfo (install next-graph)))
           (is (nil? (sp/read-entity storage :fn fresh)))
           (is (= "other" (:name (sp/read-entity storage :fn (:id existing))))))))))
+
+
+(deftest whole-graph-bundles-carry-checked-structured-references
+  (let [storage (setup/create-versioned-test-storage)
+        packages (loader/load-packages ["lessons"] {:primitive-input lesson/admission})
+        {:keys [base-fns]} (sync/register-base-fns-from-packages! storage packages)
+        token (str (random-uuid))
+        ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
+        request {:headers {"authorization" (str "Bearer " token)}}
+        source (assoc profile :namespace "people"
+                      :bind {:profile {:id [:value "1"] :name [:value "Ada"] :email [:value "a@example.org"]}})
+        consumer {:namespace "guests" :name :same-profile :parent :lessons.structured-input/lesson-profile
+                  :bind {:profile [:ref :people/ada]}}
+        graph [consumer source]
+        source-id (ids/fn-id "people" :ada)
+        consumer-id (ids/fn-id "guests" :same-profile)
+        run #(principal/with-standalone-request ctx request %)
+        import! #(run (fn [] (sync/sync-graph-bundle! storage % ctx)))]
+    (testing "a cycle refuses the graph before either owner is created"
+      (is (thrown? clojure.lang.ExceptionInfo
+            (import! [consumer (assoc source :bind {:profile [:ref :guests/same-profile]})])))
+      (is (empty? (sp/read-entities storage :fn [source-id consumer-id]))))
+    (testing "import orders definitions by their references and keeps input IDs on retry"
+      (is (= [consumer-id source-id] (import! graph)))
+      (let [[row] (sp/query-entities storage :input-binding {:fn-id consumer-id})
+            frozen (view/collect storage consumer-id (tenancy/browser-source-policy storage))
+            {:keys [invoke]} (compile/compile-boot-stored base-fns frozen consumer-id)]
+        (is (= ["ref" source-id] ((juxt :expression-kind :ref-fn-id) row)))
+        (is (= {:id "1" :name "Ada" :email "a@example.org"} (invoke {} ctx)))
+        (is (= [consumer-id source-id] (import! graph)))
+        (is (= [(:id row)] (mapv :id (sp/query-entities storage :input-binding {:fn-id consumer-id}))))))
+    (testing "the exported reference uses its qualified source name"
+      (let [definitions (run #(browser-source/with-read-snapshot storage
+                                                                 (fn [snapshot]
+                                                                   (export/export-graph snapshot identity
+                                                                                        (partial structured/export-whole-definitions
+                                                                                                 (assoc ctx :storage snapshot))))))
+            authored (filterv #(contains? #{"people" "guests"} (:namespace %)) definitions)]
+        (is (= (set graph) (set authored)))))))

@@ -1155,6 +1155,8 @@
                       (when (empty? additional-types)
                         (when-let [domain (materialized-choice/realized-list-type analysis expressions scopes address expected-type)]
                           (when (validatable-type? domain) domain)))
+                      (when (empty? additional-types)
+                        (list-domain/empty-keys-sort-type analysis expressions scopes address expected-type))
                       (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
                                  (validatable-type? expected-type))
                         expected-type)

@@ -80,6 +80,27 @@
      (when (native-vector-result? analysis scopes child) expected))))
 
 
+(defn empty-keys-sort-type
+  "Keep the sort operand check while admitting the native keys result for an empty map."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [sort-id (ids/fn-id "core.collections" :sort)
+        keys-id (ids/fn-id "core.collections" :keys)
+        source (value-scope analysis expressions address)
+        binding (get-in analysis [:scopes (second scope) :bindings address])
+        returned (get-in analysis [:scopes (second source) :signature :return])
+        arms (types/union-members expected)
+        element (some types/list-elem (filter types/list-type? arms))]
+    (when (and (= [(ids/slot-id sort-id :coll)] path)
+               element (= #{[:list element] [:set element]} (set arms))
+               (or (= :any element) (types/type-var? element) (shallow-element-type? element))
+               (= expected (:expected-type binding) (get-in expressions [address :type]))
+               (types/list-type? returned) (= returned (get-in binding [:reference :actual-type]))
+               (native? analysis scopes scope sort-id '{:coll [:union [:list a] [:set a]]} '[:list a] #{})
+               (native? analysis scopes source keys-id '{:map [:map k v]} '[:list k] #{}))
+      (let [checked (if (types/type-var? element) :any element)]
+        (types/make-union [:null [:list checked] [:set checked]])))))
+
+
 (defn- native-filter?
   [analysis scopes scope]
   (native? analysis scopes scope (ids/fn-id "core.hof" :filter)

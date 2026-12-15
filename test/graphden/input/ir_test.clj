@@ -738,6 +738,41 @@
     (is (nil? (proof (assoc-in graph [:scopes [binding-id] :signature :return] :any) expression abi)))))
 
 
+(deftest native-sort-accepts-the-empty-map-result-from-native-keys
+  (let [[owner edge] (repeatedly 2 random-uuid)
+        scope [owner []]
+        child [owner [edge]]
+        native (fn [name args returned]
+                 (let [id (ids/fn-id "core.collections" name)]
+                   {:base-fn-id id
+                    :root-entry {:fn-id id :namespace "core.collections" :name name
+                                 :args args :return returned :effects #{}}
+                    :argument-paths (into {} (map (fn [key] [key [(ids/slot-id id key)]])) (keys args))}))
+        sort-entry (native :sort '{:coll [:union [:list a] [:set a]]} '[:list a])
+        keys-entry (native :keys '{:map [:map k v]} '[:list k])
+        keys-id (:base-fn-id keys-entry)
+        address [scope (get-in sort-entry [:argument-paths :coll])]
+        expected [:union [:list :any] [:set :any]]
+        result [:list :keyword]
+        binding {:binding-id edge :expected-type expected :expression {:kind :ref :fn-id keys-id}
+                 :reference {:mode :value :actual-type result}}
+        analysis {:scopes {[] {:bindings {address binding} :signature-source sort-entry}
+                           [edge] {:fn-id keys-id :signature-source keys-entry :signature {:return result}}}}
+        expressions {address {:op :invoke :type expected :scope child :target-id keys-id :binding-id edge}}
+        scopes {scope sort-entry child keys-entry}
+        checked (list-domain/empty-keys-sort-type analysis expressions scopes address expected)]
+    (is (nil? (validator/validate! checked nil)))
+    (is (= [:a] (validator/validate! checked [:a])))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! checked {:a 1})))
+    (is (nil? (list-domain/empty-keys-sort-type analysis expressions
+                                               (assoc-in scopes [child :root-entry :effects] #{:io}) address expected)))
+    (doseq [[source wanted] [['item :any] [:keyword :keyword]]]
+      (let [carrier [:union [:list source] [:set source]]]
+        (is (= [:union :null [:list wanted] [:set wanted]]
+               (list-domain/empty-keys-sort-type (assoc-in analysis [:scopes [] :bindings address :expected-type] carrier)
+                                                 (assoc-in expressions [address :type] carrier) scopes address carrier)))))))
+
+
 (deftest equality-preserves-the-value-domain-of-a-proven-dictionary-lookup
   (let [scope [(random-uuid) []]
         picked (random-uuid)

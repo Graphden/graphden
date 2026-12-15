@@ -490,10 +490,10 @@
                                                                          (read-plan/by-ids entity-name chunk)
                                                                          {:quoted true}))
                                                       (chunk-rows ids 1))
-                                         ;; Keep the raw JSONB shape for version overlays. Fn names
-                                         ;; still need their text spec so bare types such as "any"
-                                         ;; do not get decoded as value-kind enum keywords.
-                                         text-fields (when (= :fn entity-name) (select-keys fields [:name]))
+                                         ;; Keep raw JSONB for version overlays. Function and slot
+                                         ;; names such as "any" and "text" are text even when they
+                                         ;; coincide with a value-kind enum.
+                                         text-fields (when (#{:fn :slot} entity-name) (select-keys fields [:name]))
                                          records (mapv #(codec/row->entity % text-fields) rows)
                                          populated (if (and fields (junction/has-ref-many? fields))
                                                      (junction/populate-ref-many-fields ds entity-name records fields)

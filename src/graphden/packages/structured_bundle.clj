@@ -600,17 +600,41 @@
   (boolean (and (:input-type-fn-id row) (seq (:parent-ids row)))))
 
 
-(defn- installed-view
-  [{:keys [storage execute-guard] :as ctx} owners]
+(defn- installed-views
+  "Read complete closures in the caller's single snapshot. Split a batch
+   only on a collection budget. A single over-budget owner must still fail."
+  [{:keys [storage execute-guard] :as ctx} owners paths visible]
   (assert-authenticated!)
-  (let [frozen (view/collect-roots storage owners (tenancy/browser-source-policy storage))]
-    ;; The legacy envelope may infer :args from field declarations alone.
-    ;; Only a stored binding is evidence of a conflicting live body.
-    (when (legacy-body? storage owners)
-      (reject! :mixed-export-body))
-    (when execute-guard
-      (doseq [id (distinct (keep :ref-fn-id (vals (:bindings frozen))))] (execute-guard ctx id)))
-    frozen))
+  (let [authorize! (tenancy/browser-source-policy storage)
+        check! (when execute-guard (memoize (partial execute-guard ctx)))]
+    (letfn [(collect
+              [batch]
+              (try
+                (view/collect-roots storage batch authorize!)
+                (catch clojure.lang.ExceptionInfo error
+                  (let [{:keys [type code]} (ex-data error)]
+                    (when-not (and (< 1 (count batch))
+                                   (or (= :storage-error/candidate-limit type)
+                                       (and (= :input/unresolved-contract type) (= :stored-input-function-limit code))))
+                      (throw error))))))
+            (read-batch
+              [batch]
+              (lazy-seq
+                (if-let [frozen (collect batch)]
+                  (do
+                    ;; The legacy envelope can infer :args from declarations
+                    ;; alone. Reject only actual conflicting legacy bindings.
+                    (when (legacy-body? storage batch)
+                      (reject! :mixed-export-body))
+                    (when (and visible (not-every? visible (keys (:fns frozen))))
+                      (reject! :incomplete-export-graph))
+                    (when check!
+                      (doseq [id (distinct (keep :ref-fn-id (vals (:bindings frozen))))] (check! id)))
+                    [[frozen (or paths (ns-path/path-map
+                                         (browser-source/collect-namespaces storage {:fns (vals (:fns frozen))})))]])
+                  (let [[left right] (split-at (quot (count batch) 2) batch)]
+                    (concat (read-batch left) (read-batch right))))))]
+      (eduction (distinct) (partition-all 128) (mapcat read-batch) owners))))
 
 
 (defn verify-skipped-definitions!
@@ -631,9 +655,8 @@
       (browser-source/with-read-snapshot
         storage
         (fn [snapshot]
-          (let [frozen (installed-view (assoc ctx :storage snapshot) (mapv first claimed))
-                paths (ns-path/path-map (browser-source/collect-namespaces snapshot {:fns (vals (:fns frozen))}))]
-            (codec/verify-stock! catalog frozen paths (mapv second claimed))))))))
+          (let [views (installed-views (assoc ctx :storage snapshot) (mapv first claimed) nil nil)]
+            (codec/verify-stock! catalog views (mapv second claimed))))))))
 
 
 (defn export-stock-definitions
@@ -644,10 +667,8 @@
         owners (into [] (filter #(composition? (get-in catalog [:fns %]))) (map :id fn-rows))]
     (if (empty? owners)
       definitions
-      (let [frozen (installed-view ctx owners)
-            visible (set (map :id fn-rows))
-            _ (when-not (every? visible (keys (:fns frozen))) (reject! :incomplete-export-graph))
-            bodies (codec/stock-bodies catalog frozen paths)
+      (let [views (installed-views ctx owners paths (set (map :id fn-rows)))
+            bodies (codec/stock-closure-bodies catalog views)
             replacements (into {} (map (juxt definition-key identity)) bodies)
             occurrences (group-by definition-key definitions)]
         (when-not (and (= (count replacements) (count owners))

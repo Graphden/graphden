@@ -94,8 +94,9 @@
 
 
 (defn- structural
+  "Match sparse constructor declarations against SQL rows with nullable columns."
   [kind row]
-  (assoc (dissoc row :author-id :author-label) :kind kind))
+  (into {:kind kind} (remove (comp nil? val)) (dissoc row :author-id :author-label)))
 
 
 (defn- list-rows
@@ -106,7 +107,9 @@
         targets (set (map :id slots))
         operands (filter #(and (= [edge] (:scope-path %)) (targets (first (:target-path %))))
                          (by-owner owner))]
-    (concat (map #(structural :fn (fns %)) [builder input])
+    ;; input-type-record explicitly includes a nil name and platform org.
+    (concat [(structural :fn (fns builder))
+             (merge {:name nil :org-id nil} (structural :fn (fns input)))]
             (map #(structural :fn-slot %) positions)
             (map #(structural :slot %) slots)
             (map binding-record (concat (by-owner builder) operands)))))
@@ -294,15 +297,32 @@
       (mapv :definition bodies))))
 
 
+(defn stock-closure-bodies
+  "Each bounded view must independently verify its full closure. A shared
+   dependency has one declaration in the final graph, even across batches."
+  [catalog views]
+  (let [add (fn [seen {:keys [namespace name] :as body}]
+              (let [key [namespace name]]
+                (when-let [prior (get seen key)]
+                  (when-not (migration/same-edn? prior body)
+                    (reject! :stock-body-mismatch)))
+                (assoc seen key body)))]
+    (vals (reduce (fn [seen [frozen paths]]
+                    (reduce add seen (stock-bodies catalog frozen paths)))
+                  {} views))))
+
+
 (defn verify-stock!
   "Compare the complete set of supplied package compositions before they
    can be skipped. Both the resolved view and the installer are independent
    of the incoming definitions. This function never installs stock rows."
-  [catalog frozen paths definitions]
-  (let [expected (stock-bodies catalog frozen paths)
-        order #(sort-by (juxt :namespace :name) %)]
-    (when-not (and (vector? definitions)
-                   (every? #(and (map? %) (string? (:namespace %)) (simple-keyword? (:name %))) definitions)
-                   (migration/same-edn? (order expected) (order definitions)))
-      (reject! :stock-body-mismatch))
-    true))
+  ([catalog frozen paths definitions]
+   (verify-stock! catalog [[frozen paths]] definitions))
+  ([catalog views definitions]
+   (let [expected (stock-closure-bodies catalog views)
+         order #(sort-by (juxt :namespace :name) %)]
+     (when-not (and (seq expected) (vector? definitions)
+                    (every? #(and (map? %) (string? (:namespace %)) (simple-keyword? (:name %))) definitions)
+                    (migration/same-edn? (order expected) (order definitions)))
+       (reject! :stock-body-mismatch))
+     true)))

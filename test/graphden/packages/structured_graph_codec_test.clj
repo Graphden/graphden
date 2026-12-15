@@ -123,8 +123,18 @@
         body (codec/checked-body snapshot paths source)]
     (is (= [:list-builder {:tail :append-only :items [[:value "Ada"]]}] (get-in body [:bind :value])))
     (is (true? (codec/verify-stock! (catalog data) snapshot paths [body (codec/checked-body snapshot paths consumer)])))
-    (is (thrown? clojure.lang.ExceptionInfo
-          (codec/checked-body (update-in snapshot [:fns (:builder-id fragment) :constraint] pop) paths source)))))
+    (testing "SQL null columns are absent metadata, false and non-null changes remain significant"
+      (let [builder-id (:builder-id fragment)
+            sql (-> snapshot
+                    (assoc-in [:fns builder-id :description] nil)
+                    (assoc-in [:fns builder-id :name] nil)
+                    (assoc-in [:fns builder-id :org-id] nil)
+                    (assoc-in [:fields (:tail-id fragment) :description] nil))]
+        (is (= body (codec/checked-body sql paths source)))
+        (doseq [changed [(assoc-in sql [:fns builder-id :description] "extra")
+                         (assoc-in sql [:fields (:tail-id fragment) :required] true)
+                         (update-in sql [:fns builder-id :constraint] pop)]]
+          (is (thrown? clojure.lang.ExceptionInfo (codec/checked-body changed paths source))))))))
 
 
 (defn- export-installed
@@ -237,3 +247,46 @@
         (is (= :concealed-export-binding
                (try (codec/checked-body resolved paths consumer)
                     (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))))
+
+
+(defn- wide-graph
+  []
+  ;; The first 128 owners reach 1024 compositions and one shared source.
+  ;; Each individual owner reaches only its eight-link chain and the source.
+  (let [base (graph)
+        label (fn [level i] (str "reader-" level "-" i))
+        at (fn [level i] (ids/fn-id module-path (keyword (label level i))))
+        addresses (for [level (range 8) i (range 128)] [level i])
+        readers (mapv (fn [[level i]]
+                        (assoc (get-in base [:fn 2]) :id (at level i) :name (label level i))) addresses)
+        edges (mapv (fn [[level i]]
+                      (let [id (at level i)]
+                        (assoc (get-in base [:input-binding 1]) :id (ids/binding-id id field) :fn-id id
+                               :ref-fn-id (if (= level 7) source (at (inc level) i))))) addresses)]
+    (-> base
+        (assoc :ns [{:id module-id :name module-path}])
+        (assoc :fn (into readers [(first (:fn base)) (second (:fn base)) (peek (:fn base))
+                                  {:id (ids/primitive-fn-id :text) :name "text" :parent-ids []}]))
+        (assoc :input-binding (conj edges (first (:input-binding base)))))))
+
+
+(deftest overlapping-stock-closures-are-exported-once
+  (let [data (wide-graph)
+        installed (catalog data)
+        storage (remote/from-bundle data)
+        token (str (random-uuid))
+        checked (atom [])
+        ctx {:storage storage :stock-source installed :auth-provider (auth/single-token-provider token)
+             :execute-guard (fn [_ id] (swap! checked conj id))}
+        request {:headers {"authorization" (str "Bearer " token)}}
+        declarations (mapv (fn [{:keys [name]}] {:namespace module-path :name (keyword name)})
+                           (filter #(seq (:parent-ids %)) (:fn data)))
+        export! #(principal/with-standalone-request ctx request
+                                                    (fn [] (structured/export-stock-definitions ctx declarations % paths)))
+        definitions (round-trip (export! (:fn data)))]
+    (is (= 1025 (count definitions) (count (set (map :name definitions)))))
+    (is (= 1 (count (filter #{source} @checked))))
+    (is (= [:value "Ada"] (get-in (peek definitions) [:bind :value])))
+    (is (true? (codec/verify-stock! installed (frozen data) paths definitions)))
+    (testing "a dependency hidden by the view policy blocks the entire export"
+      (is (thrown? clojure.lang.ExceptionInfo (export! (remove #(= source (:id %)) (:fn data))))))))

@@ -136,3 +136,16 @@
                             (let [[_ methods] (run (assoc-in args [:items :item-1 :value :handler] {:value "map-IFn"}) cold)]
                               (get-in methods ["get" "handler"])))))))))))
         (finally (sp/close storage))))))
+
+
+(deftest stock-slot-names-remain-text-in-every-read
+  (let [storage (setup/create-versioned-test-storage)]
+    (try
+      (doseq [label ["text" "any"]]
+        (let [id (random-uuid)]
+          (sp/create-entity storage :slot {:id id :name label :type-fn-id (ids/primitive-fn-id :text)})
+          (is (= label
+                 (:name (sp/read-entity storage :slot id))
+                 (get-in (sp/read-entities storage :slot [id]) [id :name])
+                 (:name (first (sp/query-entities storage :slot {:id id})))))))
+      (finally (sp/close storage)))))

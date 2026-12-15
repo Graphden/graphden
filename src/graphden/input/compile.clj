@@ -66,6 +66,7 @@
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-stored-record-keys plan)
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))
+        plan (memo/with-checked-hof-keys plan analysis)
         plan (memo/with-query-read-keys plan analysis)
         checks (merge-with into
                            (into {} (keep (fn [[address {:keys [op type optional-native-read? resolver-argument?]}]]

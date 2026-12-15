@@ -25,6 +25,26 @@
                 (keys expressions))})
 
 
+(deftest native-lookups-share-a-concrete-map-across-type-binders
+  (let [id (ids/fn-id "core.collections" :get)
+        [left right different] (repeatedly 3 #(vector (random-uuid) []))
+        args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+        primitive {:base-fn-id id :root-entry {:fn-id id :namespace "core.collections" :name :get
+                                               :args args :return :any :effects #{}} :argument-paths paths}
+        scopes [left right different]
+        expressions (into {}
+                          (mapcat (fn [[scope key-type]]
+                                    [[[scope (:coll paths)] {:op :literal :value {:name "pkg"} :type [:map key-type :any]}]
+                                     [[scope (:key paths)] {:op :literal :value :name :type :keyword}]
+                                     [[scope (:default paths)] {:op :literal :value nil :type :null}]]))
+                          (map vector scopes '[a$first a$second :text]))
+        fixture (assoc-in (frame expressions {}) [:ir :scopes] (zipmap scopes (repeat primitive)))
+        keys (memo/scope-keys fixture)]
+    (is (= (keys left) (keys right)))
+    (is (not= (keys left) (keys different)))))
+
+
 (deftest stored-execution-query-keys-use-the-whole-mounted-request
   (let [handler [[:root []] [:handler]]
         first-read [[:root [:method :left]] [:request]]

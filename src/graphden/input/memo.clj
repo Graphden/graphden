@@ -7,6 +7,7 @@
     [graphden.input.capture :as capture]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
+    [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
     [graphden.input.list-read-domain :as list-domain]
@@ -47,6 +48,13 @@
                                 (when-not (capture/bounded-value? value (:hiccup-raw-string shapes/runtime-predicates))
                                   [address (literal-key value)]))))
                    stored-record-literals)))
+    plan))
+
+
+(defn with-checked-hof-keys
+  [plan analysis]
+  (if-let [profiles (not-empty (hof-memo/profiles plan analysis))]
+    (assoc plan ::checked-hof-keys profiles)
     plan))
 
 
@@ -258,6 +266,17 @@
           [other-columns json-columns])))))
 
 
+(defn- dictionary-value-type
+  [ir [scope path] type value]
+  (let [id (ids/fn-id "core.collections" :get)]
+    (if (and (map? value) (= [(ids/slot-id id :coll)] path)
+             (list-domain/native-source? (get-in ir [:scopes scope]) id
+                                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                                           :key :any :default :any} :any #{}))
+      (variables/canonical-value-binders type)
+      type)))
+
+
 (defn scope-key-reader
   "Return a function that computes keys for scopes as they are invoked.
    For target S, local computations use authored binding identity plus their
@@ -269,6 +288,7 @@
   (let [result (volatile! {})
         keys (volatile! {})
         hosts (IdentityHashMap.)
+        callbacks (::checked-hof-keys ir)
         dictionaries (or (::raw-ring/dictionary-carriers ir)
                          (raw-ring/dictionary-carriers (:expressions ir) (:closures ir)))]
     (letfn [(arguments
@@ -278,7 +298,9 @@
             (token
               [anchor address]
               (let [expression (get-in ir [:expressions address])
-                    memo-address [(if (#{:literal :supplied :closure} (:op expression)) ::leaf anchor) address]]
+                    callback (get callbacks address)
+                    independent? (and (#{:literal :supplied :closure} (:op expression)) (empty? (:external callback)))
+                    memo-address [(if independent? ::leaf anchor) address]]
                 (if-let [entry (find @result memo-address)]
                   (val entry)
                   (let [{:keys [op source value fields scope target-id binding-id type memo-type memo-read-checks
@@ -293,7 +315,7 @@
                                                (cond
                                                  (seq memo-read-checks) [::checked-read type source-key memo-read-checks]
                                                  (#{:value ::postgres-json-row} (first source-key))
-                                                 [(first source-key) type (last source-key)]
+                                                 [(first source-key) (dictionary-value-type ir address type (last source-key)) (last source-key)]
                                                  (#{::host-input ::host-read} (first source-key))
                                                  [::host-read type source-key (get-in ir [:value-obligations address])
                                                   (get-in ir [:container-obligations address])]
@@ -309,7 +331,9 @@
                                 (= :record op)
                                 (cond-> [:record (into {} (map (fn [[name child]] [name (token anchor child)])) fields)]
                                   (seq (get supplied address)) (conj [:whole-input (get cells address)]))
-                                (= :closure op) [:closure type (get cells address)]
+                                (= :closure op) (if-let [{:keys [body external]} callback]
+                                                  [::checked-callback body (mapv #(hof-memo/capture-key (token anchor %)) external)]
+                                                  [:closure type (get cells address)])
                                 (and (= :invoke op) (inside? anchor (first address))
                                      (contains? (::raw-ring/dictionary-selections ir) address))
                                 [::dictionary-selection target-id type (arguments anchor scope)
@@ -357,7 +381,7 @@
                                 [:value (if (and (= :literal op) (= {} known))
                                           ;; An authored empty map has no entries to validate against a scoped binder.
                                           (variables/canonical-value-binders type)
-                                          type)
+                                          (dictionary-value-type ir address type known))
                                  known]
                                 ;; Large typed callback inputs keep the key of their checked
                                 ;; invocation cell. Nested readers inherit that same cell.

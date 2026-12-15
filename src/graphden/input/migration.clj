@@ -8,9 +8,14 @@
     [graphden.input.rows :as input-rows]
     [graphden.schema.graph.schema :as graph-schema])
   (:import
+    (java.io
+      BufferedWriter
+      OutputStream
+      OutputStreamWriter)
     (java.nio.charset
       StandardCharsets)
     (java.security
+      DigestOutputStream
       MessageDigest)
     (java.sql
       Timestamp)
@@ -76,6 +81,19 @@
   (with-stable-printing #(pr-str (canonical value))))
 
 
+(defn canonical-sha256
+  "Hash canonical EDN without building its complete UTF-8 representation."
+  [value]
+  (let [digest (MessageDigest/getInstance "SHA-256")]
+    (with-open [writer (BufferedWriter.
+                         (OutputStreamWriter.
+                           (DigestOutputStream. (OutputStream/nullOutputStream) digest)
+                           StandardCharsets/UTF_8))]
+      (binding [*out* writer]
+        (with-stable-printing #(pr (canonical value)))))
+    (str/join (map #(format "%02x" (bit-and 255 %)) (MessageDigest/.digest digest)))))
+
+
 (defn- unambiguous-key?
   [key]
   (or (string? key) (uuid? key)
@@ -129,10 +147,8 @@
                                                        (if (contains? #{:input-binding :input-binding-version} entity)
                                                          (input-rows/normalize %)
                                                          %)) records))]))
-                   snapshot)
-        digest-bytes (MessageDigest/.digest (MessageDigest/getInstance "SHA-256")
-                                            (String/.getBytes (canonical-edn rows) StandardCharsets/UTF_8))]
-    (str/join (map #(format "%02x" (bit-and 255 %)) digest-bytes))))
+                   snapshot)]
+    (canonical-sha256 rows)))
 
 
 (defn- closure

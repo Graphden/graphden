@@ -2,7 +2,8 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.migration :as migration]
-    [graphden.input.offline :as offline])
+    [graphden.input.offline :as offline]
+    [graphden.packages.records.ids :as ids])
   (:import
     (java.sql
       Timestamp)
@@ -117,7 +118,10 @@
     (is (not= (migration/fingerprint (assoc-in source [:binding 0 :value] #{1 2}))
               (migration/fingerprint (assoc-in source [:binding 0 :value] [1 2]))))
     (is (not= (migration/fingerprint (assoc-in source [:binding 0 :value] {:k 1}))
-              (migration/fingerprint (assoc-in source [:binding 0 :value] [:map [[:k 1]]]))))))
+              (migration/fingerprint (assoc-in source [:binding 0 :value] [:map [[:k 1]]]))))
+    (let [value (assoc-in source [:binding 0 :value] {:lang "русский" :code ["🧪" :ok nil]})]
+      (is (= (ids/digest-hex "SHA-256" (migration/canonical-edn value))
+             (migration/canonical-sha256 value))))))
 
 
 (deftest artifact-reader-requires-exactly-one-safe-form-test

@@ -3,7 +3,6 @@
   (:require
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.migration :as migration]
-    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.remote.core :as remote]
     [graphden.tenancy.context :as tenancy]
@@ -83,7 +82,7 @@
 
 (defn installation-digest
   [receipt]
-  (ids/digest-hex "SHA-256" (migration/canonical-edn receipt)))
+  (migration/canonical-sha256 receipt))
 
 
 (defn installed-catalog

@@ -13,6 +13,7 @@
 
 (def ^:private json-sequence [:list :jsonb])
 (def ^:private sequence-id (ids/primitive-fn-id :sequence))
+(def ^:private jsonb-id (ids/primitive-fn-id :jsonb))
 (def ^:private revision-stamp (juxt :branch-id :change-id :change-revision))
 
 
@@ -30,15 +31,17 @@
       {:fn-id parent :name (:name definition) :type type :field-id slot-id :type-id (:type-fn-id row)})))
 
 
-(defn- fits-native-list?
+(defn- fits-native-collection?
   [type {:keys [type-id] contract :type}]
-  (and (= sequence-id type-id) (types/list-type? type)
-       (not (types/type-any? (some-fn types/fn-type? types/type-var?) type))
-       (some (fn [arm]
-               (and (types/list-type? arm)
-                    (let [fit (types/unify arm type)]
-                      (and (map? fit) (types/subtype? type (types/resolve fit arm))))))
-             (or (types/union-members contract) [contract]))))
+  (let [collection? (cond (types/list-type? type) types/list-type?
+                          (types/map-type? type) types/map-type?)]
+    (and collection? (uuid? type-id)
+         (not (types/type-any? (some-fn types/fn-type? types/type-var?) type))
+         (some (fn [arm]
+                 (and (collection? arm)
+                      (let [fit (types/unify arm type)]
+                        (and (map? fit) (types/subtype? type (types/resolve fit arm))))))
+               (or (types/union-members contract) [contract])))))
 
 
 (defn- claim
@@ -55,16 +58,17 @@
                    (merge (get-in signature [:physical-abi :arguments name])
                           (select-keys signature [:fn-id :name])
                           {:type (get-in signature [:args name])}))
-        row (by-id id)]
+        row (by-id id)
+        physical (if (types/map-type? type) jsonb-id sequence-id)]
     (when (and (map? spec) (uuid? ref-fn-id)
                (if canonical-fields
                  (and (= json-sequence type (:type argument)) (= sequence-id (:type-id argument)))
-                 (fits-native-list? type argument))
-               (= sequence-id (:type-override-fn-id writer))
+                 (fits-native-collection? type argument))
+               (= physical (:type-override-fn-id writer))
                (keyword? (:ref spec)) (= parent (:fn-id argument))
                (= slot-id (:field-id argument)) (= (:parent definition) (:name argument))
                (= (:namespace definition) (paths (:namespace-id function)))
-               (= [id fn-id [] [slot-id] "ref" ref-fn-id sequence-id]
+               (= [id fn-id [] [slot-id] "ref" ref-fn-id physical]
                   ((juxt :id :fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id) row))
                (not-any? some? (map writer [:org-id :resolver-fn-id :terminal :required :list-append :list-closed])))
       {:source writer :row row :definition definition :type type})))
@@ -92,12 +96,18 @@
                (or (nil? prior) (= {} prior) (receipt/receipt? prior))
                (every? fixed? claims))
       (let [policies (into {} (map (fn [{:keys [row type]}]
-                                     [(:id row) {:row row :type type :type-override-fn-id sequence-id
+                                     [(:id row) {:row row :type type :type-override-fn-id (:type-override-fn-id row)
                                                  :target-path (:target-path row)}])) claims)
             installed (set (map :id (receipt/bindings prior)))]
         (when (not-any? installed (keys policies))
-          [input-id [receipt/binding-tag (vec (second prior))
-                     (into (vec (nth prior 2 [])) (domains/authored owner (mapv :row claims) policies identity))]])))))
+          (let [candidate [receipt/binding-tag (vec (second prior))
+                           (into (vec (nth prior 2 [])) (domains/authored owner (mapv :row claims) policies identity))]]
+            (try
+              (receipt/bindings candidate)
+              [input-id candidate]
+              (catch clojure.lang.ExceptionInfo error
+                (when-not (= :types/field-receipt (:type (ex-data error)))
+                  (throw error))))))))))
 
 
 (defn replay

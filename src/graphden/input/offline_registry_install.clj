@@ -17,10 +17,14 @@
   (mapv (partial ids/fn-id "app.registry") [:api-packages-install :api-packages-panel-install]))
 
 
+(def ^:private update-route (ids/fn-id "app.registry" :api-packages-update))
 (def ^:private lookup (ids/fn-id "core.collections" :get))
 (def ^:private fallback (ids/slot-id lookup :default))
 (def ^:private hiccup (ids/fn-id "web.html" :hiccup))
 (def ^:private children (ids/slot-id hiccup :children))
+(def ^:private selector (ids/fn-id "app.registry" :_pkgv-resolved))
+(def ^:private spec (ids/slot-id (ids/fn-id "app.registry" :semver-pick) :spec))
+(def ^:private version-alias (ids/slot-id selector :pkg-version))
 
 
 (defn- prove!
@@ -90,6 +94,21 @@
       (unique! (map second actual)))))
 
 
+(defn- selector-origin
+  [{:keys [graph lists reads]} path]
+  (let [alias (get-in graph [:slot-map version-alias])
+        selected (:readers (routes/supplied-reader-ownership graph selector :spec))
+        matches (mapv (fn [reader]
+                        (let [address (update (read-key lists reader) 0 #(into path %))
+                              entries (get reads address)]
+                          (prove! (= 1 (count entries)))
+                          (:origin (first entries)))) selected)]
+    (prove! (and (= spec (:source-slot-id alias)) (= "pkg-version" (:name alias))
+                 (= 4 (count selected)) (= selected (:readers (routes/supplied-reader-ownership graph selector :pkg-version)))
+                 (every? #(= :writer (:kind %)) matches)))
+    (unique! matches)))
+
+
 (defn- writer-source
   [{:keys [root lists raw index stamps before prefix]} {:keys [binding-id fn-id slot-id] :as origin} path]
   (let [writer (raw binding-id)
@@ -128,7 +147,7 @@
 
 
 (defn- occurrence
-  [{:keys [root prefix handler before reads trusted] :as context} {[[base scope] fields] :target}]
+  [{:keys [root prefix handler before reads trusted mount-local?] :as context} {[[base scope] fields] :target}]
   (prove! (and (= base root) (prefix? prefix scope) (= 1 (count fields))))
   (let [path (subvec scope (count prefix))
         node (get-in before [:scopes scope])
@@ -136,12 +155,18 @@
         key [path (:fn-id node) field]
         [hit & others] (get reads key)
         _ (prove! (and (empty? others) (or (nil? hit) (ordinary/exact-list-reader? (:index context) (:graph context) (:reader hit)))))
-        origin (or (:origin hit) (relay-origin context key))
-        row {:id (migration/derived-id :archived-handler-read handler path field)
-             :fn-id handler :scope-path path :target-path fields :value-present false}]
+        origin (or (:origin hit)
+                   (if (and mount-local? (= [selector spec] [(:fn-id node) field]))
+                     (selector-origin context path)
+                     (relay-origin context key)))
+        owner (if mount-local? root handler)
+        destination (if mount-local? scope path)
+        row {:id (migration/derived-id :archived-handler-read owner destination field)
+             :fn-id owner :scope-path destination :target-path fields :value-present false}]
     (case (:kind origin)
       :absent (merge row (omitted-value trusted node field))
-      :writer (merge row (writer-source context origin path))
+      :writer (let [source (writer-source context origin path)]
+                (merge row (cond-> source mount-local? (update :projection-scope-path #(into prefix %)))))
       :positional (assoc row ::positional hit)
       (prove! false))))
 
@@ -231,19 +256,22 @@
 
 (defn- install
   [{:keys [root source plan index trusted before external stamp]} [claims port]]
-  (let [staged (add-state-port plan port)
+  (let [staged (if port (add-state-port plan port) plan)
         target (ordinary/index-target source staged)
         rows (sort-by :id (concat (remove ::positional claims) (:rows port)))
         append #(ordinary/append-archived-projection %1 target stamp %2)
-        local (if (:existing? port) staged (ordinary/append-archived-projection staged target (:stamp port) (:local port)))
+        local (if (and port (not (:existing? port)))
+                (ordinary/append-archived-projection staged target (:stamp port) (:local port))
+                staged)
         candidate (reduce append local rows)
         added (- (count (get-in candidate [:additions :input-binding])) (count (get-in plan [:additions :input-binding])))
         removed (set (map :target external))
-        local-count (if (:existing? port) 0 1)]
+        local-count (if (and port (not (:existing? port))) 1 0)]
     (prove! (= added (+ local-count (count removed)) (+ local-count (count rows))))
     (let [after (ordinary/index-target source candidate)
           owner (get-in port [:local :fn-id])]
-      (prove! (lexical/preserved-callbacks? (analyze index owner trusted) (analyze after owner trusted) #{}))
+      (when port
+        (prove! (lexical/preserved-callbacks? (analyze index owner trusted) (analyze after owner trusted) #{})))
       (prove! (lexical/preserved-callbacks? before (analyze after root trusted) removed))
       candidate)))
 
@@ -260,10 +288,12 @@
         allocation (raw binding-id)
         handler (:ref-fn-id allocation)
         stamp (prove! (ordinary/archived-writer-stamp stamps allocation))
+        mount-local? (= root update-route)
+        handler-arguments (if mount-local? #{:request :spec} #{:request})
         context {:root root :source source :plan plan :before before :index index :trusted trusted
                  :lists (scoped/list-uses source (:by-id index) lists (:branch stamps))
                  :prefix (second to) :raw raw :handler handler :allocation allocation
-                 :stamps stamps :stamp stamp :external (:external-captures closure)}]
+                 :stamps stamps :stamp stamp :external (:external-captures closure) :mount-local? mount-local?}]
     (prove! (and (seq (:external context)) (uuid? handler)
                  (= (births handler) (births root) (:change-revision stamp))
                  (= handler (get-in before [:scopes (second to) :fn-id]))))
@@ -273,11 +303,13 @@
                                     :let [original (graph cut)
                                           _ (prove! (and (lexical/original-handler? original root allocation)
                                                          (= #{} (:accepted (surface/surface-names root original)))
-                                                         (= #{:request} (:accepted (surface/surface-names handler original)))))]
+                                                         (= handler-arguments (:accepted (surface/surface-names handler original)))))]
                                     args [{} {:request nil} {:request (Object.)}]
                                     :let [current (assoc context :graph original :reads (handler-reads context original args))]]
-                                (let [claims (mapv (partial occurrence current) (:external context))]
-                                  [claims (state-port current (filterv ::positional claims))])))))]
+                                (let [claims (mapv (partial occurrence current) (:external context))
+                                      positional (filterv ::positional claims)]
+                                  (prove! (or (not mount-local?) (empty? positional)))
+                                  [claims (when (seq positional) (state-port current positional))])))))]
       (install context claims))))
 
 
@@ -295,13 +327,16 @@
 
 
 (defn replay
-  "Recover each complete archived Registry install mount."
+  "Recover each complete archived Registry install and update mount."
   [source plan history with-original trusted]
   (let [present (into #{} (map :id) (:fn source))
-        mounts (filterv present install-routes)]
+        installs (filterv present install-routes)
+        mounts (cond-> installs (present update-route) (conj update-route))]
     (if (and (:graph history) (seq mounts))
       (let [values (try
-                     (ordinary/replay-reachable-value-captures source plan history with-original trusted mounts)
+                     (if (seq installs)
+                       (ordinary/replay-reachable-value-captures source plan history with-original trusted installs)
+                       plan)
                      (catch clojure.lang.ExceptionInfo error
                        (if (= "input" (some-> error ex-data :type namespace))
                          plan

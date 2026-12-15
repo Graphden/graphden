@@ -90,7 +90,8 @@
       absent)))
 
 
-(defn- original-handler?
+(defn original-handler?
+  "Verify the original request callback allocation on one historical cut."
   [graph root {:keys [fn-id slot-id ref-fn-id] :as binding}]
   (let [current (get-in graph [:binding-by-fn-slot [root slot-id]])
         path [(:id binding)]
@@ -112,7 +113,8 @@
         slices))))
 
 
-(defn- exact-stored-writer?
+(defn exact-stored-writer?
+  "Check the declaration, occupied field and physical archived writer identity."
   [index rows {:keys [id fn-id slot-id ref-fn-id value value-present org-id]}]
   (let [input (get-in index [:fns fn-id :input-type-fn-id])
         members (filter #(= slot-id (:slot-id %)) (get-in index [:members input]))
@@ -232,6 +234,27 @@
 (defn- projection-source? [analysis {:keys [source targets]}]
   (let [[scope path] source]
     (every? #(= {:kind :projection :scope scope :path path} (:expression (bound-node analysis %))) targets)))
+
+
+(defn preserved-callbacks?
+  "Check the entire mounted graph after replacing proved external inputs.
+   All other routes, callback sites and dependency edges must survive."
+  [before after removed]
+  (and (= :checked (:status after))
+       (= (edge-identities before) (edge-identities after))
+       (= (callback-abis before) (callback-abis after))
+       (if (seq removed)
+         ;; A closed mount loses the synthetic reference containers once
+         ;; their final external leaf has been proven internal.
+         (and (every? #(= :reference-inputs (:kind %)) (get-in before [:public-input :root :fields]))
+              (= removed (set (map :address (vals (leaf-routes before)))))
+              (empty? (get-in after [:public-input :root :fields]))
+              (empty? (leaf-routes after)))
+         (same-public-surface? before after removed))
+       (every? (fn [[address {:keys [external-captures]}]]
+                 (= (filterv (complement (comp removed :target)) external-captures)
+                    (get-in after [:closures address :external-captures])))
+               (:closures before))))
 
 
 (defn- checked-remainder [before after groups]

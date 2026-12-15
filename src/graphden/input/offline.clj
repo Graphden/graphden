@@ -44,6 +44,7 @@
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
+    [graphden.input.offline-registry-install :as registry-install]
     [graphden.input.offline-registry-semver :as registry-semver]
     [graphden.input.offline-registry-update :as registry-update]
     [graphden.input.offline-rendered-page :as rendered-page]
@@ -327,8 +328,9 @@
                          updated (registry-update/replay source typed original)
                          attributes (html/replay-omitted-hiccup-attributes source updated original trusted)
                          ports (ordinary-captures/replay-optional-callback-ports
-                                 source attributes original with-schema trusted form-captures/public-arguments)]
-                     (ordinary-captures/replay-recursive-captures source ports original with-schema trusted)))
+                                 source attributes original with-schema trusted form-captures/public-arguments)
+                         recursive (ordinary-captures/replay-recursive-captures source ports original with-schema trusted)]
+                     (registry-install/replay source recursive original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

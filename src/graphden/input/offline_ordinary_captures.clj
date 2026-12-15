@@ -581,6 +581,37 @@
       plan)))
 
 
+(defn replay-reachable-value-captures
+  "Recover occupied archived lexical values in the given executable graphs.
+   Collapse reader paths only through an existing, exactly matching port."
+  [source plan history with-original trusted roots]
+  (let [base (index-target source plan)
+        reached (into #{}
+                      (comp (filter (:fns base))
+                            (mapcat #(keys (:fns (view/collect-frozen % base)))))
+                      roots)
+        issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filterv (fn [{:keys [id fn-id ref-fn-id value-present]}]
+                           (and (issues id) (reached fn-id) (or value-present ref-fn-id)))
+                         (:binding source))]
+    (if (seq writers)
+      (let [trace (memoize (fn [graph owner writer]
+                             (relay-readers base graph (readers (constantly true) graph owner writer))))
+            claims (with-original #(filterv some? (inherited-capture-claims source base history trace writers)))]
+        (loop [claims claims]
+          (let [verified (volatile! #{})
+                candidate (install-group
+                            source plan claims
+                            (fn [target]
+                              (vreset! verified (verified-inherited-value-owners base claims trusted target))
+                              (= (set (map :owner claims)) @verified)))]
+            (cond
+              candidate candidate
+              (seq @verified) (recur (filterv (comp @verified :owner) claims))
+              :else plan))))
+      plan)))
+
+
 (defn- replay-writers
   [source plan history trusted writer-shape reader-shape prepare attach-public]
   (let [issues (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))

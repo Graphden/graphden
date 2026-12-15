@@ -17,16 +17,24 @@
 (def ^:private revision-stamp (juxt :branch-id :change-id :change-revision))
 
 
+(def ^:private registry-sequences
+  {(ids/fn-id "app.registry" :_pub-fn-changes)
+   {:reader (ids/fn-id "app.registry" :_compat-old-public) :type [:list [:map :keyword :any]]}
+   (ids/fn-id "app.registry" :_pub-dep-changes)
+   {:reader (ids/fn-id "app.registry" :_dep-old-map) :type [:list {:name :text :version :text}]}})
+
+
 (defn- only
   [[value & others]]
   (when (empty? others) value))
 
 
 (defn- declared-argument
-  [canonical-fields definitions parent slot-id]
+  [canonical-fields definitions parent slot-id registry-reader]
   (let [{:keys [canonical? row membership type]} (canonical-fields slot-id)
         definition (definitions parent)]
-    (when (and canonical? definition (= parent (:fn-id definition) (:fn-id membership))
+    (when (and canonical? definition (= parent (:fn-id definition))
+               (= (or registry-reader parent) (:fn-id membership))
                (= slot-id (:id row) (:slot-id membership)))
       {:fn-id parent :name (:name definition) :type type :field-id slot-id :type-id (:type-fn-id row)})))
 
@@ -53,8 +61,10 @@
         parent (only (:parent-ids function))
         signature (get-in trusted [parent :signature])
         type (when (map? spec) (:type spec))
+        registry-sequence (registry-sequences fn-id)
         argument (if canonical-fields
-                   (when-not signature (declared-argument canonical-fields definitions parent slot-id))
+                   (when-not signature
+                     (declared-argument canonical-fields definitions parent slot-id (:reader registry-sequence)))
                    (merge (get-in signature [:physical-abi :arguments name])
                           (select-keys signature [:fn-id :name])
                           {:type (get-in signature [:args name])}))
@@ -62,7 +72,10 @@
         physical (if (types/map-type? type) jsonb-id sequence-id)]
     (when (and (map? spec) (uuid? ref-fn-id)
                (if canonical-fields
-                 (and (= json-sequence type (:type argument)) (= sequence-id (:type-id argument)))
+                 (and (or (= json-sequence type (:type argument))
+                          (when-let [domain (:type registry-sequence)]
+                            (and (= type (:type argument)) (= domain (types/resolve-alias type)))))
+                      (= sequence-id (:type-id argument)))
                  (fits-native-collection? type argument))
                (= physical (:type-override-fn-id writer))
                (keyword? (:ref spec)) (= parent (:fn-id argument))
@@ -75,7 +88,7 @@
         ;; Persist the closed schema when the authored alias expands to the
         ;; exact trusted argument domain, retaining the physical FK.
         {:source writer :row row :definition definition
-         :type (if (= domain (:type argument)) domain type)}))))
+         :type (if (or (= domain (:type argument)) (= domain (:type registry-sequence))) domain type)}))))
 
 
 (defn- constraint

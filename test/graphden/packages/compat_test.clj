@@ -85,6 +85,14 @@
                   [{:name :hello :namespace "pkg" :args {:x :int} :return-type :int}])))))
 
 
+(deftest removing-a-structured-literal-reopens-a-nested-input
+  (let [old {:name :profile :parent :lessons.structured-input/lesson-profile
+             :bind {:profile {:name [:value "Ada"] :id [:value "1"]}}}]
+    (is (empty? (compat/fn-def-changes old (assoc-in old [:bind :profile :name] [:value "Grace"]))))
+    (is (= [{:kind :arg-unbound :fn :profile :arg :profile :path [:profile :name]}]
+           (compat/fn-def-changes old (update-in old [:bind :profile] dissoc :name))))))
+
+
 (deftest change-records-carry-old-and-new
   (let [[c] (compat/breaking-changes
               [{:name :greet :namespace "pkg" :args {:who :text} :return-type :text}]

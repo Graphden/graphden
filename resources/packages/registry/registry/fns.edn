@@ -194,15 +194,25 @@
    :args {:pred :_xn-owned-pred
           :coll {:ref :_xn-all-defs :type [:list :keyword-map]}}}
 
+  {:name :_structured-export-fn-defs
+   :description "Encode the selected definitions' structured input bindings under their current source permissions."
+   :args {:fn-defs {:type [:list :keyword-map]}}
+   :return-type [:list :keyword-map]
+   :effects #{:db}}
+
+  {:name :_xn-export-defs
+   :parent :_structured-export-fn-defs
+   :args {:fn-defs {:ref :_xn-owned :type [:list :keyword-map]}}}
+
   {:name :_xn-secrets
    :parent :secret-path-args
-   :args {:fn-defs {:ref :_xn-owned :type [:list :keyword-map]}}}
+   :args {:fn-defs {:ref :_xn-export-defs :type [:list :keyword-map]}}}
 
   ;; Publishing is sharing — paths are ALWAYS stripped here; the
   ;; org-internal keep-paths mode exists only on the whole-graph export.
   {:name :_xn-stripped
    :parent :strip-secret-paths
-   :args {:fn-defs {:ref :_xn-owned :type [:list :keyword-map]}}}
+   :args {:fn-defs {:ref :_xn-export-defs :type [:list :keyword-map]}}}
 
   ;; map callback — a fn-def's :namespace.
   {:name :_xn-def-ns

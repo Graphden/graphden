@@ -93,6 +93,17 @@
   (some-> (:expects-effects d) set))
 
 
+(defn- literal-bound-paths
+  [prefix bindings]
+  (into #{}
+        (mapcat (fn [[field form]]
+                  (let [path (into prefix (if (vector? field) field [field]))]
+                    (cond
+                      (map? form) (literal-bound-paths path form)
+                      (and (vector? form) (= :value (first form))) [path]))))
+        bindings))
+
+
 (defn- composed-signature
   [d]
   (let [args (:args d)
@@ -101,12 +112,13 @@
                          (not-any? #(contains? v %) binding-marker-keys)))
         rename? (fn [k v] (and (map? v) (keyword? (:as v)) (not= (:as v) k)))
         binds? (fn [v] (or (not (map? v)) (some #(contains? v %) value-marker-keys)))]
-    {:role :composed
-     :parents (set (or (:parents d) (some-> (:parent d) vector)))
-     :slots (declared-slots (into {} (filter (fn [[_ v]] (own-slot? v))) args))
-     :bound (set (keep (fn [[k v]] (when (and (not (own-slot? v)) (binds? v)) k)) args))
-     :renames (into {} (keep (fn [[k v]] (when (rename? k v) [k (:as v)]))) args)
-     :effects (effects-contract d)}))
+    (cond-> {:role :composed
+             :parents (set (or (:parents d) (some-> (:parent d) vector)))
+             :slots (declared-slots (into {} (filter (fn [[_ v]] (own-slot? v))) args))
+             :bound (set (keep (fn [[k v]] (when (and (not (own-slot? v)) (binds? v)) k)) args))
+             :renames (into {} (keep (fn [[k v]] (when (rename? k v) [k (:as v)]))) args)
+             :effects (effects-contract d)}
+      (map? (:bind d)) (assoc :structured-bound (literal-bound-paths [] (:bind d))))))
 
 
 (defn signature
@@ -183,6 +195,10 @@
                 :when (not (or (contains? (:bound new) k)
                                (contains? (:slots new) k)))]
             (change :arg-unbound fn-name :arg k))
+          (for [path (sort-by pr-str (:structured-bound old))
+                :when (not-any? #(contains? (:structured-bound new) (subvec path 0 %))
+                                (range 1 (inc (count path))))]
+            (change :arg-unbound fn-name :arg (first path) :path path))
           (for [[k as] (sort-by (comp str key) (:renames old))
                 :when (not= as (get (:renames new) k))]
             (change :arg-renamed fn-name :arg k :old as :new (get (:renames new) k)))))

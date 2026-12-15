@@ -105,6 +105,12 @@
       (is (= before (version)))
       (is (= 2 (run :fork-package-fns {:fns (:fns source)})))
       (check-profile ctx forked)
+      (testing "export reconstructs the nested authored bindings from the stored graph"
+        (let [unbound (mapv #(dissoc % :bind) definitions)
+              args {:fn-defs unbound}]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Authentication required"
+                (call ctx :_structured-export-fn-defs args)))
+          (is (= definitions (run :_structured-export-fn-defs args)))))
       (testing "a matching sibling cannot hide an incomplete or changed first body"
         (let [changed (assoc-in source [:fns 0 :bind :profile :name] [:value "Changed"])]
           (is (false? (:body-present (facts changed))))

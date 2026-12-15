@@ -212,6 +212,81 @@
                                (select-keys (meta namespaces) [:created-namespaces]))))))
 
 
+(defn- export-binding
+  [frozen graph owner contract raw]
+  (let [row (or (structured/own-command-row owner raw) (reject! :unsupported-export-binding))
+        {:keys [target-path value]} (literal-row row)
+        path (mapv #(some-> (descriptor/find-node contract (subvec target-path 0 %)) :name)
+                   (range 1 (inc (count target-path))))]
+    (when-not (and (every? simple-keyword? path) (structured/editable-binding? frozen graph (:id row)))
+      (reject! :unsupported-export-binding))
+    [path [:value value]]))
+
+
+(defn- export-child
+  [ctx storage paths frozen owner definition]
+  (let [{:keys [parent-ids input-type-fn-id description]} (get-in frozen [:fns owner])
+        [parent] parent-ids
+        {parent-name :name namespace-id :namespace-id} (get-in frozen [:fns parent])
+        parent-path (paths namespace-id)
+        primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
+        bindings (filter #(= owner (:fn-id %)) (vals (:bindings frozen)))]
+    (when-not (and (= 1 (count parent-ids)) (string? parent-name) (string? parent-path)
+                   (= parent (ids/fn-id parent-path (keyword parent-name)))
+                   (uuid? input-type-fn-id) (= input-type-fn-id (primitive-types parent))
+                   (run/authorable-package-root? ctx frozen parent) (not (legacy-body? storage [owner])))
+      (reject! :unsupported-export-owner))
+    (let [contract (descriptor/resolve-contract frozen parent)
+          graph (run/compiled-analysis ctx frozen owner)
+          field (partial export-binding frozen graph owner contract)]
+      (when-not (= :checked (:status graph)) (reject! :unsupported-export-owner))
+      (cond-> (assoc (select-keys definition [:namespace :name])
+                     :parent (keyword parent-path parent-name)
+                     :bind (reduce (fn [fields [path value]] (assoc-in fields path value)) {} (map field bindings)))
+        description (assoc :description description)))))
+
+
+(defn- export-owners
+  [storage definitions paths]
+  (let [wanted (set (map (juxt :namespace (comp clojure.core/name :name)) (filter (comp keyword? :name) definitions)))
+        wanted-paths (into #{} (map first) wanted)
+        namespaces (into [] (keep (fn [[id path]] (when (wanted-paths path) id))) paths)
+        names (vec (distinct (map second wanted)))]
+    (when (and (seq namespaces) (seq names))
+      (let [rows (sp/query-entities storage :fn {:namespace-id namespaces :name names})
+            by-name (group-by (fn [{:keys [name namespace-id]}] [(paths namespace-id) name]) rows)]
+        (into {}
+              (keep (fn [[key [owner & others :as matches]]]
+                      (when (and (wanted key) (some :input-type-fn-id matches))
+                        (if (seq others) (reject! :ambiguous-export-owner) [key (:id owner)]))))
+              by-name)))))
+
+
+(defn export-definitions
+  "Encode structured bodies from one authorized snapshot before publishing."
+  [ctx definitions]
+  (browser-source/with-read-snapshot
+    (:storage ctx)
+    (fn [storage]
+      (let [paths (ns-path/path-map (sp/query-entities storage :ns {}))
+            owners (export-owners storage definitions paths)]
+        (if (seq owners)
+          (do
+            (assert-authenticated!)
+            (let [ctx (assoc ctx :storage storage)
+                  frozen (view/collect-roots storage (vals owners) (tenancy/browser-source-policy storage))
+                  by-owner (group-by :fn-id (vals (:bindings frozen)))
+                  indexed (assoc frozen :bindings by-owner)
+                  result (mapv (fn [{:keys [namespace name] :as definition}]
+                                 (if-let [owner (when (keyword? name) (owners [namespace (clojure.core/name name)]))]
+                                   (export-child ctx storage paths (view/collect-frozen owner indexed) owner definition)
+                                   definition))
+                               definitions)]
+              (registry-module result)
+              result))
+          definitions)))))
+
+
 (defn- replacement-map
   [ctx storage source old-path]
   (let [definitions (parse-module ctx storage source)

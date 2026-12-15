@@ -50,6 +50,13 @@
   (export/export-graph (request/require-storage ctx) entities/apply-view-impl-filter))
 
 
+(defbase structured-export-fn-defs
+  "Encode structured bindings on the selected source definitions."
+  [fn-defs]
+  (cr/record-effect! :db)
+  (structured/export-definitions ctx fn-defs))
+
+
 (defbase encode-unreadable-kws-fn
   "EDN-wire boundary — refs whose qualification isn't spellable as a
    readable keyword (`@`-versioned ns, root ns) become `#graphden/ref`
@@ -727,6 +734,7 @@
 
 (def impls
   {:graph-fn-defs graph-fn-defs
+   :_structured-export-fn-defs structured-export-fn-defs
    ;; taint-propagate: returns the parsed caller bundle (content passthrough),
    ;; same as core :parse-edn.
    :parse-graph-edn {:impl parse-graph-edn :taint-propagate? true}

@@ -30,10 +30,10 @@
 
 
 (defn- birth
-  [stamps id latest]
+  [stamps id]
   (let [[version & later] (get-in stamps [:functions id])]
     (when (and version (empty? later) (nil? (:deleted-at version)) (uuid? (:change-id version))
-               (= latest (:change-revision version)) (= (:branch stamps) (:branch-id version)))
+               (pos-int? (:change-revision version)) (= (:branch stamps) (:branch-id version)))
       version)))
 
 
@@ -83,11 +83,12 @@
 
 
 (defn- add-public-rows
-  [source plan stamps graph latest]
+  [source plan stamps {:keys [graph latest cuts]}]
   (let [target (ordinary/index-target source plan)
-        version (birth stamps owner latest)
-        rows (when version (public-rows graph target))]
-    (when (seq rows)
+        version (birth stamps owner)
+        rows (when version (public-rows (graph latest) target))]
+    (when (and (seq rows)
+               (every? #(= rows (public-rows (graph %) target)) (subseq cuts >= (:change-revision version))))
       (let [[candidate] (reduce (fn [[current index] row]
                                   (let [next (ordinary/append-archived-projection current index version row)]
                                     (if (identical? current next)
@@ -131,17 +132,18 @@
 
 
 (defn- original-return
-  [target plan stamps names latest]
+  [target plan stamps names]
   (let [shape (:after (history/revision (get-in target [:fields present])))
         [expected & more] (types/inline-fn-type-rows-from-form shape)
         type-id (:id expected)
         type-row (get-in target [:fns type-id])
-        type-version (birth stamps type-id latest)
+        type-version (birth stamps type-id)
         current (get-in target [:fns producer])
-        version (birth stamps producer latest)
-        columns [:id :name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :constraint]]
+        version (birth stamps producer)
+        columns [:id :name :anonymous-hash :base-fn-id :element-fn-id :return-type-fn-id :constraint]
+        generation (juxt :branch-id :change-id :change-revision)]
     (when (and (= [:set :nullable-text] shape) expected (empty? more)
-               type-version version
+               type-version version (= (generation version) (generation type-version))
                (= (mapv expected columns) (mapv type-row columns) (mapv (assoc type-version :id type-id) columns))
                (nil? (:return-type-fn-id current)) (nil? (:return-type-fn-id version)))
       (let [encoded (:constraint (first (persisted/encode-rows [expected] names "app.registry")))]
@@ -154,7 +156,7 @@
 
 (defn replay
   "Recover the checked dependency set, preserving its original lazy database read."
-  [source plan {:keys [graph latest] :as revisions} field-domains trusted]
+  [source plan {:keys [graph latest cuts] :as revisions} field-domains trusted]
   (let [policies (offline-types/staged-field-aliases field-domains source :registry-dependencies)]
     (if (and graph (= 3 (count policies)))
       (let [original (graph latest)
@@ -162,10 +164,12 @@
             stamps {:branch (get-in source [:branch 0 :id]) :functions functions
                     :writers (group-by :binding-id (:binding-version source))}
             index (ordinary/index-target source plan)
-            claim (when (producer-shape? original trusted)
+            version (birth stamps producer)
+            claim (when (and version (every? #(producer-shape? (graph %) trusted)
+                                             (subseq cuts >= (:change-revision version))))
                     (declared-capture source index revisions original stamps))
             extended (when claim (ordinary/install-group source plan [claim] (constantly true)))
-            with-input (when extended (add-public-rows source extended stamps original latest))
+            with-input (when extended (add-public-rows source extended stamps revisions))
             typed (when with-input (offline-types/attach-aliases with-input policies {:merge-receipts? true}))
             field (get-in index [:fields present])
             with-set (when typed
@@ -175,7 +179,7 @@
                                                                :physical (:type-fn-id field) :declared-input? true}}
                                                      {:fields-only? true}))
             complete (when with-set
-                       (original-return index with-set stamps (:names field-domains) latest))]
+                       (original-return index with-set stamps (:names field-domains)))]
         (if complete
           (try
             (let [candidate (ordinary/index-target source complete)

@@ -199,26 +199,32 @@
 
 (defn- replay-selector
   "Keep the original SemVer inputs and select each aliased value by presence."
-  [source plan {:keys [graph latest]}]
+  [source plan {:keys [graph latest cuts]}]
   (let [target (ordinary/index-target source plan)
         original (when graph (graph latest))
         versions (group-by :fn-id (:fn-version source))
         [birth & other] (versions selector)
         [alias-birth & alias-other] (versions aliased)
-        owner (get-in target [:fns aliased])]
+        owner (get-in target [:fns aliased])
+        states (when (and original (pos-int? (:change-revision birth)))
+                 (map graph (subseq cuts >= (:change-revision birth))))]
     (if-let [rows (when (and original birth alias-birth (empty? other) (empty? alias-other)
-                             (= (:change-revision birth) (:change-revision alias-birth) latest)
+                             (= (:change-revision birth) (:change-revision alias-birth))
+                             (uuid? (:change-id birth)) (= (:change-id birth) (:change-id alias-birth))
                              (= (:branch-id birth) (:branch-id alias-birth) (get-in source [:branch 0 :id]))
                              (nil? (:deleted-at birth)) (nil? (:deleted-at alias-birth)) (nil? (:constraint owner)))
-                    (selector-rows target original))]
+                    (when-let [rows (selector-rows target original)]
+                      (when (and (seq states) (every? #(= rows (selector-rows target %)) states))
+                        rows)))]
       (when-let [base (append plan target {:input-binding rows} birth)]
         (let [indexed (ordinary/index-target source base)]
-          (when-let [{:keys [rows reader-sites receipt]} (inherited-rows indexed original source)]
-            (when-let [complete (append base indexed rows alias-birth)]
-              {:plan (-> complete
-                         (update-in [:changes :fn] attach-receipt owner receipt)
-                         (update-in [:changes :fn-version] attach-receipt alias-birth receipt))
-               :reader-sites reader-sites})))))))
+          (when-let [{:keys [rows reader-sites receipt] :as readers} (inherited-rows indexed original source)]
+            (when (every? #(= readers (inherited-rows indexed % source)) states)
+              (when-let [complete (append base indexed rows alias-birth)]
+                {:plan (-> complete
+                           (update-in [:changes :fn] attach-receipt owner receipt)
+                           (update-in [:changes :fn-version] attach-receipt alias-birth receipt))
+                 :reader-sites reader-sites}))))))))
 
 
 (defn- receiver-path
@@ -302,22 +308,24 @@
 
 
 (defn- replay-package-name
-  [source plan {:keys [graph latest]}]
+  [source plan {:keys [graph latest cuts]}]
   (let [original (when graph (graph latest))
         target (ordinary/index-target source plan)
         input (get-in target [:fns resolver :input-type-fn-id])
         [birth & revisions] (filter #(= resolver (:fn-id %)) (:fn-version source))
         name-marker (Object.)
-        [reads] (when original (observed original resolver [{:pkg-name name-marker}]))
+        observe #(observed % resolver [{:pkg-name name-marker}])
+        [reads :as observations] (when original (observe original))
         [reader & others] (marked reads name-marker)
         [scope [field]] (site reader)
         slot (get-in target [:fields field])
         receipt (when slot (field-history/token (with-meta slot {::field-history/logical-type :any})))
         lookup (ids/fn-id "core.collections" :assoc)
         member-id (ids/fn-slot-id input field)]
-    (if (and birth (empty? revisions) (= latest (:change-revision birth)) (nil? (:deleted-at birth))
+    (if (and birth (empty? revisions) (pos-int? (:change-revision birth)) (nil? (:deleted-at birth))
              (= (:branch-id birth) (get-in source [:branch 0 :id])) (uuid? input)
              reader (empty? others) (empty? (:callbacks reader)) (= 3 (count scope))
+             (every? #(= observations (observe (graph %))) (subseq cuts >= (:change-revision birth)))
              (= (:fn-id reader) (stored-site target scope))
              (= [lookup] (get-in target [:fns (:fn-id reader) :parent-ids]))
              (= (ids/slot-id lookup :value) (:source-slot-id slot))

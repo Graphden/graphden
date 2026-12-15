@@ -55,8 +55,15 @@
               new-path (conj (pop path) (keyword new-name))
               resolve-after (fn [proposed]
                               (structured/rename-address proposed (graph exec-ctx proposed fn-id) new-path))
-              without-name (when existing (update ctx :bindings dissoc (:id existing)))]
-          (if (and without-name (= address (resolve-after without-name)))
+              resets? (when existing
+                        (try
+                          (= address (resolve-after (update ctx :bindings dissoc (:id existing))))
+                          (catch clojure.lang.ExceptionInfo error
+                            (if (= [:input/unresolved-contract :ambiguous-public-input]
+                                   ((juxt :type :code) (ex-data error)))
+                              false
+                              (throw error)))))]
+          (if resets?
             {:row existing :operation :remove :path new-path}
             (let [row (assoc (or existing {:id (random-uuid) :fn-id fn-id :scope-path uses :target-path fields
                                            :value-present false}) :public-name new-name)

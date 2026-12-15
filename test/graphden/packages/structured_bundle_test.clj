@@ -146,8 +146,8 @@
         token (str (random-uuid))
         ctx (exec/create-context {:storage storage :base-fns base-fns :auth-provider (auth/single-token-provider token)})
         request {:headers {"authorization" (str "Bearer " token)}}
-        source (assoc profile :namespace "people"
-                      :bind {:profile {:id [:value "1"] :name [:value "Ada"] :email [:value "a@example.org"]}})
+        record {:id "1" :name "Ada" :email "a@example.org"}
+        source (assoc profile :namespace "people" :bind {:profile [:value record]})
         consumer {:namespace "guests" :name :same-profile :parent :lessons.structured-input/lesson-profile
                   :bind {:profile [:ref :people/ada]}}
         graph [consumer source]
@@ -165,7 +165,7 @@
             frozen (view/collect storage consumer-id (tenancy/browser-source-policy storage))
             {:keys [invoke]} (compile/compile-boot-stored base-fns frozen consumer-id)]
         (is (= ["ref" source-id] ((juxt :expression-kind :ref-fn-id) row)))
-        (is (= {:id "1" :name "Ada" :email "a@example.org"} (invoke {} ctx)))
+        (is (= record (invoke {} ctx)))
         (is (= [consumer-id source-id] (import! graph)))
         (is (= [(:id row)] (mapv :id (sp/query-entities storage :input-binding {:fn-id consumer-id}))))))
     (testing "the exported reference uses its qualified source name"
@@ -222,6 +222,13 @@
             (is (= :owner-conflict
                    (try (sync/sync-graph-bundle! storage authored ctx)
                         (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
+            (testing "a renamed field can move again when another field uses its original name"
+              (doseq [[from to] [[:email "name"] [:display-name "email"]]
+                      :let [command {:fn-id source :path [:profile from] :new-name to}
+                            {:keys [expected-state]} (rename-input/preview ctx command)]]
+                (is (:committed (rename-input/apply! ctx (assoc command :expected-state expected-state)))))
+              (is (= #{"name" "email"}
+                     (into #{} (keep :public-name) (sp/query-entities storage :input-binding {:fn-id source})))))
             (let [target (setup/create-versioned-test-storage)
                   target-base (:base-fns (sync/register-base-fns-from-packages! target packages))
                   import! #(sync/sync-graph-bundle! target authored (assoc ctx :storage target :base-fns target-base))]

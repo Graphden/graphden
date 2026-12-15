@@ -10,6 +10,7 @@
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-run :as run]
+    [graphden.executor.browser-plan :as wire]
     [graphden.executor.browser-source :as browser-source]
     [graphden.executor.compile.deps :as dependencies]
     [graphden.input.access :as access]
@@ -115,23 +116,39 @@
        (:definitions (module/parse-module-v2 source {:context-for (partial declaration-context frozen references)}))))))
 
 
+(defn- scalar-literal?
+  [value]
+  (or (nil? value) (string? value) (number? value) (boolean? value) (keyword? value)))
+
+
 (defn- literal-row
   [{:keys [value target-path scope-path expression-kind] :as row}]
-  (when-not (and (= "value" expression-kind) (empty? scope-path) (seq target-path)
-                 (or (nil? value) (string? value) (number? value) (boolean? value) (keyword? value)))
+  (when-not (and (= "value" expression-kind) (empty? scope-path) (seq target-path) (scalar-literal? value))
     (reject! :unsupported-binding))
   (dissoc row :kind))
 
 
+(defn- graph-literal?
+  [value]
+  (or (scalar-literal? value)
+      (try
+        (wire/encode-input-value value)
+        true
+        (catch clojure.lang.ExceptionInfo error
+          (if (= :browser-plan/unsupported (:type (ex-data error)))
+            false
+            (throw error))))))
+
+
 (defn- graph-binding-row
-  [{:keys [expression-kind scope-path target-path ref-fn-id] :as row}]
-  (if (= "ref" expression-kind)
-    (do
-      (when-not (and (empty? scope-path) (seq target-path) (uuid? ref-fn-id)
-                     (false? (:value-present row)))
-        (reject! :unsupported-binding))
-      (dissoc row :kind))
-    (literal-row row)))
+  [{:keys [expression-kind scope-path target-path value-present value ref-fn-id] :as row}]
+  (when-not (and (empty? scope-path) (seq target-path)
+                 (case expression-kind
+                   "ref" (and (uuid? ref-fn-id) (false? value-present))
+                   "value" (and (true? value-present) (graph-literal? value))
+                   false))
+    (reject! :unsupported-binding))
+  (dissoc row :kind))
 
 
 (defn- create-binding!

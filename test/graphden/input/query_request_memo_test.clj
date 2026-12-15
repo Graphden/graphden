@@ -5,6 +5,7 @@
     [graphden.executor.compile-runtime :as executor]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
+    [graphden.input.history-method-memo :as history-method]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.memo :as memo]
     [graphden.packages.loader :as loader]
@@ -334,3 +335,24 @@
     (is (nil? (reads (assoc-in plan [:expressions second-value :value] 2))))
     (is (nil? (reads (assoc-in plan [:value-obligations second-value] [:int]))))
     (is (nil? (reads (assoc-in plan [:scopes right :root-entry :effects] #{:db}))))))
+
+
+(deftest history-comparison-normalizes-only-omitted-get-defaults
+  (let [[owner invocation] (repeatedly 2 random-uuid)
+        default [(ids/slot-id (ids/fn-id "core.collections" :get) :default)]
+        outer [owner []]
+        inner [owner [invocation]]
+        source [outer default]
+        reader [inner default]
+        literal {:op :literal :type :any :value nil}
+        plan {:scopes {outer {:root-entry {:effects #{}}} inner {:root-entry {:effects #{}}}}
+              :expressions {source literal reader {:op :read :type :any :source source}}
+              :value-obligations {reader [:any]}}
+        comparable #(#'history-method/comparable-program % inner)]
+    (is (= literal (get-in (comparable plan) [:expressions reader])))
+    (is (empty? (:value-obligations (comparable plan))))
+    (doseq [changed [(assoc-in plan [:expressions source :value] false)
+                     (assoc-in plan [:scopes outer :root-entry :effects] #{:db})
+                     (assoc-in plan [:value-obligations reader] [:text])
+                     (assoc-in plan [:expressions reader :source] reader)]]
+      (is (= changed (comparable changed))))))

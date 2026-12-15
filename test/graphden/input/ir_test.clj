@@ -668,6 +668,29 @@
                      expressions {producer abi} reader expected)))))
 
 
+(deftest projected-nullable-record-keeps-validation-from-a-whole-public-input
+  (let [[owner use field leaf port] (repeatedly 5 random-uuid)
+        root [owner []]
+        source [root [field]]
+        child [root [field leaf]]
+        address [[owner [use]] [port]]
+        record {:uri :text}
+        expected [:union :null record]
+        binding {:expected-type expected
+                 :expression {:kind :projection :scope root :path [field]}
+                 :reference {:mode :projection :source source :actual-type record}}
+        graph {:scopes {[use] {:bindings {address binding}}}}
+        expressions {source {:op :record :type record :fields [[:uri child]]}
+                     child {:op :supplied :type :text}
+                     address {:op :read :type expected :source source}}
+        check #(#'ir/projected-checked-read-type graph % {} address expected)]
+    (is (= expected (check expressions)))
+    (is (nil? (validator/validate! expected nil)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! expected {:uri 12})))
+    (is (nil? (check (assoc-in expressions [child :op] :invoke))))
+    (is (nil? (check (assoc-in expressions [address :source] child))))))
+
+
 (deftest a-null-predicate-retains-the-check-through-an-enclosing-dependency
   (let [[owner outer inner field] (repeatedly 4 random-uuid)
         pred (ids/fn-id "core.logic" :nil?)

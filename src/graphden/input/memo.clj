@@ -7,6 +7,7 @@
     [graphden.input.capture :as capture]
     [graphden.input.execution-history-memo :as execution-history]
     [graphden.input.execution-lookup-memo :as execution-lookup]
+    [graphden.input.history-method-memo :as history-methods]
     [graphden.input.hof-memo :as hof-memo]
     [graphden.input.host-callable :as host]
     [graphden.input.ir :as ir]
@@ -256,6 +257,7 @@
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)
                               (branch-merge/operations-for-request plan analysis)
+                              (history-methods/operations-for-request plan analysis)
                               (registry-import/operations-for-request plan analysis)
                               (mcp-request/operations-for-request plan analysis))
         _ (doseq [[address [test selected]] (::mcp-guard/required analysis)]

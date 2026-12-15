@@ -499,33 +499,52 @@
           expected)))))
 
 
+(declare ^:private supplied-record?)
+
+
+(defn- nullable-record-member
+  [type]
+  (let [variants (set (types/union-members type))]
+    (when (and (= 2 (count variants)) (contains? variants :null))
+      (some #(when (types/record-type? %) %) variants))))
+
+
 (defn- projected-checked-read-type
   [analysis expressions scopes address expected]
   ;; Follow exact projections to an input or a proven literal producer.
   ;; The consuming port retains a read validator at the end of the chain.
-  (loop [[scope field :as at] address seen #{}]
-    (when-not (seen at)
-      (let [{:keys [op source type] :as cell} (get expressions at)
-            [source-scope path] source
-            node (get-in analysis [:scopes (second scope)])
-            {:keys [expression reference expected-type]} (get-in node [:bindings at])]
-        (case op
-          :read
-          (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope))
-                     (= {:kind :projection :scope source-scope :path path} expression)
-                     (= :projection (:mode reference)) (= source (:source reference))
-                     (= expected type expected-type (:actual-type reference)))
-            (recur source (conj seen at)))
+  (let [record (nullable-record-member expected)]
+    (loop [[scope field :as at] address domain expected seen #{}]
+      (when-not (seen at)
+        (let [{:keys [op source type] :as cell} (get expressions at)
+              [source-scope path] source
+              node (get-in analysis [:scopes (second scope)])
+              {:keys [expression reference expected-type]} (get-in node [:bindings at])
+              actual (:actual-type reference)]
+          (case op
+            :read
+            (when (and (or (= scope source-scope) (ancestor-scope? source-scope scope))
+                       (= {:kind :projection :scope source-scope :path path} expression)
+                       (= :projection (:mode reference)) (= source (:source reference))
+                       (= domain type expected-type)
+                       (or (= domain actual) (and record (= record actual))))
+              (recur source actual (conj seen at)))
 
-          :supplied
-          (when (and (seq seen) (= expected (:type (descriptor/find-node (:declared-contract node) field))))
-            (supplied-read-type cell expected))
+            :supplied
+            (when (and (seq seen) (= domain (:type (descriptor/find-node (:declared-contract node) field)))
+                       (supplied-read-type cell domain))
+              expected)
 
-          :invoke
-          (when (seq seen)
-            (stored-record-literal-read-type analysis expressions scopes at expected))
+            :record
+            (when (and (seq seen) record (= record domain type) (validatable-type? expected)
+                       (supplied-record? expressions at record))
+              expected)
 
-          nil)))))
+            :invoke
+            (when (and (seq seen) (= domain expected))
+              (stored-record-literal-read-type analysis expressions scopes at expected))
+
+            nil))))))
 
 
 (defn- projected-materialized-record-read-type
@@ -775,7 +794,7 @@
             (recur source))))))
 
 
-(declare ^:private record-projection ^:private supplied-record?)
+(declare ^:private record-projection)
 
 
 (defn- projected-call-record-source
@@ -900,13 +919,14 @@
                    (and (not (coll? value)) (= expected (literals/classify-literal value))
                         (if (= :keyword expected)
                           (or (lookup-abi/keyword-map-field? analysis input)
+                              (lookup-abi/json-field? analysis input)
                               (dynamic-first-result? analysis expressions scopes address input))
                           (or boolean-read (lookup-abi/optional-field-lookup? analysis input)
                               (and (= :text expected)
                                    (lookup-abi/coalesced-lookup? analysis expressions scopes address
                                                                  (get (::input-bindings analysis) (:binding-id input)))))))))
         ;; The literal constrains the comparison's shared variable. Its other
-        ;; operand is the value of the authenticated dynamic lookup, including nil.
+        ;; operand keeps the declared domain of its authenticated producer.
         (or boolean-read (get-in input [:reference :actual-type]))))))
 
 
@@ -1357,7 +1377,7 @@
                         (collection-results/approval-id-read-type analysis expressions scopes address expected-type))
                       (lookup-abi/lookup-item-list-type analysis expressions scopes closures address expected-type)
                       (supplied-read-type (get expressions address) expected-type)
-                      (when (empty? additional-types)
+                      (when (or (empty? additional-types) (nullable-record-member expected-type))
                         (projected-checked-read-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-materialized-record-read-type analysis expressions scopes address expected-type))

@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-export-list-inputs :as list-inputs]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -30,6 +31,19 @@
 
 (def ^:private stats-route (ids/fn-id "app.routes" :partial-stats))
 (def ^:private csv-route (ids/fn-id "app.routes" :api-usage-csv))
+(def ^:private failure-route (ids/fn-id "app.routes" :api-failures))
+(def ^:private failure-counts (execution :unresolved-failure-counts))
+(def ^:private failure-selector (execution :_failure-counts-sorted))
+(def ^:private failure-callback (execution :_failure-cohort-row))
+(def ^:private failure-native (execution :_unresolved-failure-rows))
+(def ^:private failure-inputs {failure-selector [:rows 1] failure-callback [:cohort 4]})
+
+
+(def ^:private failure-reader-counts
+  {failure-selector {(ids/fn-id "core.hof" :group-by) 1}
+   failure-callback {(ids/fn-id "core.collections" :first) 3 (ids/fn-id "core.collections" :count) 1}})
+
+
 (def ^:private list-type [:list [:graphden.input/nominal (str (ids/fn-id "core.refinements" :keyword-map))]])
 (def ^:private qualified-list-id (migration/derived-id :archived-usage-present-rows-domain owner))
 (def ^:private nullable-list-id (migration/derived-id :archived-usage-rows-domain owner))
@@ -39,7 +53,7 @@
 (defn- prove!
   [condition]
   (when-not condition
-    (throw (ex-info "Unproved archived usage input" {:type ::unproved}))))
+    (throw (ex-info "Unproved archived rollup input" {:type ::unproved}))))
 
 
 (defn- only
@@ -261,12 +275,162 @@
       candidate)))
 
 
-(defn replay
-  "Restore the archived usage row group and check both mounted report readers."
-  [source plan history with-original trusted]
-  (if (and (:graph history) (get-in history [:births owner]))
+(defn- failure-input
+  [index graph with-original uses stamps [fn-id [name site-count]]]
+  (let [sites (with-original #(archived-sites graph fn-id name uses))
+        [id normalized] (mapv (partial ids/slot-id fn-id) [name (keyword (str "present-" (clojure.core/name name)))])
+        input (get-in index [:fns fn-id :input-type-fn-id])
+        members (get-in index [:members input])
+        position (inc (reduce max -1 (keep :position members)))
+        native-readers (mapv (fn [[scope path]]
+                               (let [target (get-in index [:by-id (peek scope) :ref-fn-id])
+                                     native (only (get-in index [:fns target :parent-ids]))
+                                     physical (only path)]
+                                 (prove! (= (ids/slot-id native :coll) (get-in index [:fields physical :source-slot-id])))
+                                 native)) sites)
+        stamp (stamps fn-id)
+        fields [{:id id :name (clojure.core/name name) :type-fn-id nullable-list-id :required false}
+                {:id normalized :name (str "present-" (clojure.core/name name)) :type-fn-id qualified-list-id :required true}]
+        memberships (mapv (fn [slot offset]
+                            (cond-> {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position (+ position offset)}
+                              (= slot id) (assoc :input-default {:value nil}))) [id normalized] (range))
+        rows (into (list-inputs/normalization fn-id normalized id [])
+                   (map (partial projection fn-id normalized)) (sort sites))]
+    (prove! (and (= site-count (count sites)) (= input (migration/derived-id :input-type fn-id))
+                 (= (failure-reader-counts fn-id) (frequencies native-readers))
+                 (not-any? (:fields index) [id normalized]) (not-any? (:by-id index) (map :id rows))
+                 (not-any? #{name} (map #(keyword (get-in index [:fields (:slot-id %) :name])) members))))
+    {:sites sites :rows rows
+     :additions {:slot fields :fn-slot memberships :input-binding rows
+                 :fn-slot-version (mapv (partial version :fn-slot-id stamp) memberships)
+                 :input-binding-version (mapv (partial ordinary/projection-version stamp) rows)}}))
+
+
+(defn- failure-writers
+  [source plan index heirs field original-site]
+  (let [writers (filterv #(= field (:slot-id %)) (:binding source))
+        version-by-binding (group-by :binding-id (:binding-version source))
+        installed (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        content [:value-present :value :ref-fn-id]]
+    (prove! (and (= 2 (count writers)) (= heirs (into #{} (map :fn-id) writers))
+                 (= #{nil failure-native} (set (map :ref-fn-id writers)))))
+    (doseq [{:keys [id fn-id value-present value ref-fn-id] :as row} writers]
+      (let [versions (version-by-binding id)
+            migrated (into {} (map (juxt :id identity)) (installed id))
+            stored (get-in index [:by-id id])
+            kind (if ref-fn-id "ref" "value")
+            scope (if ref-fn-id [] (first original-site))]
+        (prove! (and (seq versions) (= (set (keys migrated)) (into #{} (map :id) versions))
+                     (nil? (:org-id row)) (= (nil? ref-fn-id) value-present)
+                     (= [fn-id scope [field] kind] (mapv stored [:fn-id :scope-path :target-path :expression-kind]))
+                     (migration/same-edn? [value-present value ref-fn-id] (mapv stored content))
+                     (not-any? row [:resolver-fn-id :required :terminal :type-override-fn-id :list-append :list-closed])))
+        (doseq [stamp versions :let [version (migrated (:id stamp))]]
+          (prove! (and (nil? (:deleted-at stamp)) (= [fn-id field] (mapv stamp [:fn-id :slot-id]))
+                       (= [fn-id scope [field] kind] (mapv version [:fn-id :scope-path :target-path :expression-kind]))
+                       (migration/same-edn? (select-keys stamp stamps) (select-keys version stamps))
+                       (migration/same-edn? (mapv stamp content) (mapv version content)))))))
+    writers))
+
+
+(defn- restore-failure-writers
+  [plan locations rows]
+  (let [retarget (fn [key entries] (mapv #(merge % (locations (key %))) entries))]
+    (-> plan
+        (update-in [:additions :input-binding] (partial retarget :id))
+        (update-in [:additions :input-binding-version] (partial retarget :input-binding-id))
+        (update-in [:mapping :binding-origins]
+                   (fn [origins]
+                     (let [relocated (into {} (map (fn [[[[fn-id _] _ :as address] id]]
+                                                     (let [{:keys [scope-path target-path]} (locations id)]
+                                                       [(if scope-path [[fn-id scope-path] target-path] address) id]))) origins)]
+                       (into relocated (map (fn [{:keys [fn-id scope-path target-path id]}]
+                                              [[[fn-id scope-path] target-path] id])) rows)))))))
+
+
+(defn- failure-days
+  [source index stamp with-original graph uses {:keys [fn-id id]}]
+  (let [[scope field :as site] (only (with-original #(archived-sites graph fn-id :days uses)))
+        edge (:id (only (filter #(= [failure-counts [] [(ids/slot-id (ids/fn-id "core.logic" :if) :else)] "ref" fn-id]
+                                    (mapv % [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+                                (get-in index [:bindings failure-counts]))))
+        outer-site [(into [edge] scope) field]
+        outer (only (filter #(and (= failure-counts (:fn-id %)) (= outer-site ((juxt :scope-path :target-path) %)))
+                            (vals (:by-id index))))
+        local (ids/slot-id fn-id :days)
+        parent-days (ids/slot-id failure-counts :days)
+        native-field (ids/slot-id failure-native :days)
+        input (get-in index [:fns fn-id :input-type-fn-id])
+        field-row (assoc (get-in index [:fields native-field]) :id local)
+        member {:id (ids/fn-slot-id input local) :fn-id input :slot-id local
+                :position (inc (reduce max -1 (keep :position (get-in index [:members input]))))}
+        row (projection fn-id local site)]
+    (prove! (and (= [[id] [native-field]] site) (= failure-native (get-in index [:by-id id :ref-fn-id]))
+                 (contains? (with-original #(archived-sites graph failure-counts :days uses)) outer-site)
+                 (= ["projection" [] [parent-days] false]
+                    (mapv outer [:expression-kind :projection-scope-path :projection-path :value-present]))
+                 (not-any? #(= (:id outer) (:id %)) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
+                 (= input (migration/derived-id :input-type fn-id)) (nil? (get-in index [:fields local]))
+                 (= (ids/primitive-fn-id :int) (:type-fn-id field-row) (get-in index [:fields parent-days :type-fn-id]))))
+    {:owner fn-id :site site :outer-site outer-site
+     :location [(:id outer) {:scope-path [edge] :target-path [local]}]
+     :additions {:slot [field-row] :fn-slot [member] :input-binding [row]
+                 :fn-slot-version [(version :fn-slot-id (stamp fn-id) member)]
+                 :input-binding-version [(ordinary/projection-version (stamp fn-id) row)]}}))
+
+
+(defn- failure-plan
+  [source plan {:keys [graph latest cuts births]} with-original trusted]
+  (let [resolve (fn [p cut] (ordinary/index-target ((revisions/structured-target-at source p) cut) {}))
+        index (resolve plan latest)
+        branch (:id (only (:branch source)))
+        lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+        scope-uses #(scoped/list-uses source (:by-id %) lists branch)
+        uses (scope-uses index)
+        birth (births failure-selector)
+        stamp (fn [id]
+                (let [s (only (filter #(= id (:fn-id %)) (:fn-version source)))]
+                  (prove! (= [branch birth nil] (mapv s [:branch-id :change-revision :deleted-at])))
+                  s))
+        claims (into {} (map (fn [[id :as entry]] [id (failure-input index (graph latest) with-original uses stamp entry)])) failure-inputs)
+        selector-site (only (get-in claims [failure-selector :sites]))
+        old-field (only (second selector-site))
+        heirs (into #{} (comp (filter #(some #{failure-selector} (:parent-ids %))) (map :id)) (:fn source))
+        writers (failure-writers source plan index heirs old-field selector-site)
+        days (failure-days source index stamp with-original (graph latest) uses (only (filter :ref-fn-id writers)))
+        [day-writer day-location] (:location days)
+        additions (apply merge-with into (:additions days) (map :additions (vals claims)))
+        locations (into {day-writer day-location}
+                        (map #(vector (:id %) {:scope-path [] :target-path [(ids/slot-id failure-selector :rows)]})) writers)
+        rows (:input-binding additions)]
+    (prove! (and (pos-int? birth) (contains? cuts latest)
+                 (= "rows" (get-in index [:fields old-field :name]))
+                 (every? (:fns index) [nullable-list-id qualified-list-id])))
+    (let [candidate (-> (restore-failure-writers plan locations rows)
+                        (update :additions #(merge-with into % additions)))]
+      (doseq [cut (subseq cuts >= birth)]
+        (let [historical (graph cut)
+              after (resolve candidate cut)
+              at-cut (scope-uses (resolve plan cut))]
+          (doseq [[id [name]] failure-inputs]
+            (prove! (= (get-in claims [id :sites]) (with-original #(archived-sites historical id name at-cut)))))
+          (prove! (and (= #{(:site days)} (with-original #(archived-sites historical (:owner days) :days at-cut)))
+                       (contains? (with-original #(archived-sites historical failure-counts :days at-cut)) (:outer-site days))))
+          (doseq [{:keys [fn-id slot-id id]} writers]
+            (prove! (= id (get-in historical [:binding-by-fn-slot [fn-id slot-id] :id]))))
+          (doseq [row rows] (inputs/validate-row! (assoc after :bindings (:by-id after)) row))
+          (doseq [id (conj heirs failure-selector failure-callback failure-counts failure-route)]
+            (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id after) id trusted))
+                  names (with-original #(:names (surface/surface-names id historical)))]
+              (prove! (and (= :checked (:status analysis)) (= names (mapv :name (get-in analysis [:public-input :root :fields])))))))))
+      candidate)))
+
+
+(defn- checked-replay
+  [replay source plan history with-original trusted]
+  (if (:graph history)
     (try
-      (usage-plan source plan history with-original trusted)
+      (replay source plan history with-original trusted)
       (catch clojure.lang.ExceptionInfo error
         (if (or (= ::unproved (:type (ex-data error)))
                 (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
@@ -274,3 +438,11 @@
           plan
           (throw error))))
     plan))
+
+
+(defn replay
+  "Restore the archived usage and failure inputs and check their mounted reports."
+  [source plan history with-original trusted]
+  (let [run (fn [replay plan] (checked-replay replay source plan history with-original trusted))
+        usage (if (get-in history [:births owner]) (run usage-plan plan) plan)]
+    (if (get-in history [:births failure-selector]) (run failure-plan usage) usage)))

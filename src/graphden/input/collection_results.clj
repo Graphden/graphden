@@ -109,10 +109,10 @@
   [analysis expressions scopes [scope path :as address]]
   (let [vals-id (ids/fn-id "core.collections" :vals)
         group-id (ids/fn-id "core.hof" :group-by)
-        expected [:map :any [:list :any]]
+        expected (get-in expressions [address :type])
         bound (get-in analysis [:scopes (second scope) :bindings address])]
-    (when (and (= expected (:expected-type bound)
-                  (get-in bound [:reference :actual-type]) (get-in expressions [address :type]))
+    (when (and (contains? #{[:map :any [:list :any]] [:map :any [:list [:map :keyword :any]]]} expected)
+               (= expected (:expected-type bound) (get-in bound [:reference :actual-type]))
                (= path [(ids/slot-id vals-id :map)])
                (domain/native? analysis scopes scope vals-id '{:map [:map k v]} '[:list v] #{}))
       (when-let [producer (domain/value-scope analysis expressions address)]
@@ -126,7 +126,7 @@
 (defn grouped-values-read-type
   "Keep the outer map and bucket checks when vals reads a verified group-by result."
   [analysis expressions scopes address expected]
-  (when (and (= [:map :any [:list :any]] expected) (grouping-source analysis expressions scopes address))
+  (when (and (= expected (get-in expressions [address :type])) (grouping-source analysis expressions scopes address))
     expected))
 
 

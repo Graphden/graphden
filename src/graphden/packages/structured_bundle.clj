@@ -8,6 +8,7 @@
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-run :as run]
+    [graphden.executor.browser-source :as browser-source]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.descriptor :as descriptor]
@@ -20,12 +21,19 @@
     [graphden.packages.records.parse :as parse]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
-    [graphden.tenancy.context :as tenancy]))
+    [graphden.tenancy.context :as tenancy]
+    [graphden.util.ns-path :as ns-path]))
 
 
 (defn- reject!
   [code]
   (throw (ex-info "Cannot install structured bundle" {:type :package-error/structured-bundle :code code})))
+
+
+(defn- assert-authenticated!
+  []
+  (when-not (:authenticated? (principal/current))
+    (throw (ex-info "Authentication required" {:type :authz/forbidden}))))
 
 
 (defn- parent-id
@@ -36,6 +44,27 @@
                  (or (not (contains? definition :bind)) (map? bind)))
     (reject! :unsupported-declaration))
   (ids/fn-id (namespace parent) parent))
+
+
+(defn registry-module
+  "Recognize the existing Registry vector only by explicit structured syntax.
+   This writer admits one namespace of direct children with external parents.
+   Namespace relocation changes only the owner identities, never literal data."
+  ([fns] (registry-module fns nil))
+  ([fns relocate]
+   (when (some #(and (map? %) (some (partial contains? %) [:bind :input :configure :input-format])) fns)
+     (let [path (:namespace (first fns))]
+       (when-not (and (vector? fns) (string? path)
+                      (every? #(and (map? %) (= path (:namespace %)) (map? (:bind %))
+                                    (simple-keyword? (:name %))) fns))
+         (reject! :mixed-registry-bundle))
+       (let [destination (if relocate (relocate path) path)
+             definitions (mapv #(dissoc % :namespace) fns)
+             owners (into #{} (map #(ids/fn-id path (:name %))) fns)]
+         (when (or (and relocate (= path destination))
+                   (some owners (map parent-id definitions)))
+           (reject! :unsupported-relocation))
+         {:input-format 2 :namespace destination :fns definitions})))))
 
 
 (defn- declaration-context
@@ -88,47 +117,90 @@
       (reject! :binding-refused))))
 
 
-(defn- check-body!
-  "Prove the persisted postimage, including exact retries and deferred literal
-   checks. Any missing, extra or incompatible field aborts the transaction."
-  [ctx storage child expected]
+(defn- body-matches?
+  "Check every authored field against its exact stored identity and value.
+   A changed, missing or extra field makes the whole declaration incomplete."
+  [ctx frozen child expected actual]
   (let [id (:id child)
-        frozen (bind/writable-context storage id)
-        stored (get-in frozen [:fns id])
-        actual (filter #(= id (:fn-id %)) (vals (:bindings frozen)))
-        graph (run/compiled-analysis ctx frozen id)]
-    (when-not (and (= child (select-keys stored (keys child)))
-                   (= (count expected) (count actual))
-                   (= :checked (:status graph))
-                   (every? (fn [row]
-                             (let [current (structured/own-command-row id (get-in frozen [:bindings (:id row)]))]
-                               (and (= row (select-keys current (keys row)))
-                                    (structured/editable-binding? frozen graph (:id row)))))
-                           expected))
-      (reject! :body-mismatch))))
+        stored (get-in frozen [:fns id])]
+    (and (= child (select-keys stored (keys child)))
+         (= (count expected) (count actual))
+         (let [graph (run/compiled-analysis ctx frozen id)]
+           (and (= :checked (:status graph))
+                (every? (fn [row]
+                          (let [current (structured/own-command-row id (get-in frozen [:bindings (:id row)]))]
+                            (and (= row (select-keys current (keys row)))
+                                 (structured/editable-binding? frozen graph (:id row)))))
+                        expected))))))
+
+
+(defn- child-row
+  [namespace-id {:keys [declaration-records]}]
+  (assoc (select-keys (first declaration-records) [:id :name :parent-ids :description :input-type-fn-id])
+         :namespace-id namespace-id))
+
+
+(defn- legacy-body?
+  [storage ids]
+  (seq (sp/query-bounded-entities storage :binding {:fn-id (vec ids)} 1)))
+
+
+(defn- complete?
+  [ctx storage definitions owners path]
+  (let [ids (keys owners)
+        namespaces (ns-path/path-map (browser-source/collect-namespaces storage {:fns (vals owners)}))
+        frozen (view/collect-roots storage ids (tenancy/browser-source-policy storage))
+        by-owner (group-by :fn-id (vals (:bindings frozen)))
+        indexed (assoc frozen :bindings by-owner)]
+    (and (not (legacy-body? storage ids))
+         (every? (fn [{:keys [fn-id bindings] :as definition}]
+                   (let [namespace-id (:namespace-id (get owners fn-id))]
+                     (and (= path (get namespaces namespace-id))
+                          (body-matches? ctx (view/collect-frozen fn-id indexed) (child-row namespace-id definition)
+                                         (mapv literal-row bindings) (get by-owner fn-id)))))
+                 definitions))))
+
+
+(defn materialization-facts
+  "Compare all owners on one authorized source snapshot. Even a free child
+   must have the expected parent and descriptor to count as materialized."
+  [ctx source]
+  (assert-authenticated!)
+  (browser-source/with-read-snapshot
+    (:storage ctx)
+    (fn [storage]
+      (let [ctx (assoc ctx :storage storage)
+            definitions (parse-module ctx storage source)
+            owners (sp/read-entities storage :fn (mapv :fn-id definitions))
+            all? (= (count definitions) (count owners))]
+        {:expected (count definitions) :present (count owners) :body-required true
+         :body-present (boolean (and all? (complete? ctx storage definitions owners (:namespace source))))}))))
 
 
 (defn- install-definition!
-  [ctx storage namespace-id {:keys [fn-id declaration-records bindings]}]
-  (let [declaration (first declaration-records)
-        child (assoc (select-keys declaration [:id :name :parent-ids :description]) :namespace-id namespace-id)
+  [ctx storage namespace-id {:keys [fn-id bindings] :as definition}]
+  (let [child (child-row namespace-id definition)
         expected (mapv literal-row bindings)]
     (when-not (sp/read-entity storage :fn fn-id)
-      (when-not (authoring/create! ctx storage child) (reject! :creation-refused))
+      (when-not (authoring/create! ctx storage (dissoc child :input-type-fn-id)) (reject! :creation-refused))
       (doseq [row expected] (create-literal! storage row)))
-    (check-body! ctx storage (assoc child :input-type-fn-id (:input-type-fn-id declaration)) expected)
+    (let [frozen (bind/writable-context storage fn-id)
+          actual (filter #(= fn-id (:fn-id %)) (vals (:bindings frozen)))]
+      (when-not (body-matches? ctx frozen child expected actual)
+        (reject! :body-mismatch)))
     fn-id))
 
 
 (defn install!
   "Own the commit and return the same ID and namespace receipt as the V1 installer."
   [storage source ctx]
-  (when-not (:authenticated? (principal/current))
-    (throw (ex-info "Authentication required" {:type :authz/forbidden})))
+  (assert-authenticated!)
   (bind/with-input-write storage
                          (fn [snapshot]
                            (let [ctx (assoc ctx :storage snapshot)
                                  definitions (parse-module ctx snapshot source)
+                                 _ (when (legacy-body? snapshot (map :fn-id definitions))
+                                     (reject! :legacy-body))
                                  path (:namespace source)
                                  namespaces (loader/sync-namespaces! snapshot #{path})
                                  namespace-id (get namespaces path)]

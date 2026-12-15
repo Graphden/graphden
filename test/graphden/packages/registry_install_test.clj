@@ -129,7 +129,7 @@
         fid (ids/fn-id (version-qualified-ns ns-root version ns-root) :amat-leaf)]
     (testing "before any write → not materialized"
       (is (false? (complete? ns-root version bundle))))
-    (materialize-fns! st ns-root version bundle)
+    (materialize-fns! (:ctx *bootstrap*) ns-root version bundle)
     (testing "after a complete materialize → materialized"
       (is (true? (complete? ns-root version bundle)))
       (is (seq (sp/query-entities st :binding {:fn-id fid})) "binding body present"))

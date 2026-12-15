@@ -19,6 +19,7 @@
     [graphden.packages.records.wire :as wire]
     [graphden.packages.registry-shared :as shared]
     [graphden.packages.semver :as semver]
+    [graphden.packages.structured-bundle :as structured]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -242,31 +243,18 @@
    name) so the CALLER can delta-invalidate — recompile only the new fns + their
    dependents rather than clear + rebuild the whole registry. Does NOT
    invalidate itself (update combines these ids with rewritten-ref owners)."
-  [storage ns-root version fns]
-  (let [materialized (rebase/rebase-bundle fns #(version-qualified-ns ns-root version %))]
-    (pkg-sync/sync-bundle! storage materialized)))
-
-
-;; Batched facts for the graph's materialization completeness predicate:
-;; canonical identities plus representative body existence. OrgScoped read
-;; returns own+public, so a tenant sees a platform-materialized version and
-;; does NOT re-materialize it into its own org. Install and update use the
-;; same `:package-version-materialized?` graph predicate over these facts.
-;;
-;; Completeness, not mere existence: `write-records!` commits the `:fn`
-;; identity batch BEFORE the `:binding` batch, non-transactionally, so a
-;; materialize that died mid-way leaves orphaned identity rows with no
-;; bodies. Probing only `(first fns)`'s identity would then report TRUE and
-;; make install SKIP the (idempotent) re-materialize, freezing the
-;; half-written version. So verify BOTH: every bundle identity present AND
-;; at least one materialized binding for the fns that carry one (non-empty
-;; `:args`). A false negative only costs a redundant, safe re-sync.
-(defbase package-materialization-facts
-  "Canonical identity derivation and scoped batched existence reads."
-  [ns-root version fns]
-  (cr/record-effect! :db)
+  [ctx ns-root version fns]
   (let [storage (request/require-storage ctx)
-        fid (fn [f] (ids/fn-id (version-qualified-ns ns-root version (:namespace f)) (:name f)))
+        relocate #(version-qualified-ns ns-root version %)]
+    (if-let [module (structured/registry-module fns relocate)]
+      (pkg-sync/sync-bundle! storage module ctx)
+      (pkg-sync/sync-bundle! storage (rebase/rebase-bundle fns relocate)))))
+
+
+(defn- legacy-materialization-facts
+  "Legacy completeness compares every owner and a representative V1 body."
+  [storage ns-root version fns]
+  (let [fid (fn [f] (ids/fn-id (version-qualified-ns ns-root version (:namespace f)) (:name f)))
         expected-ids (mapv fid fns)
         body-fn-ids (into [] (comp (filter #(seq (:args %))) (map fid)) fns)
         present-count (if (seq expected-ids)
@@ -275,6 +263,15 @@
                            (seq (sp/query-entities storage :binding {:fn-id body-fn-ids})))]
     {:expected (count expected-ids) :present present-count
      :body-required (boolean (seq body-fn-ids)) :body-present (boolean body-present?)}))
+
+
+(defbase package-materialization-facts
+  "Canonical identity derivation and scoped batched existence reads."
+  [ns-root version fns]
+  (cr/record-effect! :db)
+  (if-let [module (structured/registry-module fns #(version-qualified-ns ns-root version %))]
+    (structured/materialization-facts ctx module)
+    (legacy-materialization-facts (request/require-storage ctx) ns-root version fns)))
 
 
 (defn- bump-install-stat!
@@ -406,7 +403,9 @@
   (recheck/call-with-ctx-slices
     ctx
     #(let [storage (request/require-storage ctx)
-           forked-ids (pkg-sync/sync-bundle! storage fns)]
+           forked-ids (if-let [module (structured/registry-module fns)]
+                        (pkg-sync/sync-bundle! storage module ctx)
+                        (pkg-sync/sync-bundle! storage fns))]
        (complete-bundle-sync! ctx forked-ids)
        (count fns))))
 
@@ -422,7 +421,7 @@
   [ctx ns-root version fns]
   (recheck/call-with-ctx-slices
     ctx
-    #(let [mat-ids (materialize-fns! (request/require-storage ctx) ns-root version fns)]
+    #(let [mat-ids (materialize-fns! ctx ns-root version fns)]
        (complete-bundle-sync! ctx mat-ids)
        {:materialized (count mat-ids)
         :created-namespaces (vec (:created-namespaces (meta mat-ids)))})))

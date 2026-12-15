@@ -25,6 +25,7 @@
     [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-forward :as forward]
     [graphden.input.offline-forwarded-inputs :as forwarded-inputs]
+    [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
@@ -373,8 +374,9 @@
                          rendered (rendered-page/replay-closed-callback-literals source pulled original with-schema trusted)
                          paired (paired-lists/replay source rendered original with-schema trusted)
                          forwarded (forwarded-inputs/replay source paired original with-schema trusted)
-                         assets (cdn-script/replay source forwarded original with-schema trusted)]
-                     (service-indexes/replay source assets original with-schema trusted)))
+                         assets (cdn-script/replay source forwarded original with-schema trusted)
+                         services (service-indexes/replay source assets original with-schema trusted)]
+                     (history-revision/replay source services original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

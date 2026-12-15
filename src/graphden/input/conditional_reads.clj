@@ -345,6 +345,33 @@
                                                     (selector-binding graph predicate guard operation :value))))))))
 
 
+(defn- projected-const-read
+  [graph path binding]
+  (let [origin (projection-origin graph (:address binding))
+        use-path (if origin (second (first origin)) path)
+        input (if origin (get-in graph [:scopes use-path :bindings origin]) binding)]
+    (when-let [reader (selector-child graph use-path input)]
+      (when-let [source (const-source graph reader)]
+        [(get-in graph [:scopes reader :fn-id]) source]))))
+
+
+(defn- guarded-int-read-type
+  [graph implementations path {:keys [expected-type reference] :as binding}]
+  (when (and (= :value (:mode reference))
+             (= #{:null :int} (set (types/union-members (:actual-type reference))))
+             (types/subtype? :int expected-type))
+    (when-let [reader (projected-const-read graph path binding)]
+      (find-positive-guard
+        graph implementations path :is-a?
+        (fn [guard predicate]
+          (let [type-binding (selector-binding graph predicate guard :is-a? :type)
+                value-binding (selector-binding graph predicate guard :is-a? :value)]
+            (when (and (= {:kind :value :value :int} (:expression type-binding))
+                       (= :literal (get-in type-binding [:reference :mode]))
+                       (= reader (projected-const-read graph guard value-binding)))
+              :int)))))))
+
+
 (defn- vector-assoc-operand?
   [graph implementations path address]
   (when-let [assoc (selector-node graph implementations path :assoc)]
@@ -425,6 +452,7 @@
   "Type-check the same value again at a read dominated by its native guard."
   [graph implementations path binding]
   (or (selected-scalar-type graph implementations path binding)
+      (guarded-int-read-type graph implementations path binding)
       (guarded-vector-type graph implementations path binding)
       (guarded-dictionary-type graph implementations path binding)
       (guarded-map-read-type graph implementations path binding)
@@ -447,6 +475,7 @@
             test (when (= path then) (value-use parent (native-binding evidence parent :if :test)))]
         (reduce-kv (fn [g address binding]
                      (if-let [type (or (when test (selected-scalar-type evidence implementations path binding))
+                                       (guarded-int-read-type evidence implementations path binding)
                                        (guarded-vector-type evidence implementations path binding)
                                        (guarded-dictionary-type evidence implementations path binding)
                                        (guarded-map-read-type evidence implementations path binding)

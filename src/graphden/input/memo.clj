@@ -173,25 +173,43 @@
   ;; The owned install loop resolves within one frame. A remote mirror
   ;; steps into a new frame before it can read the newly published version.
   [{:keys [closures expressions scopes]} analysis]
-  (when (and (contains? #{(ids/fn-id "app.registry" :api-packages-install)
-                          (ids/fn-id "app.registry" :api-packages-panel-install)}
-                        (:fn-id analysis))
-             (owned/owned-fn-id? (:fn-id analysis)))
-    (let [fix (ids/fn-id "app.registry" :_inst-step)
-          query (ids/fn-id "web.crud" :query-entities)
-          handlers (into #{} (keep (fn [[address {:keys [scope recursive-parameters?]}]]
-                                     (when (and recursive-parameters? (= fix (:target-id (expressions address)))) scope))) closures)]
-      (when (owned/owned-fn-id? fix)
-        (into #{}
-              (keep (fn [[scope {:keys [argument-paths]}]]
-                      (when (and (some #(inside? % scope) handlers)
-                                 (= {:op :literal :value "package-version"}
-                                    (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
-                                 (list-domain/native? analysis scopes scope query
-                                                      {:entity-type :text :where [:map :keyword :any]}
-                                                      [:list [:map :keyword :any]] #{:db}))
-                        scope)))
-              scopes)))))
+  (let [root (:fn-id analysis)
+        registry #(ids/fn-id "app.registry" %)
+        fix (registry :_inst-step)
+        compatibility (registry :_pub-compat-checked)
+        branch (ids/fn-id "core.logic" :if)
+        query (ids/fn-id "web.crud" :query-entities)
+        handlers
+        (when (owned/owned-fn-id? root)
+          (cond
+            (and (contains? #{(registry :api-packages-install) (registry :api-packages-panel-install)} root)
+                 (owned/owned-fn-id? fix))
+            (into #{} (keep (fn [[address {:keys [scope recursive-parameters?]}]]
+                              (when (and recursive-parameters? (= fix (:target-id (expressions address)))) scope))) closures)
+
+            (and (contains? #{(registry :api-packages-publish) (registry :api-packages-panel-publish)} root)
+                 (owned/owned-fn-id? compatibility))
+            ;; The compatibility check reads immutable versions before publish.
+            ;; The write branch and the panel rendered after it remain outside the read cache.
+            (into #{} (for [[scope {:keys [target-id argument-paths]}] scopes
+                            :when (and (= compatibility target-id)
+                                       (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b}
+                                                            '[:union a b] #{}))
+                            key [:test :then]
+                            :let [address [scope (argument-paths key)]]
+                            :when (list-domain/value-scope analysis expressions address)]
+                        (:scope (expressions address))))))]
+    (when (seq handlers)
+      (into #{}
+            (keep (fn [[scope {:keys [argument-paths]}]]
+                    (when (and (some #(inside? % scope) handlers)
+                               (= {:op :literal :value "package-version"}
+                                  (select-keys (expressions [scope (:entity-type argument-paths)]) [:op :value]))
+                               (list-domain/native? analysis scopes scope query
+                                                    {:entity-type :text :where [:map :keyword :any]}
+                                                    [:list [:map :keyword :any]] #{:db}))
+                      scope)))
+            scopes))))
 
 
 (defn with-query-read-keys

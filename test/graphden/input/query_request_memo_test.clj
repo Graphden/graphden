@@ -42,6 +42,44 @@
       (is (nil? (selected plan))))))
 
 
+(deftest ^:serial publish-version-reads-stay-inside-the-compatibility-check
+  (let [root (ids/fn-id "app.registry" :api-packages-panel-publish)
+        compatibility (ids/fn-id "app.registry" :_pub-compat-checked)
+        branch (ids/fn-id "core.logic" :if)
+        query (ids/fn-id "web.crud" :query-entities)
+        [invoke-check invoke-test invoke-then invoke-else] (repeatedly 4 random-uuid)
+        check [root [invoke-check]]
+        native (fn [id module name args returned effects]
+                 {:base-fn-id id
+                  :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects effects}
+                  :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys args))})
+        branch-entry (assoc (native branch "core.logic" :if '{:test :any :then a :else b} '[:union a b] #{})
+                            :target-id compatibility)
+        query-entry (native query "web.crud" :query-entities {:entity-type :text :where [:map :keyword :any]}
+                            [:list [:map :keyword :any]] #{:db})
+        cases {:test invoke-test :then invoke-then :else invoke-else}
+        location (fn [id] [root [invoke-check id]])
+        branches (mapv location (vals cases))
+        entity-path (get-in query-entry [:argument-paths :entity-type])
+        input (fn [key] [check (get-in branch-entry [:argument-paths key])])
+        expr (into (zipmap (map #(vector % entity-path) branches) (repeat {:op :literal :value "package-version"}))
+                   (map (fn [[key id]] [(input key) {:op :invoke :scope (location id) :binding-id id :target-id query}])) cases)
+        scopes (assoc (zipmap branches (repeat query-entry)) check branch-entry)
+        bindings (into {} (map (fn [[key id]]
+                                 [(input key) {:binding-id id :expression {:kind :ref :fn-id query}
+                                               :reference {:mode :value}}])) cases)
+        analysis {:fn-id root :scopes (assoc (into {} (map (fn [[_ uses]] [uses {:fn-id query :signature-source query-entry}])) branches)
+                                             (second check) {:signature-source branch-entry :bindings bindings})}
+        selected (fn [plan] (::memo/registry-reads (memo/with-query-read-keys plan analysis)))
+        plan {:scopes scopes :expressions expr}]
+    (with-redefs [owned/owned-fn-id? #{root compatibility}]
+      (is (= #{(location invoke-test) (location invoke-then)} (selected plan)))
+      (is (nil? (selected (assoc-in plan [:scopes check :target-id] (random-uuid)))))
+      (is (= #{(location invoke-then)} (selected (assoc-in plan [:expressions (input :test) :binding-id] (random-uuid))))))
+    (with-redefs [owned/owned-fn-id? #{root}]
+      (is (nil? (selected plan))))))
+
+
 (deftest ^:serial repeated-version-lookups-keep-the-effect-check-and-frame-boundary
   (let [query (get-in (loader/load-packages ["web"]) [:base-fn-defs :query-entities :impl])
         read {:entity-type "package-version" :where {:name "example" :version "1.0.0"}}

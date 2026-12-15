@@ -277,6 +277,28 @@
                                        [[[owner (get rebases id scope)] path] id]))) %)))))
 
 
+(defn rebase-resolver-readers
+  "Move newly proved readers to the checked input of an installed package resolver."
+  [source plan]
+  (let [target (ordinary/index-target source plan)
+        [optional & others] (filter (fn [{:keys [id scope-path target-path ref-fn-id]}]
+                                      (and (= 3 (count scope-path)) (= 1 (count target-path))
+                                           (= ref-fn-id (ids/fn-id "core.collections" :get))
+                                           (= id (:id (new-row resolver scope-path target-path {})))))
+                                    (get-in target [:bindings resolver]))]
+    (when (and optional (empty? others))
+      (let [{scope :scope-path [field] :target-path} optional
+            optional-rows (aliases/optional-value-rows (partial new-row resolver) scope [field] field)
+            moves (reader-rebases source target plan scope field)
+            destinations (map (fn [[id receiver]] (assoc (get-in target [:by-id id]) :scope-path receiver)) moves)
+            occupied (into #{} (map position) (vals (:by-id target)))]
+        (when (and (seq moves) (every? seq (vals moves))
+                   (every? (fn [row] (= row (select-keys (get-in target [:by-id (:id row)]) (keys row)))) optional-rows)
+                   (= (count moves) (count (set (map position destinations))))
+                   (not-any? (comp occupied position) destinations))
+          (rebase-readers plan moves))))))
+
+
 (defn- remove-shadowed-reader-defaults
   "Keep the alias selector's presence semantics at all of a call's readers."
   [source plan reader-sites]

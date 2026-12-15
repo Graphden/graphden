@@ -336,8 +336,9 @@
                          publish-values (ordinary-captures/replay-reachable-value-captures
                                           source installed original with-schema trusted
                                           [(ids/fn-id "app.registry" :api-packages-publish)])
-                         publish-inputs (registry-publish/replay-inputs source publish-values original with-schema trusted)]
-                     (registry-export/replay source publish-inputs original with-schema trusted)))
+                         publish-inputs (registry-publish/replay-inputs source publish-values original with-schema trusted)
+                         exported (registry-export/replay source publish-inputs original with-schema trusted)]
+                     (registry-publish/replay-previous-inputs source exported original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

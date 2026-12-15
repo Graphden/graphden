@@ -45,8 +45,8 @@
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-export :as registry-export]
-    [graphden.input.offline-registry-publish :as registry-publish]
     [graphden.input.offline-registry-install :as registry-install]
+    [graphden.input.offline-registry-publish :as registry-publish]
     [graphden.input.offline-registry-semver :as registry-semver]
     [graphden.input.offline-registry-update :as registry-update]
     [graphden.input.offline-rendered-page :as rendered-page]
@@ -337,8 +337,9 @@
                                           source installed original with-schema trusted
                                           [(ids/fn-id "app.registry" :api-packages-publish)])
                          publish-inputs (registry-publish/replay-inputs source publish-values original with-schema trusted)
-                         exported (registry-export/replay source publish-inputs original with-schema trusted)]
-                     (registry-publish/replay-previous-inputs source exported original with-schema trusted)))
+                         exported (registry-export/replay source publish-inputs original with-schema trusted)
+                         previous (registry-publish/replay-previous-inputs source exported original with-schema trusted)]
+                     (registry-publish/replay-json-mount source previous original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

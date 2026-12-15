@@ -4,7 +4,9 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-lexical-callbacks :as lexical]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-positional-callbacks :as positional]
     [graphden.input.offline-registry-semver :as semver]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -25,6 +27,10 @@
 (def ^:private previous-name-writer #uuid "7d373f90-78ad-5c80-9d5d-4910c3f91c03")
 (def ^:private previous-version-reader #uuid "c8fdef3c-f65a-5f79-9e24-442acfd8a84f")
 (def ^:private previous-spec (ids/fn-id "app.registry" :_pub-prev-spec))
+(def ^:private json-mount (ids/fn-id "app.registry" :api-packages-publish))
+(def ^:private json-handler (ids/fn-id "app.registry" :publish-package-handler))
+(def ^:private split (ids/fn-id "core.strings" :str-split))
+(def ^:private split-limit (ids/slot-id split :limit))
 
 
 (defn- previous-version-reader?
@@ -239,4 +245,99 @@
                       (when (checked-previous-inputs? source forwarded since with-schema trusted)
                         forwarded))))))
             plan))
+      plan)))
+
+
+(defn- mount-analysis
+  [index root trusted]
+  (:analysis (compile/analyze-stored (view/collect-frozen root index) root trusted)))
+
+
+(defn- archived-handler-reads
+  [lists handler graph arguments]
+  (let [entries (surface/surface-entries handler graph)
+        {:keys [complete? reads]} (routes/forwarding-origin-index graph handler (surface/translate-arguments entries arguments))]
+    (when complete?
+      (group-by (fn [{:keys [reader]}]
+                  [(first (scoped/replay-address lists [(:uses reader) []]))
+                   (:fn-id reader) (:slot-id reader)]) reads))))
+
+
+(defn- omitted-rows
+  [{:keys [mount native field value identity-tag]} index graph reads root-path analysis addresses]
+  (mapv (fn [[[root path] [slot]]]
+          (when (and (= mount root) (= field slot) (< (count root-path) (count path))
+                     (= root-path (subvec path 0 (count root-path))))
+            (let [node (get-in analysis [:scopes path])
+                  [hit & others] (reads [(subvec path (count root-path)) (:fn-id node) slot])]
+              (when (and hit (empty? others) (= :absent (get-in hit [:origin :kind]))
+                         (= native (get-in node [:signature-source :base-fn-id]))
+                         (ordinary/exact-list-reader? index graph (:reader hit)))
+                {:id (migration/derived-id identity-tag root path slot)
+                 :fn-id root :scope-path path :target-path [slot] :expression-kind "value" :value-present true :value value}))))
+        addresses))
+
+
+(defn- finish-mount
+  [{:keys [mount handler handler-fields] :as omission} source {:keys [graph cuts births latest]} with-original trusted plan]
+  (let [target-at (revisions/structured-target-at source plan)
+        index (ordinary/index-target (target-at latest) {})
+        before (mount-analysis index mount trusted)
+        [edge & others] (filter #(= handler (:target-fn-id %)) (:dependencies before))
+        binding-id (:binding-id edge)
+        writer (some #(when (= binding-id (:id %)) %) (:binding source))
+        stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+                :functions (group-by :fn-id (:fn-version source))}
+        stamp (when writer (ordinary/archived-writer-stamp stamps writer))
+        captures (into #{} (map :target) (mapcat :external-captures (vals (:closures before))))]
+    (when (and stamp (= :checked (:status before)) (empty? others) (seq captures)
+               (= (births handler) (births mount) (:change-revision stamp)))
+      (let [ordered (sort captures)
+            since (subseq cuts >= (:change-revision stamp))
+            lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+            uses (scoped/list-uses source (:by-id index) lists (:branch-id stamp))
+            alternatives (with-original
+                           (fn []
+                             (vec (for [cut since
+                                        :let [g (graph cut)]
+                                        args [{} {:request nil} {:request (Object.)}]]
+                                    (when (and (lexical/original-handler? g mount writer)
+                                               (= #{} (:accepted (surface/surface-names mount g)))
+                                               (= handler-fields (:accepted (surface/surface-names handler g))))
+                                      (when-let [reads (archived-handler-reads uses handler g args)]
+                                        (omitted-rows omission index g reads (second (:to edge)) before ordered)))))))
+            [chosen & remaining] alternatives]
+        (when (and (seq chosen) (every? some? chosen) (every? #{chosen} remaining))
+          (let [candidate (reduce #(ordinary/append-archived-projection %1 index stamp %2) plan chosen)
+                frozen (revisions/structured-target-at source candidate)
+                after (mount-analysis (ordinary/index-target (frozen latest) {}) mount trusted)]
+            (when (and (= (count chosen) (- (count (get-in candidate [:additions :input-binding]))
+                                            (count (get-in plan [:additions :input-binding]))))
+                       (lexical/preserved-callbacks? before after captures)
+                       (every? (fn [cut]
+                                 (let [target (ordinary/index-target (frozen cut) {})
+                                       {:keys [analysis]} (compile/compile-stored (view/collect-frozen mount target) mount trusted)]
+                                   (and (empty? (get-in analysis [:public-input :root :fields]))
+                                        (not-any? (comp seq :external-captures) (vals (:closures analysis)))))) since))
+              candidate)))))))
+
+
+(defn replay-json-mount
+  "Keep omitted split limits and original positional cells in the archived JSON route."
+  [source plan history with-original trusted]
+  (let [signature (get-in trusted [split :signature])]
+    (if (and (:graph history) (get-in history [:births json-mount])
+             (= {:string :text :separator :text :limit [:union :int :null]} (:args signature))
+             (= [split :str-split [:list :text] #{}] ((juxt :fn-id :name :return :effects) signature))
+             (= [split-limit false] ((juxt :field-id :required) (get-in signature [:physical-abi :arguments :limit]))))
+      (try
+        (let [omission {:mount json-mount :handler json-handler :handler-fields #{:request :limit} :native split :field split-limit
+                        :value nil :identity-tag :archived-json-publish-split-limit}
+              finish (partial finish-mount omission source history with-original trusted)]
+          (or (finish plan)
+              (positional/replay-with-complete-surface source plan history trusted json-mount finish {:versioned? true})))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error))))
       plan)))

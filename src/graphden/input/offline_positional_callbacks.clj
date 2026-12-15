@@ -203,10 +203,14 @@
 
 
 (defn- replay-root
-  [source plan history trusted root finish]
+  [source plan history trusted root finish & [versioned?]]
   (let [original ((:graph history) (:latest history))
         target (migration/target-snapshot source plan)
-        rows (index-rows (:input-binding target))
+        read-target (if versioned?
+                      (fn [candidate] ((revisions/structured-target-at source candidate) (:latest history)))
+                      (partial migration/target-snapshot source))
+        snapshot (if versioned? (read-target plan) target)
+        rows (index-rows (:input-binding snapshot))
         branch (get-in source [:branch 0 :id])
         lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
         environment {:raw (index-rows (:binding source)) :rows rows :fields (index-rows (:slot target))
@@ -216,14 +220,14 @@
                      :occupied (into #{} (map (juxt :fn-id :scope-path :target-path)) (vals rows))
                      :list-uses (scoped/list-uses source rows lists branch)}
         analyze #(:analysis (compile/analyze-stored (view/collect-frozen root (frozen-index %)) root trusted))
-        before (analyze target)
+        before (analyze snapshot)
         edges (set (map (juxt :binding-id :target-fn-id :to) (:dependencies before)))
         claims (keep (partial proved-projections environment before edges) (:dependencies before))]
     (if-let [writes (distinct-projections claims)]
       (let [candidate (reduce (fn [p [stamp group]]
                                 (projections/install-projections p target (mapv second group) [stamp]))
                               plan (sort-by (comp :id key) (group-by first writes)))
-            after (analyze (migration/target-snapshot source candidate))]
+            after (analyze (read-target candidate))]
         (or (when (verify before after claims)
               (finish original after
                       (assoc-in candidate [:mapping :positional-callback-captures root] (set (map :from claims)))))
@@ -233,10 +237,11 @@
 
 (defn replay-with-complete-surface
   "Allow a caller to finish an atomic replay after the positional readers
-   are proved. The finishing stage owns the final public input check."
-  [source plan history trusted root finish]
+   are proved. The finishing stage owns the final public input check.
+   The versioned option analyzes the selected declarations and bindings."
+  [source plan history trusted root finish & [{:keys [versioned?]}]]
   (replay-root source plan history trusted root
-               (fn [_ _ candidate] (finish candidate))))
+               (fn [_ _ candidate] (finish candidate)) versioned?))
 
 
 (defn replay

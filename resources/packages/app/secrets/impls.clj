@@ -8,7 +8,8 @@
     [graphden.crud.structured-secret :as structured]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.defbase :refer [defbase]]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.storage.protocol.core :as sp]
+    [graphden.types.core :as types]))
 
 
 (defbase _secret-input-at
@@ -100,12 +101,26 @@
 ;; are pure graph compositions in fns.edn — no impls here.
 
 
+(defn- committed-facts-type
+  "The Vault payload is consumed, never returned. Preserve taint on the
+   parsed envelope, receipt fields, journal and any other arguments."
+  [inputs declared]
+  (types/taint-with-secret-if-tainted
+    (update-in inputs [:parsed :type]
+               (fn [t] (if (types/record-type? t) (dissoc t :value) t)))
+    declared))
+
+
 (def impls
   {:_secret-input-at _secret-input-at
    :_secret-input-by-id _secret-input-by-id
    :_delete-secret-input _delete-secret-input
-   :_create-secret-facts     {:impl _create-secret-facts :taint-propagate? true}
-   :_inline-secret-facts       {:impl _inline-secret-facts :taint-propagate? true}
+   :_create-secret-facts     {:impl _create-secret-facts
+                              :return-type-rule committed-facts-type
+                              :local-type-rules #{:return-type-rule}}
+   :_inline-secret-facts       {:impl _inline-secret-facts
+                                :return-type-rule committed-facts-type
+                                :local-type-rules #{:return-type-rule}}
    :_rollback-secret-failure        {:impl _rollback-secret-failure :taint-propagate? true}
    :_rotate-secret-not-owned?     {:impl _rotate-secret-not-owned? :taint-propagate? true}
    :_rotate-secret-write          _rotate-secret-write

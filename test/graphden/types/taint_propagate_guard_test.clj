@@ -285,7 +285,7 @@
     :_ui-components-create-preview-facts :_ui-components-create-apply-facts
     :_save-explorer-view-operation :_save-explorer-view-safe-error
     ;; Wide-slot audit: conservatively propagate every content-derived result.
-    :_apply-create-list-type-body :_apply-create-record-type-body :_apply-create-record-type-rollback :_create-secret-facts :_inline-secret-facts :_rollback-secret-failure :_apply-update-record-type-body :_apply-update-record-type-rollback :_execute-apply :_layout-build-apply :_layout-place-apply :_layout-safe-strip-facts :_layout-literal-previews :_layout-read-json-body :_layout-parse-expansions :_layout-parse-uuid :_layout-value-class :_rotate-secret-not-owned? :_seq-append-load-binding :_seq-move-load-item :_seq-update-load-item :_tests-execute-selected :_approval-rejection :authenticate-request :_compat-fn-changes :_compat-local-name :branch-lint-raw-findings :brotli-bytes :byte-count :fn-type-args :classify-literal :closed-enum-of :count-tour-event! :count-tour-step! :count-valid-approvals :create-entity :cron-fire-after :decode-row :_type-refined? :_type-primitive? :_type-refinement :_type-execution-known? :_type-execution-unknown? :_type-execution-profiles :_type-execution-compatible? :diff-value-against-type :dispatch-to-branch :_error-boundary-catch :_entity-uri-params :_entity-type-from-string :fix :fn-type-bound-effects :gzip-bytes :json-to-type :merge-branch! :middleware :_registry-dependency-name :_registry-dependency-rows :pg-execute :pg-query :pg-tx :pkg-delete-guard-reason :pkg-write-guard-reason :platform-owned-def? :publish-package-apply :query-entities :_query-param-raw :realize-request-body :resolve-fn :ring-create-default-handler :ring-handler :ring-router :_set-branch-archived-at :set-branch-require-merge! :_patch-branch-review-policy :_branch-int-value :_set-branch-review-state :slot-shaped-type-row? :sql-exec :sql-query :sse-stream :storage-query-identities :stringify-response-headers :strip-hidden-impl :subtype? :sync-fn-defs-branch! :_apply-create-atomic :_apply-seq-append-atomic :_apply-seq-move-atomic :_apply-seq-update-atomic :try-apply-tighten :_apply-update-atomic :update-entity :utf8-bytes :viewer-path-trace :write-rej
+    :_apply-create-list-type-body :_apply-create-record-type-body :_apply-create-record-type-rollback :_rollback-secret-failure :_apply-update-record-type-body :_apply-update-record-type-rollback :_execute-apply :_layout-build-apply :_layout-place-apply :_layout-safe-strip-facts :_layout-literal-previews :_layout-read-json-body :_layout-parse-expansions :_layout-parse-uuid :_layout-value-class :_rotate-secret-not-owned? :_seq-append-load-binding :_seq-move-load-item :_seq-update-load-item :_tests-execute-selected :_approval-rejection :authenticate-request :_compat-fn-changes :_compat-local-name :branch-lint-raw-findings :brotli-bytes :byte-count :fn-type-args :classify-literal :closed-enum-of :count-tour-event! :count-tour-step! :count-valid-approvals :create-entity :cron-fire-after :decode-row :_type-refined? :_type-primitive? :_type-refinement :_type-execution-known? :_type-execution-unknown? :_type-execution-profiles :_type-execution-compatible? :diff-value-against-type :dispatch-to-branch :_error-boundary-catch :_entity-uri-params :_entity-type-from-string :fix :fn-type-bound-effects :gzip-bytes :json-to-type :merge-branch! :middleware :_registry-dependency-name :_registry-dependency-rows :pg-execute :pg-query :pg-tx :pkg-delete-guard-reason :pkg-write-guard-reason :platform-owned-def? :publish-package-apply :query-entities :_query-param-raw :realize-request-body :resolve-fn :ring-create-default-handler :ring-handler :ring-router :_set-branch-archived-at :set-branch-require-merge! :_patch-branch-review-policy :_branch-int-value :_set-branch-review-state :slot-shaped-type-row? :sql-exec :sql-query :sse-stream :storage-query-identities :stringify-response-headers :strip-hidden-impl :subtype? :sync-fn-defs-branch! :_apply-create-atomic :_apply-seq-append-atomic :_apply-seq-move-atomic :_apply-seq-update-atomic :try-apply-tighten :_apply-update-atomic :update-entity :utf8-bytes :viewer-path-trace :write-rej
     :round :ui-pref-write! :ui-pref-compare-write! :url-encode :_apply-marketplace-moderation ; marketplace: answer caller content
     :_plint-change-suppressions
     ;; Registry parse/match results derive from caller version/constraint text.
@@ -501,3 +501,17 @@
                                     (assoc-in plain [slot :type] [:secret type])
                                     return-type))
               (str primitive " preserves marked " slot)))))))
+
+
+(deftest vault-receipts-consume-only-the-payload-marker
+  (let [defs (:base-fn-defs (loader/load-packages package-set))
+        receipt {:id :uuid :path :text}
+        secret [:secret :text]
+        parsed {:value secret :path :text}]
+    (doseq [name [:_create-secret-facts :_inline-secret-facts]]
+      (let [rule (get-in defs [name :return-type-rule])]
+        (is (= receipt (rule {:parsed {:type parsed}} receipt)))
+        (doseq [inputs [{:parsed {:type (assoc parsed :path secret)}}
+                        {:parsed {:type [:secret parsed]}}
+                        {:parsed {:type parsed} :journal {:type secret}}]]
+          (is (= [:secret receipt] (rule inputs receipt))))))))

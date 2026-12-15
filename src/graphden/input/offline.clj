@@ -31,6 +31,7 @@
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
+    [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-inspector :as inspector]
     [graphden.input.offline-inspector-return :as inspector-return]
     [graphden.input.offline-json-readers :as json-readers]
@@ -389,8 +390,9 @@
                          inspected (inspector-return/replay source imported original trusted)
                          contacted (rendered-page/replay-contact source inspected original with-schema trusted (:prepared field-domains))
                          history-mounted (history-requests/replay source contacted original with-schema trusted)
-                         rollups (usage-rollups/replay source history-mounted original with-schema trusted)]
-                     (usage-optionality/replay source rollups original with-schema trusted)))
+                         rollups (usage-rollups/replay source history-mounted original with-schema trusted)
+                         optional (usage-optionality/replay source rollups original with-schema trusted)]
+                     (inline-secret/replay source optional original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

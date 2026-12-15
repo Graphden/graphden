@@ -2,6 +2,7 @@
   "Nonforcing input keys for the checked fixture IR. These keys describe
    computation provenance relative to one memoized target, never result values."
   (:require
+    [graphden.input.ambient-method :as method]
     [graphden.input.branch-diff-memo :as branch-diff]
     [graphden.input.branch-merge-memo :as branch-merge]
     [graphden.input.capture :as capture]
@@ -103,6 +104,19 @@
 (def ^:private history-method (ids/fn-id "app.editor" :_partial-execute-history-handler))
 (def ^:private history-route (ids/fn-id "app.routes" :partial-execute-history))
 (def ^:private stats-read (ids/fn-id "app.execution" :fn-stats-raw))
+(def ^:private usage-route (ids/fn-id "app.routes" :partial-stats))
+(def ^:private usage-method (ids/fn-id "app.editor" :_partial-stats-handler))
+(def ^:private usage-summary (ids/fn-id "app.execution" :usage-org-summary))
+(def ^:private usage-summary-caller (ids/fn-id "app.editor" :_pstats-summary))
+
+
+(def ^:private usage-read-signatures
+  (let [counts {:runs :int :failed :int :duration-ms-sum :int}]
+    (into {} (map (fn [[name args result]] [(ids/fn-id "app.execution" name) [args result]]))
+          [[:usage-org-summary {:days :int} counts]
+           [:_usage-org-daily-raw {:days :int} [:list (assoc counts :day :text)]]
+           [:_usage-org-fn-stats-raw {:days :int :limit :int} [:list (assoc counts :fn-id :uuid :fn-name :text)]]
+           [:_usage-all-org-stats-raw {:days :int :limit :int} [:list (assoc counts :org :text)]]])))
 
 
 (def ^:private execution-result
@@ -181,6 +195,41 @@
     (arguments target 128)))
 
 
+(defn- usage-read-keys
+  [{:keys [closures expressions scopes] :as plan} analysis]
+  (when (and (= usage-route (:fn-id analysis)) (every? owned/owned-fn-id? [usage-route usage-method]))
+    (let [[method & others] (keep (fn [[address closure]]
+                                    (when (= [:closure usage-method (:scope closure)]
+                                             ((juxt :op :target-id :scope) (expressions address)))
+                                      closure)) closures)
+          {:keys [scope parameters call-sites external-captures]} method
+          readers (sort (map :address call-sites))
+          request (first readers)
+          request-type (:type (expressions request))
+          record (types/strip-null request-type)]
+      (when (and request (empty? others) (= [:request] parameters) (empty? external-captures)
+                 (map? record) (= method/request-keys (set (keys record)))
+                 (= 1 (count (second request))) (uuid? (first (second request)))
+                 (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites)
+                 (every? (fn [[at path :as address]]
+                           (and (= (second request) path) (inside? scope at)
+                                (= [:supplied request-type] ((juxt :op :type) (expressions address))))) readers))
+        (let [anchors (zipmap readers (repeat request))]
+          (into {}
+                (keep (fn [[at {:keys [base-fn-id target-id argument-paths]}]]
+                        (when-let [[fields returned] (usage-read-signatures base-fn-id)]
+                          (let [days [at (argument-paths :days)]
+                                limit (when (fields :limit) [at (argument-paths :limit)])]
+                            (when (and (inside? scope at)
+                                       (= target-id (if (= usage-summary base-fn-id) usage-summary-caller base-fn-id))
+                                       (every? owned/owned-fn-id? [base-fn-id target-id])
+                                       (list-domain/native? analysis scopes at base-fn-id fields returned #{:db})
+                                       (= #{request} (query-input-anchors plan anchors days))
+                                       (or (nil? limit) (= #{} (query-input-anchors plan anchors limit))))
+                              [at {:anchor request :arguments (cond-> [days] limit (conj limit))}])))))
+                scopes))))))
+
+
 (defn- registry-version-read-scopes
   ;; The owned install loop resolves within one frame. A remote mirror
   ;; steps into a new frame before it can read the newly published version.
@@ -253,6 +302,7 @@
   (let [entity-anchors (request-anchors closures)
         execution-anchors (execution-request-anchors plan)
         history-anchors (history-request-anchors plan analysis)
+        usage-reads (usage-read-keys plan analysis)
         history-reads (when (= 1 (count history-anchors))
                         (execution-history/reads plan analysis (ffirst history-anchors)))
         branch-operations (or (branch-diff/reads plan analysis)
@@ -274,38 +324,38 @@
                (seq branch-operations) (assoc ::branch-operations branch-operations)
                (seq test-runs) (assoc ::test-runs test-runs)
                (seq registry-reads) (assoc ::registry-reads registry-reads)
-               (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads))]
+               (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)
+               (seq usage-reads) (assoc :query-read-keys usage-reads))]
     (if (or (seq entity-anchors) (seq execution-anchors) (seq history-anchors))
-      (assoc plan :query-read-keys
-             (into {} (keep (fn [[scope {:keys [argument-paths]}]]
-                              (let [entity [scope (:entity-type argument-paths)]
-                                    stats? (and (seq history-anchors)
-                                                (list-domain/native? analysis scopes scope stats-read
-                                                                     {:fn-id [:union :null :uuid] :days :int}
-                                                                     {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}
-                                                                     #{:db}))
-                                    id [scope (if stats? (:fn-id argument-paths) (:id argument-paths))]
-                                    days [scope (:days argument-paths)]
-                                    anchors (cond
-                                              (and stats? (= #{} (query-input-anchors plan history-anchors days)))
-                                              history-anchors
+      (update plan :query-read-keys merge
+              (into {} (keep (fn [[scope {:keys [argument-paths]}]]
+                               (let [entity [scope (:entity-type argument-paths)]
+                                     stats? (and (seq history-anchors)
+                                                 (list-domain/native? analysis scopes scope stats-read
+                                                                      {:fn-id [:union :null :uuid] :days :int}
+                                                                      {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}
+                                                                      #{:db}))
+                                     id [scope (if stats? (:fn-id argument-paths) (:id argument-paths))]
+                                     days [scope (:days argument-paths)]
+                                     anchors (cond
+                                               (and stats? (= #{} (query-input-anchors plan history-anchors days)))
+                                               history-anchors
 
-                                              (and (seq entity-anchors)
-                                                   (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
-                                                   (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
-                                                                        [:union :null [:map :keyword :any]] #{:db}))
-                                              entity-anchors
+                                               (and (seq entity-anchors)
+                                                    (= {:op :literal :value "fn"} (select-keys (expressions entity) [:op :value]))
+                                                    (list-domain/native? analysis scopes scope entity-read {:entity-type :text :id :uuid}
+                                                                         [:union :null [:map :keyword :any]] #{:db}))
+                                               entity-anchors
 
-                                              (and (seq execution-anchors)
-                                                   (list-domain/native? analysis scopes scope execution-read {:id [:union :null :uuid]}
-                                                                        execution-result #{:db}))
-                                              execution-anchors)]
-                                (when anchors
-                                  (let [[anchor & other] (query-input-anchors plan anchors id)]
-                                    (when (and anchor (empty? other))
-                                      [scope (cond-> {:anchor anchor :id id}
-                                               stats? (assoc :days days))]))))))
-                   scopes))
+                                               (and (seq execution-anchors)
+                                                    (list-domain/native? analysis scopes scope execution-read {:id [:union :null :uuid]}
+                                                                         execution-result #{:db}))
+                                               execution-anchors)]
+                                 (when anchors
+                                   (let [[anchor & other] (query-input-anchors plan anchors id)]
+                                     (when (and anchor (empty? other))
+                                       [scope {:anchor anchor :arguments (cond-> [id] stats? (conj days))}]))))))
+                    scopes))
       plan)))
 
 
@@ -324,10 +374,9 @@
       (when-let [address (get-in ir [::history-reads scope])]
         (when-let [request (cells address)]
           [::history-read request]))
-      (if-let [{:keys [anchor id days]} (get-in ir [:query-read-keys scope])]
+      (if-let [{:keys [anchor arguments]} (get-in ir [:query-read-keys scope])]
         (if-let [request (cells anchor)]
-          (cond-> [::query-read request @(cells id)]
-            days (conj @(cells days)))
+          (into [::query-read request] (map #(deref (cells %))) arguments)
           (ir/reject! :callback-outside-invocation {:scope scope}))
         (input-keys scope))))
 

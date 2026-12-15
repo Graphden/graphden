@@ -77,6 +77,7 @@
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
+    [graphden.input.offline-usage-rollups :as usage-rollups]
     [graphden.input.offline-version-resolution :as version-resolution]
     [graphden.input.offline-whole-export :as whole-export]
     [graphden.packages.loader :as loader]
@@ -385,8 +386,9 @@
                          branched (branch-inputs/replay source history-inputs original with-schema trusted)
                          imported (registry-import/replay-verified source branched original trusted)
                          inspected (inspector-return/replay source imported original trusted)
-                         contacted (rendered-page/replay-contact source inspected original with-schema trusted (:prepared field-domains))]
-                     (history-requests/replay source contacted original with-schema trusted)))
+                         contacted (rendered-page/replay-contact source inspected original with-schema trusted (:prepared field-domains))
+                         history-mounted (history-requests/replay source contacted original with-schema trusted)]
+                     (usage-rollups/replay source history-mounted original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -180,6 +180,43 @@
             nil))))))
 
 
+(defn- bound-list-read-type
+  "Keep the declared type of an occupied list producer through its exact projections."
+  [graph source declared]
+  (when (types/list-type? (types/strip-null declared))
+    (loop [[scope path :as address] source seen #{}]
+      (when (and (= (:fn-id graph) (first scope)) (= 1 (count path)) (not (seen address)))
+        (let [{:keys [binding-id expression reference] :as entry}
+              (get-in graph [:scopes (second scope) :bindings address])]
+          (when (and (= address (:address entry)) (uuid? binding-id)
+                     (not-any? reference [:presence-source :nil-when-absent? :callback-only?]))
+            (case (:kind expression)
+              :projection
+              (let [[parent fields :as upstream] ((juxt :scope :path) expression)]
+                (when (and (contains? #{:unresolved :projection} (:mode reference))
+                           (or (= :unresolved (:mode reference)) (= upstream (:source reference)))
+                           (= (:fn-id graph) (first parent)) (= 1 (count fields))
+                           (prefix? (second parent) (second scope)))
+                  (recur upstream (conj seen address))))
+
+              :ref
+              (let [child [(first scope) (conj (second scope) binding-id)]
+                    producer (get-in graph [:scopes (second child)])
+                    actual (:actual-type reference)
+                    target (:fn-id expression)]
+                (when (and (= :value (:mode reference))
+                           (uuid? target) (= target (:fn-id producer))
+                           (= actual (get-in producer [:signature :return]))
+                           (types/list-type? (types/strip-null actual))
+                           (not (types/type-any? #(or (types/type-var? %) (types/marker-type? %)) actual))
+                           (types/subtype? actual declared)
+                           (some #(= [address child :value target]
+                                     (mapv % [:from :to :mode :target-fn-id])) (:dependencies graph)))
+                  actual))
+
+              nil)))))))
+
+
 (defn- source-read-type
   [graph [scope :as source] declared]
   (let [node (get-in graph [:scopes (second scope)])
@@ -194,6 +231,7 @@
       actual
       (or (when (and (= :projection (:kind expression)) (projected-null? graph source)) :null)
           (bound-dictionary-read-type graph source declared entry)
+          (bound-list-read-type graph source declared)
           declared))))
 
 

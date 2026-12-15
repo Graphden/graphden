@@ -333,7 +333,10 @@
                                  source attributes original with-schema trusted form-captures/public-arguments)
                          recursive (ordinary-captures/replay-recursive-captures source ports original with-schema trusted)
                          installed (registry-install/replay source recursive original with-schema trusted)
-                         publish-inputs (registry-publish/replay-inputs source installed original with-schema trusted)]
+                         publish-values (ordinary-captures/replay-reachable-value-captures
+                                          source installed original with-schema trusted
+                                          [(ids/fn-id "app.registry" :api-packages-publish)])
+                         publish-inputs (registry-publish/replay-inputs source publish-values original with-schema trusted)]
                      (registry-export/replay source publish-inputs original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))

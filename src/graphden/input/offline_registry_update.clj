@@ -128,6 +128,43 @@
         {:stamp stamp :rows [(project ctx owner (:slot-id writer) (assoc reader :slot-id json-data))]}))))
 
 
+(defn- write-result-projection
+  [{:keys [index history] :as ctx} [field step position]]
+  (let [owner (registry :_upd-ok)
+        envelope (registry :_upd-ok-envelope)
+        receiver (if position envelope (registry :_package-created-namespaces))
+        original ((:graph history) (:latest history))]
+    (when-let [{:keys [writer readers stamp]} (archived-writer ctx owner (name field))]
+      (let [local (only (filter (comp empty? :uses) readers))
+            receipt (only (filter (comp seq :uses) readers))]
+        (when (and local receipt (= 2 (count readers))
+                   (= field (:name local) (:name receipt))
+                   (= step (:item-position local)) (= position (:item-position receipt))
+                   (empty? (:callbacks local)) (empty? (:callbacks receipt))
+                   (ordinary/exact-list-reader? index original local)
+                   (ordinary/exact-list-reader? index original receipt)
+                   (= (if position 1 2) (count (:uses receipt))))
+          (let [row (project ctx owner (:slot-id writer) receipt)
+                scope (:scope-path row)
+                actual (get-in index [:by-id (peek scope) :ref-fn-id])
+                input (get-in index [:fns actual :input-type-fn-id])]
+            (when (and (= receiver actual (:fn-id receipt))
+                       (some #(= (:slot-id receipt) (:slot-id %)) (get-in index [:members input])))
+              {:stamp stamp :rows [row]})))))))
+
+
+(defn- install-projection-groups
+  [plan target groups]
+  (if (every? some? groups)
+    (let [candidate (reduce (fn [current {:keys [rows stamp]}]
+                              (projections/install-projections current target rows [stamp])) plan groups)]
+      (if (= (reduce + (map (comp count :rows) groups))
+             (- (count (get-in candidate [:additions :input-binding])) (count (get-in plan [:additions :input-binding]))))
+        candidate
+        plan))
+    plan))
+
+
 (defn- rebase
   [plan pairs]
   (let [moves (into {} (map (fn [[before after]] [(:id before) (select-keys after [:scope-path :target-path])])) pairs)
@@ -158,17 +195,19 @@
                     (declared-projections ctx pin-receipt pin-writer #{:pkg-name :pkg-version})
                     (receipt-projection ctx (registry :_pkg-update-panel-handler))
                     (receipt-projection ctx (registry :_pkg-install-panel-handler))]
-            pairs (mapv (partial pin-rebase ctx) [(registry :_update-result) (registry :_pkg-update-do)])]
-        (if (and (every? some? claims) (every? some? pairs))
-          (let [kinds [:input-binding :input-binding-version]
-                target (migration/target-snapshot (select-keys source kinds)
-                                                  (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
-                start (rebase plan pairs)
-                candidate (reduce (fn [current {:keys [rows stamp]}]
-                                    (projections/install-projections current target rows [stamp])) start claims)]
-            (if (= (reduce + (map (comp count :rows) claims))
-                   (- (count (get-in candidate [:additions :input-binding])) (count (get-in start [:additions :input-binding]))))
-              candidate
-              plan))
-          plan))
+            pairs (mapv (partial pin-rebase ctx) [(registry :_update-result) (registry :_pkg-update-do)])
+            target (fn [product]
+                     (let [kinds [:input-binding :input-binding-version]]
+                       (migration/target-snapshot (select-keys source kinds)
+                                                  (update-vals (select-keys product [:changes :additions]) #(select-keys % kinds)))))
+            base (if (and (every? some? claims) (every? some? pairs))
+                   (let [start (rebase plan pairs)
+                         candidate (install-projection-groups start (target plan) claims)]
+                     (if (identical? candidate start) plan candidate))
+                   plan)
+            receipts (mapv (partial write-result-projection ctx)
+                           [[:materialization-receipt 0 nil] [:rewritten 1 4] [:pin-receipt 2 6]])]
+        (if (every? some? receipts)
+          (install-projection-groups base (target base) receipts)
+          base))
       plan)))

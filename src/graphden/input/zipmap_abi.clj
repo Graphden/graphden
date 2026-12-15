@@ -5,7 +5,8 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (def ^:private zipper (ids/fn-id "core.collections" :zipmap))
@@ -240,3 +241,18 @@
                (= #{:null [:list :any] result} (set (types/union-members expected)))
                (contains? #{result expected} (get-in expressions [address :type])))
       (open-dictionary-read-type analysis (assoc-in expressions [address :type] result) scopes address result))))
+
+
+(defn shallow-dictionary-read-type
+  "Check a native zipmap's materialized dictionary with shallow key and value guards."
+  [analysis expressions scopes [scope :as address] expected]
+  (let [bound (get-in analysis [:scopes (second scope) :bindings address])
+        result (get-in bound [:reference :actual-type])
+        zip (domain/value-scope analysis expressions address)]
+    (when (and zip (types/map-type? result)
+               (= expected (:expected-type bound) (get-in expressions [address :type]))
+               (= result (get-in analysis [:scopes (second zip) :signature :return]))
+               (or (= expected result) (and (types/union-type? expected) (types/subtype? result expected)))
+               (every? #(or (= :any %) (validator/shallow-type? %)) [(types/map-key result) (types/map-val result)])
+               (native-zipmap? analysis scopes zip))
+      result)))

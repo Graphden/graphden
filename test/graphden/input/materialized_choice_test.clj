@@ -50,6 +50,39 @@
       (is (nil? (prove (assoc-in cells [then :value :headers] lazy-nodes)))))))
 
 
+(deftest a-native-sort-result-keeps-its-checked-list-guard
+  (let [[root target edge field] (repeatedly 4 random-uuid)
+        source [[root []] [field]]
+        child [root [edge]]
+        sort-id (ids/fn-id "core.collections" :sort)
+        domain [:list :text]
+        signature {:base-fn-id sort-id
+                   :root-entry {:fn-id sort-id :namespace "core.collections" :name :sort
+                                :args '{:coll [:union [:list a] [:set a]]} :return '[:list a] :effects #{}}
+                   :argument-paths {:coll [(ids/slot-id sort-id :coll)]}}
+        binding {:binding-id edge :expression {:kind :ref :fn-id target}
+                 :expected-type domain :reference {:mode :value :actual-type domain}}
+        analysis {:scopes {[] {:bindings {source binding}}
+                           [edge] {:fn-id target :signature-source signature :signature {:return domain}}}}
+        expressions {source {:op :invoke :binding-id edge :target-id target :scope child :type domain}}
+        prove (fn [model scopes]
+                (choice/realized-list-type model expressions scopes source domain))]
+    (is (= domain (prove analysis {child signature})))
+    (is (nil? (prove (assoc-in analysis [:scopes [] :bindings source :reference :actual-type] [:list :any])
+                     {child signature})))
+    (is (nil? (prove analysis {child (assoc-in signature [:root-entry :effects] #{:db})})))
+    (let [carrier [:union [:list :text] [:set :text]]
+          broad [:list :any]
+          scopes {child signature}
+          typed-expressions (assoc-in expressions [source :type] carrier)
+          typed-analysis (-> analysis
+                             (assoc-in [:scopes [] :bindings source :expected-type] carrier)
+                             (assoc-in [:scopes [] :bindings source :reference :actual-type] broad)
+                             (assoc-in [:scopes [edge] :signature :return] broad))]
+      (is (= domain (choice/realized-list-type typed-analysis typed-expressions scopes source carrier)))
+      (is (nil? (choice/realized-list-type typed-analysis typed-expressions scopes source :any))))))
+
+
 (deftest fold-validates-only-proven-materialized-results
   (let [[root use-fold fold use-step step field] (repeatedly 6 random-uuid)
         root-scope [root []]
@@ -89,6 +122,17 @@
     (is (nil? (choice/result-type analysis expressions
                                   (assoc-in scopes [fold-scope :root-entry :effects] #{:db})
                                   source expected)))
+    (let [call-abi (native "core.system" :call '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b)
+          callee [fold-scope (get-in call-abi [:argument-paths :func])]
+          graph (-> analysis
+                    (assoc-in [:scopes [use-fold] :signature-source] call-abi)
+                    (assoc-in [:scopes [use-fold] :bindings] {callee (get-in analysis [:scopes [use-fold] :bindings reducer])})
+                    (assoc-in [:scopes [use-fold use-step] :signature :return] expected))
+          cells (-> expressions (dissoc init reducer) (assoc callee (expressions reducer)))
+          prove-call #(choice/result-type graph % (assoc scopes fold-scope call-abi) source expected)]
+      (is (= expected (prove-call cells)))
+      (is (nil? (prove-call (assoc-in cells [callee :op] :supplied))))
+      (is (nil? (prove-call (assoc-in cells [step-value :value :missing] unrealized)))))
     (let [[seed-fn use-seed seed-slot] (repeatedly 3 random-uuid)
           slot [seed-slot]
           seed [fold-scope slot]

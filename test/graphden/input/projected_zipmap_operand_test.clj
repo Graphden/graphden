@@ -102,3 +102,27 @@
     (is (thrown? clojure.lang.ExceptionInfo (:active (check {:active "false" :payload nil}))))
     (is (nil? (proof (assoc-in model [:expressions keys-path :value] [:active :alternate]))))
     (is (nil? (proof (assoc-in model [:analysis :scopes [reference] :bindings keys-path :reference :mode] :projection))))))
+
+
+(deftest native-zipmap-read-keeps-nested-checks-shallow
+  (let [[owner target reference field] (repeatedly 4 random-uuid)
+        root [owner []]
+        producer [owner [reference]]
+        address [root [field]]
+        model (fn [returned expected]
+                (-> (with-values-list {} producer target [:name :active] returned true)
+                    (assoc-in [:analysis :scopes [] :bindings address]
+                              {:binding-id reference :expression {:kind :ref :fn-id target}
+                               :expected-type expected :reference {:mode :value :actual-type returned}})
+                    (assoc-in [:expressions address]
+                              {:op :invoke :type expected :scope producer :target-id target :binding-id reference})))
+        proof (fn [{:keys [analysis expressions scopes]} expected]
+                (zip/shallow-dictionary-read-type analysis expressions scopes address expected))
+        shallow [:map [:list :any] [:map :keyword :any]]
+        deep [:map :text [:list :text]]
+        optional [:union :null shallow]]
+    (is (= shallow (proof (model shallow shallow) shallow)))
+    (is (= shallow (proof (model shallow optional) optional)))
+    (is (nil? (proof (model deep deep) deep)))
+    (is (nil? (proof (assoc-in (model shallow shallow) [:scopes producer :root-entry :effects] #{:db})
+                     shallow)))))

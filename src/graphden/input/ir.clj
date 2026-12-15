@@ -1152,6 +1152,9 @@
                                      (materialized-choice/result-type analysis expressions scopes address expected-type))
                                  (validatable-type? expected-type))
                         expected-type)
+                      (when (empty? additional-types)
+                        (when-let [domain (materialized-choice/realized-list-type analysis expressions scopes address expected-type)]
+                          (when (validatable-type? domain) domain)))
                       (when (and (= :invoke op) (operand-reads/uses-checked-read? analysis address expected-type)
                                  (validatable-type? expected-type))
                         expected-type)
@@ -1198,7 +1201,8 @@
                               (or (lookup-abi/assoc-dictionary-read-type analysis expressions scopes address expected-type)
                                   (when-let [type (lookup-abi/materialized-assoc-read-type analysis expressions scopes address expected-type)]
                                     (when (validatable-record? type) type))))
-                            (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)))
+                            (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)
+                            (zipmap/shallow-dictionary-read-type analysis expressions scopes address expected-type)))
                       (zipmap/closed-values-read-type analysis expressions scopes address expected-type)
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)

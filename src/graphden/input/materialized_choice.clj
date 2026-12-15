@@ -9,18 +9,30 @@
 (def ^:private natives
   (into {} (map (fn [[namespace name]] [(ids/fn-id namespace name) name]))
         [["core.logic" :if] ["core.logic" :const] ["core.logic" :cond] ["core.system" :try]
-         ["core.system" :throw] ["core.collections" :assoc] ["core.collections" :vec]
-         ["core.collections" :zipmap] ["core.hof" :reduce]]))
+         ["core.system" :call] ["core.system" :throw] ["core.collections" :assoc]
+         ["core.collections" :concat] ["core.collections" :distinct] ["core.collections" :get] ["core.collections" :sort]
+         ["core.collections" :vec] ["core.collections" :zipmap] ["core.hof" :map] ["core.hof" :reduce]]))
 
 
 (def ^:private fold-id (ids/fn-id "core.hof" :reduce))
 (def ^:private fold-arguments '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]})
+(def ^:private call-arguments '{:func [:fn {:arg a} b :any :unknown] :arg a})
+(def ^:private lookup-arguments '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any})
+(def ^:private concat-arguments {:colls [:list [:list :any]]})
+(def ^:private vector-arguments '{:coll [:list a]})
+
+
+(defn- flat-record?
+  [type]
+  (and (types/record-type? type)
+       (every? #(or (= :any %) (domain/shallow-element-type? %)) (vals type))))
 
 
 (defn- checked-list-field?
   [type]
-  (and (types/list-type? type)
-       (or (= [:list :jsonb] type) (domain/shallow-element-type? (types/list-elem type)))))
+  (when (types/list-type? type)
+    (let [element (types/list-elem type)]
+      (or (#{:any :jsonb} element) (domain/shallow-element-type? element) (flat-record? element)))))
 
 
 (defn- realized-field?
@@ -38,7 +50,7 @@
 
 
 (defn- materialized-result-type
-  [analysis expressions scopes address expected result-read?]
+  [analysis expressions scopes address {:keys [expected read-kind carrier declared-result]}]
   (let [arms (if (types/record-type? expected) [expected] (types/union-members expected))
         heavy (set (mapcat #(for [[key type] % :when (realized-field? type)] key) (filter map? arms)))
         port (fn [scope k] [scope (get-in scopes [scope :argument-paths k])])
@@ -62,27 +74,103 @@
                  (let [entry (get-in scopes [scope :root-entry]) id (:fn-id entry)]
                    (when (and id (domain/native? analysis scopes scope id (:args entry) (:return entry) (:effects entry))) entry)))
         literal (fn [addr] (let [e (expressions addr)] (when (= :literal (:op e)) e)))
-        producer (when (seq arms) (source-scope address))
+        producer (when (if (= :list read-kind) (checked-list-field? expected) (seq arms))
+                   (source-scope address))
         construct (natives (:fn-id (native producer)))]
-    (when (and (seq arms) (or (seq heavy) (= :reduce construct)) (every? types/record-type? arms)
-               (every? #(every? (fn [[k t]]
-                                  (if (heavy k) (realized-field? t)
-                                      (or (types/primitive? t) (= [:map :text :any] t)))) %) arms)
-               (= expected (get-in analysis [:scopes (second producer) :signature :return]))
-               (or (not result-read?)
-                   (= expected (:type (expressions address))
-                      (get-in analysis [:scopes (second (first address)) :bindings address :expected-type])
-                      (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type])))
-               (#{:if :try :reduce} construct))
-      (letfn [(eager?
+    (when (and (if (= :list read-kind)
+                 (contains? #{:distinct :get :sort :vec} construct)
+                 (and (seq arms) (or (seq heavy) (= :reduce construct)) (every? types/record-type? arms)
+                      (every? #(every? (fn [[k t]]
+                                         (if (heavy k) (realized-field? t)
+                                             (or (types/primitive? t) (= [:map :text :any] t)
+                                                 (and (types/refine-type? t) (types/primitive? (types/refine-base t))
+                                                      (domain/shallow-element-type? (types/refine-base t)))))) %) arms)
+                      (#{:if :try :call :reduce} construct)))
+               (= declared-result (get-in analysis [:scopes (second producer) :signature :return]))
+               (or (= :fold read-kind)
+                   (let [binding (get-in analysis [:scopes (second (first address)) :bindings address])]
+                     (and (= carrier (:type (expressions address)) (:expected-type binding))
+                          (= declared-result (get-in binding [:reference :actual-type]))))))
+      (letfn [(result
+                [scope]
+                (get-in analysis [:scopes (second scope) :signature :return]))
+              (generated-elements
+                [addr]
+                (when-let [builder (source-scope addr)]
+                  (let [receipt (get-in analysis [:scopes (second builder) :signature-source :generated-list])]
+                    (when (and (seq (:operands receipt)) (= [] (:value (literal (port builder :tail)))))
+                      (mapv #(port builder %) (:operands receipt))))))
+              (producer-operand
+                [addr seen]
+                (when (and addr (not (seen addr)))
+                  (if-let [from (src addr)]
+                    (producer-operand from (conj seen addr))
+                    (source-scope addr))))
+              (lookup-field
+                [getter expected seen]
+                (let [entry (native getter)
+                      key (:value (literal (port getter :key)))
+                      collection (port getter :coll)
+                      source (producer-operand collection seen)
+                      reference (get-in analysis [:scopes (second getter) :bindings collection :reference])
+                      record (result source)]
+                  (when (and (= lookup-arguments (:args entry)) (= :any (:return entry)) (= #{} (:effects entry))
+                             (keyword? key) (types/record-type? record)
+                             (= record (:actual-type reference))
+                             (= expected (record key)))
+                    (get (zipmap/closed-record-operands analysis expressions scopes source record) key))))
+              (constructed?
+                ;; A flat record element must come from a checked constructor before
+                ;; its fields can be inspected with the enclosing list guard.
                 [addr type seen]
                 (when (and addr (not (seen addr)))
                   (let [child (source-scope addr)
-                        next? #(eager? % type (conj seen addr))]
+                        entry (native child)
+                        visited (conj seen addr)
+                        op (natives (:fn-id entry))]
+                    (cond
+                      (src addr) (constructed? (src addr) type visited)
+                      (types/record-type? type)
+                      (and (= :zipmap op) (seq (zipmap/closed-record-operands analysis expressions scopes child type)))
+                      (types/list-type? type)
+                      (or (= [] (:value (literal addr)))
+                          (case op
+                            :get (constructed? (lookup-field child type visited) type visited)
+                            (:vec :distinct) (and (= vector-arguments (:args entry)) (= '[:list a] (:return entry)) (= #{} (:effects entry))
+                                                  (constructed? (port child :coll) type visited))
+                            :concat (when (and (= concat-arguments (:args entry)) (= [:list :any] (:return entry))
+                                               (= #{} (:effects entry)))
+                                      (let [input (port child :colls)]
+                                        (if-let [elements (generated-elements input)]
+                                          (every? #(constructed? % type visited) elements)
+                                          (constructed? input [:list type] visited))))
+                            :map (let [mapper (port child :func)
+                                       element (types/list-elem type)]
+                                   (and (= '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                                           (:args entry))
+                                        (= '[:list b] (:return entry)) (= #{} (:effects entry))
+                                        (= :closure (:op (expressions mapper)))
+                                        (= element (result (source-scope mapper)))
+                                        (constructed? mapper element visited)))
+                            false))))))
+              (eager?
+                [addr type seen]
+                (when (and addr (not (seen addr)))
+                  (let [child (source-scope addr)
+                        next? #(eager? % type (conj seen addr))
+                        entry (native child)]
                     (or (realized-literal? (:value (literal addr)) type)
                         (when-let [from (src addr)] (next? from))
-                        (case (natives (:fn-id (native child)))
-                          :vec (types/list-type? type)
+                        (case (natives (:fn-id entry))
+                          :get (next? (lookup-field child type (conj seen addr)))
+                          (:vec :distinct)
+                          (and (types/list-type? type) (= vector-arguments (:args entry))
+                               (= '[:list a] (:return entry)) (= #{} (:effects entry))
+                               (or (not (flat-record? (types/list-elem type)))
+                                   (constructed? (port child :coll) type (conj seen addr))))
+                          :sort (and (= '{:coll [:union [:list a] [:set a]]} (:args entry))
+                                     (= '[:list a] (:return entry)) (= #{} (:effects entry))
+                                     (domain/shallow-element-type? (types/list-elem type)))
                           :const (next? (port child :value))
                           :if (every? #(next? (port child %)) [:then :else])
                           false)))))
@@ -90,7 +178,7 @@
                 [addr seen]
                 (when (and addr (not (seen addr)))
                   (let [e (expressions addr) child (source-scope addr) entry (native child)
-                        op (natives (:fn-id entry)) output (get-in analysis [:scopes (second child) :signature :return])
+                        op (natives (:fn-id entry)) output (result child)
                         next? #(known? % (conj seen addr))
                         arg #(port child %)]
                     (cond
@@ -109,6 +197,10 @@
                       (case op
                         :if (every? #(next? (arg %)) [:then :else])
                         :try (every? #(next? (arg %)) [:body :on-throw])
+                        :call (and (= call-arguments (:args entry)) (= 'b (:return entry)) (= #{} (:effects entry))
+                                   (= :closure (:op (expressions (arg :func))))
+                                   (= output (result (source-scope (arg :func))))
+                                   (next? (arg :func)))
                         ;; A fold can return its unchanged seed or the value
                         ;; constructed by its authenticated reducer.
                         :reduce (and (= fold-arguments (:args entry))
@@ -122,21 +214,32 @@
                                       (or (not (heavy k)) (eager? (arg :value) (get output k) #{}))))
                         :zipmap (when-let [operands (zipmap/closed-record-operands analysis expressions scopes child output)]
                                   (every? #(or (not (contains? operands %)) (eager? (operands %) (get output %) #{})) heavy))
-                        :cond (when-let [builder (source-scope (arg :clauses))]
-                                (let [receipt (get-in analysis [:scopes (second builder) :signature-source :generated-list])
-                                      xs (mapv #(port builder %) (:operands receipt))]
-                                  (and (seq xs) (even? (count xs))
-                                       (= [] (:value (literal (port builder :tail))))
-                                       (every? next? (take-nth 2 (rest xs))))))
+                        :cond (when-let [clauses (generated-elements (arg :clauses))]
+                                (and (even? (count clauses)) (every? next? (take-nth 2 (rest clauses)))))
                         false)))))]
-        (when (known? address #{}) expected)))))
+        (when (if (= :list read-kind) (eager? address expected #{}) (known? address #{}))
+          expected)))))
 
 
 (defn result-type
   "Keep the normal record or union validator when its collection fields have
    already been realized. Follow checked value edges and exact projections."
   [analysis expressions scopes address expected]
-  (materialized-result-type analysis expressions scopes address expected true))
+  (materialized-result-type analysis expressions scopes address
+                            {:expected expected :read-kind :record :carrier expected :declared-result expected}))
+
+
+(defn realized-list-type
+  "Keep the exact list guard when a native producer or record lookup has
+   already realized the values that the validator will inspect."
+  [analysis expressions scopes [scope :as address] carrier]
+  (let [result (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])
+        choices (filter types/list-type? (or (types/union-members carrier) [carrier]))
+        [list-type & others] choices]
+    (when (and (empty? others) (types/list-type? result) (checked-list-field? list-type)
+               (or (types/subtype? result list-type) (= [:list :any] result)))
+      (materialized-result-type analysis expressions scopes address
+                                {:expected list-type :read-kind :list :carrier carrier :declared-result result}))))
 
 
 (defn fold-seed-type
@@ -164,5 +267,7 @@
             (when (and (types/record-type? seed) (types/record-type? step-type) (not= seed step-type)
                        (= #{seed step-type} arms) edge (empty? more)
                        (= scope (domain/value-scope analysis expressions (:from edge)))
-                       (= returned (materialized-result-type analysis expressions scopes (:from edge) returned false)))
+                       (= returned (materialized-result-type analysis expressions scopes (:from edge)
+                                                             {:expected returned :read-kind :fold
+                                                              :carrier returned :declared-result returned})))
               seed)))))))

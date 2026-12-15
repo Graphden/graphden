@@ -203,7 +203,7 @@
                   (assoc (merge (select-keys stamp stamps) r) foreign (:id r)
                          :id (migration/derived-id :paired-list-version foreign (:id r) (:id stamp))))
         additions {:fn types :slot fields :fn-slot members :input-binding reads
-                   :fn-version (mapv (partial version :fn-id) types)
+                   :fn-version (mapv #(version :fn-id (dissoc % :parent-ids)) types)
                    :fn-slot-version (mapv (partial version :fn-slot-id) members)
                    :input-binding-version (mapv (partial ordinary/projection-version stamp) reads)}
         locations (map address updated)

@@ -56,9 +56,9 @@
                  (nil? (get-in index [:fns type-id]))
                  (checked-result? index trusted))
           (let [type-row {:id type-id :parent-ids [] :constraint contract}
-                type-stamp (assoc (merge (select-keys stamp stamp-fields) type-row)
+                type-stamp (assoc (select-keys stamp stamp-fields)
                                   :id (migration/derived-id :archived-requested-index-domain-version type-id (:id stamp))
-                                  :fn-id type-id)
+                                  :fn-id type-id :constraint contract)
                 attach (fn [id-key rows]
                          (mapv #(cond-> % (= id (id-key %)) (assoc :type-override-fn-id type-id)) rows))]
             (-> plan

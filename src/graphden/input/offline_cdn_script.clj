@@ -209,7 +209,8 @@
         stamps (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         local #(migration/derived-id :cdn-script-instance wrapper (fns %))
         node (fn [role input-role]
-               (assoc (get-in index [:fns (fns role)]) :id (local role) :name (str "_private-cdn-" (name role))
+               (assoc (dissoc (get-in index [:fns (fns role)]) :author-id :author-label)
+                      :id (local role) :name (str "_private-cdn-" (name role))
                       :input-type-fn-id (get-in index [:fns (fns input-role) :input-type-fn-id])))
         nodes [(node :tag :tag) (node :attrs :assoc)]
         node-versions (mapv (fn [role row]
@@ -223,7 +224,8 @@
         copy-id #(migration/derived-id :cdn-script-expression wrapper (edge %))
         copies (mapv (fn [k]
                        (let [owner (if (#{:map :key} k) :attrs :tag)]
-                         (cond-> (assoc (get-in index [:by-id (edge k)]) :id (copy-id k) :fn-id (local owner))
+                         (cond-> (assoc (dissoc (get-in index [:by-id (edge k)]) :author-id :author-label)
+                                        :id (copy-id k) :fn-id (local owner))
                            (= k :element-attrs) (assoc :ref-fn-id (local :attrs))))) keys)
         link (projection wrapper [(edge :item) (copy-id :element-attrs)] (:slot-id (:value edges)) url)
         rows (conj copies link)

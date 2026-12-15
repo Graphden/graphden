@@ -36,10 +36,10 @@
          (domain/native? analysis scopes producer-scope map-id map-args '[:list b] #{}))))
 
 
-(defn read-check
+(defn- read-domain-check
   "Keep the checked element type of a native map or validate its results at
    a shallow supertype. The native map realizes each callback result."
-  [analysis expressions scopes closures address expected]
+  [analysis expressions scopes closures address expected field-type]
   (let [result (types/strip-null expected)
         element (when (types/list-type? result) (types/list-elem result))]
     (when (and element (validatable? element))
@@ -65,8 +65,21 @@
                    (= returned (get-in analysis [:scopes (second callback-scope) :signature :return]))
                    (or (= element returned)
                        (and (validator/shallow-type? element) (types/subtype? returned element)))
-                   (checked-map-result? analysis expressions scopes address producer-scope expected produced))
+                   (checked-map-result? analysis expressions scopes address producer-scope field-type produced))
           (->ElementCheck element))))))
+
+
+(defn read-check [analysis expressions scopes closures address expected]
+  (read-domain-check analysis expressions scopes closures address expected expected))
+
+
+(defn projected-map-check
+  "A generated operand can refine an any-typed field when the exact checked
+   native map result crosses the projection with its complete element type."
+  [analysis expressions scopes closures address expected]
+  (when (and (types/list-type? expected)
+             (= expected (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type])))
+    (read-domain-check analysis expressions scopes closures address expected :any)))
 
 
 (defn generated-map-operand-check

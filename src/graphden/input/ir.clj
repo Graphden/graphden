@@ -1359,6 +1359,11 @@
                         (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
+                      (when (and (= :read op) (empty? additional-types) (types/list-type? expected-type)
+                                 (= expected-type (get-in expressions [address :type]))
+                                 (generated-list-source analysis address :operand))
+                        (when-let [source (checked-projection-source analysis expressions address expected-type #{})]
+                          (mapped-records/projected-map-check analysis expressions scopes closures source expected-type)))
                       (when (and (empty? additional-types) (generated-list-source analysis address :operand))
                         (mapped-records/generated-map-operand-check analysis expressions scopes closures address expected-type))
                       (host/read-type expected-type)

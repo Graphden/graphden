@@ -7,6 +7,7 @@
     [graphden.input.source-forward-generic :as generic]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
@@ -37,6 +38,22 @@
   (rebase/rewrite-type-references type #(parse/normalize-ref % (:name->id prepared) (:namespace source))))
 
 
+(defn revised-declaration?
+  "Match both the immutable slot and its authored replacement. An erased
+   logical FK alone cannot identify the authored union."
+  [slot spec name->id]
+  (let [resolve-type #(record-types/resolve-type-ref % name->id)
+        revision (when (history/revision-id slot) (history/resolve-token (history/token slot)))]
+    (and (boolean? (:before-required revision)) (boolean? (:after-required revision))
+         (= (:id slot) (:id revision))
+         (= (:source-slot-id slot) (:source revision))
+         (= (:type-fn-id slot) (:before-id revision))
+         (= (:type spec) (:after revision) (::history/logical-type (meta slot)))
+         (= (:required slot) (:before-required revision))
+         (= (:required spec) (:after-required revision))
+         (= (resolve-type (:type spec)) (history/declared-field-id slot resolve-type)))))
+
+
 (defn linked-declaration
   "Verify the original authored field and its stored source link."
   [{owner-id :identity :keys [source legacy blockers]} field name->id]
@@ -53,7 +70,10 @@
                    (migration/same-edn? spec (:spec argument))
                    (or (format/configuration-type? (:type spec))
                        (rich/authored-callable-field? (group-by :id rows) (:type-fn-id slot) (:type spec)))
-                   (= (:type-fn-id slot) (record-types/resolve-type-ref (:type spec) name->id))
+                   (if (::history/logical-type (meta slot))
+                     (and (keyword? (:name source)) (= owner-id (ids/fn-id (:namespace source) (:name source)))
+                          (revised-declaration? slot spec name->id))
+                     (= (:type-fn-id slot) (record-types/resolve-type-ref (:type spec) name->id)))
                    (= (name field) (:name slot))
                    (= (:source-slot-id argument) (:source-slot-id slot))
                    (uuid? (:source-slot-id slot)) (not= slot-id (:source-slot-id slot))

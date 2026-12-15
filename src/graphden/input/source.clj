@@ -20,6 +20,7 @@
     [graphden.input.source-rich-types :as rich]
     [graphden.input.source-surface :as surface]
     [graphden.packages.rebase :as rebase]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
@@ -1375,18 +1376,32 @@
   (into [] (mapcat #(forward/verify-forwarded-uses context entry %)) fields))
 
 
+(defn- verify-forwarding-candidate
+  "A revised slot needs its immutable source link to validate the field
+   receipt. Keep the two input addresses free until a projection is proved."
+  [context {owner :identity :as original} fields prepare]
+  (let [links (into {} (keep (fn [{:keys [id kind source-slot-id] :as row}]
+                               (when (and (= :slot kind) (contains? fields id) (history/token row))
+                                 [id source-slot-id])))
+                    (get-in original [:legacy :records]))
+        candidate (prepare (omit-forwarded-links original (apply disj fields (keys links))))
+        context (cond-> context
+                  (seq links) (assoc-in [::source-context/composed-owner owner]
+                                        {:links links :syntax (select-keys (:proposed candidate) [:parent :parents :input :bind :configure])}))]
+    (first (:definitions (verify-module {:definitions [candidate]} context)))))
+
+
 (defn forwarded-fields-baseline
-  "Omit the complete group of structural links, keeping both addresses free.
+  "Keep both addresses free for the complete group of structural links.
    Each link must have its own exact legacy field and reference origin."
   [context entry fields]
-  (let [proofs (forwarded-proofs context entry fields)
-        candidate (omit-forwarded-links entry (set (map :field-id proofs)))]
-    {:proofs proofs :entry (first (:definitions (verify-module {:definitions [candidate]} context)))}))
+  (let [proofs (forwarded-proofs context entry fields)]
+    {:proofs proofs :entry (verify-forwarding-candidate context entry (set (map :field-id proofs)) identity)}))
 
 
 (defn forwarded-field-baseline
   "Build the offline owner declaration with both addresses still free.
-   The structural proof identifies the only implicit link omitted from these rows."
+   The structural proof identifies the one link to project explicitly."
   [context entry field]
   (let [{:keys [proofs entry]} (forwarded-fields-baseline context entry [field])]
     (when-not (= 1 (count proofs))
@@ -1396,12 +1411,11 @@
 
 
 (defn public-forwarding-baseline
-  "Remove checked structural links so the frozen checker can locate all
+  "Keep checked inputs free so the frozen checker can locate all
    physical readers before emitting explicit projections."
   [{:keys [name->id] :as context} entry fields]
-  (let [links (mapv #(:slot (forward/linked-declaration entry % name->id)) fields)
-        candidate (omit-forwarded-links entry (set (map :id links)))]
-    (first (:definitions (verify-module {:definitions [candidate]} context)))))
+  (let [links (mapv #(:slot (forward/linked-declaration entry % name->id)) fields)]
+    (verify-forwarding-candidate context entry (set (map :id links)) identity)))
 
 
 (defn- checked-forwarded-certificate!
@@ -1450,9 +1464,8 @@
    field rows before emitting their precise input contracts."
   [context entry fields certificates]
   (let [proofs (forwarded-proofs context entry fields)
-        baseline (omit-forwarded-links entry (set (map :field-id proofs)))
-        candidate (with-checked-projections baseline proofs certificates)
-        checked (first (:definitions (verify-module {:definitions [candidate]} context)))]
+        checked (verify-forwarding-candidate context entry (set (map :field-id proofs))
+                                             #(with-checked-projections % proofs certificates))]
     (if (= :authored-source-equivalent (:verification checked))
       (let [owner (:identity entry)
             originals (into {} (map (juxt :id identity)) (get-in entry [:legacy :records]))

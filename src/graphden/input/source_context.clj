@@ -8,11 +8,13 @@
     [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
     [graphden.input.source-annotations :as annotations]
+    [graphden.input.source-forward :as forward]
     [graphden.input.source-legacy-readers :as-alias legacy-readers]
     [graphden.input.source-positional-type :as positional-type]
     [graphden.input.source-rename :as rename]
     [graphden.input.source-rich-types :as rich]
     [graphden.packages.rebase :as rebase]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.slot-resolution :as slots]
@@ -673,6 +675,17 @@
             source (:configure definition))))
 
 
+(defn- restore-revised-slot
+  [context definition saved row]
+  (let [field (keyword (:name saved))
+        spec (get-in definition [:input field])]
+    (if (and (nil? (:source-slot-id row)) (= (:required row) (:required spec))
+             (forward/revised-declaration? saved spec (:name->id context)))
+      (history/immutable-slot (assoc row :source-slot-id (:source-slot-id saved))
+                              #(types/resolve-type-ref % (:name->id context)) (:type spec))
+      row)))
+
+
 (defn- composed-declaration-rows
   [{:keys [context records-of]} definition original rows]
   (if-let [{:keys [links syntax]} (get-in context [::composed-owner (:fn-id original)])]
@@ -681,7 +694,8 @@
         (reject! :forwarded-certificate-mismatch [:bind]))
       (mapv (fn [{:keys [id] :as row}]
               (if-let [anchor (get links id)]
-                (let [saved (originals id)]
+                (let [saved (originals id)
+                      row (restore-revised-slot context definition saved row)]
                   (when-not (and (= :slot (:kind row)) (= anchor (:source-slot-id saved))
                                  (= (dissoc saved :source-slot-id) (dissoc row :source-slot-id))
                                  (or (nil? (:source-slot-id row)) (= anchor (:source-slot-id row))))

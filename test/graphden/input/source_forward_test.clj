@@ -6,6 +6,7 @@
     [graphden.input.list-builder :as list-builder]
     [graphden.input.scoped-source :as scoped-source]
     [graphden.input.source :as source]
+    [graphden.input.source-certification :as certification]
     [graphden.input.source-forward :as forward]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-scope :as scope]
@@ -82,6 +83,58 @@
     (is (= [[owner [edge]] [target-id]] (:target-address proof)))
     (is (= proof (forward/verify-forwarded-field prepared entry :data)))
     (is (= :unproved-field-origin (rejection prepared tampered)))))
+
+
+(deftest revised-route-method-keeps-its-physical-field-and-authored-nullability
+  (let [method-type [:union :null :keyword :text]
+        forms [{:name :keyword-or-text :namespace "core.refinements" :union [:keyword :text]}
+               {:name :list :namespace "core.collections" :args {:items {:type [:list :any]}} :return-type [:list :any]}
+               {:name :assoc-empty :namespace "fixture" :args {:key {:type :any}} :return-type :text}
+               {:name :method-map :namespace "app.common" :parent :assoc-empty :args {:key {:as :method}}}
+               {:name :route :namespace "app.common" :parent :list
+                :args {:items [:method-map] :method {:type method-type :required false}}}]
+        prepared (parse/prepare-module forms {} {})
+        entry (last (:definitions (source/plan-module forms prepared)))
+        field (ids/slot-id (:identity entry) :method)
+        reader (ids/slot-id (ids/fn-id "app.common" :method-map) :method)
+        verify #(forward/verify-forwarded-field prepared % :method)
+        proof (verify entry)
+        roots (into {} (for [{:keys [name namespace args return-type]} forms :when return-type
+                             :let [id (ids/fn-id namespace name)]]
+                         [id {:name name :namespace namespace :fn-id id :args (update-vals args :type)
+                              :return return-type :effects #{} :execution #{:jvm-server}}]))
+        baseline (:entry (source/forwarded-field-baseline prepared entry :method))
+        verified (last (get-in (certification/verify-plan prepared forms {} roots) [:plan :definitions]))
+        slot #(some (fn [row] (when (= field (:id row)) row)) %)
+        change-slot (fn [f]
+                      (update-in entry [:legacy :records]
+                                 (fn [rows] (mapv #(if (= field (:id %)) (f %) %) rows))))
+        change-spec (fn [k value]
+                      (-> entry
+                          (assoc-in [:source :args :method k] value)
+                          (update-in [:legacy :arguments]
+                                     (fn [args]
+                                       (mapv #(cond-> % (= [:args :method] (:source-path %))
+                                                      (assoc-in [:spec k] value)) args)))))]
+    (is (= [field reader method-type] ((juxt :field-id :target-field-id :source-type) proof)))
+    (is (= [0 (ids/fn-id "app.common" :method-map)] ((juxt :position :ref-fn-id) (:list-operand proof))))
+    (is (= :authored-source-equivalent (:verification baseline) (:verification verified)))
+    (is (nil? (get-in baseline [:proposed :bind [:items :item-0 :method]])))
+    (is (= [:project [:method]] (get-in verified [:proposed :bind [:items :item-0 :method]])))
+    (is (= {:type method-type :required false} (get-in verified [:proposed :input :method])))
+    (is (= (slot (get-in entry [:legacy :records]))
+           (slot (get-in baseline [:v2 :declaration-records]))
+           (slot (get-in verified [:v2 :declaration-records]))))
+    (doseq [changed [(change-slot #(assoc % :type-fn-id (ids/primitive-fn-id :any)))
+                     (change-slot #(assoc % :source-slot-id (random-uuid)))
+                     (change-slot #(assoc % :required false))
+                     (change-slot #(with-meta % nil))
+                     (change-spec :type [:union :null :int :text])
+                     (change-spec :required true)
+                     (assoc-in entry [:source :namespace] "other")]]
+      (is (= :unproved-field-origin
+             (try (verify changed)
+                  (catch clojure.lang.ExceptionInfo failure (:code (ex-data failure)))))))))
 
 
 (deftest legacy-dispatch-distinguishes-generic-value-uses-from-callable-and-identity-uses

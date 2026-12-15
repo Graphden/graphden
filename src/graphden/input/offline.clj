@@ -17,6 +17,7 @@
     [graphden.input.offline-delete-guards :as delete-guards]
     [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-export-list-inputs :as export-list-inputs]
     [graphden.input.offline-filter-predicates :as filter-predicates]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
@@ -355,8 +356,9 @@
                                                           (ids/fn-id "app.routes" :api-secret-binding-rotate)
                                                           (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])
                          hub (registry-hub/replay source try-values original with-schema trusted)
-                         parsed (query-parser/replay source hub original with-schema trusted)]
-                     (form-resolver/replay source parsed original with-schema trusted)))
+                         parsed (query-parser/replay source hub original with-schema trusted)
+                         resolved (form-resolver/replay source parsed original with-schema trusted)]
+                     (export-list-inputs/replay source resolved original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

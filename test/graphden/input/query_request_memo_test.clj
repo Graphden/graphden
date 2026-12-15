@@ -137,15 +137,16 @@
       (is (empty? (profiles (assoc-in plan [:scopes try-scope :target-id] (random-uuid))))))
     (with-redefs [owned/owned-fn-id? #{root}]
       (is (empty? (profiles plan))))
-    (let [sync (ids/fn-id "app.registry" :hub-push-bundle!)
-          response (ids/fn-id "app.registry" :_hub-push-response)
+    (let [response (ids/fn-id "app.registry" :_hub-push-response)
           push (-> plan (assoc-in [:scopes try-scope :target-id] response)
-                   (assoc-in [:expressions method :value] "post"))
-          checked (assoc analysis :fn-id sync)]
-      (with-redefs [owned/owned-fn-id? #{sync response}]
-        (is (= [source] (get-in (hof-memo/profiles push checked) [body :external])))
-        (is (empty? (hof-memo/profiles (assoc-in push [:expressions method :value] "delete") checked)))
-        (is (empty? (hof-memo/profiles push (assoc checked :fn-id root))))))))
+                   (assoc-in [:expressions method :value] "post"))]
+      (doseq [name [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]
+              :let [sync (ids/fn-id "app.registry" name)
+                    checked (assoc analysis :fn-id sync)]]
+        (with-redefs [owned/owned-fn-id? #{sync response root}]
+          (is (= [source] (get-in (hof-memo/profiles push checked) [body :external])))
+          (is (empty? (hof-memo/profiles (assoc-in push [:expressions method :value] "delete") checked)))
+          (is (empty? (hof-memo/profiles push (assoc checked :fn-id root)))))))))
 
 
 (deftest hub-request-keys-share-only-their-own-root-invocation

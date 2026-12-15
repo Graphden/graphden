@@ -1127,6 +1127,31 @@
           broad)))))
 
 
+(defn- sorted-distinct-input-type
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [sort-id (ids/fn-id "core.collections" :sort)
+        distinct-id (ids/fn-id "core.collections" :distinct)
+        arms (set (types/union-members expected))
+        listed (some #(when (types/list-type? %) %) arms)]
+    (when (and listed (list-domain/shallow-element-type? (types/list-elem listed))
+               (= arms #{listed [:set (types/list-elem listed)]})
+               (= path [(ids/slot-id sort-id :coll)])
+               (list-domain/native? analysis scopes scope sort-id '{:coll [:union [:list a] [:set a]]} '[:list a] #{}))
+      (let [{:keys [op source type]} (expressions address)
+            binding (get-in analysis [:scopes (second scope) :bindings address])]
+        (when (and (= :read op) (= expected type (:expected-type binding))
+                   (= [:list :any] (get-in binding [:reference :actual-type]))
+                   (contains? #{:sequence [:list :any]} (get-in expressions [source :type]))
+                   (= :projection (get-in binding [:reference :mode]))
+                   (= source (get-in binding [:reference :source]))
+                   (= {:kind :projection :scope (first source) :path (second source)} (:expression binding)))
+          (when-let [producer (list-domain/value-scope analysis expressions source)]
+            ;; Sort will realize this sequence. Check its elements at the same
+            ;; read while retaining the native distinct result as a sequence.
+            (when (list-domain/native? analysis scopes producer distinct-id '{:coll [:list a]} '[:list a] #{})
+              listed)))))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -1246,6 +1271,7 @@
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
+                            (sorted-distinct-input-type analysis expressions scopes address expected-type)
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)
                             (list-domain/nullable-realized-list-type analysis expressions scopes address expected-type)
                             (collection-results/grouped-values-read-type analysis expressions scopes address expected-type)
@@ -1504,6 +1530,40 @@
             (when (or (= (:type closure) field-type)
                       (and (host/read-type field-type) (some checked? (:obligations node))))
               source)))))))
+
+
+(defn- wire-export-payload
+  [analysis expressions scopes producer expected]
+  (let [registry (partial ids/fn-id "app.registry")
+        encoder (registry :encode-unreadable-kws)
+        input [producer [(ids/slot-id encoder :value)]]]
+    (when (and (= (registry :_sync-push-bundle) (get-in scopes [producer :target-id]))
+               (list-domain/native? analysis scopes producer encoder '{:value a} 'a #{})
+               (= (registry :_xg-bundle) (get-in expressions [input :target-id])))
+      (:type (materialized-record/proof analysis expressions scopes
+                                        {:address input :expected-type expected :trigger :container-materialization})))))
+
+
+(defn- wire-export-container?
+  [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
+  (let [source (exact-record-projection-origin analysis expressions address expected-type)
+        [scope path] source
+        sender (ids/fn-id "app.registry" :_sync-push-sent)
+        node (get-in analysis [:scopes (second scope)])
+        binding (get-in node [:bindings source])]
+    (when (and (= :container-materialization trigger) (empty? additional-types)
+               (= {:fns [:list [:map :keyword :any]]
+                   :namespaces [:list :text]
+                   :secrets [:list {:fn :keyword :arg :keyword}]
+                   :secret-paths-included? :bool} expected-type)
+               (= expected-type (get-in expressions [address :type]))
+               (= sender (get-in scopes [scope :target-id]) (:origin-fn-id binding))
+               (= 1 (count path)) (= :bundle (:name (descriptor/find-node (:configured-contract node) path)))
+               (= (ids/binding-id sender (first path)) (:binding-id binding)))
+      (when-let [producer (list-domain/value-scope analysis expressions source)]
+        ;; The encoder preserves the checked ZIPMAP's four readable keys.
+        ;; Its nested wire values can contain EDN tags.
+        (= expected-type (wire-export-payload analysis expressions scopes producer expected-type))))))
 
 
 (defn- container-validator
@@ -1861,6 +1921,14 @@
                      (when-let [source (materialized-record-source analysis expressions address expected-type)]
                        (= expected-type (:type (native-records source)))))
                 (assoc-in plan [:value-obligations address] [])
+                (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+                     (let [[scope path] address]
+                       (and (= [(ids/slot-id (ids/fn-id "app.registry" :encode-unreadable-kws) :value)] path)
+                            (when-let [type (wire-export-payload analysis expressions scopes scope expected-type)]
+                              (= expected-type type)))))
+                (assoc-in plan [:value-obligations address] [expected-type])
+                (and (= :container-type kind) (wire-export-container? analysis expressions scopes entry))
+                (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
                 (= :container-type kind)
                 (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)
                                                                               (assoc-callable-record-source analysis expressions scopes closures entry))]

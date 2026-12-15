@@ -34,8 +34,11 @@
 
 
 (def ^:private registry-hub-methods
-  {[(ids/fn-id "app.registry" :hub-fetch-bundle) (ids/fn-id "app.registry" :_hub-fetch-response)] "get"
-   [(ids/fn-id "app.registry" :hub-push-bundle!) (ids/fn-id "app.registry" :_hub-push-response)] "post"})
+  (let [registry (partial ids/fn-id "app.registry")
+        push (registry :_hub-push-response)
+        roots [:hub-push-bundle! :_sync-push-sent :_sync-push-handler :api-sync-push]]
+    (into {[(registry :hub-fetch-bundle) (registry :_hub-fetch-response)] "get"}
+          (map (fn [root] [[(registry root) push] "post"])) roots)))
 
 
 (def ^:private registry-download-effects

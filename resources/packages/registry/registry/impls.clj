@@ -49,7 +49,8 @@
   []
   (cr/record-effect! :db)
   (let [storage (request/require-storage ctx)]
-    (if (seq (:graphden.packages.owned/primitive-input-types (meta (:base-fns ctx))))
+    (if (or (:stock-source ctx) (:stock-application-source ctx)
+            (seq (:graphden.packages.owned/primitive-input-types (meta (:base-fns ctx)))))
       (browser-source/with-read-snapshot
         storage
         (fn [snapshot]
@@ -639,20 +640,33 @@
   (pkg-sync/drop-orphan-anon-defs (vec fn-defs)))
 
 
-(defbase adopt-bundle-identities!
-  "On branch `branch-id`: repoint + purge each editor-born RANDOM-id row
-   whose `(namespace, name)` a def of `fn-defs` is about to sync under its
-   deterministic id — so the sync re-creates it canonically instead of
-   landing a same-name twin (`packages.sync/adopt-bundle-identities!`, the
-   pull-after-push dedup). Returns the adopted names."
-  [branch-id fn-defs]
-  (cr/record-effect! :db)
-  (let [storage (branch-storage ctx branch-id)
-        definitions (vec fn-defs)
+(defn- adopt-identities!
+  [ctx storage fn-defs]
+  (let [definitions (vec fn-defs)
         structured-owners (pkg-sync/preflight-graph-bundle! storage definitions ctx)]
     (if (seq structured-owners)
       []
       (pkg-sync/adopt-bundle-identities! storage definitions))))
+
+
+(defbase adopt-bundle-identities!
+  "Archived callers have already dropped owned definitions and cannot
+   authorize an import against an installed structured catalog."
+  [branch-id fn-defs]
+  (cr/record-effect! :db)
+  (when (or (:stock-source ctx) (:stock-application-source ctx))
+    (throw (ex-info "Stock verification requires the original bundle"
+                    {:type :package-error/structured-bundle :code :missing-stock-source-definitions})))
+  (adopt-identities! ctx (branch-storage ctx branch-id) fn-defs))
+
+
+(defbase adopt-verified-bundle-identities!
+  "Check the target snapshot before the first identity can be adopted."
+  [branch-id fn-defs source-fn-defs]
+  (cr/record-effect! :db)
+  (let [storage (branch-storage ctx branch-id)]
+    (structured/verify-skipped-definitions! ctx storage source-fn-defs)
+    (adopt-identities! ctx storage fn-defs)))
 
 
 (defbase prune-bundle-scope!
@@ -747,7 +761,7 @@
 
 (def impls
   {:graph-fn-defs graph-fn-defs
-   :_structured-export-fn-defs structured-export-fn-defs
+   :_structured-export-fn-defs {:impl structured-export-fn-defs :taint-propagate? true}
    ;; taint-propagate: returns the parsed caller bundle (content passthrough),
    ;; same as core :parse-edn.
    :parse-graph-edn {:impl parse-graph-edn :taint-propagate? true}
@@ -784,4 +798,5 @@
    ;; taint-propagate: the adopted names are the caller bundle's own :name
    ;; fields — content passthrough (SECRETS.md § T3), like the pruned names.
    :adopt-bundle-identities! {:impl adopt-bundle-identities! :taint-propagate? true}
+   :_adopt-verified-bundle-identities! {:impl adopt-verified-bundle-identities! :taint-propagate? true}
    :prune-bundle-scope! {:impl prune-bundle-scope! :taint-propagate? true}})

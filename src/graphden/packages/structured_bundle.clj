@@ -27,6 +27,7 @@
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.structured-graph-codec :as codec]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -589,6 +590,72 @@
   [path (some-> name clojure.core/name)])
 
 
+(defn- installed-source
+  [ctx]
+  (or (:stock-source ctx) (:stock-application-source ctx)))
+
+
+(defn- composition?
+  [row]
+  (boolean (and (:input-type-fn-id row) (seq (:parent-ids row)))))
+
+
+(defn- installed-view
+  [{:keys [storage execute-guard] :as ctx} owners]
+  (assert-authenticated!)
+  (let [frozen (view/collect-roots storage owners (tenancy/browser-source-policy storage))]
+    ;; The legacy envelope may infer :args from field declarations alone.
+    ;; Only a stored binding is evidence of a conflicting live body.
+    (when (legacy-body? storage owners)
+      (reject! :mixed-export-body))
+    (when execute-guard
+      (doseq [id (distinct (keep :ref-fn-id (vals (:bindings frozen))))] (execute-guard ctx id)))
+    frozen))
+
+
+(defn verify-skipped-definitions!
+  "On the target branch, verify the supplied installed compositions and
+   their full dependency closure before adoption, sync or pruning. The
+   ordinary ownership predicate stays pure and applies to legacy defs too."
+  [ctx storage definitions]
+  (when (nil? definitions) (reject! :missing-stock-source-definitions))
+  (let [catalog (installed-source ctx)
+        claimed (keep (fn [{:keys [namespace name] :as definition}]
+                        (let [id (ids/fn-id namespace name)]
+                          (when (owned/owned-fn-id? id)
+                            (cond
+                              (composition? (get-in catalog [:fns id])) [id definition]
+                              (structured-definition? definition) (reject! :unverified-stock-body)))))
+                      definitions)]
+    (when (seq claimed)
+      (browser-source/with-read-snapshot
+        storage
+        (fn [snapshot]
+          (let [frozen (installed-view (assoc ctx :storage snapshot) (mapv first claimed))
+                paths (ns-path/path-map (browser-source/collect-namespaces snapshot {:fns (vals (:fns frozen))}))]
+            (codec/verify-stock! catalog frozen paths (mapv second claimed))))))))
+
+
+(defn export-stock-definitions
+  "Replace the installed compositions in an authorized mixed graph. The
+   entire reachable closure must be visible and attested by the installer."
+  [ctx definitions fn-rows paths]
+  (let [catalog (installed-source ctx)
+        owners (into [] (filter #(composition? (get-in catalog [:fns %]))) (map :id fn-rows))]
+    (if (empty? owners)
+      definitions
+      (let [frozen (installed-view ctx owners)
+            visible (set (map :id fn-rows))
+            _ (when-not (every? visible (keys (:fns frozen))) (reject! :incomplete-export-graph))
+            bodies (codec/stock-bodies catalog frozen paths)
+            replacements (into {} (map (juxt definition-key identity)) bodies)
+            occurrences (group-by definition-key definitions)]
+        (when-not (and (= (count replacements) (count owners))
+                       (every? #(= 1 (count (occurrences %))) (keys replacements)))
+          (reject! :ambiguous-export-owner))
+        (mapv #(get replacements (definition-key %) %) definitions)))))
+
+
 (defn- export-whole-batch
   [ctx paths definitions graph-owners entries]
   (let [owners (into {}
@@ -605,13 +672,20 @@
   "Encode authorable structured children in an already authorized graph snapshot.
    The caller supplies the same visible rows used to build the legacy envelope."
   [ctx definitions fn-rows paths]
-  (let [primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
+  (let [definitions (export-stock-definitions ctx definitions fn-rows paths)
+        primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
         authorable (filterv (fn [{:keys [id parent-ids input-type-fn-id]}]
                               (and input-type-fn-id (= 1 (count parent-ids))
-                                   (= input-type-fn-id (primitive-types (first parent-ids)))
+                                   (= input-type-fn-id (get primitive-types (first parent-ids)))
                                    (not (owned/owned-fn-id? id))))
                             fn-rows)
         graph-owners (into #{} (map :id) authorable)
+        catalog (installed-source ctx)
+        _ (doseq [{:keys [id] :as row} fn-rows
+                  :when (composition? row)]
+            (when-not (or (graph-owners id)
+                          (and (owned/owned-fn-id? id) (composition? (get-in catalog [:fns id]))))
+              (reject! :unsupported-export-owner)))
         visible-owners (group-by (fn [{:keys [namespace-id name]}] [(paths namespace-id) name]) authorable)
         definitions-by-name (group-by definition-key definitions)
         namespaces (group-by (comp first key) visible-owners)

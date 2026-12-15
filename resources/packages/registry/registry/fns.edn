@@ -3305,6 +3305,14 @@
    :return-type [:list :text]
    :effects #{:db}}
 
+  {:name :_adopt-verified-bundle-identities!
+   :description "Verify installed bodies on the target branch before adopting any incoming user identities."
+   :args {:branch-id {:type :uuid :description "Target branch."}
+          :fn-defs {:type [:list :keyword-map] :description "The defs about to sync."}
+          :source-fn-defs {:type [:list :keyword-map] :description "All incoming definitions, including package bodies to verify before adoption."}}
+   :return-type [:list :text]
+   :effects #{:db}}
+
   {:name :prune-bundle-scope!
    :description "Snapshot semantics on branch `:branch-id`: tombstone the deterministic-id fns of the bundle's namespaces that `:fn-defs` no longer contains (a still-referenced one is kept + reported), and invalidate what went away on that branch. Returns `{:pruned [names] :kept-referenced [names]}`."
    :args {:branch-id {:type :uuid :description "Target branch."}
@@ -3348,8 +3356,8 @@
    :args {:fn-defs {:parent :filter :args {:pred :_imp-def-not-owned? :coll :_imp-defs}}}}
 
   {:name :_imp-adopted
-   :parent :adopt-bundle-identities!
-   :args {:branch-id :_imp-branch-id :fn-defs :_imp-wanted}}
+   :parent :_adopt-verified-bundle-identities!
+   :args {:branch-id :_imp-branch-id :fn-defs :_imp-wanted :source-fn-defs :_imp-defs}}
 
   {:name :_imp-synced
    :description "Adopt THEN sync (the adoption must land first — it frees the canonical ids the sync writes)."

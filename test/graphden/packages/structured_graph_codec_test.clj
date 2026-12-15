@@ -1,0 +1,188 @@
+(ns graphden.packages.structured-graph-codec-test
+  (:require
+    [clojure.edn :as edn]
+    [clojure.test :refer [deftest is testing]]
+    [graphden.auth.provider :as auth]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.context :as context]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.list-records :as lists]
+    [graphden.input.migration :as migration]
+    [graphden.input.stock-source :as stock]
+    [graphden.packages.export :as export]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.wire :as wire]
+    [graphden.packages.structured-bundle :as structured]
+    [graphden.packages.structured-graph-codec :as codec]
+    [graphden.storage.remote.core :as remote]))
+
+
+(def ^:private module-path "demo@v2")
+(def ^:private module-id (random-uuid))
+(def ^:private paths {module-id module-path})
+(def ^:private root (ids/fn-id module-path :root))
+(def ^:private source (ids/fn-id module-path :source))
+(def ^:private consumer (ids/fn-id module-path :consumer))
+(def ^:private field (ids/slot-id root :value))
+(def ^:private source-binding (ids/binding-id source field))
+(def ^:private link (ids/binding-id consumer field))
+
+
+(defn- member
+  [input slot position]
+  {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot :position position})
+
+
+(defn- graph
+  []
+  (let [input (migration/input-type-record {:id root})
+        owner (fn [id name parents]
+                {:id id :namespace-id module-id :name name :input-type-fn-id (:id input) :parent-ids parents})]
+    {:fn [(owner root "root" []) (owner source "source" [root]) (owner consumer "consumer" [root]) input]
+     :slot [{:id field :name "value" :type-fn-id (ids/primitive-fn-id :text) :required true}]
+     :fn-slot [(member (:id input) field 0)]
+     :input-binding [{:id source-binding :fn-id source :scope-path [] :target-path [field]
+                      :expression-kind "value" :value-present true :value "Ada"}
+                     {:id link :fn-id consumer :scope-path [] :target-path [field]
+                      :expression-kind "ref" :value-present false :ref-fn-id source}]}))
+
+
+(defn- frozen
+  [data]
+  (let [index #(into {} (map (juxt :id identity)) (data %))]
+    (context/build-context {:fns (index :fn) :fields (index :slot)
+                            :members (group-by :fn-id (:fn-slot data)) :bindings (index :input-binding)})))
+
+
+(defn- catalog
+  [data]
+  (stock/bind-catalog {} (assoc data :branch (random-uuid))))
+
+
+(defn- round-trip
+  [definitions]
+  (:fns (edn/read-string {:readers wire/wire-readers}
+                         (pr-str (wire/encode-unreadable-kws {:fns definitions})))))
+
+
+(deftest owned-bodies-are-compared-before-skip
+  (let [installed (catalog (graph))
+        resolved (frozen (graph))
+        owners [source consumer]
+        defs (round-trip (mapv #(codec/checked-body resolved paths %) owners))
+        verify #(codec/verify-stock! installed %1 paths %2)]
+    (is (= [{:value [:value "Ada"]} {:value [:ref (keyword module-path "source")]}] (mapv :bind defs)))
+    (is (true? (verify resolved (vec (reverse defs)))))
+    (testing "a matching identity cannot cover a missing or altered body"
+      (doseq [changed [(pop defs) (conj defs (first defs)) (update defs 0 dissoc :bind)
+                       (assoc-in defs [0 :bind :value] [:value nil])
+                       (assoc-in defs [1 :bind :value] [:ref (keyword module-path "consumer")])
+                       (assoc-in defs [1 :name] 123)
+                       (assoc-in defs [1 :args] {})]]
+        (is (thrown? clojure.lang.ExceptionInfo (verify resolved changed)))))
+    (testing "a matching wire payload and database mutation cannot replace the independent catalog"
+      (let [changed (assoc-in resolved [:bindings source-binding :value] "Bea")]
+        (is (thrown? clojure.lang.ExceptionInfo (verify changed (assoc-in defs [0 :bind :value] [:value "Bea"])))))
+      (is (thrown? clojure.lang.ExceptionInfo (verify (update resolved :bindings dissoc link) defs))))))
+
+
+(deftest require-explicit-representation-of-every-row
+  (let [resolved (frozen (graph))]
+    (doseq [mutation [{:terminal true} {:resolver-fn-id (random-uuid)}
+                      {:expression-kind nil :value-present false :value nil}
+                      {:scope-path [(random-uuid)]}]]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (codec/checked-body (update-in resolved [:bindings source-binding] merge mutation) paths source))))))
+
+
+(deftest vault-resolvers-and-secret-markers-never-enter-portable-bindings
+  (let [resolved (frozen (graph))
+        secret (random-uuid)
+        hidden (-> resolved
+                   (assoc-in [:type-bodies secret] [:secret :text])
+                   (assoc-in [:fields field :type-fn-id] secret))
+        resolver (assoc-in resolved [:bindings source-binding :resolver-fn-id] (random-uuid))]
+    (doseq [snapshot [resolver hidden]]
+      (is (= :concealed-export-binding
+             (try
+               (codec/checked-body snapshot paths source)
+               (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
+
+
+(deftest list-constructor-retains-rich-type-and-physical-identity
+  (let [fragment (merge (builder/origin source field)
+                        (builder/parse-fragment source-binding [:list-builder {:tail :append-only :items [[:value "Ada"]]}] {})
+                        {:resolved-identity? true})
+        list-type {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        records (lists/materialize-chain [fragment] list-type {})
+        data (-> (graph)
+                 (assoc-in [:slot 0 :type-fn-id] (:type-id list-type))
+                 (assoc :input-binding []))
+        data (reduce (fn [g row] (update g (:kind row) conj (dissoc row :kind))) data records)
+        snapshot (frozen data)
+        body (codec/checked-body snapshot paths source)]
+    (is (= [:list-builder {:tail :append-only :items [[:value "Ada"]]}] (get-in body [:bind :value])))
+    (is (true? (codec/verify-stock! (catalog data) snapshot paths [body (codec/checked-body snapshot paths consumer)])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/checked-body (update-in snapshot [:fns (:builder-id fragment) :constraint] pop) paths source)))))
+
+
+(defn- export-installed
+  [data installed]
+  (let [storage (remote/from-bundle data)
+        token (str (random-uuid))
+        ctx {:storage storage :stock-source installed :auth-provider (auth/single-token-provider token)}
+        request {:headers {"authorization" (str "Bearer " token)}}]
+    (principal/with-standalone-request ctx request
+                                       #(export/export-graph storage identity (partial structured/export-stock-definitions ctx)))))
+
+
+(deftest exporting-stock-still-requires-an-authenticated-reader
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Authentication required"
+        (structured/export-stock-definitions {:stock-source (catalog (graph))} [] (:fn (graph)) paths))))
+
+
+(deftest whole-graph-export-without-legacy-bindings
+  (let [data (-> (graph)
+                 (assoc :ns [{:id module-id :name module-path}])
+                 (update :fn conj {:id (ids/primitive-fn-id :text) :name "text" :parent-ids []}))
+        installed (catalog data)
+        definitions (round-trip (export-installed data installed))
+        bodies (filterv :bind definitions)]
+    (is (= #{:source :consumer :root} (set (map :name definitions))))
+    (is (true? (codec/verify-stock! installed (frozen data) paths bodies)))
+    (testing "a partial installation or a different installed identity cannot be exported"
+      (is (thrown? clojure.lang.ExceptionInfo (export-installed (update data :fn pop) installed)))
+      (is (thrown? clojure.lang.ExceptionInfo (export-installed (assoc-in data [:input-binding 0 :value] "Bea") installed))))
+    (testing "the same owner cannot have a live legacy body"
+      (let [row {:id source-binding :fn-id source :slot-id field :value "Ada"}]
+        (is (= :mixed-export-body
+               (try
+                 (export-installed (assoc data :binding [row]) installed)
+                 (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))))
+    (testing "even an independently installed body must be representable"
+      (doseq [unsupported [(assoc-in data [:input-binding 0 :terminal] true)
+                           (assoc-in data [:fn 1 :base-fn-id] root)
+                           (assoc-in data [:input-binding 0 :fn-id] root)]]
+        (is (thrown? clojure.lang.ExceptionInfo (export-installed unsupported (catalog unsupported))))))))
+
+
+(deftest physical-forwarding-identity-belongs-to-the-installation
+  (let [input (migration/input-type-record {:id consumer})
+        prefix (ids/slot-id consumer :prefix)
+        route {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [field]
+               :expression-kind "projection" :value-present false :projection-scope-path [] :projection-path [prefix]}
+        data (-> (graph)
+                 (assoc-in [:fn 2 :input-type-fn-id] (:id input))
+                 (update :fn conj input)
+                 (update :slot conj {:id prefix :name "prefix" :type-fn-id (ids/primitive-fn-id :text) :required true})
+                 (update :fn-slot conj (member (:id input) field 0) (member (:id input) prefix 1))
+                 (update :input-binding (fn [[_ edge]] [edge route])))
+        resolved (frozen data)
+        body (codec/checked-body resolved paths consumer)
+        installed (catalog data)
+        bodies [body (codec/checked-body resolved paths source)]]
+    (is (= [:project [:prefix]] (get-in body [:bind [:value :value]])))
+    (is (true? (codec/verify-stock! installed resolved paths bodies)))
+    (let [replaced (frozen (assoc-in data [:input-binding 1 :id] (random-uuid)))]
+      (is (thrown? clojure.lang.ExceptionInfo (codec/verify-stock! installed replaced paths bodies))))))

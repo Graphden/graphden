@@ -110,7 +110,7 @@
     ;; server-derived; the bundle filters / pick / store echo caller content.
     :semver-components :semver-satisfies? :_mirror-store-outcome :remote-auth-value
     :branch-by-name :_request-public-actor-facts :_create-request-branch :drop-orphan-anon-defs
-    :adopt-bundle-identities! :prune-bundle-scope!
+    :adopt-bundle-identities! :_adopt-verified-bundle-identities! :prune-bundle-scope! :_structured-export-fn-defs
     :current-instant :current-user-id :current-branch-name :loaded-packages
     :round :_marketplace-version-components :ui-pref-write! :ui-pref-compare-write! :_ui-pref-rows :url-encode
     ;; the origin's marketplace card — remote, server-derived data, not the
@@ -289,7 +289,7 @@
     :semver-components :semver-satisfies? :_package-materialization-facts
     ;; registry: the store / import filters echo caller content
     :_mirror-store-outcome :drop-orphan-anon-defs
-    :adopt-bundle-identities! :prune-bundle-scope!
+    :adopt-bundle-identities! :_adopt-verified-bundle-identities! :prune-bundle-scope! :_structured-export-fn-defs
     :server-call :abs :add :and :assert :assert-eq :assert-some :assoc :assoc-in :atom :blank? :byte-len :call-with :call :call-traced :with-heartbeat :with-graph-load-memo
     :call-noargs :call-noargs-traced :case :cell :coalesce :comp :concat :cond :conj :cons :const
     :constant-time-equal? :constantly :contains? :count :deref :dissoc :distinct :div :do :drop

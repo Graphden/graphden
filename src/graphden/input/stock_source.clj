@@ -86,6 +86,29 @@
            (reject!))))}))
 
 
+(defn verify-authorized!
+  "Compare an authorized closed read-view with the matching installer rows.
+   This check does not read storage, grant access or replace the viewer
+   policy. A primitive interface is reduced to its UUID by read-view."
+  [catalog {:keys [fns members fields bindings]}]
+  (when-not (and (instance? StockSource catalog)
+                 (= (set (keys fields)) (into #{} (map :slot-id) (mapcat val members)))
+                 (every? #(every? (fn [[id row]] (= id (:id row))) %) [fns fields bindings])
+                 (every? (fn [[id rows]] (every? #(= id (:fn-id %)) rows)) members))
+    (reject!))
+  (let [check (policy catalog)
+        verify! (::view/verify-rows! (meta check))]
+    (doseq [[id row] fns]
+      (if (= {:id id} row)
+        (let [installed (get-in catalog [:fns id])]
+          (when-not (and (stock-owner? installed) (contracts/bare-primitive-owner? installed))
+            (reject!)))
+        (check row)))
+    (verify! :fn-slot (keys fns) (mapcat val members))
+    (verify! :slot (keys fields) (vals fields))
+    (verify! :input-binding (keys fns) (vals bindings))))
+
+
 (defn with-snapshot
   "Use the installed catalog for server boot when configured. Personal source
    readers continue to obtain their own snapshot policy."

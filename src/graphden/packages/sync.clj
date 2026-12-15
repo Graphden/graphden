@@ -780,6 +780,8 @@
    `*tombstone-delete?* true` writes a `:deleted-at` version instead, so
    inherited AND branch-local removals both take effect.
 
+   Package-owned rows were deliberately skipped before sync and must
+   survive even when a user definition shares their namespace.
    Guards mirror `reconcile-moved-identities!`: `_anon-*` / anonymous
    shapes and random-id (editor-created) rows are never touched, and a
    row something still references is KEPT and reported instead of
@@ -807,6 +809,7 @@
                       :let [path (some-> (:namespace-id row) ns-path)]
                       :when (and (contains? bundle-namespaces path)
                                  (= (:id row) (records/fn-id path (keyword (:name row))))
+                                 (not (owned/owned-fn-id? (:id row)))
                                  (not (contains? expected (:id row))))]
                   row))
         {kept true pruned false}

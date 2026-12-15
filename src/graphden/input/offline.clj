@@ -58,6 +58,7 @@
     [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-test-selection :as test-selection]
     [graphden.input.offline-transport :as transport]
+    [graphden.input.offline-try-captures :as try-captures]
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
@@ -341,8 +342,15 @@
                          exported (registry-export/replay source publish-inputs original with-schema trusted)
                          previous (registry-publish/replay-previous-inputs source exported original with-schema trusted)
                          json (registry-publish/replay-json-mount source previous original with-schema trusted)
-                         panel (registry-publish/replay-panel-mount source json original with-schema trusted)]
-                     (registry-relays/replay source panel original with-schema trusted)))
+                         panel (registry-publish/replay-panel-mount source json original with-schema trusted)
+                         relayed (registry-relays/replay source panel original with-schema trusted)]
+                     (try-captures/replay source relayed original with-schema trusted
+                                          [(ids/fn-id "app.routes" :api-secrets-root)
+                                           (ids/fn-id "app.routes" :api-secret-delete)
+                                           (ids/fn-id "app.routes" :api-secret-inline-binding)
+                                           (ids/fn-id "app.routes" :api-secret-rotate-value)
+                                           (ids/fn-id "app.routes" :api-secret-binding-rotate)
+                                           (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -9,6 +9,7 @@
     [graphden.input.source-context :as source]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.source-rename :as rename]
+    [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.packages.native-abi :as abi]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -28,7 +29,7 @@
                                            (parse/parse-prepared-module prepared))]
     (into {} (keep (fn [[id signature]]
                      (when-let [impl (get-in natives [(:name signature) :impl])]
-                       [id {:signature signature :impl impl}])) signatures))))
+                       [id {:signature signature :impl impl}])) (rule-aliases/with-catalog signatures (:fn-defs packages))))))
 
 
 (defn- declared-links

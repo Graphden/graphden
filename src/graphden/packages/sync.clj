@@ -31,6 +31,7 @@
     [graphden.executor.registry.interface :as registry]
     [graphden.input.access :as input-access]
     [graphden.input.format :as input-format]
+    [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.loader :as pkg]
     [graphden.packages.owned :as owned]
@@ -374,9 +375,9 @@
 
 
 (defn- with-package-native-metadata
-  [info base-fn-defs primitives native-signatures]
+  [info {:keys [base-fn-defs fn-defs]} primitives native-signatures]
   (update info :base-fns vary-meta assoc
-          ::owned/native-signatures native-signatures
+          ::owned/native-signatures (rule-aliases/with-catalog native-signatures fn-defs)
           ::arithmetic/scalar-comparison (when (get-in primitives [:neq :in-place-definition])
                                            (:neq base-fn-defs))
           ::owned/list-implementations (when-let [modules (seq (keep :list-module (vals primitives)))]
@@ -395,7 +396,7 @@
         {:keys [native-signatures]} (registry-core/prepare-native-declarations!
                                       base-fn-defs all-name->id
                                       (checked-package-native-declarations primitives base-fns))]
-    (with-package-native-metadata info base-fn-defs primitives native-signatures)))
+    (with-package-native-metadata info packages primitives native-signatures)))
 
 
 (defn register-base-fns-from-packages!
@@ -427,7 +428,7 @@
              written (sync-package-bases! storage base-fn-defs ns-id-map all-name->id base-fns primitives)]
          ;; A writer can remap anonymous type identities to an existing row.
          (owned/record-owned-ids! (::fn-core/written-fn-ids (meta written)))
-         (with-package-native-metadata (assoc info :ns-id-map ns-id-map) base-fn-defs primitives
+         (with-package-native-metadata (assoc info :ns-id-map ns-id-map) packages primitives
            (::registry-core/registered-signatures (meta written))))))))
 
 

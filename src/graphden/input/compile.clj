@@ -22,6 +22,7 @@
     [graphden.input.stored-reference-program :as reference-program]
     [graphden.input.stored-request-program :as request-program]
     [graphden.input.stored-route-scopes :as route-scopes]
+    [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.input.stored-value-program :as value-program]
     [graphden.input.type-expression-abi :as type-expression]
     [graphden.packages.records.ids :as ids]
@@ -120,22 +121,29 @@
       (mapv :name (get-in surface [:root :fields])))))
 
 
-(defn analyze-stored
-  "Resolve trusted implementations and check their frozen stored input."
+(defn- stored-analysis
   [ctx owner trusted]
-  (let [implementations (stored/resolve-closure ctx owner trusted)]
-    {:implementations implementations
+  (let [implementations (stored/resolve-closure ctx owner trusted)
+        ctx (rule-aliases/with-verified-aliases ctx implementations)]
+    {:context ctx
+     :implementations implementations
      :analysis (analysis/analyze-effective-input ctx owner {:implementations implementations
                                                             :reference-partitions (::route-scopes/partitions ctx)
                                                             :check-expression check/check-input-binding
                                                             :infer-signature check/infer-input-signature})}))
 
 
+(defn analyze-stored
+  "Resolve trusted implementations and check their frozen stored input."
+  [ctx owner trusted]
+  (dissoc (stored-analysis ctx owner trusted) :context))
+
+
 (defn- compile-stored-frame
   [ctx owner trusted prepared-request-carrier]
-  (let [{:keys [analysis implementations]} (analyze-stored ctx owner trusted)]
+  (let [{:keys [analysis implementations context]} (stored-analysis ctx owner trusted)]
     {:analysis analysis
-     :invoke (compile-named analysis {:context ctx :implementations implementations
+     :invoke (compile-named analysis {:context context :implementations implementations
                                       :detached-closures? true
                                       :prepared-request-carrier prepared-request-carrier})}))
 
@@ -167,6 +175,6 @@
                          (:private-field prepared) (conj (:private-field prepared)))
         prepared (or references prepared)
         compiled (compile-stored (cond-> (:context prepared) partitions (assoc ::route-scopes/partitions partitions))
-                                owner (:trusted prepared))
+                                 owner (:trusted prepared))
         leaked? (some #(private-fields (:origin-field-id %)) (vals (get-in compiled [:analysis :public-input :routes])))]
     (assoc (if leaked? (compile-stored frozen owner trusted) compiled) :trusted trusted)))

@@ -91,13 +91,30 @@ window.isNamespaceLoading = isNamespaceLoading;
 // re-renders (and re-invokes this) many times while a fetch is pending, e.g.
 // when several namespaces are expanded at once.
 const _nsFetchInFlight = new Map();
+// Every namespace projection scans the authorized graph. A reset invalidates
+// its result but cannot stop work already running on the server. Keep the
+// concurrency bound across resets and skip stale requests still in the queue.
+const _namespaceQueue = [];
+let _activeNamespaceLoads = 0;
+async function withNamespaceCapacity(load) {
+  if (_activeNamespaceLoads < 2) _activeNamespaceLoads++;
+  else await new Promise(resolve => _namespaceQueue.push(resolve));
+  try {
+    await load();
+  } finally {
+    if (_namespaceQueue.length) _namespaceQueue.shift()();
+    else _activeNamespaceLoads--;
+  }
+}
+
 async function loadNamespaceFns(nsId) {
   const key = nsId || '';
   const authEpoch = _graphAuthEpoch;
   const graphEpoch = _subtreeResetEpoch;
   if (_loadedNamespaceIds.has(key)) return;
   if (_nsFetchInFlight.has(key)) return _nsFetchInFlight.get(key);
-  const p = (async () => {
+  const p = withNamespaceCapacity(async () => {
+    if (authEpoch !== _graphAuthEpoch || graphEpoch !== _subtreeResetEpoch) return;
     const url = API.api_graph_entities + '?scope=namespace'
       + (nsId ? '&namespace-id=' + encodeURIComponent(nsId) : '');
     const r = await fetch(url);
@@ -108,7 +125,7 @@ async function loadNamespaceFns(nsId) {
     mergeKnownFns(payload.fns);
     _loadedNamespaceIds.add(key);
     syncKnownFnsIntoGraph();
-  })();
+  });
   _nsFetchInFlight.set(key, p);
   try { await p; } finally {
     if (_nsFetchInFlight.get(key) === p) _nsFetchInFlight.delete(key);

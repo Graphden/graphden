@@ -237,6 +237,29 @@ function racingRoutes(ctxRef, typesBody) {
     assert(renders === 0, 'management surface routing does not render the canvas fallback');
   }
 
+  {
+    const pending = [];
+    const b = boot({routes: url => url.includes('scope=namespace')
+      ? new Promise(resolve => pending.push(resolve)) : json(url.includes('scope=tree') ? TREE : {})});
+    b.ctx.location.hash = '';
+    await b.ctx.loadGraphData();
+    const first = b.ctx.loadNamespaceFns('a');
+    const second = b.ctx.loadNamespaceFns('b');
+    const stale = b.ctx.loadNamespaceFns('c');
+    assert(pending.length === 2, 'expanded namespaces have bounded concurrency');
+    await b.ctx.loadGraphData();
+    const fresh = b.ctx.loadNamespaceFns('a');
+    assert(pending.length === 2, 'reset does not free capacity occupied on the server');
+    pending[0](json({fns: [{id: 'obsolete'}]}));
+    await Promise.all([first, stale]);
+    assert(pending.length === 3, 'obsolete queued request skipped and current request admitted');
+    pending[1](json({}, 500));
+    pending[2](json({fns: [{id: 'current'}]}));
+    await Promise.all([second, fresh]);
+    assert(vm.runInContext('graphData.fns.length === 1 && lookups.fnMap.has("current")', b.ctx),
+      'only fresh namespace rows survive a mutation');
+  }
+
   for (const which of ['initGraph', 'loadGraphData']) {
     console.log(` ${which}: a namespace load landing mid-fetch survives; types installed`);
     const ref = {};

@@ -46,6 +46,11 @@
           argument (:name port)
           raw (get-in ctx [:bindings binding-id])
           stored (when raw (rows/normalize raw))
+          ;; Native equality accepts nil for a pair of aliases sharing
+          ;; the same open binder. Other generic arguments remain required.
+          equality? (and (= base-fn-id (ids/fn-id "core.logic" :equal?))
+                         (= [:equal? '{:a a :b a} :bool #{}] (mapv root-entry [:name :args :return :effects]))
+                         (= (:type field) (:type port)) (types/type-var? (:type port)))
           encoder? (and (= :data argument) (type-expression/encoder-source? implementation)
                         (= (:type-id field) (:type-override-fn-id stored))
                         (= (:type field) (:type port))
@@ -53,7 +58,7 @@
       (and (uuid? base-fn-id) (= base-fn-id (:fn-id root-entry))
            (= (:id port) (ids/slot-id base-fn-id argument))
            (= [(:id port)] (get argument-paths argument))
-           (accepts-absent-value? (get-in root-entry [:args argument]))
+           (or equality? (accepts-absent-value? (get-in root-entry [:args argument])))
            (some #{origin-fn-id} (:declaration-order node))
            (some #{base-fn-id} (:declaration-order node))
            (false? (get-in ctx [:fields (:id field) :required]))
@@ -63,7 +68,7 @@
            (= [origin-fn-id "projection" [] [(:id port)] [] [(:id field)]]
               ((juxt :fn-id :expression-kind :scope-path :target-path :projection-scope-path :projection-path) stored))
            (not-any? some? (map stored [:required :terminal]))
-           (or encoder? (and (nil? (:type-override-fn-id stored)) (accepts-absent-value? (:type port))))))))
+           (or encoder? (and (nil? (:type-override-fn-id stored)) (or equality? (accepts-absent-value? (:type port)))))))))
 
 
 (defn projection-links

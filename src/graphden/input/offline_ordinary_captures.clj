@@ -33,8 +33,7 @@
 (def ^:private address (juxt :fn-id :scope-path :target-path))
 
 
-(defn stable-value-readers
-  "Trace non-item value reads for omitted, supplied and nil arguments."
+(defn- stable-readers
   [reader-shape graph owner writer]
   (let [literal? (true? (:value-present writer))
         capture (fn [arguments]
@@ -45,7 +44,7 @@
                         reads (into #{} (comp (filter selected) (mapcat val)) (:readers-by-origin trace))
                         modes (into #{} (comp (filter selected) (mapcat val) (map :mode)) (:initializers trace))]
                     (when (and (:complete? trace) (seq reads) (or literal? (= #{:value} modes))
-                               (every? #(and (nil? (:item-id %)) (reader-shape graph %)) reads))
+                               (every? #(reader-shape graph %) reads))
                       reads)))
         accepted (:accepted (surface/surface-names owner graph))
         supplied (surface/translate-arguments (surface/surface-entries owner graph)
@@ -55,6 +54,12 @@
                (or (empty? supplied) (not-any? (comp seq :callbacks) absent)
                    (= absent (capture (update-vals supplied (constantly nil))))))
       absent)))
+
+
+(defn stable-value-readers
+  "Trace non-item value reads for omitted, supplied and nil arguments."
+  [reader-shape graph owner writer]
+  (stable-readers (fn [g r] (and (nil? (:item-id r)) (reader-shape g r))) graph owner writer))
 
 
 (defn- readers
@@ -838,6 +843,12 @@
     true))
 
 
+(defn stable-list-readers
+  "Include list operands only when the stored builder still reads the same physical cell."
+  [target graph owner writer]
+  (stable-readers (fn [g r] (and (seq (:uses r)) (exact-list-reader? target g r))) graph owner writer))
+
+
 (defn- mcp-result-reader
   [target envelope field graph owner writer]
   (let [entries (surface/surface-entries owner graph)
@@ -1084,8 +1095,9 @@
           {:edge (:id writer) :callback (:ref-id edge) :port (:slot-id edge) :parameter parameter})))))
 
 
-(defn- empty-capture
-  [idx graph stamps {:keys [fn-id slot-id id] :as row}]
+(defn empty-port
+  "Recover an unoccupied declaration. The caller must prove its archived readers before installation."
+  [idx _graph stamps {:keys [fn-id slot-id id] :as row}]
   (let [name (get-in idx [:fields slot-id :name])
         input (get-in idx [:fns fn-id :input-type-fn-id])
         members (get-in idx [:members input])
@@ -1098,10 +1110,16 @@
                (= [fn-id [] [slot-id] nil false]
                   (mapv (get-in idx [:by-id id]) [:fn-id :scope-path :target-path :expression-kind :value-present]))
                (not-any? #(= name (get-in idx [:fields (:slot-id %) :name])) members))
-      (when-let [reader (direct-callback-reader graph fn-id slot-id (keyword name))]
-        {:owner fn-id :name name :writer id :stamp stamp :reads [] :reader reader :override (:type-override-fn-id row)
-         :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
-         :position (inc (reduce max -1 (keep :position members)))}))))
+      {:owner fn-id :name name :writer id :stamp stamp :reads [] :override (:type-override-fn-id row)
+       :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
+       :position (inc (reduce max -1 (keep :position members)))})))
+
+
+(defn- empty-capture
+  [idx graph stamps {:keys [fn-id slot-id] :as row}]
+  (when-let [port (empty-port idx graph stamps row)]
+    (when-let [reader (direct-callback-reader graph fn-id slot-id (keyword (:name port)))]
+      (assoc port :reader reader))))
 
 
 (defn- same-capture?

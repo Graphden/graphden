@@ -2282,6 +2282,9 @@
         expressions {source {:op :invoke}
                      address {:op :read :source source :enclosing-projection owner :enclosing-dependency-read? true}}]
     (is (= owner (enclosing analysis)))
+    (is (= root (#'ir/enclosing-dependency-source analysis address (assoc route :source [root [field]]))))
+    (is (nil? (#'ir/enclosing-dependency-source (assoc analysis ::ir/callback-scopes #{}) address
+                                               (assoc route :source [root [field]]))))
     (is (nil? (enclosing (assoc-in analysis [:dependencies 0 :mode] :graph-callable))))
     (is (nil? (#'ir/enclosing-dependency-source analysis address (assoc route :via callback-id))))
     (is (nil? (#'ir/enclosing-dependency-source analysis address (assoc-in route [:source 1] [(random-uuid)]))))

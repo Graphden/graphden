@@ -11,6 +11,7 @@
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-branch-inputs :as branch-inputs]
+    [graphden.input.offline-branch-popover :as branch-popover]
     [graphden.input.offline-branch-rows :as branch-rows]
     [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
@@ -432,8 +433,9 @@
                          shared (callback-maps/remove-redundant-callback-projections source rooted local)
                          revived (delete-guards/replay-revive source shared original with-schema trusted)
                          picker (type-picker/replay source revived original with-schema trusted)
-                         results (test-results/replay source picker original trusted)]
-                     (record-updates/replay source results original trusted)))
+                         results (test-results/replay source picker original trusted)
+                         updated (record-updates/replay source results original trusted)]
+                     (branch-popover/replay source updated original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

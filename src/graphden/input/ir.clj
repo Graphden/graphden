@@ -2250,7 +2250,9 @@
   (let [[scope source-field] source]
     (when (and (= :dependency-input role) (= address from) (= field source-field)
                (uuid? via) (= via (peek path))
-               (enclosing-read-scope (::callback-scopes analysis) reader scope)
+               (or (enclosing-read-scope (::callback-scopes analysis) reader scope)
+                   (and (= scope (:root-scope analysis)) (ancestor-scope? scope reader)
+                        (enclosing-callback (::callback-scopes analysis) reader)))
                (some #(= [:value via reader] ((juxt :mode :binding-id :to) %)) (:dependencies analysis)))
       scope)))
 

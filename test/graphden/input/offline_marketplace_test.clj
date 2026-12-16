@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-marketplace :as market]
+    [graphden.input.offline-marketplace-cards :as cards]
     [graphden.input.source-env-routes :as routes]))
 
 
@@ -27,3 +28,16 @@
       (is (= #{reader} (#'market/package-reads {} owner))))
     (with-redefs [routes/origin-cell-index (fn [g i params] (trace g i (if (:pkg-name params) params {})))]
       (is (thrown? clojure.lang.ExceptionInfo (#'market/package-reads {} owner))))))
+
+
+(deftest group-port-covers-every-occurrence-without-conflating-their-identities
+  (let [[owner carrier edge a b field] (repeatedly 6 random-uuid)
+        reads [[[edge a] [field]] [[edge b] [field]]]
+        propose #(#'cards/port owner carrier % reads)
+        {:keys [slot member rows]} (propose :item)]
+    (is (= (:id slot) (:slot-id member)))
+    (is (= carrier (:fn-id member)))
+    (is (= reads (mapv (juxt :scope-path :target-path) rows)))
+    (is (= [[(:id slot)] [(:id slot)]] (mapv :projection-path rows)))
+    (is (= 2 (count (set (map :id rows)))))
+    (is (not= (:id slot) (get-in (propose :value) [:slot :id])))))

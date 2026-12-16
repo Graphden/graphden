@@ -52,6 +52,7 @@
     [graphden.input.offline-nested-aliases :as nested-aliases]
     [graphden.input.offline-operand-domains :as operand-domains]
     [graphden.input.offline-marketplace :as marketplace]
+    [graphden.input.offline-marketplace-cards :as marketplace-cards]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
     [graphden.input.offline-paired-lists :as paired-lists]
     [graphden.input.offline-parser-wrappers :as parser-wrappers]
@@ -456,8 +457,9 @@
                                                        #{(ids/fn-id "app.routes" :api-secret-delete)} true)
                          routers (router-inputs/replay source mounted original with-schema trusted)
                          components (component-inputs/replay source routers original with-schema trusted)
-                         styles (stylesheet/replay source components original with-schema trusted)]
-                     (marketplace/replay source styles original with-schema trusted)))
+                         styles (stylesheet/replay source components original with-schema trusted)
+                         reviews (marketplace/replay source styles original with-schema trusted)]
+                     (marketplace-cards/replay source reviews original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

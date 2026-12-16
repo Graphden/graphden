@@ -332,6 +332,11 @@
                (validatable-type? expected))
           expected
 
+          ;; Preserve the key check when a general map feeds a text-keyed port.
+          (and (= [:map :text :any] expected (:expected-type binding))
+               (= [:map :any :any] actual))
+          expected
+
           ;; These checks inspect keys without realizing any dictionary values.
           (and (= expected (:expected-type binding))
                (or (= actual expected) (= #{:null actual} (set (types/union-members expected))))
@@ -726,9 +731,26 @@
         (mapped-records/->ComputedElements (types/list-elem expected))))))
 
 
+(defn- projected-empty-map?
+  [analysis [scope :as address] expected]
+  (let [bindings (get-in analysis [:scopes (second scope) :bindings])
+        {:keys [expression reference expected-type]} (bindings address)
+        [owner path :as source] (:source reference)
+        literal (bindings source)]
+    (and (= scope owner) (= :projection (:mode reference))
+         (= {:kind :projection :scope owner :path path} expression)
+         (= :empty-map (:actual-type reference) (get-in literal [:reference :actual-type]))
+         (= expected expected-type (:expected-type literal))
+         (= :literal (get-in literal [:reference :mode]))
+         (= {:kind :value :value {}} (:expression literal)))))
+
+
 (defn- field-read-type
   [analysis [[_ scope] :as address] expected op]
   (or (lookup-abi/declared-jsonb-read analysis address expected op)
+      (when (and (= :read op) (= [:map :text :any] expected)
+                 (projected-empty-map? analysis address expected))
+        expected)
       (hiccup-tail-type analysis address expected op)
       (generated-merge-read analysis address expected op)
       (when (and (= :invoke op) (= expected (hiccup-children-type analysis address))

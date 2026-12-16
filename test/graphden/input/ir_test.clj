@@ -2582,3 +2582,39 @@
     (is (not (proof graph untrusted result)))
     (is (not (proof (assoc-in graph [:scopes [edge] :signature-source] untrusted) abi result)))
     (is (not (proof (assoc-in graph [:scopes [edge] :signature-source] untrusted) untrusted result)))))
+
+
+(deftest projected-empty-dictionary-keeps-the-key-type-of-its-own-literal
+  (let [[owner alias field] (repeatedly 3 random-uuid)
+        scope [owner []]
+        address [scope [field]]
+        source [scope [alias]]
+        expected [:map :text :any]
+        projected {:expression {:kind :projection :scope scope :path [alias]}
+                   :reference {:mode :projection :source source :actual-type :empty-map}
+                   :expected-type expected}
+        literal {:expression {:kind :value :value {}}
+                 :reference {:mode :literal :actual-type :empty-map} :expected-type expected}
+        checked (fn [a b]
+                  (#'ir/projected-empty-map? {:scopes {[] {:bindings {source a address b}}}} address expected))]
+    (is (checked literal projected))
+    (is (not (checked (assoc-in literal [:expression :value] {:a 1}) projected)))
+    (is (not (checked (assoc literal :expected-type :any) projected)))
+    (is (not (checked literal (assoc-in projected [:reference :mode] :value))))))
+
+
+(deftest computed-general-dictionaries-check-text-keys-at-the-reader
+  (let [[owner edge field target] (repeatedly 4 random-uuid)
+        scope [owner []]
+        address [scope [field]]
+        actual [:map :any :any]
+        expected [:map :text :any]
+        binding {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type expected
+                 :reference {:mode :value :actual-type actual}}
+        graph {:scopes {[] {:bindings {address binding}} [edge] {:fn-id target :signature {:return actual}}}}
+        cell {:op :invoke :type expected :scope [owner [edge]] :target-id target :binding-id edge}
+        check (#'ir/shallow-invocation-read graph {address cell} {} address expected)]
+    (is (= expected check))
+    (is (= {"a" 1} (validator/validate! check {"a" 1})))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check {:a 1})))
+    (is (nil? (#'ir/shallow-invocation-read graph {address (assoc cell :binding-id (random-uuid))} {} address expected)))))

@@ -146,7 +146,7 @@
 
 
 (defn list-parameter-entry
-  "Find the protected supplied parameter cell for a filter's declared list.
+  "Find the supplied parameter cell that validates the incoming list element.
    The callback stays confined to this physical native input."
   [expressions scopes closures address collection element]
   (let [{:keys [parameters call-sites record-addresses]} (get closures address)
@@ -156,9 +156,11 @@
                (every? (fn [site]
                          (let [cell (expressions (:address site))]
                            (and (= (first parameters) (:name site)) (= :supplied (:op cell))
-                                (= element (:type cell)) (not (:optional-native-read? cell)))))
+                                (or (= element (:type cell)) (and (= :uuid element) (= :any (:type cell))))
+                                (not (:optional-native-read? cell)))))
                        call-sites))
-      (:address (first call-sites)))))
+      (some (fn [{:keys [address]}] (when (= element (:type (expressions address))) address))
+            call-sites))))
 
 
 (defn- filter-entry-cell

@@ -101,6 +101,7 @@
 
 (def ^:private entity-read (ids/fn-id "web.crud" :get-entity))
 (def ^:private execution-read (ids/fn-id "app.execution" :_execution-read-facts))
+(def ^:private overview-method (ids/fn-id "app.editor" :_partial-inspector-overview-handler))
 (def ^:private execution-method (ids/fn-id "app.editor" :_partial-execute-result-handler))
 (def ^:private history-method (ids/fn-id "app.editor" :_partial-execute-history-handler))
 (def ^:private history-route (ids/fn-id "app.routes" :partial-execute-history))
@@ -145,17 +146,22 @@
           (vals closures))))
 
 
-(defn- execution-request-anchors
-  [{:keys [closures expressions]}]
+(defn- method-request-anchors
+  [{:keys [closures expressions]} method]
   (into {}
         (mapcat (fn [[address {:keys [call-sites parameters returned-route-method?]}]]
                   (when (and returned-route-method? (= [:request] parameters)
-                             (= execution-method (:target-id (expressions address)))
+                             (= method (:target-id (expressions address)))
                              (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites))
                     (let [readers (sort (map :address call-sites))]
                       (when-let [anchor (first readers)]
                         (map #(vector % anchor) readers))))))
         closures))
+
+
+(defn- execution-request-anchors
+  [plan]
+  (method-request-anchors plan execution-method))
 
 
 (defn- history-request-anchors
@@ -300,7 +306,9 @@
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
-  (let [entity-anchors (request-anchors closures)
+  (let [entity-anchors (merge (request-anchors closures)
+                              (when (= (ids/fn-id "app.routes" :partial-inspector-overview) (:fn-id analysis))
+                                (method-request-anchors plan overview-method)))
         execution-anchors (execution-request-anchors plan)
         history-anchors (history-request-anchors plan analysis)
         usage-reads (usage-read-keys plan analysis)

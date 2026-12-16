@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.callback-input :as callback]
     [graphden.input.compile :as stored]
     [graphden.input.context :as context]
     [graphden.input.hof-contracts :as hof]
@@ -73,3 +74,17 @@
                    (try (run bad) nil (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))))
             (is (= 1 @calls))
             (is (zero? @tail))))))))
+
+
+(deftest uuid-entry-uses-a-typed-reader-even-when-the-opaque-reader-comes-first
+  (let [[opaque typed address collection] (repeatedly 4 random-uuid)
+        sites [{:address opaque :name :item} {:address typed :name :item}]
+        cells {typed {:op :supplied :type :uuid} opaque {:op :supplied :type :any}}
+        entry (fn [expressions]
+                (callback/list-parameter-entry expressions {} {address {:parameters [:item] :call-sites sites}}
+                                               address collection :uuid))]
+    (is (= typed (entry cells)))
+    (is (nil? (entry (assoc-in cells [typed :type] :any))))
+    (is (nil? (entry (assoc-in cells [opaque :type] :text))))
+    (is (nil? (entry (assoc-in cells [typed :optional-native-read?] true))))
+    (is (nil? (entry (assoc cells :alias {:op :read :source collection}))))))

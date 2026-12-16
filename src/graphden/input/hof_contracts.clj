@@ -68,6 +68,17 @@
           (types/subtype? actual configured)
           {:type configured :contracts #{left right}}
 
+          ;; A parent identifier can be used both as a typed lookup key and
+          ;; as opaque stack data. Check it once before either reader runs.
+          (and (= :map name) (= :any (get (types/fn-args configured) :item))
+               (= :uuid element) (= [element] (vals (types/fn-args actual)))
+               (let [typed? #(authored-list-site? graph target (first params) element %)]
+                 (and (some typed? (:call-sites plan))
+                      (every? #(or (typed? %) (authored-list-site? graph target (first params) :any %))
+                              (:call-sites plan)))))
+          {:type alternate :contracts #{left right} :guard element
+           :collection [scope (get-in source [:argument-paths :coll])]}
+
           ;; The filter passes one original item to its compiled predicate.
           ;; Its declared parameter cell can check a dynamic item on entry.
           (and (= :filter name) (= :any (get (types/fn-args configured) :item))

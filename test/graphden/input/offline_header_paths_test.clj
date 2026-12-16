@@ -68,3 +68,19 @@
             stamp (some #(when (= slot (:slot-id %)) %) (:fn-slot-version source))
             changed (update source :fn-slot-version conj (assoc stamp :id (random-uuid)))]
         (is (= plan (headers/replay changed plan history trusted)))))))
+
+
+(deftest inherited-probe-requires-the-actual-lookup-and-its-original-source
+  (let [owner (random-uuid)
+        [edge field input other] (repeatedly 4 random-uuid)
+        address [[owner [edge]] [field]]
+        expected {field input}
+        analysis {:status :checked
+                  :scopes {[edge] {:bindings {address {:origin-fn-id (id :header-get)}}}}
+                  :projections [{:from address :source [[owner []] [input]]}]}
+        verified? #(headers/inherited-readers? % owner expected)]
+    (is (verified? analysis))
+    (is (not (verified? (assoc-in analysis [:projections 0 :source] [[owner []] [other]]))))
+    (is (not (verified? (assoc-in analysis [:scopes [edge] :bindings address :origin-fn-id] other))))
+    (is (not (verified? (assoc analysis :status :incomplete))))
+    (is (not (verified? (assoc analysis :projections []))))))

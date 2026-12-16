@@ -4,6 +4,7 @@
     [graphden.input.binding-domains :as domains]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-header-paths :as headers]
     [graphden.input.offline-inspector-lint-store :as store]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths]
@@ -305,7 +306,8 @@
                          (= ["value" true "if-none-match"] ((juxt :expression-kind :value-present :value) row))
                          (= [[headers-port] (ids/fn-id "web.ring-adapter" :ring-headers)]
                             ((juxt :target-path :ref-fn-id) headers-row))
-                         (= 3 (count reads)) (= (set (keys expected)) (set (map (comp first second) reads)))))
+                         (or (and (empty? reads) (headers/inherited-readers? analysis owner expected))
+                             (and (= 3 (count reads)) (= (set (keys expected)) (set (map (comp first second) reads)))))))
     {:generated
      (into []
            (mapcat (fn [[[owner scope] [field :as path]]]

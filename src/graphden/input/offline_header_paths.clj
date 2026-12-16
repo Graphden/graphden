@@ -9,7 +9,9 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.input.type-values :as type-values]
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (def ^:private lookup (ids/fn-id "web.http" :header-get))
@@ -105,20 +107,70 @@
           [row (ordinary/projection-version stamp row)])))))
 
 
+(def ^:private header-domain [:union :null [:map [:union :keyword :text] :text]])
+(def ^:private validator-value (ids/slot-id type-values/validator-id :value))
+
+
+(defn- checked-reader
+  "The outer lookup accepts a general map. Only its inner lowercase
+   probe requires nullable text headers. Validate at that use."
+  [functions bindings [row stamp :as pair]]
+  (let [{:keys [fn-id scope-path target-path id]} row
+        target (:ref-fn-id (bindings (peek scope-path)))
+        carrier (:input-type-fn-id (functions target))
+        domain (some #(when (= [(:field-id %)] target-path) (:type %))
+                     (receipt/entries (:constraint (functions carrier))))]
+    (if (and (= lookup fn-id) (= [headers] (:projection-path row)) (= header-domain domain))
+      (let [scope (conj scope-path id)
+            check (-> row (dissoc :projection-path :projection-scope-path)
+                      (assoc :expression-kind "ref" :ref-fn-id type-values/validator-id))
+            source (assoc row :scope-path scope :target-path [validator-value]
+                          :id (migration/derived-id :archived-header-source id))
+            literal {:fn-id lookup :scope-path scope :target-path [type-values/validator-field]
+                     :id (migration/derived-id :archived-header-type id)
+                     :expression-kind "value" :value-present true :value domain}]
+        (mapv #(vector % (ordinary/projection-version stamp %)) [check source literal]))
+      [pair])))
+
+
+(defn- reader-source
+  [analysis links [[owner scope] _ :as address]]
+  (or (links address)
+      (when-let [id (get-in analysis [:scopes scope :bindings address :binding-id])]
+        (let [child (conj scope id)]
+          (when (= type-values/validator-id (get-in analysis [:scopes child :fn-id]))
+            (links [[owner child] [validator-value]]))))))
+
+
+(defn inherited-readers?
+  "Check whether every requested lookup site already inherits a verified
+   projection from header-get, including the typed lowercase probe."
+  [analysis owner expected]
+  (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        found (for [[scope node] (:scopes analysis)
+                    [[_ [field :as path] :as address] binding] (:bindings node)
+                    :when (and (seq scope) (= 1 (count path)) (expected field) (= lookup (:origin-fn-id binding)))]
+                [field (reader-source analysis links address)])]
+    (and (= :checked (:status analysis))
+         (= (count expected) (count found))
+         (= (update-vals expected #(vector [owner []] [%])) (into {} found)))))
+
+
 (defn- checked?
   [target trusted {:keys [root owners paths]}]
   (every?
     (fn [owner]
       (let [a (:analysis (compile/analyze-stored (view/collect-frozen owner target) owner trusted))
-            links (into {} (map (juxt :from :source)) (:projections a))]
+            links (into {} (map (juxt :from :source)) (:projections a))
+            source (partial reader-source a links)]
         (and (= :checked (:status a))
              (every? (fn [[field readers]]
                        (let [origin [[owner []] [(ids/slot-id root field)]]]
                          (every? (fn [[scope path]]
                                    (loop [at [[owner scope] path] seen #{}]
                                      (or (= at origin)
-                                         (and (links at) (not (seen at))
-                                              (recur (links at) (conj seen at)))))) readers)))
+                                         (when-let [next (and (not (seen at)) (source at))]
+                                           (recur next (conj seen at)))))) readers)))
                      paths))))
     owners))
 
@@ -127,18 +179,20 @@
   [source plan history trusted groups issues]
   (let [pairs (mapcat (fn [{:keys [paths] :as group}]
                         (mapcat #(project source history group %) (sort (keys paths)))) groups)
+        kinds [:fn :slot :fn-slot :input-binding :input-binding-version]
+        current (migration/target-snapshot (select-keys source kinds)
+                                           (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
+        index #(into {} (map (juxt :id identity)) (current %))
+        complete? (= 6 (count pairs))
+        pairs (mapcat (partial checked-reader (index :fn) (index :input-binding)) pairs)
         rows (mapv first pairs)
         versions (mapv second pairs)
         ids (set (map :id (concat rows versions)))
         address (fn [{:keys [fn-id scope-path target-path]}] [[fn-id scope-path] target-path])
         targets (set (map address rows))
-        kinds [:fn :slot :fn-slot :input-binding :input-binding-version]
-        current (migration/target-snapshot (select-keys source kinds)
-                                           (update-vals (select-keys plan [:changes :additions]) #(select-keys % kinds)))
-        index #(into {} (map (juxt :id identity)) (current %))
         target {:fns (index :fn) :fields (index :slot) :members (group-by :fn-id (:fn-slot current))
                 :bindings (group-by :fn-id (concat (:input-binding current) rows))}]
-    (when (and (= 6 (count rows) (count targets)) (= 12 (count ids))
+    (when (and complete? (#{6 8} (count rows)) (= (count rows) (count targets)) (= (* 2 (count rows)) (count ids))
                (not-any? #(or (targets (address %)) (ids (:id %))) (:input-binding current))
                (not-any? #(or (ids (:id %)) (ids (:input-binding-id %)) (targets (address %))) (:input-binding-version current))
                (not-any? #(contains? (get-in plan [:mapping :binding-origins]) %) targets)

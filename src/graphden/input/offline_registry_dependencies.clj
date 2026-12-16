@@ -4,9 +4,12 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-shared-readers :as shared]
     [graphden.input.offline-types :as offline-types]
     [graphden.input.persisted-type :as persisted]
     [graphden.input.read-view :as view]
@@ -225,3 +228,82 @@
                                                             ((juxt :code :entity :id) e))) %))
           plan))
       plan)))
+
+
+(def ^:private lookup (ids/fn-id "app.registry" :_anon-77360ac96318012a))
+(def ^:private selector (ids/fn-id "app.registry" :_anon-bb4e3d0cffbdf758))
+
+
+(defn- move-receipt
+  [member constraint]
+  (let [matches? #(= (str (:id member)) (nth % 2))
+        entry (one (filter matches? (second constraint)))]
+    (prove! (and (= (str present) (first entry)) (= 1 (:position member) (nth entry 3))))
+    (update constraint 1 #(mapv (fn [e] (if (matches? e) (assoc e 3 0) e)) %))))
+
+
+(defn- lookup-inputs
+  [idx graph]
+  (let [input (get-in idx [:fns lookup :input-type-fn-id])
+        member (fn [id] (one (filter #(= id (:slot-id %)) (get-in idx [:members input]))))
+        item (paths/slot idx lookup "item")
+        names (member present)
+        key (member item)
+        writer (paths/local-row idx lookup (get-in idx [:fields present :source-slot-id]))
+        outer (one (filter #(and (= lookup (get-in idx [:by-id (peek (:scope-path %)) :ref-fn-id]))
+                                 (= (:target-path writer) (:target-path %))) (get-in idx [:bindings selector])))]
+    (prove! (and (= [:present-names :item] (:names (surface/surface-names lookup graph)))
+                 (= 0 (:position key)) (= 1 (:position names))
+                 (= (:id writer) (get-in graph [:binding-by-fn-slot [lookup (one (:target-path writer))] :id]))
+                 (nil? (:expression-kind writer)) (not (:value-present writer))
+                 (= ["projection" (:scope-path outer) [present] false]
+                    (mapv outer [:expression-kind :projection-scope-path :projection-path :value-present]))))
+    (doseq [[label field] [[:present-names present] [:item item]]]
+      (let [reader (one (:readers (routes/supplied-reader-ownership graph lookup label)))]
+        (prove! (= [lookup field [] []] (mapv reader [:fn-id :slot-id :uses :callbacks])))))
+    {:input input :key (dissoc key :author-id :author-label) :names (dissoc names :author-id :author-label)
+     :writer (:id writer) :outer (dissoc outer :author-id :author-label)}))
+
+
+(defn- restore-lookup
+  [source plan {:keys [births cuts graph latest]} original trusted]
+  (let [idx (ordinary/index-target source plan)
+        birth (one (set (map births [lookup selector owner])))
+        {:keys [input key names writer outer] :as proof} (original #(lookup-inputs idx (graph latest)))
+        project #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [present])
+        order #(update % :constraint (partial move-receipt names))
+        candidate (-> (changes/install source (shared/prune plan [outer]) idx
+                                       [{:move [(:id key) [key 1]]} {:move [(:id names) [names 0]]}]
+                                       [lookup] :dependency-lookup)
+                      (update-in [:additions :input-binding] changes/revise :id writer project)
+                      (update-in [:additions :input-binding-version] changes/revise :input-binding-id writer project)
+                      (update-in [:additions :fn] changes/revise :id input order)
+                      (update-in [:additions :fn-version] changes/revise :fn-id input order))
+        before (revisions/structured-target-at source plan)
+        after (revisions/structured-target-at source candidate)]
+    (prove! (and (contains? cuts birth) (not-any? #(= (:id outer) (:id %)) (:binding source))
+                 (not-any? #(some #{(:id outer)} (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
+    (doseq [cut (subseq cuts >= birth)]
+      (let [current (ordinary/index-target (after cut) {})
+            prior (ordinary/index-target (before cut) {})
+            a (:analysis (compile/compile-stored (view/collect-frozen lookup current) lookup trusted))]
+        (prove! (and (= proof (original #(lookup-inputs prior (graph cut))))
+                     (= :checked (:status a))
+                     (= [:present-names :item] (mapv :name (get-in a [:public-input :root :fields])))
+                     (verified-input? current (graph cut) original trusted)))))
+    (update candidate :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn lookup]
+                                                          ((juxt :code :entity :id) e))) %))))
+
+
+(defn replay-lookup
+  "Keep the present-name set on the lookup's own typed row, including its archived order."
+  [source plan history original trusted]
+  (if (and (:graph history) (= 1 (count (:branch source)))
+           (some #(= [:rename-projection-required lookup] ((juxt :code :id) %)) (:exceptions plan)))
+    (try (restore-lookup source plan history original trusted)
+         (catch clojure.lang.ExceptionInfo error
+           (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
+                            "input" "types" "compile"} (some-> error ex-data :type namespace))
+             plan
+             (throw error))))
+    plan))

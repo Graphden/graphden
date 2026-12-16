@@ -29,3 +29,14 @@
     (is (= plan (export/replay-panel {} plan {} identity {})))
     (is (= plan (dependencies/verify-input {} plan {} identity {})))
     (is (= plan (update/verify-materialization {} plan {} identity {} {})))))
+
+
+(deftest set-receipt-moves-only-with-its-own-membership
+  (let [field @#'dependencies/present
+        member {:id (random-uuid) :position 1}
+        entry [(str field) (str (random-uuid)) (str (:id member)) 1 [:set :nullable-text]]
+        tag :graphden.input/field-types-v1
+        constraint [tag [entry]]]
+    (is (= [tag [(assoc entry 3 0)]] (#'dependencies/move-receipt member constraint)))
+    (doseq [changed [(assoc entry 0 (str (random-uuid))) (assoc entry 2 (str (random-uuid))) (assoc entry 3 0)]]
+      (is (thrown? clojure.lang.ExceptionInfo (#'dependencies/move-receipt member [tag [changed]]))))))

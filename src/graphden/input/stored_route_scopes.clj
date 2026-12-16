@@ -226,6 +226,45 @@
     (cleanup-partitions ctx owner)))
 
 
+(def ^:private filters
+  (mapv #(ids/fn-id "app.marketplace" %) [:_mkf-by-tag :_mkf-by-category :_mkf-by-mine]))
+
+
+(defn filter-partitions
+  "Each optional filter takes the prior stage either directly or through
+   the filtered arm. Bound the four occurrences below the search predicate
+   independently. Missing or divergent edges cannot authorize extra walks."
+  [{:keys [bindings fns]} owner]
+  (let [choice (ids/fn-id "core.logic" :if)
+        filter-id (ids/fn-id "core.hof" :filter)
+        edge (fn [id parent field]
+               (let [slot (ids/slot-id parent field)
+                     key (ids/binding-id id slot)
+                     row (bindings key)]
+                 (when (and row (= [parent] (get-in fns [id :parent-ids]))
+                            (= [id key "ref" [] [slot]]
+                               (mapv row [:fn-id :id :expression-kind :scope-path :target-path]))
+                            (uuid? (:ref-fn-id row)))
+                   row)))
+        start (edge owner filter-id :coll)]
+    (when (and start (= (first filters) (:ref-fn-id start)))
+      (reduce (fn [paths [stage prior]]
+                (let [direct (edge stage choice :then)
+                      arm (edge stage choice :else)
+                      nested (when arm (edge (:ref-fn-id arm) filter-id :coll))]
+                  (if (= prior (:ref-fn-id direct) (:ref-fn-id nested))
+                    (into #{} (mapcat #(vector (conj % (:id direct)) (conj % (:id arm) (:id nested)))) paths)
+                    (reduced nil))))
+              #{[(:id start)]} (partition 2 1 filters)))))
+
+
+(defn- owned-filter-partitions
+  [ctx owner]
+  (when (and (= [(ids/fn-id "core.hof" :filter)] (get-in ctx [:fns owner :parent-ids]))
+             (every? owned/owned-fn-id? (cons owner filters)))
+    (filter-partitions ctx owner)))
+
+
 (defn partitions
   "Keep the normal analysis bound for each authenticated method or tool occurrence."
   [ctx owner]
@@ -235,4 +274,5 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))
-    (or (crud-partitions ctx owner) (command-partitions ctx owner) (owned-cleanup-partitions ctx owner))))
+    (or (crud-partitions ctx owner) (command-partitions ctx owner) (owned-cleanup-partitions ctx owner)
+        (owned-filter-partitions ctx owner))))

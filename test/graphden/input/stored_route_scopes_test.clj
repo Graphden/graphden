@@ -29,3 +29,29 @@
       (is (nil? (scopes/partitions ctx (random-uuid)))))
     (with-redefs [owned/owned-fn-id? (disj ids lookup)]
       (is (nil? (scopes/partitions ctx data))))))
+
+
+(deftest optional-filters-must-converge-on-the-same-prior-stage
+  (let [[search tag-filter category-filter] (repeatedly 3 random-uuid)
+        [tag category mine] (map #(ids/fn-id "app.marketplace" %) [:_mkf-by-tag :_mkf-by-category :_mkf-by-mine])
+        choice (ids/fn-id "core.logic" :if)
+        filter-id (ids/fn-id "core.hof" :filter)
+        bases {search filter-id tag choice tag-filter filter-id category choice category-filter filter-id}
+        edge (fn [from field to]
+               (let [slot (ids/slot-id (bases from) field)]
+                 {:id (ids/binding-id from slot) :fn-id from :expression-kind "ref" :scope-path []
+                  :target-path [slot] :ref-fn-id to}))
+        rows [(edge search :coll tag)
+              (edge tag :then category) (edge tag :else tag-filter) (edge tag-filter :coll category)
+              (edge category :then mine) (edge category :else category-filter) (edge category-filter :coll mine)]
+        ctx {:fns (update-vals bases #(hash-map :parent-ids [%]))
+             :bindings (into {} (map (juxt :id identity)) rows)}
+        last-id (:id (peek rows))
+        owned-ids (conj (set (keys bases)) mine)]
+    (with-redefs [owned/owned-fn-id? owned-ids]
+      (is (= 4 (count (scopes/partitions ctx search))))
+      (is (nil? (scopes/partitions (update ctx :bindings dissoc last-id) search)))
+      (is (nil? (scopes/partitions (assoc-in ctx [:bindings last-id :ref-fn-id] tag) search)))
+      (is (nil? (scopes/partitions (assoc-in ctx [:bindings last-id :scope-path] [last-id]) search))))
+    (with-redefs [owned/owned-fn-id? (disj owned-ids mine)]
+      (is (nil? (scopes/partitions ctx search))))))

@@ -3,7 +3,9 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-marketplace :as market]
     [graphden.input.offline-marketplace-cards :as cards]
-    [graphden.input.source-env-routes :as routes]))
+    [graphden.input.offline-marketplace-filters :as filters]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest package-captures-must-reach-the-same-physical-input
@@ -41,3 +43,27 @@
     (is (= [[(:id slot)] [(:id slot)]] (mapv :projection-path rows)))
     (is (= 2 (count (set (map :id rows)))))
     (is (not= (:id slot) (get-in (propose :value) [:slot :id])))))
+
+
+(deftest inherited-query-reads-stop-at-the-new-input
+  (let [[owner child edge nested local field port id] (repeatedly 8 random-uuid)
+        param (ids/fn-id "app.marketplace" :_mkq-param)
+        inner {:fn-id param :expression-kind "projection" :scope-path [nested local] :target-path [field]
+               :projection-path [port] :projection-scope-path []}
+        outer (assoc inner :fn-id owner :id id :scope-path [edge nested local]
+                     :value-present false :projection-path [field])
+        index {:fields {field {:name "request"}} :bindings {param [inner]}
+               :by-id {edge {:ref-fn-id child} id outer} :fns {child {:parent-ids [param]}}}
+        moves #(#'filters/moves % port)
+        expected (assoc outer :scope-path [edge] :target-path [port])]
+    (is (= {id expected} (moves index)))
+    (is (thrown? clojure.lang.ExceptionInfo (moves (assoc-in index [:fns child :parent-ids] []))))
+    (is (thrown? clojure.lang.ExceptionInfo (moves (assoc-in index [:by-id id :projection-path] [port]))))
+    (is (thrown? clojure.lang.ExceptionInfo (moves (assoc-in index [:bindings child] [{:target-path [port]}]))))
+    (let [version (assoc outer :id (random-uuid) :input-binding-id id :change-revision 7)
+          plan {:additions {:input-binding [outer] :input-binding-version [version]}}
+          relocate #(#'filters/relocate % index (moves index))
+          changes (:additions (relocate plan))]
+      (is (= [expected] (:input-binding changes)))
+      (is (= [(assoc version :scope-path [edge] :target-path [port])] (:input-binding-version changes)))
+      (is (thrown? clojure.lang.ExceptionInfo (relocate (update-in plan [:additions :input-binding-version] conj version)))))))

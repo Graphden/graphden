@@ -64,14 +64,20 @@ and additive upgrade. Keep its raw storage handle rather than a versioning or
 tenancy wrapper. This API performs the conversion without starting the executor:
 
 ```clojure
-(require '[graphden.input.offline :as offline])
+(require '[clojure.java.io :as io]
+         '[graphden.input.artifact-edn :as artifact]
+         '[graphden.input.offline :as offline])
+
+(defn save-artifact! [path data]
+  (with-open [out (io/writer path :encoding "UTF-8")]
+    (artifact/write-one! out data)))
 
 ;; raw-storage is the initialized storage of the isolated copy.
 (def rehearsal (offline/artifact (offline/snapshot raw-storage)))
 (get-in rehearsal [:plan :exceptions])
-(spit "/private/rehearsal.edn" (offline/encode rehearsal))
+(save-artifact! "/private/rehearsal.edn" rehearsal)
 
-(def checked (offline/decode (slurp "/private/rehearsal.edn")))
+(def checked (artifact/read-one (io/reader "/private/rehearsal.edn" :encoding "UTF-8")))
 (offline/apply! raw-storage checked)   ; {:status :applied}
 (offline/apply! raw-storage checked)   ; {:status :already-applied}
 (offline/restore! raw-storage checked) ; {:status :restored}
@@ -79,7 +85,8 @@ tenancy wrapper. This API performs the conversion without starting the executor:
 
 Artifacts contain literal graph data and raw history; store them as private
 database backups. No repository fixture should contain an operator's snapshot.
-The EDN reader accepts exactly one form, rejects unknown tags and reader
+The writer streams rows directly to the file. The reader closes its input,
+accepts exactly one form, rejects unknown tags and reader
 evaluation, and preserves nanosecond timestamps with explicit tags.
 
 The plan contains `:changes`, `:additions`, and `:mapping`, with source and target
@@ -120,7 +127,7 @@ building the artifact. Keep the receipt private.
 ```clojure
 (require '[graphden.input.stock-catalog :as stock])
 (def receipt (stock/installation-receipt checked admission))
-(spit "/private/graphden-stock.edn" (offline/encode receipt) :encoding "UTF-8")
+(save-artifact! "/private/graphden-stock.edn" receipt)
 (stock/installation-digest receipt)
 ```
 
@@ -151,7 +158,7 @@ source snapshot and backup, then run the following against stopped storage.
 ```clojure
 (def installation (offline/install-stock! raw-storage source admission))
 (select-keys installation [:status :digest])
-(spit "/private/graphden-stock.edn" (offline/encode (:receipt installation)) :encoding "UTF-8")
+(save-artifact! "/private/graphden-stock.edn" (:receipt installation))
 ```
 
 Save `:artifact` privately for recovery. The installer builds its own plan,

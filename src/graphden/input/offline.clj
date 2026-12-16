@@ -2,7 +2,6 @@
   "Operator-only snapshot rehearsal. Use a stopped, isolated database copy.
    The artifact retains raw history; applying it never stamps new history."
   (:require
-    [clojure.walk :as walk]
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.input.access :as access]
     [graphden.input.artifact-edn :as artifact-edn]
@@ -153,11 +152,8 @@
     [graphden.versioning.storage.resolution :as resolution])
   (:import
     (java.io
-      StringReader)
-    (java.sql
-      Timestamp)
-    (java.time
-      Instant)
+      StringReader
+      StringWriter)
     (java.util
       IdentityHashMap)))
 
@@ -579,10 +575,9 @@
 (defn encode
   "Safe EDN retains Instant precision; reader evaluation is never enabled."
   [migration-artifact]
-  (migration/stable-edn (walk/postwalk #(cond
-                                          (instance? Timestamp %) (tagged-literal 'graphden/timestamp (str (Timestamp/.toInstant %)))
-                                          (instance? Instant %) (tagged-literal 'graphden/instant (str %))
-                                          :else %) migration-artifact)))
+  (let [out (StringWriter.)]
+    (artifact-edn/write-one! out migration-artifact)
+    (str out)))
 
 
 (defn decode

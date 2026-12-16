@@ -1,10 +1,14 @@
 (ns graphden.input.migration-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.migration :as migration]
     [graphden.input.offline :as offline]
     [graphden.packages.records.ids :as ids])
   (:import
+    (java.io
+      StringReader
+      StringWriter)
     (java.sql
       Timestamp)
     (java.time
@@ -140,3 +144,17 @@
       (is (= artifact (offline/artifact source)))
       (is (= encoded (offline/encode artifact)))
       (is (= origin (migration/derived-id :example [1 2 3]))))))
+
+
+(deftest streamed-installation-preserves-tagged-values-and-collection-shapes
+  (let [at (Instant/parse "2026-11-09T01:00:00.123456789Z")
+        timestamp (Timestamp/from at)
+        data {:catalog {:fn [{:at at :history (list timestamp nil false) :label "π\n\""}]}
+              :mapping {[(random-uuid) []] #{:alpha :beta}}}
+        out (StringWriter.)]
+    (binding [*print-length* 1 *print-level* 1 *print-meta* true *print-readably* false]
+      (artifact-edn/write-one! out data))
+    (let [read-back (artifact-edn/read-one (StringReader. (str out)))]
+      (is (= data read-back))
+      (is (list? (get-in read-back [:catalog :fn 0 :history])))
+      (is (= (migration/canonical-sha256 data) (migration/canonical-sha256 read-back))))))

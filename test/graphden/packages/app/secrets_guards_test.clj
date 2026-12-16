@@ -9,6 +9,7 @@
   (:require
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.crud.entities :as entities]
     [graphden.test-infra.golden-app :as ga]))
 
 
@@ -44,3 +45,16 @@
     (let [r (create-secret! {:name "my-secret" :path "kv/x" :value 42})]
       (is (false? (:ok r)))
       (is (= "Required field ':value' (string) is missing" (:error r))))))
+
+
+(deftest delete-rejects-a-malformed-id-before-reading-the-row
+  (let [lookups (atom [])
+        response (with-redefs [entities/get-entity
+                                (fn [entity id _] (swap! lookups conj [entity id]) nil)]
+                   (ga/exec-handler :delete-secret-handler
+                                    {:request-method :delete :uri "/api/secrets/invalid-id"
+                                     :path-params {:fn-id "invalid-id"} :headers {}}))]
+    (is (empty? @lookups))
+    (is (= 200 (:status response)))
+    (is (= {:ok false :reason "not-found" :error "Secret not found: invalid-id"}
+           (json/parse-string (:body response) true)))))

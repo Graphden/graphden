@@ -2,7 +2,7 @@
   "Preserve the optional fields of a checked execution trace response."
   (:require
     [graphden.input.list-read-domain :as domain]
-    [graphden.packages.owned :as owned]
+    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -37,7 +37,7 @@
           declarations [(owner (first address)) (owner outcome) (owner trace) (owner facts)]]
       (when (and (= [(mcp :_mcp-exec-result) (mcp :_mcp-exec-run-traced) (mcp :_mcp-exec-trace-rows) facts-id]
                     declarations)
-                 (every? owned/owned-fn-id? declarations)
+                 (every? package/known? declarations)
                  (assoc-key? analysis expressions scopes outcome :trace)
                  (assoc-key? analysis expressions scopes trace :rows)
                  (some #(domain/native? analysis scopes facts facts-id {:id [:union :null :uuid]} % #{:db})

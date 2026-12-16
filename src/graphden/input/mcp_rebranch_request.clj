@@ -4,7 +4,7 @@
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.metadata :as metadata]
-    [graphden.packages.owned :as owned]
+    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
 
@@ -78,7 +78,7 @@
            (= (mapv mcp [:_mcp-dispatch-rebranched :_mcp-rebranched-request :_mcp-rebranched-request-headed
                          :_mcp-rebranched-body :_mcp-arg-branch])
               declarations)
-           (every? owned/owned-fn-id? declarations)
+           (every? package/known? declarations)
            (= expected (:type (expressions address))
               (metadata/asserted-read-type node entry (get-in entry [:reference :actual-type])))
            (assoc-path? analysis expressions scopes body (owner body) [:body])

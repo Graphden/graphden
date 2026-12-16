@@ -4,6 +4,7 @@
     [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
+    [graphden.input.package-identity :as package]
     [graphden.input.rows :as input-rows]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
@@ -271,7 +272,7 @@
   [ctx owner]
   (if (= mcp-route owner)
     (try
-      (mcp-partitions ctx owned/owned-fn-id?)
+      (mcp-partitions ctx package/known?)
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))

@@ -1,8 +1,12 @@
 (ns graphden.input.offline-theme-create
   "Recover the theme template's shared destination, namespace path and JSON input."
   (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-form-aliases :as form]
+    [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -164,3 +168,63 @@
           plan
           (throw e))))
     plan))
+
+
+(defn- presence-read
+  [graph]
+  (let [entries (surface/surface-entries presence graph)
+        reads #(:readers (routes/supplied-reader-ownership graph presence %))
+        reader (one (reads :coll))
+        input (Object.)
+        coll (Object.)]
+    (prove! (and (= [:input :coll] (:names (surface/surface-names presence graph)))
+                 (= 2 (count (reads :input))) (some #{reader} (reads :input))))
+    (doseq [args [{:input input} {:input input :coll coll} {:input nil :coll coll} {:input input :coll nil}]]
+      (let [trace (routes/forwarding-origin-index graph presence (surface/translate-arguments entries args))
+            origin (:origin (one (filter #(= reader (:reader %)) (:reads trace))))]
+        (prove! (and (:complete? trace) (= :supplied (:kind origin))
+                     (identical? (get args :coll input) (:value origin))))))
+    [(:uses reader) [(:slot-id reader)]]))
+
+
+(defn- presence-inputs
+  [idx graph uses original _]
+  (let [[via target :as address] (scoped/replay-address uses (original #(presence-read graph)))
+        input (paths/slot idx presence "input")
+        type-id (get-in idx [:fns presence :input-type-fn-id])
+        alias (ids/slot-id presence :coll)
+        {:keys [selectors rows]} (form/two-selectors idx presence type-id input :coll)
+        record (one (:fn rows))
+        by-id (into {} (map (juxt :id identity)) (:slot rows))
+        members (filter #(= type-id (:fn-id %)) (:fn-slot rows))
+        slot-type (get-in idx [:fields (one target) :type-fn-id])
+        outer (one (filter #(= target (:target-path %)) (get-in idx [:bindings envelope])))
+        prefix (vec (drop-last (count via) (:scope-path outer)))
+        writer (dissoc outer :author-id :author-label)
+        source (paths/slot idx envelope "input")]
+    (prove! (and (= 6 (count members)) (= alias (:id (by-id alias))) (uuid? slot-type)
+                 (= (:anonymous-hash record) (get-in idx [:fns (:id record) :anonymous-hash]))
+                 (every? (fn [m]
+                           (let [field (:slot-id m)]
+                             (and (= (by-id field) (select-keys (get-in idx [:fields field]) (keys (by-id field))))
+                                  (some #(= (:id m) (:id %)) (get-in idx [:members (:id record)])))))
+                         (remove #(= type-id (:fn-id %)) (:fn-slot rows)))
+                 (= presence (get-in idx [:by-id (peek prefix) :ref-fn-id]))
+                 (= (:scope-path outer) (into prefix via))
+                 (callback/exact-projection-fallback? [] [source] outer)
+                 (some #(and (= prefix (:scope-path %)) (= [input] (:target-path %))
+                             (callback/exact-projection-fallback? [] [source] %)) (get-in idx [:bindings envelope]))))
+    [{:changes (into [{:rows (conj (:input-binding rows) (paths/project presence (second selectors) address))}]
+                    (map (fn [m] (let [field (:slot-id m)]
+                                   {:member m :slot (cond-> (by-id field) (= alias field) (assoc :type-fn-id slot-type))})))
+                    members)
+      :moves [{:move [writer (assoc writer :scope-path prefix :target-path [alias])]}]
+      :callers [envelope endpoint]}]))
+
+
+(defn replay-presence
+  "The map test uses input. The key lookup prefers coll, even for an explicit nil."
+  [source plan history original trusted]
+  (mounted/replay source plan history original trusted
+                  {:operations {presence true} :labels [:input :coll] :observe-at presence-inputs
+                   :version-kind :theme-key-input}))

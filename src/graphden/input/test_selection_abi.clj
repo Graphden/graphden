@@ -3,7 +3,7 @@
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.raw-ring-lookup :as raw-ring]
-    [graphden.packages.owned :as owned]
+    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -56,6 +56,6 @@
               raw (if fallback (second (projection-chain analysis expressions fallback)) terminal)
               target (:target-id (expressions raw))]
           (when (and (or (contains? reads address) (and fallback (= terminal address)))
-                     (getters target) (owned/owned-fn-id? target)
+                     (getters target) (package/known? target)
                      (request-field-read? analysis expressions scopes raw :fn-ids))
             :any))))))

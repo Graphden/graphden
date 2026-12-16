@@ -4,7 +4,7 @@
     [graphden.input.list-builder :as lists]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.migration :as migration]
-    [graphden.packages.owned :as owned]
+    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -136,7 +136,7 @@
   [{:keys [fn-id] :as graph} path implementations]
   (if-let [{:keys [address reads bundle]} (when (and (#{tool route} fn-id)
                                                    (= applied (get-in graph [:scopes path :fn-id]))
-                                                   (every? owned/owned-fn-id? [fn-id tool branch applied]))
+                                                   (every? package/known? [fn-id tool branch applied]))
                                             (branch-read graph path implementations))]
     (cond-> (-> graph
         (assoc-in [:scopes path :bindings address :guarded-read-type] :uuid)

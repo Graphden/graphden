@@ -33,6 +33,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
+    [graphden.input.offline-descriptor-state :as descriptor-state]
     [graphden.input.offline-function-versions :as function-versions]
     [graphden.input.offline-history-restore :as history-restore]
     [graphden.input.offline-inheritance-command :as inheritance-command]
@@ -80,6 +81,7 @@
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-export :as registry-export]
+    [graphden.input.offline-registry-remote :as registry-remote]
     [graphden.input.offline-registry-mirror :as registry-mirror]
     [graphden.input.offline-registry-hub :as registry-hub]
     [graphden.input.offline-registry-import :as registry-import]
@@ -505,8 +507,11 @@
                          exported (registry-export/verify-filters source removed original with-schema trusted)
                          mirrored (registry-mirror/replay source exported original with-schema trusted)
                          listed (function-versions/replay source mirrored original with-schema trusted)
-                         failures (recent-failures/replay source listed original with-schema trusted)]
-                     (mcp-trace/replay source failures original with-schema trusted)))
+                         failures (recent-failures/replay source listed original with-schema trusted)
+                         traces (mcp-trace/replay source failures original with-schema trusted field-domains)
+                         descriptors (descriptor-state/replay source traces original with-schema trusted)
+                         resolved (registry-remote/replay source descriptors original with-schema trusted)]
+                     (theme-create/replay-presence source resolved original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

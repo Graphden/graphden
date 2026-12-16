@@ -6,6 +6,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.package-identity :as package]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.input.stored-route-scopes :as scopes]
@@ -58,12 +59,14 @@
 
 
 (defn replay
-  [source plan history original trusted]
-  (mounted/replay source plan history original trusted
-                  {:operations {trace true} :labels [:request :storage-query] :observe-at proposal
-                   :partitions (fn [id context]
-                                 (when (= route id)
-                                   (let [parts (scopes/mcp-partitions context (set (map :id (:fn source))))]
-                                     (prove! (seq parts))
-                                     parts)))
-                   :version-kind :mcp-trace-query}))
+  [source plan history original trusted domains]
+  (package/verify-with-packages
+    domains
+    #(mounted/replay source plan history original trusted
+                     {:operations {trace true} :labels [:request :storage-query] :observe-at proposal
+                      :partitions (fn [id context]
+                                    (when (= route id)
+                                      (let [parts (scopes/partitions context id)]
+                                        (prove! (seq parts))
+                                        parts)))
+                      :version-kind :mcp-trace-query})))

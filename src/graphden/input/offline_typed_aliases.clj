@@ -12,6 +12,7 @@
     [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
     [graphden.versioning.storage.input :as inputs]))
 
 
@@ -32,7 +33,17 @@
                  (= type-fn-id (:type-override-fn-id old) (:type-override-fn-id row))
                  (not-any? #(or (:ref-fn-id %) (:value-present %) (:expression-kind %) (:resolver-fn-id %)
                                 (:list-append %) (:public-name %)) [old row])))
-    {:row (dissoc row :author-id :author-label) :field slot-id :label label}))
+    {:row (dissoc row :author-id :author-label) :field slot-id :label label
+     :sequence-json? (and (= [(ids/fn-id "core.system" :to-json-string)] (get-in idx [:fns id :parent-ids]))
+                          (= (ids/primitive-fn-id :sequence) type-fn-id)
+                          (= (ids/primitive-fn-id :jsonb) (get-in idx [:fields source-slot-id :type-fn-id])))}))
+
+
+(defn- project-local
+  "Validate sequences on the public alias and JSON compatibility on the native port."
+  [{:keys [field sequence-json?]} row]
+  (cond-> (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [field])
+    sequence-json? (dissoc :type-override-fn-id)))
 
 
 (defn- caller-edit
@@ -71,8 +82,8 @@
 
 
 (defn- install
-  [plan {:keys [row field drop move]}]
-  (let [project #(assoc % :expression-kind "projection" :projection-scope-path [] :projection-path [field])]
+  [plan {:keys [row drop move] :as proof}]
+  (let [project (partial project-local proof)]
     (-> (reduce public/relocate (shared/prune plan drop) move)
         (update-in [:additions :input-binding] changes/revise :id (:id row) project)
         (update-in [:additions :input-binding-version] changes/revise :input-binding-id (:id row) project))))
@@ -99,8 +110,8 @@
   (into {}
         (keep (fn [id]
                 (attempt
-                  #(let [{:keys [field row label] :as p} (original (fn [] (proposal idx graph id)))
-                         project (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [field])
+                  #(let [{:keys [row label] :as p} (original (fn [] (proposal idx graph id)))
+                         project (project-local p row)
                          trial (-> idx (assoc-in [:by-id (:id row)] project)
                                    (update-in [:bindings id] (fn [rs] (mapv (fn [r] (if (= row r) project r)) rs))))]
                      (check! trial trusted id label)

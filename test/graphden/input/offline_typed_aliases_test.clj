@@ -24,3 +24,13 @@
 (deftest preserve-unrelated-errors
   (let [plan {:exceptions [{:code :cross-reference-input :id (random-uuid)}]}]
     (is (= plan (aliases/replay {:branch [{}]} plan {:graph {}} identity {})))))
+
+
+(deftest sequence-constraint-stays-on-the-public-input-of-json-encoding
+  (let [[field domain] (repeatedly 2 random-uuid)
+        row {:id (random-uuid) :type-override-fn-id domain :value-present false}
+        project #(#'aliases/project-local {:field field :sequence-json? %} row)]
+    (is (= domain (:type-override-fn-id (project false))))
+    (is (nil? (:type-override-fn-id (project true))))
+    (is (= [(:id row) "projection" [] [field] false]
+           (mapv (project true) [:id :expression-kind :projection-scope-path :projection-path :value-present])))))

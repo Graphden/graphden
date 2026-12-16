@@ -53,14 +53,15 @@
 
 
 (defn- restore
-  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions]}]
+  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions]}]
   (let [idx (ordinary/index-target source plan)
-        birth (one (set (map births (keys operations))))
+        owners (merge operations companions)
+        birth (one (set (map births (keys owners))))
         uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                (get-in source [:branch 0 :id]))
         observe (fn [t cut] (observe-at t (graph cut) uses original trusted))
         edits (observe idx latest)
-        candidate (install source plan idx edits operations version-kind)
+        candidate (install source plan idx edits owners version-kind)
         before (revisions/structured-target-at source plan)
         after (revisions/structured-target-at source candidate)]
     (prove! (contains? cuts birth))
@@ -72,14 +73,14 @@
           (let [stored (get-in current [:by-id (:id row)])]
             (prove! (= row (select-keys stored (keys row))))
             (inputs/validate-row! storage stored)))
-        (doseq [id (distinct (concat (keys operations) (mapcat :callers edits)
+        (doseq [id (distinct (concat (keys owners) (mapcat :callers edits)
                                      (for [[handler _] (mapcat :claims edits)]
                                        (second (one (callback/entries (get-in current [:fns handler])))))))]
           (let [context (view/collect-frozen id current)
                 parts (when partitions (partitions id context))
                 a (:analysis (compile/compile-stored (cond-> context parts (assoc ::routes/partitions parts)) id trusted))]
             (prove! (and (= :checked (:status a))
-                         (or (not (operations id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))
+                         (or (not (owners id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
                                               (not (and (= code :rename-projection-required) (operations id)))) %))))
 

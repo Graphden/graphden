@@ -3,7 +3,7 @@
   (:require
     [graphden.input.list-read-domain :as domain]
     [graphden.input.raw-ring-lookup :as raw-ring]
-    [graphden.packages.owned :as owned]
+    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -54,7 +54,7 @@
 (defn- parsed-source
   [{:keys [analysis expressions] :as ctx} address]
   (when (and (parsed-ids (:target-id (expressions address)))
-             (owned/owned-fn-id? (:target-id (expressions address))))
+             (package/known? (:target-id (expressions address))))
     (when-let [scope (domain/value-scope analysis expressions address)]
       (when (native? ctx scope zipmap-id #{:keys :vals} #{}) address))))
 
@@ -97,7 +97,7 @@
   "Memoize only the checked SQL reads that share a captured parsed request."
   [{:keys [scopes] ::raw-ring/keys [dictionary-selections] :as plan} analysis]
   (let [owner (:fn-id analysis)]
-    (if (and (owners owner) (owned/owned-fn-id? owner))
+    (if (and (owners owner) (package/known? owner))
       (let [ctx (assoc plan :analysis analysis :selections (or dictionary-selections #{})
                             :inputs (into #{} (map (juxt :from :source :role :via)) (:input-routes analysis)))
             resolves (into {} (keep (fn [scope]

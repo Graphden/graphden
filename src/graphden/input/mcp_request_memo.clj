@@ -7,7 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.scoped-program-memo :as scoped]
-    [graphden.packages.owned :as owned]
+    [graphden.input.package-identity :as package]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -57,7 +57,7 @@
 
 (defn- request-carrier
   [{:keys [expressions closures]} {:keys [fn-id scopes]}]
-  (when (and (= route fn-id) (owned/owned-fn-id? dispatch))
+  (when (and (= route fn-id) (package/known? dispatch))
     (let [[carrier & others] (raw-ring/dictionary-carriers expressions closures)]
       (when (and carrier (empty? others) (= dispatch (get-in scopes [(second (first carrier)) :fn-id]))
                  (= [:map :any :any] (:type (expressions carrier))))
@@ -128,7 +128,7 @@
         {:keys [op source]} (expressions address)
         {:keys [expression reference]} (get-in analysis [:scopes (second scope) :bindings address])]
     (and (= service-conflicts (get-in analysis [:scopes (second scope) :fn-id]))
-         (owned/owned-fn-id? service-conflicts)
+         (package/known? service-conflicts)
          (domain/native? analysis scopes scope call-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
          (= :read op) (= [:projection source] ((juxt :mode :source) reference))
          (= {:kind :projection :scope (first source) :path (second source)} expression)
@@ -146,7 +146,7 @@
          (= 1 (count (filter #(= execute-apply (get-in scopes [% :base-fn-id])) database)))
          (every? (fn [scope]
                    (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])]
-                     (and (execution-natives fn-id) (owned/owned-fn-id? fn-id)
+                     (and (execution-natives fn-id) (package/known? fn-id)
                           (domain/native? analysis scopes scope fn-id args return #{:db}))))
                  database))))
 
@@ -193,7 +193,7 @@
 (defn operations-for-request
   "Use one memo per checked operation and original request frame."
   [{:keys [expressions] :as plan} {:keys [fn-id scopes] :as analysis}]
-  (when (and (#{tool route} fn-id) (owned/owned-fn-id? fn-id))
+  (when (and (#{tool route} fn-id) (package/known? fn-id))
     (let [calls (calls expressions)
           creators (creators calls)
           groups (group-by (comp :target-id val) (filter #(= :invoke (:op (val %))) calls))
@@ -203,10 +203,10 @@
                       (let [anchor [[fn-id path] [request]]
                             owner (:fn-id node)
                             operations (cond
-                                         (and (= tool owner) (every? owned/owned-fn-id? [tool branch outcome]))
+                                         (and (= tool owner) (every? package/known? [tool branch outcome]))
                                          [[branch 4 approved-effects?] [outcome 3 approved-effects?]]
 
-                                         (and (= execute-tool owner) (every? owned/owned-fn-id? [execute-tool execute-run])
+                                         (and (= execute-tool owner) (every? package/known? [execute-tool execute-run])
                                               (< 1 (count (filter (comp (partial inside? (first anchor)) :scope val)
                                                                   (groups execute-run)))))
                                          [[execute-run 3 approved-execution-effects?]])]

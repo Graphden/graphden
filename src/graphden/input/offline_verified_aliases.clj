@@ -11,7 +11,8 @@
     [graphden.input.source-env-routes :as routes]))
 
 
-(defn- aliases
+(defn aliases
+  "Collect every inherited alias membership, rejecting incomplete ancestry."
   [{:keys [fn-map slot-map fn-slots-by-fn]} owner]
   (loop [todo [owner] seen #{} found #{}]
     (if-let [id (peek todo)]

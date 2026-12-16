@@ -71,6 +71,7 @@
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-rendered-values :as rendered-values]
     [graphden.input.offline-representation-dispatch :as representations]
+    [graphden.input.offline-request-relays :as request-relays]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-scoped :as scoped]
@@ -404,8 +405,9 @@
                          lists (list-reprs/replay source secrets original with-schema trusted)
                          rendered (rendered-values/replay source lists original with-schema trusted)
                          commands (inheritance-command/replay source rendered original with-schema trusted)
-                         themes (theme-create/replay source commands original with-schema trusted)]
-                     (verified-aliases/replay source themes original with-schema trusted)))
+                         themes (theme-create/replay source commands original with-schema trusted)
+                         aliases (verified-aliases/replay source themes original with-schema trusted)]
+                     (request-relays/replay source aliases original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

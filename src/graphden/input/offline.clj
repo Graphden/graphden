@@ -405,7 +405,9 @@
                     (callback-maps/remove-redundant-callback-projections source)
                     (callback-maps/replay-execution-forwarding source)
                     (callback-maps/compact-selectors source))
-          plan (if field-domains
+          ;; Replay package history only when revisions form a verified graph.
+          ;; Keep the structural plan and its unresolved exceptions otherwise.
+          plan (if (and field-domains @reader-history)
                  ((scoped/original-schema packages)
                   #(let [original (reserve-grouped-writers @reader-history)
                          trusted (native-links/stored-native-roots packages)

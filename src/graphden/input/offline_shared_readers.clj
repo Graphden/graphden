@@ -14,6 +14,7 @@
     [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
     [graphden.versioning.storage.input :as inputs]))
 
 
@@ -95,21 +96,26 @@
     (assoc edits :names names :rows rows :members (set (map :id members)))))
 
 
-(defn prune
-  "Remove verified redundant projections, including their versions and origins."
+(defn- prune-rows
   [plan rows]
   (let [ids (set (map :id rows))
-        origins (get-in plan [:mapping :binding-origins])
         remove-rows (fn [key copies]
                       (let [found (filter #(ids (key %)) copies)]
                         (prove! (and (= (count ids) (count found)) (= ids (set (map key found)))
                                      (every? #(nil? (:deleted-at %)) found)))
                         (filterv #(not (ids (key %))) copies)))]
-    (prove! (every? #(= (:id %) (origins (address %))) rows))
     (-> plan
         (update-in [:additions :input-binding] (partial remove-rows :id))
         (update-in [:additions :input-binding-version] (partial remove-rows :input-binding-id))
         (update-in [:mapping :binding-origins] #(reduce dissoc % (map address rows))))))
+
+
+(defn prune
+  "Remove verified redundant projections, including their versions and origins."
+  [plan rows]
+  (let [origins (get-in plan [:mapping :binding-origins])]
+    (prove! (every? #(= (:id %) (origins (address %))) rows))
+    (prune-rows plan rows)))
 
 
 (defn- install
@@ -178,3 +184,62 @@
                     p)))
               plan (sort pending)))
     plan))
+
+
+(defn- duplicate-projections
+  [idx child field]
+  (let [readers (fn [id]
+                  (filter #(and (= "projection" (:expression-kind %))
+                                (= [] (:projection-scope-path %)) (= [field] (:projection-path %)))
+                          (get-in idx [:bindings id])))
+        relative (juxt :scope-path :target-path)
+        expected (mapv relative (readers child))]
+    (when (and (seq expected) (every? (comp seq first) expected))
+      (for [{:keys [fn-id id scope-path ref-fn-id]} (vals (:by-id idx))
+            :when (and (= child ref-fn-id) (= [] scope-path))
+            :let [rows (sort-by :id (map #(dissoc % :author-id :author-label)
+                                         (filter #(= id (first (:scope-path %))) (readers fn-id))))
+                  destinations (map (fn [[via target]] [(into [id] via) target]) expected)]
+            :when (and (= (frequencies destinations) (frequencies (map relative rows)))
+                       (every? #(= #{:id :fn-id :scope-path :target-path :expression-kind :value-present
+                                     :projection-path :projection-scope-path}
+                                   (set (keys %))) rows)
+                       (every? (comp false? :value-present) rows))]
+        {:move [(first rows) (assoc (first rows) :scope-path [id] :target-path [field])]
+         :drop (rest rows)}))))
+
+
+(defn replay-listing
+  "Two publish callers forward the request to every leaf also covered by
+   the listing's own shared input. Bind that input once per occurrence."
+  [source plan {:keys [births cuts] :as history} with-schema trusted]
+  (let [child (ids/fn-id "app.marketplace" :_mkp-listing)]
+    (if-not (and history (births child) (= 1 (count (:branch source))))
+      plan
+      (let [idx (ordinary/index-target source plan)
+            field (paths/slot idx child "request")
+            edits (duplicate-projections idx child field)]
+        (if (empty? edits)
+          plan
+          (let [old (concat (mapcat :drop edits) (map (comp first :move) edits))
+                ids (set (map :id old))
+                birth (births child)
+                _ (prove! (and (contains? cuts birth)
+                               (every? #(= birth (births (:fn-id %))) old)
+                               (not-any? (comp ids :id) (:binding source))
+                               (not-any? ids (vals (get-in plan [:mapping :binding-origins])))
+                               (not-any? #(contains? (get-in plan [:mapping :binding-origins]) (address %)) old)
+                               (not-any? #(some ids (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
+                candidate (reduce public/relocate (prune-rows plan (mapcat :drop edits)) (map :move edits))
+                before (revisions/structured-target-at source plan)
+                after (revisions/structured-target-at source candidate)]
+            (doseq [cut (subseq cuts >= birth)]
+              (let [prior (ordinary/index-target (before cut) {})
+                    current (ordinary/index-target (after cut) {})]
+                (prove! (= (set edits) (set (duplicate-projections prior child field))))
+                (doseq [[_ moved] (map :move edits)]
+                  (inputs/validate-row! (assoc current :bindings (:by-id current)) moved)
+                  (let [owner (:fn-id moved)
+                        frozen (view/collect-frozen owner current)]
+                    (prove! (= :checked (with-schema #(:status (:analysis (compile/compile-stored frozen owner trusted))))))))))
+            candidate))))))

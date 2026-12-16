@@ -769,7 +769,7 @@
    :_namespace-external-dep-facts _namespace-external-dep-facts
    :current-org-id current-org-id
    :tenancy-active? tenancy-active?
-   :graph-rows graph-rows
+   :graph-rows {:impl graph-rows :materialized-result? true}
    :publish-package-apply {:impl publish-package-apply :taint-propagate? true}
    :_compat-local-name {:impl _compat-local-name :taint-propagate? true}
    :_compat-fn-changes {:impl _compat-fn-changes :taint-propagate? true}

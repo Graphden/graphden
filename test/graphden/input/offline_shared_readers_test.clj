@@ -34,3 +34,21 @@
     (is (thrown? clojure.lang.ExceptionInfo (check source 1 source)))
     (is (thrown? clojure.lang.ExceptionInfo (check target 2 source)))
     (is (thrown? clojure.lang.ExceptionInfo (check target 1 port)))))
+
+
+(deftest shared-port-requires-all-the-same-physical-readers
+  (let [[child owner use-id port a b] (repeatedly 6 random-uuid)
+        reads (mapv (fn [id] {:id (random-uuid) :fn-id child :scope-path [id] :target-path [port]
+                              :expression-kind "projection" :projection-scope-path [] :projection-path [port]
+                              :value-present false}) [a b])
+        copies (mapv #(assoc % :id (random-uuid) :fn-id owner :scope-path [use-id (first (:scope-path %))]) reads)
+        proposal (fn [rows]
+                   (#'readers/duplicate-projections
+                     {:by-id {use-id {:fn-id owner :ref-fn-id child :scope-path [] :id use-id}}
+                      :bindings {child reads owner rows}} child port))]
+    (is (= [[use-id] [port]] ((juxt :scope-path :target-path) (second (:move (first (proposal copies)))))))
+    (doseq [changed [(pop copies) (conj copies (first copies))
+                     (assoc-in copies [0 :required] true)
+                     (assoc-in copies [0 :projection-path] [(random-uuid)])
+                     (assoc-in copies [0 :projection-scope-path] [use-id])]]
+      (is (empty? (proposal changed))))))

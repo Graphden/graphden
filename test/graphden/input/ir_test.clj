@@ -2643,3 +2643,14 @@
     (let [foreign [[(random-uuid) []] (second source)]]
       (is (= :invalid-default-source
              (check (-> expressions (assoc foreign (expressions source)) (assoc-in [target :default-source] foreign))))))))
+
+
+(deftest empty-vector-precision-is-local-to-the-stored-record
+  (let [expected {:items [:list {:id :uuid}] :name :text}
+        actual {:items [:list :any] :name :text}
+        refine? #(#'ir/empty-vector-fields? % actual expected)]
+    (is (refine? {:items [] :name "Example"}))
+    (is (not (refine? {:items [{}] :name "Example"})))
+    (is (not (refine? {:items '() :name "Example"})))
+    (is (not (refine? {:items []})))
+    (is (not (#'ir/empty-vector-fields? {:items [] :name 42} (assoc actual :name :int) expected)))))

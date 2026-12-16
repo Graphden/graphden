@@ -484,6 +484,19 @@
       type)))
 
 
+(defn- empty-vector-fields?
+  "Empty literal vectors carry no element evidence. Only refine those
+   fields, leaving the full expected record validator on the consuming read."
+  [value actual expected]
+  (and (types/record-type? actual) (types/record-type? expected)
+       (= (set (keys actual)) (set (keys expected)) (set (keys value)))
+       (every? (fn [[field type]]
+                 (or (types/subtype? type (expected field))
+                     (and (= [:list :any] type) (types/list-type? (expected field))
+                          (vector? (value field)) (empty? (value field)))))
+               actual)))
+
+
 (defn- stored-record-literal-read-type
   [analysis expressions scopes [scope :as address] expected]
   (when (and (some types/record-type? (or (types/union-members expected) [expected]))
@@ -494,7 +507,8 @@
         (when-let [type (constant-record-type analysis expressions scopes operand)]
           (when (and (= expected (:expected-type consumer) (get-in expressions [address :type]))
                      (= type (get-in consumer [:reference :actual-type]))
-                     (types/subtype? type expected))
+                     (or (types/subtype? type expected)
+                         (empty-vector-fields? (get-in expressions [operand :value]) type expected)))
             expected))))))
 
 
@@ -2239,6 +2253,10 @@
                 (-> plan
                     (assoc-in [:value-obligations address] [expected-type])
                     (update :stored-record-literals (fnil conj #{}) address))
+
+                (and (= [:container-type :container-materialization] [kind trigger]) (empty? additional-types)
+                     (stored-record-literal-read-type analysis expressions scopes address expected-type))
+                (assoc-in plan [:value-obligations address] [expected-type])
 
                 (and (= :container-type kind) (seq (:decoded-fields (native-records address))))
                 (assoc-in plan [:value-obligations address] [(native-records address)])

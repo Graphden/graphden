@@ -1027,6 +1027,27 @@
       (assoc (migration/input-membership-record {:id action-response} member) :position position))))
 
 
+(defn- installed-response-pins
+  "The original root writers keep their UUIDs. Once the corresponding
+   memberships exist, only matching versioned references are resolved."
+  [plan members]
+  (let [origins (get-in plan [:mapping :binding-origins])
+        fields (into {} (map (fn [{:keys [slot-id]}] [(ids/binding-id action-response slot-id) slot-id])) members)
+        rows (get-in plan [:additions :input-binding])
+        versions (group-by :input-binding-id (filter #(fields (:input-binding-id %)) (get-in plan [:additions :input-binding-version])))
+        shape (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present)
+        installed (into #{} (keep (fn [{:keys [id ref-fn-id] :as row}]
+                                    (when-let [field (fields id)]
+                                      (let [[version & later] (versions id)]
+                                        (when (and (uuid? ref-fn-id) version (empty? later) (nil? (:deleted-at version))
+                                                   (= id (get origins [[action-response []] [field]]))
+                                                   (= [action-response [] [field] "ref" ref-fn-id false]
+                                                      (shape row) (shape version)))
+                                          id))))) rows)]
+    (update plan :exceptions
+            #(filterv (fn [{:keys [id code]}] (not (and (= :cross-reference-input code) (installed id)))) %))))
+
+
 (defn replay-action-response
   "Retain the original action result readers and bound response fields."
   [source plan {:keys [prepared] :as field-domains} with-schema history]
@@ -1068,7 +1089,8 @@
                   (update-in [:additions :fn-slot-version] into
                              (for [member members stamp stamps] (projection-version member :fn-slot-id stamp)))
                   (offline-types/attach-aliases {headers {:type token :physical (:type-fn-id slot) :declared-input? true}}
-                                                {:fields-only? true :field-member? #(= input-id (:fn-id %))}))))
+                                                {:fields-only? true :field-member? #(= input-id (:fn-id %))})
+                  (installed-response-pins members))))
           plan))
       plan)))
 

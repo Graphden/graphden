@@ -74,3 +74,33 @@
       (is (= solution (asserted/reconcile solution mutant))))
     (let [incorrect {variable (assoc narrow :status :int)}]
       (is (= incorrect (asserted/reconcile incorrect graph))))))
+
+
+(deftest expected-literal-does-not-narrow-a-checked-producer
+  (let [[owner target edge] (repeatedly 3 random-uuid)
+        root [owner []]
+        variable (variables/type-in-scope root 'a)
+        assertion (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
+        {:keys [actual expected]} (:argument-paths assertion)
+        narrow [:list :int]
+        wide [:list :numeric]
+        graph (-> {:root-scope root :scopes {[] {:signature-source assertion
+                                                :configured-contract {:type {:actual variable :expected variable}}
+                                                :signature {:return wide}}}}
+                  (bind-use root actual edge owner target)
+                  (assoc-in [:scopes [edge] :signature :return] wide)
+                  (assoc-in [:scopes [] :bindings [root actual] :reference :actual-type] wide)
+                  (assoc-in [:scopes [] :bindings [root expected]]
+                            {:expression {:kind :value :value [1 2]} :reference {:mode :literal :actual-type narrow}}))
+        solve #(get (asserted/reconcile {variable narrow} %) variable)
+        with-domain (fn [t]
+                      (-> graph
+                          (assoc-in [:scopes [] :signature :return] t)
+                          (assoc-in [:scopes [edge] :signature :return] t)
+                          (assoc-in [:scopes [] :bindings [root actual] :reference :actual-type] t)))]
+    (is (= wide (solve graph)))
+    (is (= narrow (solve (with-domain [:list :text]))))
+    (is (= narrow (solve (with-domain [:list :any]))))
+    (is (= narrow (solve (assoc graph :dependencies []))))
+    (is (= narrow (solve (assoc-in graph [:scopes [] :metadata-proofs] {:actual {}}))))
+    (is (= narrow (solve (assoc-in graph [:scopes [edge] :signature :return] :int))))))

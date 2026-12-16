@@ -1,5 +1,5 @@
 (ns graphden.input.asserted-dictionary
-  "Infer a joint map domain for an assertion of a physical zipmap against a literal record."
+  "Reconcile a literal assertion with its checked producer, including physical zipmap records."
   (:require
     [graphden.input.collection-results :as collected]
     [graphden.input.list-builder :as builder]
@@ -94,10 +94,33 @@
       solution)))
 
 
+(defn- literal-domain
+  "A literal expected result can bind a before the actual operand is known.
+   Keep the checked producer type if it already admits the literal."
+  [solution graph]
+  (let [root (:root-scope graph)
+        node (get-in graph [:scopes []])
+        expected (get-in node [:bindings [root expected-path]])
+        variable (variables/type-in-scope root 'a)
+        narrow (get solution variable)
+        child (invoked-scope graph root actual-path)
+        broad (get-in node [:bindings [root actual-path] :reference :actual-type])]
+    (when (and child narrow broad (not= narrow broad) (empty? (:metadata-proofs node))
+               (domain/native-source? (:signature-source node) assertion assertion-args 'a #{})
+               (= :value (get-in expected [:expression :kind]))
+               (= :literal (get-in expected [:reference :mode]))
+               (= narrow (get-in expected [:reference :actual-type]))
+               (= variable (get-in node [:configured-contract :type :actual]) (get-in node [:configured-contract :type :expected]))
+               (= broad (get-in graph [:scopes (second child) :signature :return]) (get-in node [:signature :return]))
+               (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
+               (types/subtype? narrow broad))
+      (assoc solution variable broad))))
+
+
 (defn reconcile
   [solution graph]
   (if (= assertion (get-in graph [:scopes [] :signature-source :base-fn-id]))
-    (reconcile-root solution graph)
+    (or (literal-domain solution graph) (reconcile-root solution graph))
     solution))
 
 

@@ -101,6 +101,11 @@
     (is (= wide (solve graph)))
     (is (= narrow (solve (with-domain [:list :text]))))
     (is (= narrow (solve (with-domain [:list :any]))))
+    (let [source (native "core.collections" :list {:items [:list :any]} [:list :any])
+          constructor (assoc-in (with-domain [:list :any]) [:scopes [edge] :signature-source] source)]
+      (is (= [:list :any] (solve constructor)))
+      (is (= narrow (solve (assoc-in constructor [:scopes [edge] :signature-source :root-entry :effects] #{:db}))))
+      (is (= narrow (solve (assoc-in constructor [:scopes [] :bindings [root expected] :reference :mode] :value)))))
     (is (= narrow (solve (assoc graph :dependencies []))))
     (is (= narrow (solve (assoc-in graph [:scopes [] :metadata-proofs] {:actual {}}))))
     (is (= narrow (solve (assoc-in graph [:scopes [edge] :signature :return] :int))))))

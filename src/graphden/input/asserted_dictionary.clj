@@ -112,7 +112,14 @@
                (= narrow (get-in expected [:reference :actual-type]))
                (= variable (get-in node [:configured-contract :type :actual]) (get-in node [:configured-contract :type :expected]))
                (= broad (get-in graph [:scopes (second child) :signature :return]) (get-in node [:signature :return]))
-               (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
+               (or (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
+                   ;; The heterogeneous list constructor owns its element
+                   ;; checks. Equality must not force nested lazy sequences.
+                   (and (= [:list :any] broad) (types/list-type? narrow)
+                        (vector? (get-in expected [:expression :value]))
+                        (domain/native-source? (get-in graph [:scopes (second child) :signature-source])
+                                               (ids/fn-id "core.collections" :list)
+                                               {:items [:list :any]} [:list :any] #{})))
                (types/subtype? narrow broad))
       (assoc solution variable broad))))
 

@@ -18,6 +18,7 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.registry-import-memo :as registry-import]
     [graphden.input.runtime :as input]
+    [graphden.input.secret-list-memo :as secret-list]
     [graphden.input.test-run-memo :as test-run]
     [graphden.input.variables :as variables]
     [graphden.packages.owned :as owned]
@@ -316,12 +317,14 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
+        leaf-reads (secret-list/reads plan analysis)
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)
         plan (cond-> (execution-lookup/attach plan analysis)
                (seq history-reads) (assoc ::history-reads history-reads)
                (seq branch-operations) (assoc ::branch-operations branch-operations)
+               (seq leaf-reads) (assoc ::leaf-reads leaf-reads)
                (seq test-runs) (assoc ::test-runs test-runs)
                (seq registry-reads) (assoc ::registry-reads registry-reads)
                (seq form-registry-reads) (assoc ::form-registry-reads form-registry-reads)

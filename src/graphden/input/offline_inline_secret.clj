@@ -159,20 +159,9 @@
   [[fn-id scope-path] target-path])
 
 
-(defn- install
-  [plan target addresses stamp {:keys [receipt facts ports journal data attempt guarded writer envelope route] :as config}]
-  (let [{:keys [copies edits]} (guarded-call target config)
-        added (into (cond-> (receipt-rows config addresses)
-                      envelope (conj (projection route [envelope] [request] request)))
-                    (map #(dissoc % :author-id :author-label :org-id)) copies)
-        members (concat (member-rows target receipt (conj (into [facts] (map second ports)) journal))
-                        (member-rows target data [request])
-                        (when envelope (member-rows target route [request])))
-        template (only (filter #(= attempt (:id %)) (get-in plan [:changes :fn])))
-        private-fn (assoc template :id guarded :name nil :description nil)
-        private-version (-> (only (filter #(= attempt (:fn-id %)) (get-in plan [:changes :fn-version])))
-                            (assoc :id (migration/derived-id guarded (:id stamp)) :fn-id guarded :name nil :description nil))
-        versions (get-in plan [:additions :input-binding-version])
+(defn- install-rows
+  [plan target stamp writer members added edits]
+  (let [versions (get-in plan [:additions :input-binding-version])
         affected (filter #(contains? edits (:input-binding-id %)) versions)
         update-row (fn [key row] (merge row (edits (key row))))
         moved (map #(update-row :id (get-in target [:by-id %])) (keys edits))
@@ -182,11 +171,8 @@
                  (every? #(= (:change-revision stamp) (:change-revision %)) affected)
                  (= (count new-origins) (+ (count added) (count edits)))
                  (not-any? #(contains? origins %) (keys new-origins))
-                 (not-any? (:by-id target) (map :id added))
-                 (not (get-in target [:fns guarded]))))
+                 (not-any? (:by-id target) (map :id added))))
     (-> plan
-        (update-in [:additions :fn] conj private-fn)
-        (update-in [:additions :fn-version] conj private-version)
         (update-in [:additions :fn-slot] into members)
         (update-in [:additions :fn-slot-version] into
                    (map (fn [member]
@@ -199,6 +185,26 @@
                         (map (partial ordinary/projection-version stamp)) added))
         (assoc-in [:mapping :binding-origins] (merge origins new-origins))
         (update :exceptions #(filterv (fn [e] (not= [:cross-reference-input writer] ((juxt :code :id) e))) %)))))
+
+
+(defn- install
+  [plan target addresses stamp {:keys [receipt facts ports journal data attempt guarded writer envelope route] :as config}]
+  (let [{:keys [copies edits]} (guarded-call target config)
+        added (into (cond-> (receipt-rows config addresses)
+                      envelope (conj (projection route [envelope] [request] request)))
+                    (map #(dissoc % :author-id :author-label :org-id)) copies)
+        members (concat (member-rows target receipt (conj (into [facts] (map second ports)) journal))
+                        (member-rows target data [request])
+                        (when envelope (member-rows target route [request])))
+        template (only (filter #(= attempt (:id %)) (get-in plan [:changes :fn])))
+        private-fn (assoc template :id guarded :name nil :description nil)
+        private-version (-> (only (filter #(= attempt (:fn-id %)) (get-in plan [:changes :fn-version])))
+                            (assoc :id (migration/derived-id guarded (:id stamp)) :fn-id guarded :name nil :description nil))]
+    (prove! (not (get-in target [:fns guarded])))
+    (-> plan
+        (update-in [:additions :fn] conj private-fn)
+        (update-in [:additions :fn-version] conj private-version)
+        (install-rows target stamp writer members added edits))))
 
 
 (defn- handler-plan
@@ -239,12 +245,102 @@
       candidate)))
 
 
+(def ^:private shape (secret :_list-secrets-shape-row))
+(def ^:private predicate (secret :_list-secrets-row-is-pure-secret?))
+(def ^:private mapper (secret :_list-secrets-shaped))
+(def ^:private callback (ids/binding-id mapper (ids/slot-id (ids/fn-id "core.hof" :map) :func)))
+(def ^:private item #uuid "983802de-9459-5fda-99b9-a8ebd5166a0e")
+(def ^:private alias-field #uuid "e4b515ca-b87d-53c2-8b86-3aad0d7a850b")
+(def ^:private item-writer (ids/binding-id shape alias-field))
+(def ^:private row-field #uuid "c5d60f9b-3d80-5d5e-9ed2-79ef1457cba1")
+(def ^:private backend (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
+(def ^:private pred-item #uuid "ccff7571-c534-5530-8cbe-2948f53f85a4")
+(def ^:private pred-row #uuid "69177fbe-1f24-5018-80fc-b3e89a05f700")
+(def ^:private pred-writer (ids/binding-id predicate pred-row))
+(def ^:private leaf #uuid "294eb5c5-8acb-5b52-930f-3f085b5c86b2")
+(def ^:private leaf-writer (ids/binding-id predicate leaf))
+
+
+(defn- list-reads
+  "Follow physical readers, keeping the three Item aliases separate from
+   the four optional Fn-row reads with the same archived field name."
+  [graph list-uses]
+  (let [source (get-in graph [:binding-by-fn-slot [predicate leaf]])
+        trace (routes/reference-reader-index graph predicate source {})
+        refs (into #{} (comp (filter #(= leaf-writer (:binding-id (key %)))) (mapcat val)) (:readers-by-origin trace))
+        external (fn [id] (into {} (map (juxt :slot-id :ext-name)) (surface/surface-entries id graph)))
+        capture (fn [owner ports]
+                  (let [names (external owner)]
+                    (for [{:keys [slot-id] :as read} (:readers (routes/absent-reader-ownership graph owner))
+                          :let [field (ports (names slot-id))] :when field]
+                      [owner read field])))
+        sites (concat (capture shape {:item item :fn-row row-field :storage-query backend})
+                      (capture predicate {:item pred-row})
+                      (map #(vector predicate % leaf) refs))]
+    (prove! (and (= leaf-writer (:id source)) (:complete? trace)
+                 (= {item 3 row-field 4 backend 1 pred-row 1 leaf 1} (frequencies (map last sites)))))
+    (mapv (fn [[owner {:keys [uses slot-id]} field]]
+            (let [[scope path] (scoped/replay-address list-uses [uses [slot-id]])]
+              (projection owner scope path field)))
+          (sort-by (comp :uses second) sites))))
+
+
+(defn- list-plan
+  [source plan {:keys [graph latest cuts births]} with-original trusted _config]
+  (let [branch (:id (only (:branch source)))
+        before (ordinary/index-target ((revisions/structured-target-at source plan) latest) {})
+        raw (into {} (map (juxt :id identity)) (:binding source))
+        context {:branch branch :writers (group-by :binding-id (:binding-version source))
+                 :functions (group-by :fn-id (:fn-version source))}
+        [stamp & others] (map #(ordinary/archived-writer-stamp context (raw %)) [item-writer pred-writer leaf-writer callback])
+        uses (scoped/list-uses source (:by-id before) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
+        reads (fn [g] (with-original #(list-reads g uses)))
+        links (reads (graph latest))
+        ;; Map supplies Item positionally. In this call the inherited Fn-row
+        ;; name also resolves to that very cell, including name and description.
+        added (conj links (assoc (projection mapper [callback] [row-field] item)
+                                 :projection-scope-path [callback]))
+        edits {item-writer {:target-path [item]}
+               pred-writer {:expression-kind "projection" :projection-scope-path [] :projection-path [pred-item]}}
+        birth (births shape)
+        route (ids/fn-id "app.routes" :api-secrets-root)]
+    (prove! (and stamp (= birth (births predicate) (births mapper) (:change-revision stamp))
+                 (= shape (:ref-fn-id (raw callback)) (get-in before [:by-id callback :ref-fn-id]))
+                 (every? #(= (select-keys stamp stamps) (select-keys % stamps)) others)
+                 (= (secret :_list-secrets-leaf-id) (:ref-fn-id (raw leaf-writer)))
+                 (every? (fn [id]
+                           (let [row (get-in before [:by-id id])]
+                             (= [(:fn-id (raw id)) [] [(:slot-id (raw id))] nil false]
+                                ((juxt :fn-id :scope-path :target-path :expression-kind :value-present) row))))
+                         [item-writer pred-writer])))
+    (let [members (member-rows before shape [row-field backend])
+          candidate (install-rows plan before stamp item-writer members added edits)
+          resolve-at (revisions/structured-target-at source candidate)]
+      (doseq [cut (subseq cuts >= birth)]
+        (let [original (graph cut)
+              target (ordinary/index-target (resolve-at cut) {})
+              storage (assoc target :bindings (:by-id target))]
+          (prove! (= links (reads original)))
+          (doseq [id [shape predicate mapper] row (get-in target [:bindings id])]
+            (inputs/validate-row! storage row))
+          (doseq [id [shape predicate route]]
+            (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id target) id trusted))]
+              (prove! (= :checked (:status analysis)))
+              (if (= id route)
+                (prove! (= {[:storage-query backend true] 1}
+                           (frequencies (for [[_ r] (get-in analysis [:public-input :routes]) :when (= :input-field (:kind r))]
+                                          ((juxt :name :origin-field-id :required) r)))))
+                (prove! (= (with-original #(:names (surface/surface-names id original)))
+                           (mapv :name (get-in analysis [:public-input :root :fields])))))))))
+      candidate)))
+
+
 (defn- replay-one
   "Restore the original receipt only when all archived calls and input surfaces agree."
   [source plan history with-original trusted {:keys [writer] :as config}]
   (if (and (:graph history) (some #(= [:cross-reference-input writer] ((juxt :code :id) %)) (:exceptions plan)))
     (try
-      (handler-plan source plan history with-original trusted config)
+      ((if (= item-writer writer) list-plan handler-plan) source plan history with-original trusted config)
       (catch clojure.lang.ExceptionInfo error
         (if (or (= ::unproved (:type (ex-data error)))
                 (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
@@ -257,4 +353,4 @@
 (defn replay
   "Check the named and inline write handlers independently of their sibling routes."
   [source plan history with-original trusted]
-  (reduce #(replay-one source %1 history with-original trusted %2) plan [inline named]))
+  (reduce #(replay-one source %1 history with-original trusted %2) plan [inline named {:writer item-writer}]))

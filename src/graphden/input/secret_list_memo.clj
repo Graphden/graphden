@@ -1,0 +1,95 @@
+(ns graphden.input.secret-list-memo
+  "Request-local reads in the archived secret list."
+  (:require
+    [graphden.input.list-read-domain :as list-domain]
+    [graphden.input.scoped-program-memo :as scoped]
+    [graphden.packages.owned :as owned]
+    [graphden.packages.records.ids :as ids]))
+
+
+(def ^:private branch-queries
+  (let [pg (partial ids/fn-id "storage.pg")
+        branches (partial ids/fn-id "storage.branches")]
+    {[(branches :current-branch-id) (branches :current-branch-id) #{:db}] 1
+     [(branches :_branch-chain-fetch) (pg :pg-query) #{:db :raw-sql}] 3
+     [(branches :_branch-chain-cur-row) (pg :decode-row) #{:db}] 3}))
+
+
+(def ^:private leaf-queries
+  (let [pg (partial ids/fn-id "storage.pg")
+        versions (partial ids/fn-id "storage.versioned")]
+    (merge branch-queries
+           {[(versions :_resolve-fn-versions-decode) (pg :decode-row) #{:db}] 1
+            [(versions :_resolve-fn-versions-raw) (pg :pg-query) #{:db :raw-sql}] 1
+            [(ids/fn-id "app.secrets" :_list-secrets-leaf-rows-identities) (pg :storage-query-identities) #{:db}] 1})))
+
+
+(defn- leaf-read-program?
+  [analysis scopes expected local]
+  (= expected
+     (frequencies
+       (for [scope local
+             :let [{:keys [target-id base-fn-id root-entry]} (scopes scope)
+                   {:keys [args return effects]} root-entry]
+             :when (seq effects)]
+         (when (list-domain/native? analysis scopes scope base-fn-id args return effects)
+           [target-id base-fn-id effects])))))
+
+
+(def ^:private secret (partial ids/fn-id "app.secrets"))
+
+
+(def ^:private slot-queries
+  (let [pg (partial ids/fn-id "storage.pg")]
+    (merge-with + branch-queries leaf-queries
+                {[(secret :_list-secrets-leaf-fn-slots-decode) (pg :decode-row) #{:db}] 1
+                 [(secret :_list-secrets-leaf-slots-decode-row) (pg :decode-row) #{:db}] 1
+                 [(secret :_list-secrets-leaf-fn-slots-raw) (pg :pg-query) #{:db :raw-sql}] 1})))
+
+
+(defn- slot-input
+  [expressions scopes [owner path]]
+  (let [parent [owner (pop path)]
+        query [parent [(ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query)]]]
+    (when (and (= (secret :_list-secrets-shape-row) (get-in scopes [parent :target-id]))
+               (= [:supplied [:fn {:hsql :jsonb} [:list :jsonb] :any :unknown]] ((juxt :op :type) (expressions query))))
+      #{query})))
+
+
+(defn reads
+  "Share the archived GET's identical read programs within its own handler
+   frame. Resolving candidate identities starts a separate version lookup
+   even though it shares the leaf identities and the current branch chain."
+  [{:keys [root-scope expressions scopes] :as plan} analysis]
+  (let [handler (secret :list-secrets-handler)
+        leaf (secret :_list-secrets-leaf-id)]
+    (when (and (#{handler (ids/fn-id "app.routes" :api-secrets-root)} (first root-scope))
+               (owned/owned-fn-id? leaf))
+      (let [calls (filter #(#{:invoke :closure} (:op (val %))) expressions)
+            creators (update-vals (group-by (comp :scope val) calls) #(mapv key %))
+            by-target (group-by (comp :target-id val) calls)
+            slot (secret :_list-secrets-path-slot-id-sure)
+            identities (secret :_list-secrets-leaf-rows-identities)
+            expected {leaf [4 leaf-queries]
+                      (ids/fn-id "storage.branches" :current-branch-chain) [8 branch-queries]
+                      identities [5 (into {} (filter #(= identities (ffirst %))) leaf-queries)]
+                      slot [1 slot-queries]}
+            [[anchor] & more] (by-target (secret :_list-secrets-data))
+            root (when anchor (list-domain/value-scope analysis expressions anchor))
+            [candidate & others] (when root (filter #(scoped/inside? root (:scope (val %))) (by-target (secret :_list-secrets-candidates-from-storage))))]
+        (when (and root (empty? more) (= handler (get-in scopes [(first anchor) :target-id]))
+                   candidate (empty? others))
+          (let [boundary (:scope (val candidate))
+                checked (fn [[target [n reads]]]
+                          (let [entries (for [[address {:keys [scope]}] (by-target target)
+                                              :when (and (scoped/inside? root scope)
+                                                         (not (and (= leaf target) (scoped/inside? boundary scope))))]
+                                          (list-domain/value-scope analysis expressions address))
+                                program (fn [scope]
+                                          (when-let [inputs (if (= target slot) (slot-input expressions scopes scope) #{})]
+                                            (scoped/program analysis plan scope inputs creators
+                                                            (partial leaf-read-program? analysis scopes reads))))]
+                            (when (and (= n (count entries)) (every? some? entries))
+                              (when-let [first-program (program (first entries))]
+                                (when (every? #(= first-program (program %)) (rest entries)) entries)))))]
+            (into {} (map #(vector % anchor)) (mapcat checked expected))))))))

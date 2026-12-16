@@ -5,7 +5,8 @@
     [graphden.types.core :as types]))
 
 
-(defn- inside?
+(defn inside?
+  "True for a checked scope at or below the root within one program."
   [[root prefix] [owner path]]
   (and (= owner root) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
 

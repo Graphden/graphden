@@ -60,6 +60,7 @@
                           (host/build-check %)
                           (validator/build (or (when (identity-field? analysis address %) :uuid)
                                                (callback-input/every-read-type scopes address %)
+                                               (callback-input/effect-set-domain analysis scopes address %)
                                                (mcp-guard/definition-map-type analysis scopes address %)
                                                (generic/read-type analysis scopes address %)
                                                (generic/projected-domain analysis scopes address %) %))) (distinct types))]

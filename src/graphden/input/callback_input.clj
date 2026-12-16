@@ -318,6 +318,26 @@
          (domain/native-source? source every-id every-args :bool #{}))))
 
 
+(def ^:private effects-filter (ids/fn-id "web.crud" :_anon-dedc8cf580e5e1fc))
+(def ^:private allowed-effects (ids/slot-id effects-filter :allowed-effects))
+
+
+(defn effect-set-domain
+  "The picker supplies the data arm of every?'s predicate union. Never admit
+   a supplied callable through this field or change another predicate's ABI."
+  [analysis scopes [scope path :as address] expected]
+  (when (= [allowed-effects] path)
+    (let [node (get-in analysis [:scopes (second scope)])
+          native [scope [(ids/slot-id every-id :pred)]]
+          reader (get-in node [:bindings native])]
+      (when (and (= effects-filter (:fn-id node) (get-in scopes [scope :target-id]))
+                 (domain/native? analysis scopes scope every-id every-args :bool #{})
+                 (= address (get-in reader [:reference :source]))
+                 (= expected (:expected-type reader))
+                 (types/union-type? expected) (some #{[:set :any]} (types/union-members expected)))
+        [:set [:union :keyword :null]]))))
+
+
 (defn- collection-element
   [type]
   (cond

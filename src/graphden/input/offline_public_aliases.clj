@@ -126,7 +126,8 @@
                [row (assoc row :scope-path (subvec via 0 n) :target-path dest)])))))
 
 
-(defn- callers
+(defn callers
+  "Group enclosing rows by referenced function, retaining each prefix length."
   [idx pending]
   (reduce (fn [out row]
             (reduce-kv (fn [out n edge]

@@ -17,6 +17,7 @@
     [graphden.input.offline-cache-value :as cache-value]
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
+    [graphden.input.offline-candidate-effects :as candidate-effects]
     [graphden.input.offline-stylesheet :as stylesheet]
     [graphden.input.offline-command-inputs :as command-inputs]
     [graphden.input.offline-component-inputs :as component-inputs]
@@ -530,8 +531,9 @@
                          http (http-inputs/replay source render original with-schema trusted)
                          previews (inheritance-command/verify-previews source http original with-schema trusted)
                          retried (retry/replay source previews original with-schema trusted)
-                         saved (view-save/replay source retried original with-schema trusted)]
-                     (feedback/replay source saved original with-schema trusted)))
+                         saved (view-save/replay source retried original with-schema trusted)
+                         reported (feedback/replay source saved original with-schema trusted)]
+                     (candidate-effects/replay source reported original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

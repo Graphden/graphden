@@ -242,6 +242,39 @@
             nil))))))
 
 
+(def ^:private candidate-map (ids/fn-id "web.crud" :_types-candidates-mapped))
+(def ^:private candidate-expected (ids/fn-id "web.crud" :_types-candidates-apply-expected))
+(def ^:private expected-path [(ids/slot-id (ids/fn-id "web.crud" :_types-candidates-expected-identity?) :expected)])
+
+
+(def ^:private equality (ids/fn-id "core.logic" :equal?))
+
+
+(defn- identity-comparison?
+  [analysis expressions scopes [scope path]]
+  (let [{:keys [target-id argument-paths]} (scopes scope)
+        left (expressions [scope (:a argument-paths)])
+        right (expressions [scope (:b argument-paths)])]
+    (and (= target-id (ids/fn-id "web.crud" :_types-candidates-expected-identity?))
+         (domain/native? analysis scopes scope equality '{:a a :b a} :bool #{})
+         (some #{path} (vals argument-paths))
+         (= :read (:op left)) (= [scope expected-path] (:source left))
+         (= [:literal :fn-ref] ((juxt :op :value) right)))))
+
+
+(defn- candidate-read?
+  [analysis expressions scopes [scope :as address]]
+  (let [{:keys [op source]} (expressions address)
+        [parent path] source
+        producer (:scope (expressions source))]
+    (and (= :read op) (= expected-path path)
+         (= candidate-map (get-in scopes [parent :target-id]))
+         (= source (get-in analysis [:scopes (second scope) :bindings address :reference :source]))
+         (= :invoke (get-in expressions [source :op]))
+         (= candidate-expected (get-in scopes [producer :target-id]))
+         (= get-id (get-in scopes [producer :base-fn-id])))))
+
+
 (defn read-check
   "Retain the decoder's actual wire domain along a verified closed-record
    operand, an unchanged projection, or a native type inspection."
@@ -249,6 +282,13 @@
   (let [{:keys [op type]} (expressions address)
         declared (types/resolve-alias :type-expression)]
     (cond
+      ;; The mapper shares an untyped lookup with identity comparison. Validate
+      ;; the full type expression only when a typed consumer demands it.
+      (and (= declared expected type) (type-expression-domain? expected)
+           (or (candidate-read? analysis expressions scopes address)
+               (identity-comparison? analysis expressions scopes address)))
+      expected
+
       (encoder-input? analysis address expected)
       (if (optional-encoder-input? analysis expressions address expected)
         (types/make-union [:null expected])

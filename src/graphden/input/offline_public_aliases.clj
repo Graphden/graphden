@@ -2,14 +2,17 @@
   "Recover a flat archived input from the checked routes of nested references."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback]
     [graphden.input.compile :as compile]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-builder :as builder]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-html-page :as html]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-request-aliases :as request]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-verified-aliases :as aliases]
@@ -42,6 +45,22 @@
         (vals (get-in analysis [:public-input :routes]))))
 
 
+(defn- bound-field
+  [idx graph owner {:keys [fn-id slot-id]}]
+  (let [optional (defaults/optional-field-id slot-id)
+        input (get-in idx [:fns owner :input-type-fn-id])
+        members (filter #(= optional (:slot-id %)) (get-in idx [:members input]))]
+    (if (seq members)
+      (let [writer (get-in graph [:binding-by-fn-slot [owner slot-id]])
+            row (paths/local-row idx owner optional)]
+        (prove! (and (defaults/established? idx fn-id)
+                     (= {:value nil} (:input-default (one members)))
+                     (= (:id writer) (:id row)) (uuid? (:ref-fn-id writer))
+                     (= (:ref-fn-id writer) (:ref-fn-id row))))
+        optional)
+      slot-id)))
+
+
 (defn- evidence
   [idx graph uses proved owner analysis]
   (let [members (aliases/aliases graph owner)
@@ -60,9 +79,9 @@
                  (= (count addresses) (count ports)) (= (set addresses) (set (keys ports)))))
     ;; An inherited alias may already be bound by this child. Its archived
     ;; uses must still terminate on the same field in this particular child.
-    (doseq [{:keys [id fn-id slot-id]} members :when (not (proved id))]
+    (doseq [{:keys [id fn-id slot-id] :as m} members :when (not (proved id))]
       (let [sites (readers fn-id (keyword (get-in idx [:fields slot-id :name])))]
-        (prove! (and (seq sites) (= #{[[owner []] [slot-id]]} (set (map resolve-site sites)))))))
+        (prove! (and (seq sites) (= #{[[owner []] [(bound-field idx graph owner m)]]} (set (map resolve-site sites)))))))
     {:routes routes :ports ports :members members}))
 
 
@@ -168,11 +187,38 @@
            (throw error)))))
 
 
+(defn- mounted-selector
+  "Keep the original lookup on a single optional reference. Its fallback
+   must be the same field supplied by the immediately enclosing caller."
+  [idx owner proof changes [row n]]
+  (let [{:keys [fn-id id scope-path target-path]} row
+        decl (get-in idx [:fns fn-id])
+        [_ _ _ locals prior] (one (callback/entries decl))
+        entry (one (filter #(= (str id) (first %)) (get-in decl [:constraint 2])))
+        parent (get-in idx [:by-id (first scope-path) :ref-fn-id])
+        caller-field (paths/slot idx parent (name (first (one (:routes proof)))))
+        port (one (:rows (one changes)))
+        dest (migration/derived-id :forwarded-field owner (:scope-path port) (one target-path))]
+    (prove! (and (= 2 n) (= owner (get-in idx [:by-id (second scope-path) :ref-fn-id]))
+                 (= [(subvec scope-path n) target-path] ((juxt :scope-path :target-path) port))
+                 (= target-path (:projection-path port))
+                 (callback/packed? decl) (locals id) (= dest (get prior id dest))
+                 (= callback/selector-id (:ref-fn-id row))
+                 (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path))
+                 (= [(str id) ["uuid" (str (one target-path))] nil [1 (str caller-field)]] entry)
+                 (uuid? (:ref-fn-id (paths/local-row idx parent caller-field)))))
+    {:handler fn-id :claims {id dest} :changes (assoc-in changes [0 :rows 0 :id] dest)}))
+
+
 (defn- claim
   [idx graph uses proved original owner trusted consumers]
   (let [proof (observe idx graph uses proved original owner trusted)
-        changes (proposal idx owner proof)
-        moved (moves consumers changes)
+        proposal-rows (proposal idx owner proof)
+        mounted (when (and (= 1 (count consumers)) (:ref-fn-id (ffirst consumers))
+                           (some #(not= (:slot-id %) (bound-field idx graph owner %)) (:members proof)))
+                  (mounted-selector idx owner proof proposal-rows (first consumers)))
+        changes (or (:changes mounted) proposal-rows)
+        moved (if mounted [] (moves consumers changes))
         targets (set (map (juxt :fn-id :scope-path :target-path) (map second moved)))
         additions (vec (mapcat :rows changes))
         trial (reduce (fn [t {:keys [fn-id] :as member}] (update-in t [:members fn-id] (fnil conj []) member))
@@ -183,7 +229,7 @@
     (prove! (and (= (count targets) (count moved))
                  (not-any? (comp targets (juxt :fn-id :scope-path :target-path)) (vals (:by-id idx)))))
     (verify! trial owner trusted proof changes [])
-    {:owner owner :changes changes :moved moved :proof proof}))
+    {:owner owner :changes changes :moved moved :proof proof :mounted mounted}))
 
 
 (defn- restore
@@ -192,7 +238,13 @@
         owners (mapv :owner claims)
         resolved (set owners)
         proved (get-in plan [:mapping :proved-rename-memberships] #{})
-        candidate (changes/install source (reduce relocate plan moved) idx (mapcat :changes claims)
+        annotated (reduce (fn [p {:keys [handler claims]}]
+                            (let [attach (partial request/attach claims)]
+                              (-> p
+                                  (update-in [:changes :fn] changes/revise :id handler attach)
+                                  (update-in [:changes :fn-version] changes/revise :fn-id handler attach))))
+                          plan (keep :mounted claims))
+        candidate (changes/install source (reduce relocate annotated moved) idx (mapcat :changes claims)
                                    owners :public-alias-version)
         before (revisions/structured-target-at source plan)
         after (revisions/structured-target-at source candidate)]
@@ -201,7 +253,10 @@
             :when (seq active)]
       (let [prior (ordinary/index-target (before cut) {})
             current (ordinary/index-target (after cut) {})]
-        (doseq [{:keys [owner proof changes moved]} active]
+        (doseq [{:keys [owner proof changes moved mounted]} active]
+          (when mounted
+            (prove! (= (births owner) (births (:handler mounted))))
+            (prove! (= mounted (mounted-selector prior owner proof changes (one (get (callers prior #{owner}) owner))))))
           (prove! (= proof (observe prior (graph cut) uses proved original owner trusted)))
           (verify! current owner trusted proof changes moved))
         (doseq [caller (distinct (map (comp :fn-id second) (mapcat :moved active)))]
@@ -218,7 +273,7 @@
                                     target-path))) (get-in idx [:bindings owner]))]
     (and (seq members)
          (every? (fn [{:keys [id fn-id slot-id]}]
-                   (and (not= owner fn-id) (or (proved id) (writers [slot-id])))) members))))
+                   (and (not= owner fn-id) (or (proved id) (writers [slot-id]) (writers [(defaults/optional-field-id slot-id)])))) members))))
 
 
 (defn replay

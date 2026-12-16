@@ -59,3 +59,19 @@
     (is (not (check (assoc row :target-path [field]) a)))
     (is (not (check row (assoc-in a [:scopes [edge] :fn-id] (random-uuid)))))
     (is (not (check row (update a :projections into (:projections a)))))))
+
+
+(deftest optional-alias-requires-the-archived-writer-and-omission-default
+  (let [[parent owner input field id producer] (repeatedly 6 random-uuid)
+        optional (migration/derived-id :archived-optional-forwarded-input field)
+        member {:fn-id parent :slot-id field}
+        entry {:slot-id optional :input-default {:value nil}}
+        writer {:id id :ref-fn-id producer}
+        index {:fns {owner {:input-type-fn-id input}} :members {input [entry]}
+               :bindings {owner [(assoc writer :scope-path [] :target-path [optional])]}}
+        graph {:binding-by-fn-slot {[owner field] writer}}
+        check #(#'public/bound-field % graph owner member)]
+    (is (= optional (check index)))
+    (is (thrown? clojure.lang.ExceptionInfo (check (update-in index [:members input 0] dissoc :input-default))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in index [:bindings owner 0 :id] (random-uuid)))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in index [:bindings owner 0 :ref-fn-id] (random-uuid)))))))

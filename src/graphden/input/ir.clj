@@ -282,7 +282,7 @@
   (and (types/record-type? t)
        (every? (fn [field]
                  (every? (fn [arm]
-                           (or (contains? #{:null :text :int :keyword :bool :uuid :numeric} arm)
+                           (or (contains? #{:any :null :text :int :keyword :bool :uuid :numeric} arm)
                                (and (types/refine-type? arm) (= :int (types/refine-base arm)))))
                          (or (types/union-members field) [field])))
                (vals t))))
@@ -318,7 +318,7 @@
           (mapped-records/->ComputedElements :jsonb)
 
           (and (= expected actual (:expected-type binding)) (types/list-type? expected)
-               (validator/shallow-type? (types/list-elem expected))
+               (or (validator/shallow-type? (types/list-elem expected)) (scalar-record? (types/list-elem expected)))
                (or (native-argument? analysis address "core.logic" :if :then)
                    (native-argument? analysis address "core.logic" :if :else))
                (validatable-type? expected))

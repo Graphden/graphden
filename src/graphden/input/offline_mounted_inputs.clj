@@ -6,6 +6,7 @@
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as public]
     [graphden.input.offline-reader-paths :refer [one prove!]]
+    [graphden.input.offline-request-aliases :as request]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-shared-readers :as shared]
@@ -23,7 +24,13 @@
                  (not-any? #(some ids (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
     (let [moved (reduce public/relocate (shared/prune plan drops) (map :move moves))
           added (changes/install source moved idx (mapcat :changes edits) (keys operations) version-kind)]
-      (changes/install-labels source added idx (mapcat :labels edits)))))
+      (reduce (fn [p [handler claims]]
+                (let [attach (partial request/attach claims)]
+                  (-> p
+                      (update-in [:changes :fn] changes/revise :id handler attach)
+                      (update-in [:changes :fn-version] changes/revise :fn-id handler attach))))
+              (changes/install-labels source added idx (mapcat :labels edits))
+              (mapcat :claims edits)))))
 
 
 (defn- restore

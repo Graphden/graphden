@@ -33,6 +33,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
+    [graphden.input.offline-function-versions :as function-versions]
     [graphden.input.offline-history-restore :as history-restore]
     [graphden.input.offline-inheritance-command :as inheritance-command]
     [graphden.input.offline-inheritance-error :as inheritance-error]
@@ -499,8 +500,9 @@
                          pinned (registry-versions/replay-pin source materialized original with-schema trusted)
                          lookup (registry-dependencies/replay-lookup source pinned original with-schema trusted)
                          removed (uninstall/replay-row source lookup original with-schema trusted)
-                         exported (registry-export/verify-filters source removed original with-schema trusted)]
-                     (registry-mirror/replay source exported original with-schema trusted)))
+                         exported (registry-export/verify-filters source removed original with-schema trusted)
+                         mirrored (registry-mirror/replay source exported original with-schema trusted)]
+                     (function-versions/replay source mirrored original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

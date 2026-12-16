@@ -3,12 +3,15 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
+    [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-readers :as public]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
-    [graphden.input.source-env-routes :as routes]))
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]))
 
 
 (defn aliases
@@ -96,4 +99,119 @@
             (update-in [:mapping :proved-rename-memberships] (fnil into #{}) (map :id (mapcat val verified)))
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= code :rename-projection-required) (contains? verified id)))) %))))
+      plan)))
+
+
+(defn- local-projections
+  [idx graph uses owner members]
+  (let [owned (public/list-ownership graph owner (partial ordinary/exact-list-reader? idx graph))
+        fields (into {} (map (fn [{:keys [slot-id]}] [(keyword (get-in graph [:slot-map slot-id :name])) slot-id])) members)]
+    (paths/prove! (and (seq owned) (= (count members) (count fields)) (= (set (keys fields)) (set (keys owned)))))
+    (vec
+      (for [[field slot] (sort fields)
+            :let [sites (owned field)
+                  ports (into #{} (map #(paths/alias-source idx (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))) sites)
+                  installed (readers idx owner slot)
+                  _ (paths/prove! (and (= slot (paths/slot idx owner (name field)))
+                                       (every? #(empty? (:callbacks %)) sites)
+                                       (every? ports installed)))]
+            port (sort (remove installed ports))]
+        (paths/project owner slot port)))))
+
+
+(def ^:private omitted-nil
+  {(ids/slot-id (ids/fn-id "app.marketplace" :moderate-package-version!) :note)
+   (ids/fn-id "core.refinements" :nullable-text)
+   (ids/slot-id (ids/fn-id "app.editor" :load-fn-change-events) :fn-id)
+   (ids/fn-id "core.refinements" :nullable-uuid)})
+
+
+(defn- optional-fields
+  [idx members]
+  (into {}
+        (for [{:keys [slot-id]} members
+              :let [field (get-in idx [:fields slot-id])]
+              :when (not (:required field))]
+          (do
+            (paths/prove! (and (false? (:required field)) (uuid? (:type-fn-id field))
+                               (= (omitted-nil slot-id) (:type-fn-id field))))
+            [slot-id field]))))
+
+
+(defn- checked-child?
+  [idx trusted id]
+  (or (not (get-in idx [:fns id]))
+      (and (every? #(empty? (:scope-path %)) (get-in idx [:bindings id]))
+           (= :checked (get-in (compile/compile-stored (view/collect-frozen id idx) id trusted) [:analysis :status])))))
+
+
+(defn- check-family
+  [idx graph uses original trusted children {:keys [owner members rows] :as claim}]
+  (try
+    (let [found (original #(local-projections idx graph uses owner members))
+          fields (optional-fields idx members)]
+      (when (and (seq found) (or (nil? rows) (and (= rows found) (= fields (:optional claim)))))
+        (let [member #(if (fields (:slot-id %)) (assoc % :input-default {:value nil}) %)
+              result (-> idx
+                         (update-in [:bindings owner] into found)
+                         (update :by-id into (map (juxt :id identity) found))
+                         (cond-> (seq fields) (update :members update-vals (fn [ms] (mapv member ms)))))]
+          (when (and (verified? result graph uses owner members #{} original trusted)
+                     (every? (partial checked-child? result trusted) (children owner)))
+            (assoc claim :rows found :optional fields)))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                    (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                               (some-> error ex-data :type namespace)))
+        (throw error)))))
+
+
+(defn- install-family
+  [source idx plan {:keys [owner stamp rows members optional]}]
+  (let [projected (reduce #(ordinary/append-archived-projection %1 idx stamp %2) plan rows)
+        candidate (if (seq optional) (defaults/install-defaults source projected idx optional) projected)]
+    (if (and candidate
+             (= (count rows) (- (count (get-in candidate [:additions :input-binding]))
+                                (count (get-in plan [:additions :input-binding])))))
+      (-> candidate
+          (update-in [:mapping :proved-rename-memberships] (fnil into #{}) (map :id members))
+          (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                          (not (and (= code :rename-projection-required) (= owner id)))) %)))
+      plan)))
+
+
+(defn replay-local
+  "Recover unbound named fields consumed through nested readers, including
+   list constructors. Keep existing scoped overrides and bound aliases intact."
+  [source plan {:keys [births latest cuts graph]} original trusted]
+  (let [pending (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan))]
+    (if (and (seq pending) graph (= 1 (count (:branch source))))
+      (let [g (graph latest)
+            target (revisions/structured-target-at source plan)
+            idx (ordinary/index-target (target latest) {})
+            branch (:id (first (:branch source)))
+            uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
+            versions (group-by :fn-id (:fn-version source))
+            children (reduce (fn [out {:keys [id parent-ids]}]
+                               (reduce #(update %1 %2 (fnil conj []) id) out parent-ids)) {} (:fn source))
+            referenced (into #{} (keep :ref-fn-id) (vals (:by-id idx)))
+            candidates (for [owner (sort pending)
+                             :let [members (aliases g owner)
+                                   [stamp & later] (versions owner)]
+                             :when (and (seq members) stamp (empty? later) (not (:deleted-at stamp))
+                                        (= branch (:branch-id stamp)) (= (births owner) (:change-revision stamp))
+                                        (contains? cuts (births owner)) (not (referenced owner))
+                                        (every? #(and (= owner (:fn-id %))
+                                                      (not (get-in g [:binding-by-fn-slot [owner (:slot-id %)]]))) members))]
+                         {:owner owner :stamp stamp :members members})
+            verified (reduce
+                       (fn [claims cut]
+                         (if (some #(<= (births (:owner %)) cut) claims)
+                           (let [current (if (= latest cut) idx (ordinary/index-target (target cut) {}))]
+                             (into [] (keep (fn [{:keys [owner] :as c}]
+                                              (if (< cut (births owner)) c
+                                                  (check-family current (graph cut) uses original trusted children c)))) claims))
+                           claims))
+                       candidates (rseq cuts))]
+        (reduce (partial install-family source idx) plan verified))
       plan)))

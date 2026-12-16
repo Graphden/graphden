@@ -39,6 +39,7 @@
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
+    [graphden.input.offline-list-reprs :as list-reprs]
     [graphden.input.offline-list-returns :as list-returns]
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-namespace-path :as namespace-path]
@@ -394,8 +395,9 @@
                          history-mounted (history-requests/replay source contacted original with-schema trusted)
                          rollups (usage-rollups/replay source history-mounted original with-schema trusted)
                          optional (usage-optionality/replay source rollups original with-schema trusted)
-                         lint-routes (inspector-lint-routes/replay source optional original trusted)]
-                     (inline-secret/replay source lint-routes original with-schema trusted)))
+                         lint-routes (inspector-lint-routes/replay source optional original trusted)
+                         secrets (inline-secret/replay source lint-routes original with-schema trusted)]
+                     (list-reprs/replay source secrets original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

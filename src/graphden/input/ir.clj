@@ -1025,23 +1025,29 @@
               nil)))))))
 
 
-(defn- projected-usage-csv-rows
-  "Keep the checked optional rows lazy until the CSV composition consumes them."
+(defn- projected-row-list
+  "Keep row validation lazy when a coalesce consumes a projected table."
   [analysis expressions scopes [scope path :as address] expected]
   (let [row [:map :keyword :any]
-        coalesce (ids/fn-id "core.logic" :coalesce)]
-    (when (and (= (ids/fn-id "app.routes" :api-usage-csv) (:fn-id analysis))
-               (= [:list row] (nullable-list-domain expected))
+        coalesce (ids/fn-id "core.logic" :coalesce)
+        actual (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])]
+    (when (and (= [:list row] (nullable-list-domain expected))
                (= [(ids/slot-id coalesce :value)] path)
                (list-domain/native? analysis scopes scope coalesce '{:value [:union :null a] :default b} '[:union a b] #{})
-               (= [:read expected] ((juxt :op :type) (expressions address)))
-               (= expected (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type])))
+               (= [:read expected] ((juxt :op :type) (expressions address))))
       (when-let [source (checked-projection-source analysis expressions address expected #{})]
         (when-let [producer (list-domain/value-scope analysis expressions source)]
-          (when (and (= (ids/fn-id "app.execution" :_usage-csv-rows)
-                        (get-in analysis [:scopes (second producer) :fn-id]))
-                     (= [:list :any] (nullable-list-domain (:type (expressions source))))
-                     (= expected (get-in analysis [:scopes (second producer) :signature :return])))
+          (when (and (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+                     (or (and (= expected actual)
+                              (= (ids/fn-id "app.routes" :api-usage-csv) (:fn-id analysis))
+                              (= (ids/fn-id "app.execution" :_usage-csv-rows)
+                                 (get-in analysis [:scopes (second producer) :fn-id]))
+                              (= [:list :any] (nullable-list-domain (:type (expressions source)))))
+                         (and (= [:list row] actual)
+                              (= actual (get-in analysis [:scopes (second (first source)) :bindings source :reference :actual-type]))
+                              (= expected (:type (expressions source)))
+                              (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :take)
+                                                   '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a] #{}))))
             (assoc (mapped-records/->ComputedElements row) :nullable? true)))))))
 
 
@@ -1439,7 +1445,7 @@
                       (when (empty? additional-types)
                         (projected-stored-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (projected-usage-csv-rows analysis expressions scopes address expected-type))
+                        (projected-row-list analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (projected-registry-read analysis expressions scopes address expected-type))
                       (when (and (= :read op) (empty? additional-types))

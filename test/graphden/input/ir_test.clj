@@ -770,6 +770,40 @@
     (is (nil? (read-type expressions (assoc-in scopes [serializer :root-entry :return] :any) sink)))))
 
 
+(deftest projected-take-keeps-the-table-row-check
+  (let [[owner binding-id] (repeatedly 2 random-uuid)
+        scope [owner []]
+        child [owner [binding-id]]
+        abi (fn [module name args returned]
+              (let [id (ids/fn-id module name)]
+                {:base-fn-id id :root-entry {:fn-id id :namespace module :name name :args args :return returned :effects #{}}
+                 :argument-paths (into {} (map (fn [arg] [arg [(ids/slot-id id arg)]])) (keys args))}))
+        consumer (abi "core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b])
+        prefix (abi "core.collections" :take '{:count [:refine :int [:>= 0]] :coll [:list a]} '[:list a])
+        target (:base-fn-id prefix)
+        reader [scope (get-in consumer [:argument-paths :value])]
+        source [scope [(random-uuid)]]
+        row [:map :keyword :any]
+        rows [:list row]
+        expected [:union :null rows]
+        cells {source {:op :invoke :type expected :scope child :target-id target :binding-id binding-id}
+               reader {:op :read :type expected :source source}}
+        bindings {source {:binding-id binding-id :expression {:kind :ref :fn-id target}
+                          :reference {:mode :value :actual-type rows}}
+                  reader {:expression {:kind :projection :scope scope :path (second source)}
+                          :reference {:mode :projection :source source :actual-type rows}}}
+        analysis {:scopes {[] {:signature-source consumer :bindings bindings}
+                           [binding-id] {:fn-id target :signature-source prefix :signature {:return rows}}}}
+        scopes {scope consumer child prefix}
+        check #(#'ir/projected-row-list %1 %2 %3 reader expected)
+        result (check analysis cells scopes)]
+    (is (:nullable? result))
+    (is (= row (:type result)))
+    (is (nil? (check (assoc-in analysis [:scopes [] :bindings source :reference :actual-type] [:list :any]) cells scopes)))
+    (is (nil? (check analysis (assoc-in cells [reader :source] reader) scopes)))
+    (is (nil? (check analysis cells (assoc-in scopes [child :root-entry :effects] #{:db}))))))
+
+
 (deftest native-take-prefix-keeps-the-mappers-element-check
   (let [[owner binding-id] (repeatedly 2 random-uuid)
         scope [owner []]

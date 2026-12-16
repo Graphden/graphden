@@ -242,3 +242,40 @@
     (is (nil? (check (refinement-graph nil -1) :never)))
     (is (nil? (check (refinement-graph (random-uuid) 0) :never)))
     (is (nil? (check (update graph :dependencies pop) :never)))))
+
+
+(deftest a-present-uuid-is-proved-only-below-the-tested-then-edge
+  (let [choice (ids/fn-id "core.logic" :if)
+        predicate (ids/fn-id "core.logic" :some?)
+        [root test then nested reader] (repeatedly 5 random-uuid)
+        path [then nested]
+        nullable [:union :null :uuid]
+        source [[root []] [(random-uuid)]]
+        input [[root path] [(random-uuid)]]
+        test-port [[root []] [(ids/slot-id choice :test)]]
+        then-port [[root []] [(ids/slot-id choice :then)]]
+        value-port [[root [test]] [(ids/slot-id predicate :value)]]
+        native (fn [id op args result]
+                 {:base-fn-id id :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
+                  :root-entry {:fn-id id :namespace "core.logic" :name op :args args :return result :effects #{}}})
+        implementations {root (native choice :if '{:test :any :then a :else b} '[:union a b])
+                         predicate (native predicate :some? '{:value a} :bool)}
+        projection (fn [at [scope fields :as origin]]
+                     {:address at :expected-type :uuid :expression {:kind :projection :scope scope :path fields}
+                      :reference {:mode :projection :source origin :actual-type nullable}})
+        edge (fn [at id target] {:address at :binding-id id :expression {:kind :ref :fn-id target} :reference {:mode :value}})
+        graph {:fn-id root
+               :scopes {[] {:fn-id root :declaration-order [choice root]
+                            :bindings {test-port (edge test-port test predicate) then-port (edge then-port then reader)}}
+                        [test] {:fn-id predicate :declaration-order [predicate] :bindings {value-port (projection value-port source)}}
+                        [then] {:fn-id reader}
+                        path {:bindings {input (projection input source)}}}
+               :dependencies [{:from test-port :to [root [test]] :binding-id test :target-fn-id predicate :mode :value}
+                              {:from then-port :to [root [then]] :binding-id then :target-fn-id reader :mode :value}]}
+        proof #(conditional/disjunction-narrowing (conditional/install % path implementations nil) input nullable)]
+    (is (= {input :uuid} (proof graph)))
+    (is (nil? (proof (assoc-in graph [:scopes [test] :bindings value-port]
+                               (projection value-port [[root []] [(random-uuid)]])))))
+    (is (nil? (proof (update-in graph [:scopes [] :bindings] dissoc then-port))))
+    (is (nil? (proof (assoc-in graph [:dependencies 0 :mode] :identity))))
+    (is (nil? (proof (assoc-in graph [:scopes path :bindings input :reference :nil-when-absent?] true))))))

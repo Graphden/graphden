@@ -254,9 +254,27 @@
                     (projection-origin graph (:address (selector-binding graph guard test-path :nil? :value)))))))))))))
 
 
+(defn- present-uuid-source
+  "Match a nullable UUID read under the then edge of an if testing the
+   very same cell. The producer must belong to that conditional's scope."
+  [graph implementations path]
+  (some
+    (fn [[address binding]]
+      (when (and (= :uuid (:expected-type binding)) (= :projection (get-in binding [:reference :mode])))
+        (when-let [[[_ parent] _ :as origin] (projection-origin graph address)]
+          (when (and (< (count parent) (count path)) (= parent (subvec path 0 (count parent))))
+            (when-let [branch (selector-node graph implementations parent :if)]
+              (let [then (selector-child graph parent (selector-binding graph branch parent :if :then))
+                    test (selector-child graph parent (selector-binding graph branch parent :if :test))
+                    predicate (selector-node graph implementations test :some?)]
+                (when (and predicate (= then (subvec path 0 (inc (count parent))))
+                           (= origin (projection-origin graph (:address (selector-binding graph predicate test :some? :value)))))
+                  origin)))))))
+    (get-in graph [:scopes path :bindings])))
+
+
 (defn disjunction-narrowing
-  "An authenticated two-operand native or reaches its second operand only
-   when the first nil test of the same projected cell returns false."
+  "Narrow only a projected cell proved present by a lazy native guard."
   [graph [scope :as address] observed]
   (when-let [guard (get-in graph [:scopes (second scope) ::non-null-source])]
     (let [expected (get-in graph [:scopes (second scope) :bindings address :expected-type])
@@ -529,7 +547,8 @@
    even when the producer and the guard reach the same authored field."
   [graph path implementations baseline-readers]
   (let [graph (absent-lookup/install graph path implementations)
-        graph (if-let [source (disjunction-guard graph implementations path)]
+        graph (if-let [source (or (disjunction-guard graph implementations path)
+                                  (present-uuid-source graph implementations path))]
                 (assoc-in graph [:scopes path ::non-null-source] source)
                 graph)
         node (get-in graph [:scopes path])]

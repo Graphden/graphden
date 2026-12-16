@@ -33,7 +33,8 @@
 (def ^:private address (juxt :fn-id :scope-path :target-path))
 
 
-(defn- readers
+(defn stable-value-readers
+  "Trace non-item value reads for omitted, supplied and nil arguments."
   [reader-shape graph owner writer]
   (let [literal? (true? (:value-present writer))
         capture (fn [arguments]
@@ -44,7 +45,7 @@
                         reads (into #{} (comp (filter selected) (mapcat val)) (:readers-by-origin trace))
                         modes (into #{} (comp (filter selected) (mapcat val) (map :mode)) (:initializers trace))]
                     (when (and (:complete? trace) (seq reads) (or literal? (= #{:value} modes))
-                               (every? #(and (seq (:uses %)) (nil? (:item-id %)) (reader-shape graph %)) reads))
+                               (every? #(and (nil? (:item-id %)) (reader-shape graph %)) reads))
                       reads)))
         accepted (:accepted (surface/surface-names owner graph))
         supplied (surface/translate-arguments (surface/surface-entries owner graph)
@@ -54,6 +55,11 @@
                (or (empty? supplied) (not-any? (comp seq :callbacks) absent)
                    (= absent (capture (update-vals supplied (constantly nil))))))
       absent)))
+
+
+(defn- readers
+  [reader-shape graph owner writer]
+  (stable-value-readers (fn [g reader] (and (seq (:uses reader)) (reader-shape g reader))) graph owner writer))
 
 
 (defn archived-writer-stamp

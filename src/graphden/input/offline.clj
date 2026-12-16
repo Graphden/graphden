@@ -74,6 +74,7 @@
     [graphden.input.offline-rendered-values :as rendered-values]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-request-relays :as request-relays]
+    [graphden.input.offline-root-readers :as root-readers]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-scoped :as scoped]
@@ -421,8 +422,9 @@
                          requests (request-relays/replay source aliases original with-schema trusted)
                          direct (ordinary-captures/replay-direct-captures source requests original with-schema trusted)
                          queues (queue/replay source direct original with-schema trusted)
-                         targets (reference-owners/replay-inherited-targets source queues original with-schema trusted)]
-                     (refinements/replay source targets original with-schema trusted)))
+                         targets (reference-owners/replay-inherited-targets source queues original with-schema trusted)
+                         refined (refinements/replay source targets original with-schema trusted)]
+                     (root-readers/replay source original with-schema trusted refined)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

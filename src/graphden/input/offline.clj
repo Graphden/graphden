@@ -77,6 +77,7 @@
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-export :as registry-export]
+    [graphden.input.offline-registry-mirror :as registry-mirror]
     [graphden.input.offline-registry-hub :as registry-hub]
     [graphden.input.offline-registry-import :as registry-import]
     [graphden.input.offline-registry-install :as registry-install]
@@ -497,8 +498,9 @@
                          materialized (registry-update/verify-materialization source published original with-schema trusted (:fields field-domains))
                          pinned (registry-versions/replay-pin source materialized original with-schema trusted)
                          lookup (registry-dependencies/replay-lookup source pinned original with-schema trusted)
-                         removed (uninstall/replay-row source lookup original with-schema trusted)]
-                     (registry-export/verify-filters source removed original with-schema trusted)))
+                         removed (uninstall/replay-row source lookup original with-schema trusted)
+                         exported (registry-export/verify-filters source removed original with-schema trusted)]
+                     (registry-mirror/replay source exported original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

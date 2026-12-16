@@ -40,6 +40,20 @@
   (loaded/clear!))
 
 
+(defn- installed-inputs
+  "Expose installed native roots to the same authoring checks as declared primitives.
+   Child creation still checks the live fields, signature, effects and permissions."
+  [base-fns catalog]
+  (let [signatures (::owned/native-signatures (meta base-fns))
+        types (into {}
+                    (keep (fn [{:keys [id name input-type-fn-id return-type-fn-id parent-ids]}]
+                            (when (and (uuid? input-type-fn-id) return-type-fn-id (empty? parent-ids)
+                                       (get signatures id) (owned/owned-impl? id (get base-fns (keyword name))))
+                              [id input-type-fn-id])))
+                    (:fn catalog))]
+    (vary-meta base-fns assoc ::owned/primitive-input-types types)))
+
+
 (defn- installed-base-fns
   [storage packages extra-base-fns path digest]
   (when-not (and (seq path) (seq digest) (empty? extra-base-fns))
@@ -52,7 +66,9 @@
     ;; Anonymous functions and generated descriptors have no package name
     ;; entry. Their identities come from the verified installer receipt.
     (owned/record-owned-ids! (map :id (:fn catalog)))
-    (assoc prepared :stock-catalog catalog)))
+    (-> prepared
+        (update :base-fns installed-inputs catalog)
+        (assoc :stock-catalog catalog))))
 
 
 (defmethod ig/init-key :exec/base-fns

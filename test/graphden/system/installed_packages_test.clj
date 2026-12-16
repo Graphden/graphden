@@ -5,7 +5,7 @@
     [graphden.packages.owned :as owned]
     [graphden.packages.sync :as sync]
     [graphden.system.init.exec]
-    [graphden.system.init.packages]
+    [graphden.system.init.packages :as packages]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig])
   (:import
@@ -52,3 +52,16 @@
         (spit file " {}" :append true)
         (is (thrown? clojure.lang.ExceptionInfo (ig/init-key :exec/base-fns config))))
       (finally (.delete file)))))
+
+
+(deftest only-installed-native-roots-supply-authoring-contracts
+  (let [[root child missing foreign input result] (repeatedly 6 random-uuid)
+        row {:name "transform" :input-type-fn-id input :return-type-fn-id result}
+        catalog {:fn [(assoc row :id root) (assoc row :id child :parent-ids [root])
+                       (assoc row :id missing) (assoc row :id foreign)]}
+        base (with-meta {:transform identity} {::owned/native-signatures {root {} child {} foreign {}}})]
+    (with-redefs [owned/owned-impl? (fn [id impl] (and (not= foreign id) (identical? impl identity)))]
+      (let [result (#'packages/installed-inputs base catalog)]
+        (is (= {root input} (::owned/primitive-input-types (meta result))))
+        (is (= base result))
+        (is (= (::owned/native-signatures (meta base)) (::owned/native-signatures (meta result))))))))

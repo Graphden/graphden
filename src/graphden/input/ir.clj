@@ -35,6 +35,8 @@
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.record-write :as record-write]
     [graphden.input.recursion-abi :as recursion]
+    [graphden.input.stack-frames :as stack-frames]
+    [graphden.input.text-record :as text-record]
     [graphden.input.registry-bundle-reads :as registry-bundle]
     [graphden.input.resolvers :as resolvers]
     [graphden.input.rows :as rows]
@@ -1389,6 +1391,9 @@
                       (when (empty? additional-types)
                         (native-prepend-tail-type analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
+                        (when-let [domain (stack-frames/read-type analysis expressions scopes closures address expected-type)]
+                          (when (validatable-type? domain) domain)))
+                      (when (empty? additional-types)
                         (when-let [type (materialized-choice/fold-seed-type analysis expressions scopes address expected-type)]
                           (when (validatable-type? type) type)))
                       (when (empty? additional-types)
@@ -1574,7 +1579,11 @@
                (or (not (host/host-contract? expected-type)) (nil? check)))
       (reject! :supplied-callable-validation-required details))
     (when-not check (reject! :runtime-obligations-required details))
-    (when-not closure check)))
+    (when-not closure
+      (or (when (and (= :invoke op) (vector? check))
+            (text-record/read-check analysis expressions scopes address check
+                                    #(checked-projection-source analysis expressions % :jsonb #{})))
+          check))))
 
 
 (defn- native-record-argument?

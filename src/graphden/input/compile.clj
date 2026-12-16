@@ -18,6 +18,7 @@
     [graphden.input.memo :as memo]
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
+    [graphden.input.text-record :as text-record]
     [graphden.input.stored-implementations :as stored]
     [graphden.input.stored-inheritance-program :as inheritance-program]
     [graphden.input.stored-reference-program :as reference-program]
@@ -44,6 +45,7 @@
   [analysis scopes address types]
   (let [checks (mapv #(or (mapped-records/build-check %)
                           (materialized-record/build-check %)
+                          (text-record/build-check %)
                           (type-expression/build-check %)
                           (host/build-check %)
                           (validator/build (or (callback-input/every-read-type scopes address %)

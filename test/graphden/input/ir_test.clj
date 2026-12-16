@@ -15,6 +15,7 @@
     [graphden.input.materialized-record :as materialized-record]
     [graphden.input.migration :as migration]
     [graphden.input.runtime :as input]
+    [graphden.input.text-record :as text-record]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap]
     [graphden.packages.records.ids :as ids]
@@ -2511,3 +2512,19 @@
     (is (not (#'ir/synchronous-callback-argument? (assoc-in graph [:scopes [] :declaration-order] []) address)))
     (is (not (#'ir/synchronous-callback-argument?
                (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}) address)))))
+
+
+(deftest physical-text-record-checks-preserve-the-original-map-and-list
+  (let [record {:name :text :nested {:n :int}}
+        domain [:union :empty-map record]
+        fields {"name" :name "nested" :nested}
+        read-one (text-record/build-check (text-record/->TextRecord domain fields false))
+        read-list (text-record/build-check (text-record/->TextRecord [:list [:union :empty-map :text record]] fields true))
+        item {"name" "test" "nested" {:n 1}}
+        items ["prefix" {} item]]
+    (is (identical? item (read-one item)))
+    (is (identical? items (read-list items)))
+    (is (= {} (read-one {})))
+    (doseq [bad [(dissoc item "nested") (assoc-in item ["nested" :n] "wrong")]]
+      (is (thrown? clojure.lang.ExceptionInfo (read-one bad)))
+      (is (thrown? clojure.lang.ExceptionInfo (read-list ["prefix" bad]))))))

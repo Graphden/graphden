@@ -4,6 +4,7 @@
     [graphden.input.callback-map :as callback-map]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
+    [graphden.input.rows :as input-rows]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
@@ -143,6 +144,39 @@
                   (into #{here-path tools-path} (concat (vals tool-paths) runs)))))))))))
 
 
+(def ^:private single-command (ids/fn-id "app.inheritance" :_inheritance-wire-single))
+
+
+(def ^:private command-roots
+  (into #{(ids/fn-id "app.editor" :_inheritance-intent-command)}
+        (concat (map #(ids/fn-id "app.routes" %) [:api-inheritance-preview :api-inheritance-apply])
+                (map #(ids/fn-id "app.inheritance" %) [:parse-inheritance-command :_inheritance-command
+                                                       :_inheritance-preview-handler :_inheritance-apply-handler]))))
+
+
+(defn- command-partitions
+  "The single-command parser occurs once directly and six times as the
+   batch mapper. Preserve the normal bound for each occurrence and for
+   the containing command. A changed graph cannot add more partitions."
+  [{:keys [fns bindings]} owner]
+  (when (and (command-roots owner) (owned/owned-fn-id? owner) (owned/owned-fn-id? single-command)
+             (= ["body"] (get-in fns [single-command :lambda-params])))
+    (let [rows (group-by :fn-id (filter #(= "ref" (:expression-kind %)) (vals bindings)))
+          budget (volatile! 4096)
+          found (volatile! #{})]
+      (letfn [(visit
+                [id path seen]
+                (when (and (not (seen id)) (<= (count path) 64) (<= (count @found) 7) (pos? (vswap! budget dec)))
+                  (if (= single-command id)
+                    (vswap! found conj path)
+                    (let [seen (conj seen id)]
+                      (doseq [parent (get-in fns [id :parent-ids])] (visit parent path seen))
+                      (doseq [row (rows id)]
+                        (visit (:ref-fn-id row) (conj (into path (input-rows/uuid-path (:scope-path row))) (:id row)) seen))))))]
+        (visit owner [] #{})
+        (when (and (pos? @budget) (= 7 (count @found))) @found)))))
+
+
 (defn partitions
   "Keep the normal analysis bound for each authenticated method or tool occurrence."
   [ctx owner]
@@ -152,4 +186,4 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))
-    (crud-partitions ctx owner)))
+    (or (crud-partitions ctx owner) (command-partitions ctx owner))))

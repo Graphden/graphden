@@ -19,6 +19,7 @@
     [graphden.input.native-cell :as cell]
     [graphden.input.native-input-links :as native-inputs]
     [graphden.input.stored-implementations :as stored]
+    [graphden.input.stored-inheritance-program :as inheritance-program]
     [graphden.input.stored-reference-program :as reference-program]
     [graphden.input.stored-request-program :as request-program]
     [graphden.input.stored-route-scopes :as route-scopes]
@@ -168,7 +169,8 @@
                                          :argument :type-expr
                                          :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
                                         compile-stored))
-        prepared (or reused (request-program/prepare frozen owner trusted compile-stored-frame)
+        prepared (or reused (inheritance-program/prepare frozen owner trusted compile-stored)
+                     (request-program/prepare frozen owner trusted compile-stored-frame)
                      {:context frozen :trusted trusted})
         references (reference-program/prepare (:context prepared) owner (:trusted prepared) compile-stored-frame)
         private-fields (cond-> (:private-fields references #{})

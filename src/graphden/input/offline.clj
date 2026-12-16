@@ -29,6 +29,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
+    [graphden.input.offline-inheritance-command :as inheritance-command]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
     [graphden.input.offline-inline-secret :as inline-secret]
@@ -398,8 +399,9 @@
                          optional (usage-optionality/replay source rollups original with-schema trusted)
                          lint-routes (inspector-lint-routes/replay source optional original trusted)
                          secrets (inline-secret/replay source lint-routes original with-schema trusted)
-                         lists (list-reprs/replay source secrets original with-schema trusted)]
-                     (rendered-values/replay source lists original with-schema trusted)))
+                         lists (list-reprs/replay source secrets original with-schema trusted)
+                         rendered (rendered-values/replay source lists original with-schema trusted)]
+                     (inheritance-command/replay source rendered original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

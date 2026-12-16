@@ -1,0 +1,236 @@
+(ns graphden.input.offline-inheritance-command
+  "Recover the inherited parser's lexical body, UUID list labels and callback arguments."
+  (:require
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
+
+
+(defn- parser
+  [n]
+  (ids/fn-id "app.inheritance" n))
+
+
+(def ^:private application (parser :_inheritance-apply))
+(def ^:private item (parser :_inheritance-wire-uuid-item))
+(def ^:private pair (parser :_inheritance-wire-required-pair))
+(def ^:private pair-value #uuid "99e1952a-0a40-546d-bdad-9163cb906ac4")
+(def ^:private field #uuid "45ce4b27-d833-55d3-b67d-d7ea750ff131")
+(def ^:private value #uuid "cffb14d3-0aa1-5a8e-94b2-c5c9f2c6fd7d")
+(def ^:private commands [(parser :_inheritance-command) (ids/fn-id "app.editor" :_inheritance-intent-command)])
+
+
+(defn- prove!
+  [ok]
+  (when-not ok (throw (ex-info "Unverified inherited reader" {:type ::unsupported}))))
+
+
+(defn- one
+  [xs]
+  (prove! (= 1 (count xs))) (first xs))
+
+
+(defn- alias-source
+  "Find a projection already installed by an inner declaration, then
+   follow it to its original source. Never traverse the owner's own row."
+  [{:keys [bindings by-id]} address]
+  (loop [[via target :as at] address seen #{}]
+    (prove! (and (not (seen at)) (<= (count via) 64)))
+    (let [matches (for [n (range 1 (inc (count via)))
+                        :let [owner (:ref-fn-id (by-id (nth via (dec n))))]
+                        row (bindings owner)
+                        :when (and (= target (:target-path row)) (= (subvec via n) (:scope-path row)))]
+                    [n row])]
+      (if (seq matches)
+        (let [[n row] (one matches)]
+          (prove! (and (= "projection" (:expression-kind row)) (empty? (:projection-scope-path row))))
+          (recur [(into (subvec via 0 n) (:projection-scope-path row)) (:projection-path row)] (conj seen at)))
+        at))))
+
+
+(defn- slot
+  [t id name]
+  (one (for [{:keys [slot-id]} (get-in t [:members (get-in t [:fns id :input-type-fn-id])])
+             :when (= name (get-in t [:fields slot-id :name]))] slot-id)))
+
+
+(defn- local-row
+  [t owner target]
+  (one (filter #(and (= [] (:scope-path %)) (= [target] (:target-path %))) (get-in t [:bindings owner]))))
+
+
+(defn- original-reads
+  [graph row]
+  (let [owner (:fn-id row)
+        old (get-in graph [:binding-by-fn-slot [owner (first (:target-path row))]])
+        trace (if (:value-present row)
+                (routes/literal-reader-index graph owner old)
+                (routes/reference-reader-index graph owner old {}))]
+    (prove! (and (= (:id row) (:id old)) (:complete? trace)
+                 (= (:ref-fn-id row) (:ref-fn-id old))
+                 (migration/same-edn? (:value row) (:value old))))
+    (mapcat val (:readers-by-origin trace))))
+
+
+(defn- project
+  [owner source [via target]]
+  (prove! (seq via))
+  {:id (migration/derived-id :inherited-reader owner via target)
+   :fn-id owner :scope-path via :target-path target :expression-kind "projection"
+   :projection-scope-path [] :projection-path [source] :value-present false})
+
+
+(defn- relay
+  [t row]
+  (let [[scope target] (alias-source t ((juxt :scope-path :target-path) row))]
+    (assoc row :scope-path scope :target-path target)))
+
+
+(defn- recover-rows
+  [t uses graph lists]
+  (let [label (local-row t item field)
+        renamed (local-row t item value)
+        pair-label (local-row t pair-value field)
+        adapter (parser :_inheritance-wire-field)
+        constant (ids/fn-id "core.logic" :const)
+        read-at (fn [{:keys [slot-id] :as reader}]
+                  (let [[path target] (scoped/replay-address uses [(:uses reader) [slot-id]])]
+                    ;; The old label writer invoked a single const alias.
+                    ;; Its parameter is now the callback's capture.
+                    (if (= (:id label) (peek path))
+                      (do (prove! (and (= [field] target) (= item (get-in t [:by-id (peek (pop path)) :ref-fn-id]))))
+                          [(pop path) target])
+                      (alias-source t [path target]))))
+        ports (fn [id src readers n]
+                (let [addresses (vec (sort (distinct (map read-at readers))))]
+                  (prove! (= n (count addresses)))
+                  (mapv (partial project id src) addresses)))
+        capture (fn [row n] (ports (:fn-id row) (first (:target-path row)) (original-reads graph row) n))
+        supplied (fn [id n] (ports id (slot t id "item") (:readers (routes/supplied-reader-ownership graph id :item)) n))
+        [head & more] (supplied item 3)
+        pair-rows (supplied pair-value 2)
+        pair-source (one (filter #(= [field] (:target-path %)) pair-rows))
+        pair-target (one (filter #(= pair-value (:ref-fn-id %))
+                                 (vals (:by-id t))))
+        pair-via (one (for [row (get-in t [:bindings pair])
+                            :when (and (= "projection" (:expression-kind row)) (= 1 (count (:scope-path row))))]
+                        (:scope-path row)))
+        pair-read (project pair (slot t pair "item") [(conj pair-via (:id pair-target)) [(slot t pair-value "item")]])
+        repairs (mapv (fn [id]
+                        (one (for [row (get-in t [:bindings id]) :when (= "projection" (:expression-kind row))
+                                   :let [fixed (relay t row)] :when (not= row fixed)] fixed))) lists)]
+    (prove! (and (nil? (:expression-kind renamed)) (nil? (:expression-kind pair-label))
+                 (= adapter (:ref-fn-id label)) (= [constant] (get-in t [:fns adapter :parent-ids]))
+                 (= ["projection" [] [field]] ((juxt :expression-kind :projection-scope-path :projection-path)
+                                               (local-row t adapter (ids/slot-id constant :value))))
+                 (= (:fn-id pair-target) (get-in t [:by-id (first pair-via) :ref-fn-id]))
+                 (every? #(= [value] (:target-path %)) (cons head more))))
+    (vec (concat [(assoc head :id (:id renamed))
+                  (assoc (one (capture label 1)) :id (:id label))
+                  (assoc pair-source :id (:id pair-label)) pair-read]
+                 more (remove #{pair-source} pair-rows) repairs
+                 (capture (local-row t application (slot t application "command")) 2)
+                 (mapcat #(capture (local-row t % field) 6) lists)
+                 (mapcat #(capture (local-row t % (slot t % "body")) 78) commands)))))
+
+
+(defn- address
+  [row]
+  [[(:fn-id row) (:scope-path row)] (:target-path row)])
+
+
+(defn- install
+  [t plan lists rows born]
+  (let [stamps (group-by :fn-id (get-in plan [:changes :fn-version]))
+        stamp (fn [id]
+                (let [v (one (stamps id))]
+                  (prove! (and (= born (:change-revision v)) (nil? (:deleted-at v)))) v))
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        members (mapv (fn [id]
+                        (let [record (get-in t [:fns id :input-type-fn-id])
+                              ports (get-in t [:members record])]
+                          (prove! (and record (not-any? #(= field (:slot-id %)) ports)))
+                          {:id (ids/fn-slot-id record field) :fn-id record :slot-id field
+                           :position (inc (reduce max -1 (keep :position ports)))})) (conj lists item))
+        member-versions (mapv (fn [id row]
+                                (let [v (stamp id)]
+                                  (merge (select-keys v [:author-id :author-label :change-id :change-revision :branch-id :created-at])
+                                         row {:id (migration/derived-id :inherited-member (:id v) (:id row))
+                                              :fn-slot-id (:id row)}))) (conj lists item) members)
+        existing (keep #(get-in t [:by-id (:id %)]) rows)
+        replacements (into {} (map (juxt :id identity)) (filter #(get-in t [:by-id (:id %)]) rows))
+        added (remove #(contains? replacements (:id %)) rows)
+        replace-row (fn [key row]
+                      (if-let [new (replacements (key row))]
+                        (merge row (select-keys new [:scope-path :target-path :expression-kind
+                                                     :projection-scope-path :projection-path])
+                               {:ref-fn-id nil}) row))
+        origins (into {} (map (juxt address :id)) rows)
+        repaired (set (map :id (concat [(local-row t item field) (local-row t item value)
+                                        (local-row t pair-value field)] (map #(local-row t % field) lists))))
+        solved? #(and (= :cross-reference-input (:code %)) (repaired (:id %)))]
+    (prove! (and (= 7 (count repaired) (count existing))
+                 (= repaired (set (map :id (filter solved? (:exceptions plan)))))
+                 (= (count origins) (count rows) (count (set (map :id rows))))
+                 (every? #(= born (:change-revision (one (versions %)))) (into repaired (keys replacements)))
+                 (not-any? #(contains? (get-in plan [:mapping :binding-origins]) %) (keys origins))))
+    (-> plan
+        (update-in [:additions :fn-slot] into members)
+        (update-in [:additions :fn-slot-version] into member-versions)
+        (update-in [:additions :input-binding] #(into (mapv (partial replace-row :id) %) added))
+        (update-in [:additions :input-binding-version]
+                   #(into (mapv (partial replace-row :input-binding-id) %)
+                          (map (fn [row] (ordinary/projection-version (stamp (:fn-id row)) row))) added))
+        (update-in [:mapping :binding-origins] #(merge (apply dissoc % (map address existing)) origins))
+        (update :exceptions #(into [] (remove solved?) %)))))
+
+
+(defn- recover
+  [source plan {:keys [births latest cuts graph]} with-original trusted]
+  (let [born (births item)
+        before (revisions/structured-target-at source plan)
+        t (ordinary/index-target (before latest) {})
+        lists (vec (sort (for [[id row] (:fns t) :when (= [(parser :_inheritance-wire-uuid-list)] (:parent-ids row))] id)))
+        uses (scoped/list-uses source (:by-id t) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                               (:id (first (:branch source))))
+        owners (into (conj lists item pair pair-value application) commands)
+        rows-at (fn [base cut] (with-original #(recover-rows base uses (graph cut) lists)))
+        rows (rows-at t latest)
+        candidate (install t plan lists rows born)
+        after (revisions/structured-target-at source candidate)]
+    (prove! (and (= 4 (count lists)) (= 1 (count (:branch source)))
+                 (contains? cuts born) (every? #(= born (births %)) owners)))
+    (doseq [cut (subseq cuts >= born)]
+      (let [current (ordinary/index-target (after cut) {})
+            storage (assoc current :bindings (:by-id current))]
+        (when-not (= latest cut)
+          (prove! (= rows (rows-at (ordinary/index-target (before cut) {}) cut))))
+        (doseq [id owners row (get-in current [:bindings id])] (inputs/validate-row! storage row))
+        (doseq [id (conj lists item pair pair-value)]
+          (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
+            (prove! (= :checked (:status a)))
+            (when (some #{id} lists)
+              (prove! (= [:body] (mapv :name (get-in a [:public-input :root :fields])))))))))
+    candidate))
+
+
+(defn replay
+  "Check the callback, label and command readers as one inherited family."
+  [source plan history with-original trusted]
+  (if (and (get-in history [:births item])
+           (some #(and (= :cross-reference-input (:code %)) (= (ids/binding-id item field) (:id %))) (:exceptions plan)))
+    (try
+      (recover source plan history with-original trusted)
+      (catch clojure.lang.ExceptionInfo e
+        (if (or (= ::unsupported (:type (ex-data e)))
+                (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                           (some-> e ex-data :type namespace)))
+          plan
+          (throw e))))
+    plan))

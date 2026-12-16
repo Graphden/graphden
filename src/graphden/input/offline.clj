@@ -8,6 +8,7 @@
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
     [graphden.input.offline-annotations :as annotations]
+    [graphden.input.offline-approval-report :as approval-report]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-branch-chain :as branch-chain]
     [graphden.input.offline-branch-inputs :as branch-inputs]
@@ -515,8 +516,9 @@
                          resolved (registry-remote/replay source descriptors original with-schema trusted)
                          forms (theme-create/replay-presence source resolved original with-schema trusted)
                          results (execution-results/replay source forms original with-schema trusted)
-                         branches (form-branch/replay source results original with-schema trusted)]
-                     (inheritance-command/verify-item source branches original with-schema trusted)))
+                         branches (form-branch/replay source results original with-schema trusted)
+                         items (inheritance-command/verify-item source branches original with-schema trusted)]
+                     (approval-report/replay source items original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

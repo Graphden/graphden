@@ -95,6 +95,7 @@
     [graphden.input.offline-routed-writers :as routed-writers]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
+    [graphden.input.offline-service-calls :as service-calls]
     [graphden.input.offline-service-indexes :as service-indexes]
     [graphden.input.offline-service-popover :as service-popover]
     [graphden.input.offline-shared-readers :as shared-readers]
@@ -478,10 +479,11 @@
                          writes (parsed-writes/replay source ordered original with-schema trusted)
                          pages (public-aliases/replay-pages source writes original with-schema trusted)
                          search (positional-callbacks/verify-search source pages original with-schema trusted)
-                         commands (command-inputs/replay source search original with-schema trusted)]
-                     ;; Sort keys can read materialized service rows. Check them after
-                     ;; the staged native result and list domains are installed.
-                     (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))))
+                         commands (command-inputs/replay source search original with-schema trusted)
+                         ;; Sort keys can read materialized service rows. Check them after
+                         ;; the staged native result and list domains are installed.
+                         sorted (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))]
+                     (service-calls/replay source sorted original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

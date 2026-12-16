@@ -1287,7 +1287,9 @@
                             (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure)))
                     expected-type)
-                  (or (when (and (= [:jsonb] additional-types) (= :read op)
+                  (or (when (and (= :invoke op) (empty? additional-types))
+                        (lookup-abi/secret-text-read analysis expressions scopes address expected-type))
+                      (when (and (= [:jsonb] additional-types) (= :read op)
                                  (= :jsonb (get-in expressions [address :type])))
                         (when-let [domain (lookup-abi/jsonb-reader-domain analysis address)]
                           (when (and (or (= expected-type domain) (= expected-type :jsonb))

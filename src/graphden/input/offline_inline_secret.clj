@@ -5,6 +5,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -184,7 +185,7 @@
                   (into (mapv (partial update-row :input-binding-id) versions)
                         (map (partial ordinary/projection-version stamp)) added))
         (assoc-in [:mapping :binding-origins] (merge origins new-origins))
-        (update :exceptions #(filterv (fn [e] (not= [:cross-reference-input writer] ((juxt :code :id) e))) %)))))
+        (cond-> writer (update :exceptions #(filterv (fn [e] (not= [:cross-reference-input writer] ((juxt :code :id) e))) %))))))
 
 
 (defn- install
@@ -335,6 +336,53 @@
       candidate)))
 
 
+(def ^:private rotation (secret :_rotate-secret-data))
+(def ^:private row-argument #uuid "1072e04b-79ba-556c-af65-e09d33c4589a")
+(def ^:private parent-check (secret :_anon-34f574c89ebae99f))
+
+
+(defn- rotation-row
+  "The callback forwards the lookup itself. Its enclosing identity check
+   also declares a required nullable row, supplied by the same parsed writer."
+  [target graph uses]
+  (let [source (paths/local-row target rotation row-argument)
+        field (paths/slot target parent-check "fn-row")
+        original (get-in target [:fields field :source-slot-id])
+        [via] (paths/one
+                (for [{:keys [slot-id] :as reader} (paths/original-reads graph source)
+                      :let [[path port] (scoped/replay-address uses [(:uses reader) [slot-id]])]
+                      :when (and (< 1 (count path)) (= [original] port)
+                                 (= parent-check (get-in target [:by-id (peek (pop path)) :ref-fn-id])))]
+                  [(pop path)]))]
+    (prove! (and (= (secret :_parsed-fn-row) (:ref-fn-id source))
+                 (true? (get-in target [:fields field :required]))
+                 (nil? (:expression-kind (paths/local-row target parent-check field)))))
+    (projection rotation via [field] row-argument)))
+
+
+(defn- rotation-plan
+  [source plan {:keys [births graph latest cuts]} with-original trusted]
+  (let [born (births rotation)
+        route (ids/fn-id "app.routes" :api-secret-rotate-value)
+        stamp (paths/one (filter #(= rotation (:fn-id %)) (get-in plan [:changes :fn-version])))
+        before (revisions/structured-target-at source plan)
+        t (ordinary/index-target (before latest) {})
+        uses (scoped/list-uses source (:by-id t) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                               (:id (paths/one (:branch source))))
+        at (fn [target cut] (with-original #(rotation-row target (graph cut) uses)))
+        row (at t latest)
+        candidate (install-rows plan t stamp nil [] [row] {})
+        after (revisions/structured-target-at source candidate)]
+    (prove! (and (= born (:change-revision stamp) (births route)) (contains? cuts born) (nil? (:deleted-at stamp))))
+    (doseq [cut (subseq cuts >= born)]
+      (let [target (ordinary/index-target (after cut) {})
+            a (:analysis (compile/compile-stored (view/collect-frozen route target) route trusted))]
+        (inputs/validate-row! (assoc target :bindings (:by-id target)) (get-in target [:by-id (:id row)]))
+        (prove! (and (= :checked (:status a)) (= row (at target cut))
+                     (not-any? #(and (= :input-field (:kind %)) (:required %)) (vals (get-in a [:public-input :routes])))))))
+    candidate))
+
+
 (defn- replay-one
   "Restore the original receipt only when all archived calls and input surfaces agree."
   [source plan history with-original trusted {:keys [writer] :as config}]
@@ -353,4 +401,14 @@
 (defn replay
   "Check the named and inline write handlers independently of their sibling routes."
   [source plan history with-original trusted]
-  (reduce #(replay-one source %1 history with-original trusted %2) plan [inline named {:writer item-writer}]))
+  (let [plan (reduce #(replay-one source %1 history with-original trusted %2) plan [inline named {:writer item-writer}])]
+    (if (get-in history [:births rotation])
+      (try
+        (rotation-plan source plan history with-original trusted)
+        (catch clojure.lang.ExceptionInfo error
+          (if (or (#{::unproved ::paths/unsupported} (:type (ex-data error)))
+                  (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                             (some-> error ex-data :type namespace)))
+            plan
+            (throw error))))
+      plan)))

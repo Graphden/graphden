@@ -1273,6 +1273,16 @@
               listed)))))))
 
 
+(defn- projected-record-read
+  "Check a dynamic supplied value at the projection that consumes the
+   complete record, so unused branches never force the argument."
+  [analysis expressions address expected]
+  (when (and (= expected (get-in expressions [address :type])) (validatable-record? expected))
+    (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
+      (when (= [:supplied :any] (mapv (expressions source) [:op :type]))
+        expected))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -1462,6 +1472,8 @@
                         (lookup-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type))
+                      (when (and (= :read op) (empty? additional-types) (types/record-type? expected-type))
+                        (projected-record-read analysis expressions address expected-type))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (when (and (= :read op) (empty? additional-types) (types/list-type? expected-type)

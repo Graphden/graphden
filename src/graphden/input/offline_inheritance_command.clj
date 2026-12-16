@@ -177,37 +177,64 @@
     plan))
 
 
-(defn- uuid-inputs?
-  [idx graph analysis]
+(defn- inherited-uuid?
+  [idx graph owner analysis]
   (let [parent (parser :_inheritance-wire-required-uuid)
-        output (slot idx item "value")
-        input (slot idx item "item")
+        output (slot idx owner "value")
         old (get-in graph [:binding-by-fn-slot [parent output]])
         row (local-row idx parent output)
-        binding (get-in analysis [:scopes [] :bindings [[item []] [output]]])]
+        binding (get-in analysis [:scopes [] :bindings [[owner []] [output]]])]
     (and (= :checked (:status analysis))
          (= parent (:origin-fn-id binding))
          (= (:id old) (:id row) (:binding-id binding))
          (= (parser :_inheritance-wire-uuid) (:ref-fn-id old) (:ref-fn-id row))
-         (= :value (get-in binding [:reference :mode]))
-         (= [[:item [[item []] [input]]] [:wire-field [[item []] [field]]]]
-            (mapv (juxt :name :address) (get-in analysis [:public-input :root :fields]))))))
+         (= :value (get-in binding [:reference :mode])))))
+
+
+(defn- uuid-inputs?
+  [idx graph analysis]
+  (and (inherited-uuid? idx graph item analysis)
+       (= [[:item [[item []] [(slot idx item "item")]]] [:wire-field [[item []] [field]]]]
+          (mapv (juxt :name :address) (get-in analysis [:public-input :root :fields])))))
+
+
+(defn- pair-inputs?
+  [idx graph analysis original uses]
+  (let [links (into {} (map (juxt :from :source)) (:projections analysis))
+        sites (fn [k]
+                (original #(:readers (routes/supplied-reader-ownership graph pair-value k))))
+        key-reads (sites :item)
+        body (one (sites :body))
+        address (get-in analysis [:public-input :routes [:wire-value :coll :body] :address])]
+    (and (inherited-uuid? idx graph pair-value analysis)
+         (= [:item :wire-value] (mapv :name (get-in analysis [:public-input :root :fields])))
+         (= 2 (count key-reads))
+         (= #{[[pair-value []] [(slot idx pair-value "item")]]}
+            (set (map (partial paths/terminal links uses pair-value) key-reads)))
+         (= address (paths/terminal links uses pair-value body)))))
 
 
 (defn verify-item
   "The coalesce value is inherited from the UUID parser. Only the element
    and the diagnostic field are supplied by the list caller."
-  [source plan {:keys [births graph cuts]} _ trusted]
+  [source plan {:keys [births graph cuts]} original trusted]
   (let [issue {:code :rename-projection-required :entity :fn :id item}
+        pair-issue (assoc issue :id pair-value)
         birth (get births item)]
-    (if (and birth graph (contains? cuts birth) (some #{issue} (:exceptions plan)))
+    (if (and birth graph (= birth (get births pair-value)) (contains? cuts birth)
+             (some #{issue pair-issue} (:exceptions plan)))
       (try
         (let [at (revisions/structured-target-at source plan)]
           (doseq [cut (subseq cuts >= birth)]
             (let [idx (ordinary/index-target (at cut) {})
                   analysis (:analysis (compile/compile-stored (view/collect-frozen item idx) item trusted))]
-              (prove! (uuid-inputs? idx (graph cut) analysis))))
-          (update plan :exceptions #(filterv (complement #{issue}) %)))
+              (prove! (uuid-inputs? idx (graph cut) analysis))
+              (prove! (pair-inputs? idx (graph cut)
+                                    (:analysis (compile/compile-stored (view/collect-frozen pair-value idx) pair-value trusted))
+                                    original (scoped/list-uses source (:by-id idx)
+                                                               (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                                               (get-in source [:branch 0 :id]))))))
+          (update plan :exceptions #(filterv (complement #{issue pair-issue}) %)))
         (catch clojure.lang.ExceptionInfo e
           (if (or (= ::paths/unsupported (:type (ex-data e)))
                   (contains? #{"input" "types" "compile"} (some-> e ex-data :type namespace)))

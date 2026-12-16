@@ -55,6 +55,7 @@
     [graphden.input.offline-list-reprs :as list-reprs]
     [graphden.input.offline-list-returns :as list-returns]
     [graphden.input.offline-lists :as lists]
+    [graphden.input.offline-namespace-filter :as namespace-filter]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
     [graphden.input.offline-nested-aliases :as nested-aliases]
@@ -517,8 +518,9 @@
                          forms (theme-create/replay-presence source resolved original with-schema trusted)
                          results (execution-results/replay source forms original with-schema trusted)
                          branches (form-branch/replay source results original with-schema trusted)
-                         items (inheritance-command/verify-item source branches original with-schema trusted)]
-                     (approval-report/replay source items original with-schema trusted)))
+                         items (inheritance-command/verify-item source branches original with-schema trusted)
+                         approvals (approval-report/replay source items original with-schema trusted)]
+                     (namespace-filter/replay source approvals original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

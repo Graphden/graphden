@@ -6,6 +6,7 @@
   (:require
     [clojure.tools.logging :as log]
     [graphden.crud.entities.list :as entity-list]
+    [graphden.crud.structured-run :as structured]
     [graphden.crud.type-check :as tc]
     [graphden.executor.interface :as executor]
     [graphden.executor.registry.core :as registry]
@@ -466,6 +467,14 @@
 ;; Form-fn dispatch
 ;; =============================================================================
 
+(defn execute-presentation
+  "Evaluate the graph-defined registry or its selected representation."
+  [ctx fn-name args]
+  (if (or (:stock-source ctx) (:stock-application-source ctx))
+    (structured/execute-presentation ctx fn-name args)
+    (executor/execute-by-name ctx fn-name args)))
+
+
 (defn registry-pairs
   "Read a type-dispatch registry fn-def (a `:const` vector of
    `[type-name target-fn-name]` string pairs) -> `[[type fn-name] …]`.
@@ -478,7 +487,7 @@
   ([ctx] (registry-pairs ctx "_value-form-registry"))
   ([ctx registry-fn-name]
    (try
-     (->> (executor/execute-by-name ctx registry-fn-name {})
+     (->> (execute-presentation ctx registry-fn-name {})
           (keep (fn [pair]
                   (when (and (sequential? pair) (= 2 (count pair)))
                     (let [t (first pair)

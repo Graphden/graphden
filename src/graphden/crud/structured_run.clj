@@ -102,6 +102,28 @@
     (assoc compiled :analysis (assoc analysis :compiled-input? true) :targets targets)))
 
 
+(defn execute-presentation
+  "Run an installed editor registry or renderer from the caller's authorized
+   snapshot. These synchronous JVM calls retain their native result shape."
+  [ctx fn-name args]
+  (let [[root invoke]
+        (source/with-snapshot
+          (:storage ctx)
+          (fn [storage authorize!]
+            (let [root (:id (lookup/query-fn-by-name storage fn-name))]
+              (when-not root
+                (throw (ex-info "Presentation function not found"
+                                {:type :execution-error/fn-not-found :fn-name fn-name})))
+              (let [current (assoc ctx :storage storage)
+                    _ (authorize-dependencies! current [root])
+                    frozen (view/collect storage root authorize!)
+                    {:keys [invoke analysis]} (checked-input current frozen root)]
+                (when (some #(seq (get-in % [:signature :effects])) (vals (:scopes analysis)))
+                  (input/reject! :effectful-presentation {}))
+                [root invoke]))))]
+    (executor/execute (assoc ctx ::executor/named-root [root invoke] :allowed-effects #{}) root args)))
+
+
 (defn- configured-data-return
   "A pure graph with no public arguments keeps its configured values on the JVM.
    Its dictionary result is still validated and bounded by the HTTP codec."

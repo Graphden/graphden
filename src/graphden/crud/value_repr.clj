@@ -28,7 +28,6 @@
     [graphden.crud.type-check :as type-check]
     [graphden.crud.value-form :as value-form]
     [graphden.executor.compile.renames :as renames]
-    [graphden.executor.interface :as executor]
     [graphden.executor.registry.core :as registry]
     [graphden.layout.data :as layout-data]
     [graphden.types.check.literals :as types-lit]
@@ -76,7 +75,7 @@
   "Execute the graph-selected target with effects denied, then sanitize its DOM."
   [ctx target value]
   (when target
-    (some-> (executor/execute-by-name
+    (some-> (value-form/execute-presentation
               (assoc ctx :allowed-effects #{}) target {:value value})
             sanitize/sanitize-hiccup)))
 

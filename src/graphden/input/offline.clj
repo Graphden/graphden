@@ -85,6 +85,7 @@
     [graphden.input.offline-registry-semver :as registry-semver]
     [graphden.input.offline-registry-semver-replay :as semver-replay]
     [graphden.input.offline-registry-update :as registry-update]
+    [graphden.input.offline-registry-versions :as registry-versions]
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-rendered-values :as rendered-values]
     [graphden.input.offline-representation-dispatch :as representations]
@@ -488,8 +489,9 @@
                          sorted (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))
                          services (service-calls/replay source sorted original with-schema trusted)
                          typed (typed-aliases/replay source services original with-schema trusted)
-                         install (install-step/replay source typed original with-schema trusted)]
-                     (history-restore/replay source install original with-schema trusted)))
+                         install (install-step/replay source typed original with-schema trusted)
+                         restored (history-restore/replay source install original with-schema trusted)]
+                     (registry-versions/replay source restored original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

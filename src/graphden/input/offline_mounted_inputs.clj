@@ -47,7 +47,7 @@
         (doseq [id (concat (keys operations) (set (mapcat :callers edits)))]
           (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
             (prove! (and (= :checked (:status a))
-                         (or (not (operations id)) (= labels (mapv :name (get-in a [:public-input :root :fields]))))))))))
+                         (or (not (operations id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
                                               (not (and (= code :rename-projection-required) (operations id)))) %))))
 

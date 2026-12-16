@@ -23,6 +23,7 @@
     [graphden.input.offline-component-inputs :as component-inputs]
     [graphden.input.offline-cdn-script :as cdn-script]
     [graphden.input.offline-delete-guards :as delete-guards]
+    [graphden.input.offline-editor-page :as editor-page]
     [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-execution-results :as execution-results]
@@ -541,8 +542,9 @@
                          layouts (layout-pipeline/replay source candidates original with-schema trusted)
                          csv (usage-csv/replay source layouts original with-schema trusted)
                          members (view-members/replay source csv original with-schema trusted)
-                         explorer (view-members/replay-explorer source members original with-schema trusted)]
-                     (login/replay source explorer original with-schema trusted)))
+                         explorer (view-members/replay-explorer source members original with-schema trusted)
+                         auth-page (login/replay source explorer original with-schema trusted)]
+                     (editor-page/replay source auth-page original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

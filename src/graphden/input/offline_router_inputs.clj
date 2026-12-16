@@ -1,0 +1,140 @@
+(ns graphden.input.offline-router-inputs
+  "Restore the common router interface before each preset binds its own response."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-forwarded-inputs :as forwarded]
+    [graphden.input.offline-input-changes :as changes]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-verified-aliases :as aliases]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
+
+
+(def ^:private web (partial ids/fn-id "web.reitit"))
+(def ^:private router (web :router))
+(def ^:private presets (mapv (partial ids/fn-id "web.reitit.text") [:r404 :r405 :r500]))
+(def ^:private combined (web :text-error-router))
+(def ^:private application (ids/fn-id "app.server" :_router))
+(def ^:private fixture (ids/fn-id "web.tests" :_wt-r404-router))
+(def ^:private family (into [router combined application fixture] presets))
+(def ^:private labels [:routes :not-found-response :method-not-allowed-response :error-response])
+(def ^:private fields
+  (mapv ids/slot-id [(web :ring-router) (web :ring-create-default-handler)
+                     (web :ring-create-default-handler) router] labels))
+
+
+(defn- proposal
+  [graph]
+  (prove! (= labels (:names (surface/surface-names router graph))))
+  (mapv (fn [label field]
+          (let [{:keys [uses slot-id callbacks item-id]} (one (:readers (routes/supplied-reader-ownership graph router label)))]
+            (prove! (and (seq uses) (empty? callbacks) (nil? item-id)))
+            (paths/project router field [uses [slot-id]])))
+        labels fields))
+
+
+(defn- memberships
+  [index owner]
+  (let [input (get-in index [:fns owner :input-type-fn-id])
+        members (get-in index [:members input])
+        current (group-by :slot-id members)]
+    (prove! (and (= input (migration/derived-id :input-type owner))
+                 (= {0 1 1 1} (frequencies (map :position (remove #(some #{(:slot-id %)} fields) members))))))
+    (mapv (fn [field pos]
+            (if-let [rows (current field)]
+              (let [m (one rows)]
+                (when (not= pos (:position m)) {:move [(:id m) [m pos]]}))
+              {:member {:fn-id input :slot-id field :position pos :id (ids/fn-slot-id input field)}}))
+          fields (range 2 6))))
+
+
+(defn- remove-duplicates
+  "The application, fixture and error preset already forward one field.
+   Remove only generated copies of the exact newly inherited projection."
+  [plan index rows]
+  (let [existing (filter #(= "projection" (:expression-kind %)) (mapcat (:bindings index) family))
+        ids (set (map :id existing))
+        same #(select-keys % [:scope-path :target-path :projection-scope-path :projection-path])
+        expected (set (map same rows))
+        drop-rows (fn [key xs]
+                    (prove! (= (frequencies (map key (filter #(ids (key %)) xs))) (zipmap ids (repeat 1))))
+                    (filterv #(not (ids (key %))) xs))]
+    (prove! (= (frequencies (map :fn-id existing)) {application 1 fixture 1 (peek presets) 1}))
+    (doseq [row existing]
+      (prove! (and (expected (same row)) (false? (:value-present row))
+                   (not-any? some? (map row [:type-override-fn-id :required :resolver-fn-id :public-name :terminal :value
+                                             :ref-fn-id :description :org-id])))))
+    (-> plan
+        (update-in [:additions :input-binding] (partial drop-rows :id))
+        (update-in [:additions :input-binding-version] (partial drop-rows :input-binding-id))
+        (update-in [:mapping :binding-origins] #(into {} (remove (comp ids val)) %)))))
+
+
+(defn- verify-mount!
+  [index trusted]
+  ;; The boot compiler supplies :routes at this exact boundary after
+  ;; compiling the method handlers independently.
+  (let [id (ids/binding-id application (first fields))
+        row (get-in index [:by-id id])
+        sliced (update-in index [:bindings application] #(filterv (fn [r] (not= id (:id r))) %))
+        analysis (:analysis (compile/compile-stored (view/collect-frozen application sliced) application trusted))
+        public (:public-input analysis)]
+    (prove! (= [application [] [(first fields)] "ref" (ids/fn-id "app.routes.groups" :all)]
+               (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+    (prove! (and (= :checked (:status analysis)) (= [:routes] (mapv :name (get-in public [:root :fields])))
+                 (= [[application []] [(first fields)]] (get-in public [:routes [:routes] :address]))))))
+
+
+(defn- restore
+  [source plan {:keys [births latest graph cuts]} original trusted]
+  (let [birth (one (set (map births family)))
+        before (graph latest)
+        index (ordinary/index-target source plan)
+        alias (one (aliases/aliases before router))
+        rows (original #(proposal before))
+        edits (conj (vec (mapcat #(memberships index %) family)) {:rows rows})
+        candidate (changes/install source (remove-duplicates plan index rows) index edits family :router-member-version)
+        at (revisions/structured-target-at source candidate)]
+    (prove! (and (contains? cuts birth) (= (peek fields) (:slot-id alias))))
+    (doseq [cut (subseq cuts >= birth)]
+      (let [g (graph cut)
+            current (ordinary/index-target (at cut) {})
+            storage (assoc current :bindings (:by-id current))]
+        (prove! (= rows (original #(proposal g))))
+        (prove! (= [combined] (get-in g [:fn-map application :parent-ids])))
+        (prove! (= {:names [] :accepted #{}} (original #(surface/surface-names application g))))
+        (doseq [owner family]
+          (prove! (and (= #{alias} (aliases/aliases g owner))
+                       (every? (set family) (get-in g [:children-by-fn owner])))))
+        (doseq [row rows]
+          (prove! (= row (select-keys (get-in current [:by-id (:id row)]) (keys row))))
+          (inputs/validate-row! storage row))
+        (doseq [owner (into [router fixture] presets)]
+          (prove! (forwarded/checked? g current owner {} {} original trusted)))
+        (prove! (and (= presets (get-in g [:fn-map combined :parent-ids]))
+                     (forwarded/checked? g current combined :public {} original trusted)))
+        (verify-mount! current trusted)))
+    (update-in candidate [:mapping :proved-rename-memberships] (fnil conj #{}) (:id alias))))
+
+
+(defn replay
+  "Require the complete shipped router family and matching readers at every revision."
+  [source plan history original trusted]
+  (let [owners (set family)
+        pending? #(and (= :rename-projection-required (:code %)) (owners (:id %)))]
+    (if (and (:graph history) (= owners (into #{} (keep #(when (pending? %) (:id %))) (:exceptions plan))))
+      (try
+        (update (restore source plan history original trusted) :exceptions #(filterv (complement pending?) %))
+        (catch clojure.lang.ExceptionInfo error
+          (let [type (:type (ex-data error))]
+            (if (or (= ::paths/unsupported type)
+                    (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"} (some-> type namespace)))
+              plan
+              (throw error)))))
+      plan)))

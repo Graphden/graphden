@@ -80,6 +80,7 @@
     [graphden.input.offline-request-relays :as request-relays]
     [graphden.input.offline-root-readers :as root-readers]
     [graphden.input.offline-route-assembly :as route-assembly]
+    [graphden.input.offline-router-inputs :as router-inputs]
     [graphden.input.offline-run-effects :as run-effects]
     [graphden.input.offline-routed-writers :as routed-writers]
     [graphden.input.offline-scoped :as scoped]
@@ -444,10 +445,11 @@
                          closed (ordinary-captures/replay-closed source nested original with-schema trusted)
                          routed (routed-writers/replay source closed original with-schema trusted)
                          cleanup (inline-secret/replay-cleanup source routed original with-schema trusted)
-                         deleted (inline-secret/replay-delete source cleanup original with-schema trusted)]
-                     (callback-maps/replay source deleted with-schema
-                                           (get-in packages [:base-fn-defs :_callback-envelope-value])
-                                           #{(ids/fn-id "app.routes" :api-secret-delete)} true)))
+                         deleted (inline-secret/replay-delete source cleanup original with-schema trusted)
+                         mounted (callback-maps/replay source deleted with-schema
+                                                       (get-in packages [:base-fn-defs :_callback-envelope-value])
+                                                       #{(ids/fn-id "app.routes" :api-secret-delete)} true)]
+                     (router-inputs/replay source mounted original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

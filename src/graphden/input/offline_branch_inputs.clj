@@ -10,7 +10,9 @@
     [graphden.input.offline-callback-maps :as callbacks]
     [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.offline-forwarded-inputs :as forwarded]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
@@ -31,9 +33,6 @@
         (map (partial ids/fn-id "app.routes"))
         [:api-branches-root :api-branch-merge :api-branch-policy :api-branch-propose
          :api-branch-archive :api-branch-review-policy :api-branch-comments]))
-
-
-(def ^:private address (juxt :fn-id :scope-path :target-path))
 
 
 (defn- prove!
@@ -114,62 +113,6 @@
       changes)))
 
 
-(defn- move-copies
-  [rows key moves]
-  (let [relevant (filter #(contains? moves (key %)) rows)]
-    (prove! (= (count moves) (count relevant) (count (set (map key relevant)))))
-    (mapv (fn [row]
-            (if-let [[old position] (moves (key row))]
-              (let [shape (juxt :fn-id :slot-id :position :input-default)]
-                (prove! (and (nil? (:deleted-at row)) (= (shape row) (shape old))))
-                (assoc row :position position))
-              row)) rows)))
-
-
-(defn- additions
-  [source index changes commands]
-  (let [owners (into {} (map #(vector (get-in index [:fns % :input-type-fn-id]) %)) commands)
-        history (group-by :fn-id (:fn-version source))
-        stamp (fn [id]
-                (let [row (only (get history id))]
-                  (prove! (and (nil? (:deleted-at row)) (uuid? (:change-id row))
-                               (= (get-in source [:branch 0 :id]) (:branch-id row))))
-                  row))
-        members (into [] (keep :member) changes)
-        projections (vec (mapcat :rows changes))]
-    {:slot (into [] (keep :slot) changes)
-     :fn-slot members
-     :fn-slot-version
-     (mapv (fn [m]
-             (let [birth (stamp (owners (:fn-id m)))]
-               (merge (select-keys birth [:branch-id :change-id :change-revision :created-at :author-id :author-label])
-                      m {:fn-slot-id (:id m) :id (migration/derived-id :branch-member-version (:id m) (:id birth))})))
-           members)
-     :input-binding projections
-     :input-binding-version (mapv #(ordinary/projection-version (stamp (:fn-id %)) %) projections)}))
-
-
-(defn- install
-  [source plan index changes commands]
-  (let [added (additions source index changes commands)
-        ids (map :id (mapcat val added))
-        used (set ids)
-        moves (into {} (keep :move) changes)
-        rows (:input-binding added)
-        paths (set (map address rows))
-        origins (get-in plan [:mapping :binding-origins])]
-    (prove! (and (= (count ids) (count used)) (= (count rows) (count paths))
-                 (not-any? (comp used :id) (mapcat #(concat (source %) (get-in plan [:additions %])) (keys added)))
-                 (not-any? (comp paths address) (vals (:by-id index)))
-                 (not-any? (fn [[owner via path]] (contains? origins [[owner via] path])) paths)))
-    (-> plan
-        (update-in [:additions :fn-slot] move-copies :id moves)
-        (update-in [:additions :fn-slot-version] move-copies :fn-slot-id moves)
-        (update :additions #(merge-with into % added))
-        (update-in [:mapping :binding-origins] into
-                   (map (fn [{:keys [fn-id scope-path target-path id]}] [[[fn-id scope-path] target-path] id])) rows))))
-
-
 (def ^:private nullable-types
   (into #{(ids/primitive-fn-id :any)}
         (map #(ids/fn-id "core.refinements" %)) [:nullable-text :nullable-uuid :nullable-bool]))
@@ -216,7 +159,7 @@
                  (empty? (:branch-merge source))))
     (let [index (ordinary/index-target ((revisions/structured-target-at source plan) latest) {})
           changes (plan-commands index (graph latest) with-original trusted commands)
-          proposed (install source plan index changes commands)
+          proposed (changes/install source plan index changes commands :branch-member-version)
           fields (optional-fields (graph latest) index commands)
           replacements (update-vals fields :id)
           defaulted (defaults/install-defaults source proposed index fields)
@@ -255,7 +198,7 @@
         (update (replay-group source plan history with-original trusted commands) :exceptions #(filterv (complement pending?) %))
         (catch clojure.lang.ExceptionInfo error
           (let [type (:type (ex-data error))]
-            (if (or (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))
+            (if (or (= ::paths/unsupported type) (= ::unproved type) (contains? #{"input" "types" "compile"} (some-> type namespace)))
               plan
               (throw error))))))))
 

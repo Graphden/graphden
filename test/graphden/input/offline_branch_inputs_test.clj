@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.offline-branch-inputs :as branch]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-forwarded-inputs :as forwarded]))
 
 
@@ -58,7 +59,7 @@
   (let [id (random-uuid)
         member {:id id :slot-id (random-uuid) :fn-id (random-uuid) :position 1}
         version (assoc member :id (random-uuid) :fn-slot-id id :change-id (random-uuid))
-        move #(#'branch/move-copies % :fn-slot-id {id [member 2]})]
+        move #(#'changes/move-copies % :fn-slot-id {id [member 2]})]
     (is (= [(assoc version :position 2)] (move [version])))
     (is (thrown? clojure.lang.ExceptionInfo (move [version version])))
     (is (thrown? clojure.lang.ExceptionInfo (move [(assoc version :position 0)])))

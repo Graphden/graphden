@@ -1452,7 +1452,8 @@
                       (when (= :invoke op)
                         (or (lookup-abi/text-assoc-input-type analysis expressions scopes address expected-type)
                             (when (empty? additional-types)
-                              (or (lookup-abi/assoc-dictionary-read-type analysis expressions scopes address expected-type)
+                              (or (lookup-abi/keys-result-input analysis expressions scopes address expected-type)
+                                  (lookup-abi/assoc-dictionary-read-type analysis expressions scopes address expected-type)
                                   (when-let [type (lookup-abi/materialized-assoc-read-type analysis expressions scopes address expected-type)]
                                     (when (validatable-record? type) type))))
                             (zipmap/open-dictionary-read-type analysis expressions scopes address expected-type)
@@ -2763,6 +2764,7 @@
   [analysis [scope path]]
   (let [native (get-in analysis [:scopes (second scope) :signature-source])]
     (case (get-in native [:root-entry :name])
+      :fix (recursion/step? (:root-entry native) [scope path] analysis)
       :try (let [id (ids/fn-id "core.system" :try)]
              (and (or (= [(ids/slot-id id :body)] path) (= [(ids/slot-id id :on-throw)] path))
                   (list-domain/native-source? native id

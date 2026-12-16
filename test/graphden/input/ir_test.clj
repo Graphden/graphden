@@ -2469,3 +2469,45 @@
     (is (nil? (check model (assoc-in expressions [func :binding-id] (random-uuid)) closure)))
     (is (nil? (check (assoc-in model [:scopes [] :bindings arg :reference :actual-type] [:list :any])
                      expressions closure)))))
+
+
+(deftest native-keys-retains-its-map-check-with-unresolved-binders
+  (let [id (ids/fn-id "core.collections" :keys)
+        [owner writer target] (repeatedly 3 random-uuid)
+        root [owner []]
+        field [(ids/slot-id id :map)]
+        address [root field]
+        scope (variables/implementation-scope id root)
+        declared (variables/type-in-scope scope '[:map k v])
+        result [:union :empty-map {:field :text}]
+        expected [:map :any :any]
+        signature {:base-fn-id id :argument-paths {:map field}
+                   :root-entry {:fn-id id :name :keys :namespace "core.collections"
+                                :args '{:map [:map k v]} :return '[:list k] :effects #{}}}
+        bound {:expected-type expected :binding-id writer :expression {:kind :ref :fn-id target}
+               :reference {:mode :value :actual-type result}}
+        graph {:substitution {} :scopes {[] {:signature-source signature :bindings {address bound}}
+                                        [writer] {:fn-id target :signature {:return result}}}}
+        expressions {address {:op :invoke :scope [owner [writer]] :binding-id writer :target-id target}}
+        proof #(lookup/keys-result-input %1 %2 {root signature} address expected)]
+    (is (lookup/open-keys-input? graph address declared))
+    (is (= expected (proof graph expressions)))
+    (doseq [binder (rest declared)]
+      (is (nil? (proof (assoc-in graph [:substitution binder] :keyword) expressions))))
+    (is (nil? (proof graph (assoc-in expressions [address :target-id] (random-uuid)))))
+    (is (nil? (proof (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}) expressions)))))
+
+
+(deftest only-the-native-fix-step-consumes-its-callback-synchronously
+  (let [id (ids/fn-id "core.recursion" :fix)
+        scope [(random-uuid) []]
+        address [scope [(ids/slot-id id :step)]]
+        step [:fn {:input :any :self [:fn {:arg :any} :any :any :unknown]} :any :any :unknown]
+        native {:fn-id id :namespace "core.recursion" :name :fix :effects #{}
+                :args {:step step :input :any} :return :any}
+        graph {:scopes {[] {:signature-source {:root-entry native} :declaration-order [id]}}}]
+    (is (#'ir/synchronous-callback-argument? graph address))
+    (is (not (#'ir/synchronous-callback-argument? graph [scope [(ids/slot-id id :input)]])))
+    (is (not (#'ir/synchronous-callback-argument? (assoc-in graph [:scopes [] :declaration-order] []) address)))
+    (is (not (#'ir/synchronous-callback-argument?
+               (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}) address)))))

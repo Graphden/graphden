@@ -477,6 +477,36 @@
         {:argument :m :path [(ids/slot-id fn-id :m)]})))
 
 
+(defn open-keys-input?
+  "The native keys operation accepts every map when both binders remain
+   unconstrained. Do not generalize a concrete key or value requirement."
+  [graph [scope path :as address] expected]
+  (let [id (ids/fn-id "core.collections" :keys)
+        node (get-in graph [:scopes (second scope)])
+        signature (:signature-source node)
+        declared (variables/type-in-scope (variables/implementation-scope id scope) '[:map k v])]
+    (and (= path [(ids/slot-id id :map)] (get-in signature [:argument-paths :map]))
+         (= declared expected (types/resolve (:substitution graph) declared))
+         (= [:map :any :any] (get-in node [:bindings address :expected-type]))
+         (domain/native-source? signature id '{:map [:map k v]} '[:list k] #{}))))
+
+
+(defn keys-result-input
+  "Check the realized dictionary at keys without traversing its values."
+  [analysis expressions scopes [scope :as address] expected]
+  (when (= [:map :any :any] expected)
+    (let [id (ids/fn-id "core.collections" :keys)
+          declared (variables/type-in-scope (variables/implementation-scope id scope) '[:map k v])
+          producer (domain/value-scope analysis expressions address)
+          result (get-in analysis [:scopes (second producer) :signature :return])]
+      (when (and producer (open-keys-input? analysis address declared)
+                 (domain/native? analysis scopes scope id '{:map [:map k v]} '[:list k] #{})
+                 (= result (get-in analysis [:scopes (second scope) :bindings address :reference :actual-type]))
+                 (types/union-type? result)
+                 (every? #(or (= :empty-map %) (types/record-type? %)) (types/union-members result)))
+        expected))))
+
+
 (defn native-dictionary-check-domain
   "Resolve an unbound private key variable in an exact native field check."
   [graph [[_ scope :as owner] path] expected]

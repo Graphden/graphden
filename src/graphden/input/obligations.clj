@@ -202,6 +202,8 @@
       ;; Keep the element guard. Both validators require a sequential value.
       (and (= :field-read trigger) (= :sequence broad) (types/list-type? narrow)
            (not (types/type-any? types/type-var? narrow)))
+      (and (= :field-read trigger) (= [:map :any :any] narrow)
+           (lookup-abi/open-keys-input? graph address broad))
       (and (= :field-read trigger) (named-call-check? graph address narrow broad))
       (and (= :field-read trigger) (projected-unary-check-implies? graph address narrow broad))
       (when (and (types/union-type? broad)

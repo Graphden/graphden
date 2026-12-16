@@ -60,6 +60,7 @@
     [graphden.input.offline-list-reprs :as list-reprs]
     [graphden.input.offline-list-returns :as list-returns]
     [graphden.input.offline-lists :as lists]
+    [graphden.input.offline-login :as login]
     [graphden.input.offline-namespace-filter :as namespace-filter]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
@@ -539,8 +540,9 @@
                          candidates (candidate-effects/replay source reported original with-schema trusted)
                          layouts (layout-pipeline/replay source candidates original with-schema trusted)
                          csv (usage-csv/replay source layouts original with-schema trusted)
-                         members (view-members/replay source csv original with-schema trusted)]
-                     (view-members/replay-explorer source members original with-schema trusted)))
+                         members (view-members/replay source csv original with-schema trusted)
+                         explorer (view-members/replay-explorer source members original with-schema trusted)]
+                     (login/replay source explorer original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

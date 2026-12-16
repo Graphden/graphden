@@ -59,6 +59,22 @@
      :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]])) (keys fields))}))
 
 
+(deftest empty-check-keeps-the-private-key-binder-local
+  (let [source (native-source "core.collections" :empty? '{:coll [:union :null :text [:map a :any] [:list :any]]} :bool)
+        id (:base-fn-id source)
+        scope [(random-uuid) []]
+        address [scope (get-in source [:argument-paths :coll])]
+        binder (variables/type-in-scope (variables/implementation-scope id scope) 'a)
+        expected [:union :null :text [:list :any] [:map binder :any]]
+        node {:signature-source source :signature {:return :bool}}
+        graph {:scopes {[] node} :substitution {}}
+        check #(lookup/native-dictionary-check-domain % address expected)]
+    (is (= [:union :null :text [:list :any] [:map :any :any]] (check graph)))
+    (is (nil? (check (assoc graph :substitution {binder :text}))))
+    (is (nil? (check (assoc-in graph [:scopes [] :signature-source :root-entry :return] :any))))
+    (is (nil? (check (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:db}))))))
+
+
 (deftest native-key-selection-uses-only-its-private-map-key-binder
   (let [source (native-source "core.collections" :select-keys
                               '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any])

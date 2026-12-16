@@ -455,8 +455,10 @@
 (defn- dictionary-argument
   [{:keys [fn-id name args return] module-ns :namespace :as entry}]
   (or (dictionary-reader-argument entry 'a)
-      (when (and (= fn-id (ids/fn-id "core.collections" :count)) (= ["core.collections" :count] [module-ns name])
-                 (= #{} (:effects entry)) (contains? #{:non-negative-int [:refine :int [:>= 0]]} return)
+      (when (and (= "core.collections" module-ns) (= #{} (:effects entry))
+                 (or (and (= :count name) (= fn-id (ids/fn-id "core.collections" :count))
+                          (contains? #{:non-negative-int [:refine :int [:>= 0]]} return))
+                     (and (= :empty? name) (= fn-id empty-id) (= :bool return)))
                  (= #{:coll} (set (keys args)))
                  (= '#{:null :text [:map a :any] [:list :any]} (set (types/union-members (:coll args)))))
         {:argument :coll :path [(ids/slot-id fn-id :coll)]})

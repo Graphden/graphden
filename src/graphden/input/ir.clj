@@ -1157,7 +1157,8 @@
         (when-let [producer (list-domain/value-scope analysis expressions source)]
           (when (and (= actual (get-in analysis [:scopes (second producer) :signature :return]))
                      (or (and (= expected actual)
-                              (= (ids/fn-id "app.routes" :api-usage-csv) (:fn-id analysis))
+                              (= (ids/fn-id "app.execution" :_usage-csv-text)
+                                 (get-in scopes [(first source) :target-id]))
                               (= (ids/fn-id "app.execution" :_usage-csv-rows)
                                  (get-in analysis [:scopes (second producer) :fn-id]))
                               (= [:list :any] (nullable-list-domain (:type (expressions source)))))

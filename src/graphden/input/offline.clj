@@ -129,6 +129,7 @@
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
     [graphden.input.offline-uninstall :as uninstall]
+    [graphden.input.offline-usage-csv :as usage-csv]
     [graphden.input.offline-usage-optionality :as usage-optionality]
     [graphden.input.offline-usage-rollups :as usage-rollups]
     [graphden.input.offline-verified-aliases :as verified-aliases]
@@ -534,8 +535,9 @@
                          retried (retry/replay source previews original with-schema trusted)
                          saved (view-save/replay source retried original with-schema trusted)
                          reported (feedback/replay source saved original with-schema trusted)
-                         candidates (candidate-effects/replay source reported original with-schema trusted)]
-                     (layout-pipeline/replay source candidates original with-schema trusted)))
+                         candidates (candidate-effects/replay source reported original with-schema trusted)
+                         layouts (layout-pipeline/replay source candidates original with-schema trusted)]
+                     (usage-csv/replay source layouts original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

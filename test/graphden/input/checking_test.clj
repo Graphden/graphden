@@ -246,3 +246,26 @@
                  (assoc request :actual [:union left {:items [:list :text]}])
                  (assoc request :expected {:other :int})]]
       (is (thrown? clojure.lang.ExceptionInfo (check/check-input-binding bad))))))
+
+
+(deftest numeric-transducer-step-does-not-retype-its-input-collection
+  (let [root (random-uuid)
+        scope [root []]
+        a (variables/type-in-scope scope 'a)
+        b (variables/type-in-scope scope 'b)
+        args '{:transducer :any :reducer [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]}
+        call (native-call "core.hof" :transduce args 'a
+                          {:transducer :any :reducer [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]})
+        paths (get-in call [:signature-source :argument-paths])
+        step [scope (paths :reducer)]
+        actual [:fn {:item [:list :numeric]} :numeric #{} :unknown]
+        node (assoc call :substitution {a :int b :text}
+                         :bindings {step {:reference {:mode :graph-callable :capture-resolved? true :callable-type actual}}
+                                    [scope (paths :init)] {:reference {:mode :literal} :expression {:kind :value :value 0}}})
+        prepare #(#'checking/numeric-fold root [] %)]
+    (is (= {a :numeric b :text} (:substitution (prepare node))))
+    (is (= [:fn {:pair [:list :numeric]} a #{} :unknown] (get-in (prepare node) [:bindings step :expected-type])))
+    (doseq [changed [(assoc-in node [:bindings step :reference :callable-type 3] #{:db})
+                     (assoc-in node [:bindings step :reference :capture-resolved?] false)
+                     (assoc-in node [:signature-source :base-fn-id] (random-uuid))]]
+      (is (= changed (prepare changed))))))

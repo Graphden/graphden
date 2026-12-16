@@ -249,17 +249,22 @@
 
 
 (def ^:private fold-id (ids/fn-id "core.hof" :reduce))
+(def ^:private transduce-id (ids/fn-id "core.hof" :transduce))
 
 
 (defn- numeric-fold
-  "Reduce passes [accumulator item] to a pure step. A literal integer seed
+  "Reduce and transduce pass [accumulator item] to a pure step. A literal integer seed
    is one possible accumulator, not a restriction on later numeric results."
   [root path {:keys [signature-source configured-contract substitution bindings] :as node}]
-  (if (and (= fold-id (:base-fn-id signature-source))
-           (domain/native-source? signature-source fold-id
-                                  '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a #{}))
+  (if (or (domain/native-source? signature-source fold-id
+                                 '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a #{})
+          (domain/native-source? signature-source transduce-id
+                                 '{:transducer :any :reducer [:fn {:pair [:list :any]} a #{} :unknown]
+                                   :init a :coll [:list b]} 'a #{}))
     (let [scope [root path]
-          {:keys [func init coll]} (:argument-paths signature-source)
+          {:keys [init coll]} (:argument-paths signature-source)
+          transduce? (= transduce-id (:base-fn-id signature-source))
+          func (get-in signature-source [:argument-paths (if transduce? :reducer :func)])
           step [scope func]
           seed (bindings [scope init])
           reference (:reference (bindings step))
@@ -269,17 +274,21 @@
           expected [:fn {:pair [:list :any]} accumulator #{} :unknown]
           specialized (assoc-in expected [1 :pair] [:list :numeric])]
       (if (and (= :graph-callable (:mode reference)) (:capture-resolved? reference)
-               (types/fn-type? actual) (= [:fn {:pair [:list :numeric]} :numeric #{}] (subvec actual 0 4))
+               (types/fn-type? actual) (= [[:list :numeric]] (vals (types/fn-args actual)))
+               (= :numeric (types/fn-ret actual)) (= #{} (types/fn-effects actual))
                (= :literal (get-in seed [:reference :mode])) (number? (get-in seed [:expression :value]))
                (#{:int :float :numeric} (get substitution accumulator))
-               (or (not (contains? substitution element)) (#{:int :float :numeric} (get substitution element)))
+               (or transduce? (not (contains? substitution element)) (#{:int :float :numeric} (get substitution element)))
                (= expected (descriptor/read-type-at configured-contract func))
                (= accumulator (descriptor/read-type-at configured-contract init))
                (= [:list element] (descriptor/read-type-at configured-contract coll)))
         (-> node
             (update :configured-contract descriptor/update-node func #(assoc % :type specialized))
             (assoc-in [:bindings step :expected-type] specialized)
-            (update :substitution assoc accumulator :numeric element :numeric))
+            ;; A transducer can change the input element type before the
+            ;; checked pair reaches the step.
+            (update :substitution assoc accumulator :numeric)
+            (cond-> (not transduce?) (assoc-in [:substitution element] :numeric)))
         node))
     node))
 

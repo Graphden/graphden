@@ -414,7 +414,8 @@
                          forwarded (forwarded-inputs/replay source paired original with-schema trusted)
                          assets (cdn-script/replay source forwarded original with-schema trusted)
                          services (service-indexes/replay source assets original with-schema trusted)
-                         popover (service-popover/replay source services original with-schema trusted)
+                         resolved (service-indexes/replay-resolver source services original with-schema trusted)
+                         popover (service-popover/replay source resolved original with-schema trusted)
                          history-inputs (history-revision/replay source popover original with-schema trusted)
                          branched (branch-inputs/replay source history-inputs original with-schema trusted)
                          imported (registry-import/replay-verified source branched original trusted)
@@ -520,7 +521,8 @@
                          (into (into (or (inspector-lint-routes/verified-writer-parents source plan) #{})
                                      (rendered-values/verified-parents source plan))
                                (keep #(% source plan))
-                               [registry-import/verified-parent inspector-return/verified-parent inspector-lint-store/verified-parent]))
+                               [registry-import/verified-parent inspector-return/verified-parent
+                                inspector-lint-store/verified-parent service-indexes/verified-parent]))
         proved (when (seq parent-changes)
                  (into #{} (filter (comp parent-changes :id)) (concat (:fn source) (get-in plan [:changes :fn]))))
         origins (get-in plan [:mapping :return-type-origins])
@@ -547,7 +549,7 @@
 
 (defn- write-plan!
   ([storage plan]
-   (write-plan! storage plan (when (some #(get-in plan [:mapping %]) [:registry-adoption :inspector-return :inspector-lint-store])
+   (write-plan! storage plan (when (some #(get-in plan [:mapping %]) [:registry-adoption :inspector-return :inspector-lint-store :service-resolver])
                                (snapshot storage))))
   ([storage {:keys [changes additions] :as plan} source]
    (doseq [entity addition-order

@@ -6,13 +6,16 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-form-captures :as forms]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as reader-paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.input :as inputs]))
 
 
@@ -314,3 +317,120 @@
                  plan
                  (throw error)))))
       plan)))
+
+
+(defn verified-parent
+  "The service resolver replaces the generic version query, so it must
+   inherit the unbound resolver and carry the two inherited literals."
+  [source plan]
+  (when-let [receipt (get-in plan [:mapping :service-resolver])]
+    (let [owner (only (filter #(= resolver (:id %)) (:fn source)))
+          event (only (filter #(= resolver (:fn-id %)) (:fn-version source)))
+          branch (only (:branch source))
+          input (:id (migration/input-type-record owner))
+          current (only (filter #(= resolver (:id %)) (get-in plan [:changes :fn])))
+          version (only (filter #(= resolver (:fn-id %)) (get-in plan [:changes :fn-version])))]
+      (prove! (and (= receipt (:id event)) (= [parent] (:parent-ids owner))
+                   (= "app.execution" (get (ns-path/path-map (:ns source)) (:namespace-id owner)))
+                   (= "_list-services-fn-rows" (:name owner) (:name event))
+                   (= "main" (:name branch)) (= (:id branch) (:branch-id event))
+                   (not-any? some? [(:base-branch-id branch) (:org-id branch) (:org-id owner) (:deleted-at event)
+                                    (:input-type-fn-id owner) (:input-type-fn-id event)])
+                   (not (:branch-local? owner)) (not (contains? event :parent-ids))
+                   (empty? (:branch-merge source)) (not-any? #(some #{resolver} (:parent-ids %)) (:fn source))
+                   (= current (assoc owner :parent-ids [base] :input-type-fn-id input))
+                   (= version (assoc event :input-type-fn-id input))))
+      resolver)))
+
+
+(defn- resolver-reads
+  [graph lists]
+  (let [reads (:readers (routes/supplied-reader-ownership graph resolver :storage-query))]
+    (prove! (and (= [:storage-query] (:names (surface/surface-names resolver graph))) (= 2 (count reads))
+                 (every? #(and (= storage (:slot-id %)) (empty? (:callbacks %))) reads)))
+    (sort (map #(scoped/replay-address lists [(:uses %) [storage]]) reads))))
+
+
+(defn- public-resolver
+  [source plan {:keys [births latest cuts graph]} original trusted]
+  (let [index (ordinary/index-target source plan)
+        {:keys [version older literals] :as spec} (shape index)
+        birth (births resolver)
+        id (:id version)
+        input (get-in index [:fns resolver :input-type-fn-id])
+        position (inc (reduce max -1 (map :position (get-in index [:members input]))))
+        event (only (filter #(= resolver (:fn-id %)) (:fn-version source)))
+        lists (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                (:branch-id event))
+        paths (original #(resolver-reads (graph latest) lists))
+        ;; Reuse the private filter so both the version query and the
+        ;; resolver consume the same branch traversal.
+        link (only (filter #(seq (:scope-path %)) (get-in index [:bindings (local resolver)])))
+        branch (only (:projection-path link))
+        path-for (fn [scope]
+                   (if (= id (first scope))
+                     (into [id] (map #(if (#{versions (:zip spec) (:list-id spec)} (get-in index [:by-id % :fn-id]))
+                                        (copy-id %) %)) (rest scope))
+                     scope))
+        extra (into (conj (mapv #(assoc % :fn-id resolver :id (ids/binding-id resolver (only (:target-path %)))) literals)
+                          (projection resolver (assoc (:scope-path link) 0 id) (:target-path link) branch))
+                    (map (fn [[scope path]] (projection resolver (path-for scope) path storage))) paths)
+        edit (fn [row]
+               (prove! (= [resolver [] (:target-path version) "ref" versions]
+                          (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
+               (assoc row :target-path (:target-path older) :ref-fn-id (local versions)))
+        next-address (address (edit version))]
+    (prove! (and (= id (ids/binding-id resolver (only (:target-path version))))
+                 (= [(copy-id id) (copy-id (:id (:where spec))) (copy-id (:id (:vals-edge spec)))] (:scope-path link))
+                 (= [branch] (:target-path (:branch spec)))
+                 (contains? cuts birth) (= birth (:change-revision event))
+                 (= id (get-in plan [:mapping :binding-origins (address version)]))
+                 (not (contains? (get-in plan [:mapping :binding-origins]) next-address))
+                 (= 2 (count (set paths))) (get-in index [:fns (local resolver)])))
+    (let [prepared (-> plan
+                       (assoc-in [:mapping :service-resolver] (:id event))
+                       (update-in [:changes :fn] changes/revise :id resolver #(assoc % :parent-ids [base]))
+                       (update-in [:additions :input-binding] changes/revise :id id edit)
+                       (update-in [:additions :input-binding-version] changes/revise :input-binding-id id edit)
+                       (update-in [:mapping :binding-origins] #(assoc (dissoc % (address version)) next-address id)))
+          candidate (changes/install source prepared index
+                                     [{:member {:id (ids/fn-slot-id input storage) :fn-id input
+                                                :slot-id storage :position position}
+                                       :rows extra}] [resolver] :service-storage-version)
+          at (revisions/structured-target-at source candidate)
+          before (revisions/structured-target-at source plan)
+          original-shape (shape (ordinary/index-target (before latest) {}))]
+      (verified-parent source candidate)
+      (doseq [cut (subseq cuts >= birth)]
+        (let [current (ordinary/index-target (at cut) {})
+              storage-view (assoc current :bindings (:by-id current))
+              check (fn [owner] (:analysis (compile/compile-stored (view/collect-frozen owner current) owner trusted)))
+              analysis (check resolver)]
+          (prove! (and (= original-shape (shape (ordinary/index-target (before cut) {})))
+                       (= paths (original #(resolver-reads (graph cut) lists)))
+                       (= :checked (:status analysis))
+                       (= [:storage-query] (mapv :name (get-in analysis [:public-input :root :fields])))
+                       (every? #(= :checked (:status (check %))) indexes)))
+          (doseq [row (get-in current [:bindings resolver])]
+            (inputs/validate-row! storage-view row))))
+      (update candidate :exceptions #(filterv (fn [e] (not= [:cross-reference-input id] ((juxt :code :id) e))) %)))))
+
+
+(def ^:private version-writer
+  (ids/binding-id resolver (ids/slot-id (ids/fn-id "storage.versioned" :_rv-versions-by-eid) :version-rows)))
+
+
+(defn replay-resolver
+  "Restore the public service resolver after both private consumers are checked."
+  [source plan history original trusted]
+  (if (and (:graph history)
+           (some #(= [:cross-reference-input version-writer]
+                     ((juxt :code :id) %)) (:exceptions plan)))
+    (try (public-resolver source plan history original trusted)
+         (catch clojure.lang.ExceptionInfo error
+           (let [type (:type (ex-data error))]
+             (if (or (= ::unproved type) (= ::reader-paths/unsupported type)
+                     (contains? #{"input" "types" "compile"} (some-> type namespace)))
+               plan
+               (throw error)))))
+    plan))

@@ -146,9 +146,32 @@
            (host/read-type narrow)))))
 
 
+(defn- named-argument-source?
+  [graph address narrow]
+  (loop [[[root path] [slot :as fields] :as at] address seen #{}]
+    (let [node (get-in graph [:scopes path])
+          {:keys [reference expression expected-type] :as binding} (get-in node [:bindings at])
+          [[parent prefix] :as source] (:source reference)]
+      (case (:mode reference)
+        :projection
+        (when (and (not (seen at)) (= root parent) (vector? prefix)
+                   (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))
+                   (= narrow expected-type (:actual-type reference))
+                   (= :projection (:kind expression)) (= source [(:scope expression) (:path expression)]))
+          (recur source (conj seen at)))
+        :graph-callable
+        (let [{:keys [parameters callable-type]} (get-in graph [:closures at])]
+          (and (true? (:capture-resolved? reference))
+               (types/fn-type? callable-type) (= callable-type (:callable-type reference))
+               (= parameters (vec (keys (types/fn-args narrow))) (vec (keys (types/fn-args callable-type))))
+               (types/subtype? callable-type narrow)))
+        (and (nil? binding) (seq seen) (= [] path) (= [slot] fields)
+             (some #(and (= slot (:id %)) (= narrow (:type %))) (get-in node [:configured-contract :fields])))))))
+
+
 (defn- named-call-check?
   "call-with passes one map. Its generic empty argument map is specialized
-   by the projected closure's checked named parameters at this call site."
+   by a checked closure or a typed root argument at this call site."
   [graph [scope path :as address] narrow broad]
   (when (and (types/fn-type? narrow) (types/fn-type? broad)
              (<= 2 (count (types/fn-args narrow)))
@@ -157,19 +180,14 @@
     (let [node (get-in graph [:scopes (second scope)])
           signature (:signature-source node)
           {:keys [reference expression expected-type]} (get-in node [:bindings address])
-          [origin :as source] (:source reference)
-          producer (get-in node [:bindings source :reference])
-          {:keys [parameters callable-type]} (get-in graph [:closures source])]
+          [origin :as source] (:source reference)]
       (and (list-domain/native-source? signature (ids/fn-id "core.system" :call-with)
                                        '{:func [:fn {} a :any :unknown] :args [:map :keyword :any]} 'a #{})
            (= path (get-in signature [:argument-paths :func]))
            (= scope origin) (= :projection (:mode reference) (:kind expression))
            (= source [(:scope expression) (:path expression)])
            (= narrow expected-type (:actual-type reference))
-           (= :graph-callable (:mode producer)) (true? (:capture-resolved? producer))
-           (types/fn-type? callable-type) (= callable-type (:callable-type producer))
-           (= parameters (vec (keys (types/fn-args narrow))) (vec (keys (types/fn-args callable-type))))
-           (types/subtype? callable-type narrow)
+           (named-argument-source? graph source narrow)
            (host/read-type narrow)))))
 
 

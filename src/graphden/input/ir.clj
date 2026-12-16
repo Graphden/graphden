@@ -2942,6 +2942,41 @@
                               {:fns [:list [:map :keyword :any]] :truncated? :bool} #{:db}))))
 
 
+(defn- worker-inputs
+  "Only the native worker entrypoints create independent invocations.
+   Permit supplied cells, literal values and root closures. Never retain a
+   computed initializer, an enclosing default or a live invocation frame."
+  [analysis expressions scopes [owner path] scope]
+  (let [root (:root-scope analysis)
+        signature (get-in analysis [:scopes (second owner) :signature-source])
+        id (:base-fn-id signature)
+        [key args result] (case (get-in signature [:root-entry :name])
+                            :future [:body '{:body [:fn {} :any :any :unknown]} [:fn {} :null :any :unknown]]
+                            :with-heartbeat [:beat '{:body [:fn {} a :any :unknown] :beat [:fn {} :any :any :unknown]
+                                                     :every-ms [:refine :int [:> 0]]} 'a]
+                            nil)]
+    (when (and key (= "core.concurrency" (get-in signature [:root-entry :namespace]))
+               (= path (get-in signature [:argument-paths key]))
+               (= (:root-entry signature) (get-in scopes [owner :root-entry]))
+               (list-domain/native-source? signature id args result #{:process})
+               (or (= key :beat) (= root owner)))
+      (let [inside? #(or (= scope %) (ancestor-scope? scope %))
+            foreign (into #{} (for [[[at] {:keys [source default-source]}] expressions
+                                    :when (inside? at)
+                                    dep [source default-source]
+                                    :when (and dep (not (inside? (first dep))))]
+                                dep))]
+        (when (every? (fn [[at :as address]]
+                        (let [{:keys [op default-source]} (get expressions address)]
+                          (and (not default-source)
+                               (or (and (= at root) (#{:literal :closure :supplied} op))
+                                   (and (= key :beat) (ancestor-scope? at scope) (= :supplied op)
+                                        (some (fn [closure]
+                                                (some #(= address (:target %)) (:call-sites closure)))
+                                              (vals (:closures analysis)))))))) foreign)
+          (into #{} (remove #(= root (first %))) foreign))))))
+
+
 (defn- closure-plans
   [analysis expressions scopes routes detached-closures?]
   (let [plans (:closures analysis)
@@ -3042,6 +3077,9 @@
                                                        record-parameter?)
                                                    (every? #(optional-list-tail? analysis expressions (:target %)) external-captures))
                                               returned-method?))
+                         worker (when (and detached-closures? (not recursive?) (empty? parameters)
+                                           (empty? captures) (empty? external-captures))
+                                  (worker-inputs analysis expressions scopes address scope))
                          literals (when detachable? (get-in lifetimes [:literal-addresses scope]))
                          opaque-arguments (opaque-walk-arguments analysis scopes address callable-type parameters call-sites)]
                      [address (cond-> (assoc plan :scope scope :type type :parameters parameters)
@@ -3052,6 +3090,7 @@
                                 (seq enclosing-inputs) (assoc :enclosing-inputs enclosing-inputs)
                                 (seq enclosing-requests) (assoc :enclosing-requests enclosing-requests)
                                 record-parameter? (assoc :record-parameter-leaves (mapv :address (:call-sites plan)))
+                                worker (assoc :worker-inputs worker)
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-arguments (assoc :opaque-arguments opaque-arguments)
                                 (local-cohort-selector? analysis scopes address callable-type)

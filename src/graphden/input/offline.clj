@@ -55,6 +55,7 @@
     [graphden.input.offline-preview-cards :as preview-cards]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
+    [graphden.input.offline-queue :as queue]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
@@ -407,8 +408,9 @@
                          commands (inheritance-command/replay source rendered original with-schema trusted)
                          themes (theme-create/replay source commands original with-schema trusted)
                          aliases (verified-aliases/replay source themes original with-schema trusted)
-                         requests (request-relays/replay source aliases original with-schema trusted)]
-                     (ordinary-captures/replay-direct-captures source requests original with-schema trusted)))
+                         requests (request-relays/replay source aliases original with-schema trusted)
+                         direct (ordinary-captures/replay-direct-captures source requests original with-schema trusted)]
+                     (queue/replay source direct original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -49,3 +49,43 @@
     (is (not (check (assoc-in expressions [via :source] dest))))
     (is (not (check (assoc-in expressions [dest :type] :any))))
     (is (not (check (assoc-in expressions [input :op] :invoke))))))
+
+
+(deftest worker-boundary-requires-the-actual-native-and-replayable-inputs
+  (let [id (ids/fn-id "core.concurrency" :future)
+        owner (random-uuid)
+        root [owner []]
+        scope [owner [(random-uuid)]]
+        path [(ids/slot-id id :body)]
+        signature {:base-fn-id id :argument-paths {:body path}
+                   :root-entry {:fn-id id :name :future :namespace "core.concurrency"
+                                :args {:body [:fn {} :any :any :unknown]}
+                                :return [:fn {} :null :any :unknown] :effects #{:process}}}
+        source [root [(random-uuid)]]
+        read-at [scope [(random-uuid)]]
+        supplied {read-at {:op :read :source source} source {:op :supplied}}
+        check (fn [native expressions]
+                (#'ir/worker-inputs {:root-scope root :scopes {[] {:signature-source native}}}
+                                    expressions {root signature} [root path] scope))]
+    (is (= #{} (check signature supplied)))
+    (is (nil? (check (assoc-in signature [:root-entry :effects] #{}) supplied)))
+    (is (nil? (check (assoc signature :base-fn-id (random-uuid)) supplied)))
+    (is (nil? (check signature (assoc-in supplied [source :op] :invoke))))
+    (is (nil? (check signature (assoc-in supplied [source :default-source] read-at))))))
+
+
+(deftest named-map-forwarding-checks-the-root-contract
+  (let [owner (random-uuid)
+        slot (random-uuid)
+        root [[owner []] [slot]]
+        field [[owner [(random-uuid)]] [(random-uuid)]]
+        t [:fn {:id :uuid :value :text} :any :any :unknown]
+        graph {:scopes {[] {:configured-contract {:fields [{:id slot :type t}]}}
+                        (second (first field))
+                        {:bindings {field {:reference {:mode :projection :source root :actual-type t}
+                                           :expected-type t
+                                           :expression {:kind :projection :scope (first root) :path [slot]}}}}}}
+        check #(#'obligations/named-argument-source? % field t)]
+    (is (check graph))
+    (is (not (check (assoc-in graph [:scopes [] :configured-contract :fields 0 :type] :any))))
+    (is (not (check (assoc-in graph [:scopes [] :bindings root] {:reference {:mode :value}}))))))

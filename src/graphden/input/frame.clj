@@ -25,7 +25,11 @@
   (into {} (keep (fn [[name path]]
                    (let [address [scope path]]
                      (when (get-in frame [:present address])
-                       [name (runtime/thunk #(deref (get-in frame [:cells address])))])))) paths))
+                       ;; Build only the worker callable here. Its body and
+                       ;; captured arguments stay lazy on the worker thread.
+                       [name (if (get-in frame [:ir :closures address :worker-inputs])
+                               @(get-in frame [:cells address])
+                               (runtime/thunk #(deref (get-in frame [:cells address]))))])))) paths))
 
 
 (defn invoke-scope
@@ -98,6 +102,22 @@
               entries)))))
 
 
+(defn- worker-parent
+  [{:keys [ir validators supplied input-sources present]} retained ctx]
+  (let [root (:root-scope ir)
+        root-fields (into #{} (filter #(= root (first %))) (keys supplied))
+        fresh (instantiate-frame ir validators root (select-keys supplied root-fields)
+                                 (select-keys input-sources root-fields) nil nil ctx)]
+    (reduce (fn [parent address]
+              (let [validate (validators address)
+                    value (get supplied address (get-in ir [:expressions address :default]))
+                    cell (input/field-cell #(if validate (validate value) value))]
+                (-> parent
+                    (assoc-in [:cells address] cell)
+                    (assoc-in [:present address] (get present address)))))
+            fresh retained)))
+
+
 (defn- lexical-callable
   [frame address target-id ctx]
   (let [{:keys [scope parameters raw-envelope-parameters detachable? external-addresses literal-addresses
@@ -114,7 +134,7 @@
       target-id (or raw-envelope-parameters parameters)
       (fn [args]
         (let [active? (active-callback? (:lifetime frame))
-              _ (when-not (or active? detachable?) (check-callback-lifetime! (:lifetime frame) scope))
+              _ (when-not (or active? detachable? (:worker-inputs plan)) (check-callback-lifetime! (:lifetime frame) scope))
               _ (executor/check-cancel!)
               [supplied input-sources] (callback-supplies plan (if raw-envelope-parameters {:arg (or args {})} args))
               ;; The native fix state can contain deferred values. Capture its
@@ -124,7 +144,9 @@
                        (cond-> (assoc frame ::callback-group group)
                          invocation-local-memo? (assoc :invocation-local-memo? true)))
               ctx (if parent ctx (eager/independent-invocation-context ctx))
-              local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources parent external ctx)]
+              worker (when (and (not active?) (:worker-inputs plan))
+                       (worker-parent frame (:worker-inputs plan) ctx))
+              local (instantiate-frame (:ir frame) (:validators frame) scope supplied input-sources (or parent worker) external ctx)]
           ;; Filter returns the original item. Its whole flat parameter must
           ;; pass the existing cell validator even if the predicate ignores it.
           (when-let [cell (::callback-input/entry-cell plan)]

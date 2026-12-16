@@ -108,6 +108,41 @@
            '[:list a] #{}))
 
 
+(defn filter-item-comparison
+  "Filter supplies its item on every predicate call, including when a
+   standalone predicate would treat the item field as optional."
+  [analysis expressions scopes closures [scope path :as address] expected]
+  (let [equal (ids/fn-id "core.logic" :equal?)
+        source (:source (expressions address))
+        bound (get-in analysis [:scopes (second scope) :bindings address])]
+    (when (and (= path [(ids/slot-id equal :a)]) (= scope (first source))
+               (= [:read expected] ((juxt :op :type) (expressions address)))
+               (= [:supplied expected] ((juxt :op :type) (expressions source)))
+               (= source (get-in bound [:reference :source]))
+               (= :projection (get-in bound [:reference :mode]))
+               (= expected (:expected-type bound) (get-in bound [:reference :actual-type]))
+               (native? analysis scopes scope equal '{:a a :b a} :bool #{}))
+      (some (fn [[[owner port] {:keys [type parameters call-sites]}]]
+              (when (and (= [:item] parameters) (= [:fn {:item expected} :bool #{} :unknown] type)
+                         (= [[:item source]] (mapv (juxt :name :address) call-sites))
+                         (= port [(ids/slot-id (ids/fn-id "core.hof" :filter) :pred)])
+                         (native-filter? analysis scopes owner))
+                expected))
+            closures))))
+
+
+(defn filtered-records-for-vec
+  "The vec consumer realizes every filtered row. Retain the complete check
+   on flat record fields without forcing nested collections."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (and (= path [(ids/slot-id vec-id :coll)]) (types/list-type? expected)
+             (types/record-type? (types/list-elem expected))
+             (every? #{:any :text :int :bool :uuid :keyword :numeric} (vals (types/list-elem expected)))
+             (native-vec? analysis scopes scope))
+    (when-let [source (checked-list-result-scope analysis expressions address expected expected)]
+      (when (native-filter? analysis scopes source) expected))))
+
+
 (defn- filtered-dictionaries
   "An empty literal or an eager filter yields a realized list. Keep the
    consuming filter's narrower key check, including nullable rows."

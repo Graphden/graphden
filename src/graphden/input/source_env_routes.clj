@@ -133,18 +133,18 @@
       (reject! :entry-mode))))
 
 
-(defn- legacy-reader-ownership*
+(defn- bounded-reader-ownership*
   "Prove every read that receives this original writer cell. Follow value
    producers even when their result is callable; actual graph callbacks get
    their own positional cells. Local initializers restore their caller keys.
    The bounded walk retains environment state because sibling frames may
    shadow the same physical alias with different writers."
-  [graph owner selected value supplied]
+  [graph owner selected value supplied budget]
   (let [other (runtime/thunk (constantly ::other))
         seen (volatile! #{})
         reads (volatile! #{})
         all (volatile! #{})
-        remaining (volatile! 8192)]
+        remaining (volatile! budget)]
     (letfn [(read!
               [fid env callbacks uses id name]
               (when-not (uuid? id) (reject! :reader-id))
@@ -200,6 +200,24 @@
                         (reject! kind)))))))]
       (walk owner supplied [] [])
       {:readers @reads :all-reader-ids @all})))
+
+
+(defn- legacy-reader-ownership*
+  [graph owner selected value supplied]
+  (bounded-reader-ownership* graph owner selected value supplied 8192))
+
+
+(defn usage-readers
+  "The reverse-reference query expands four copies of the list-item lookup.
+   Bound only this archived pair of public inputs at the cleanup limit."
+  [graph fields]
+  (let [owner (ids/fn-id "app.secrets" :find-fn-usages)
+        marker (Object.)]
+    (when (and (= #{:fn-id :target-fn-id} (:accepted (surface/surface-names owner graph)))
+               (seq fields) (<= (count fields) 2) (every? #{:fn-id :target-fn-id} fields))
+      (let [args (zipmap fields [marker (Object.)])
+            supplied (surface/translate-arguments (surface/surface-entries owner graph) args)]
+        (:readers (bounded-reader-ownership* graph owner nil marker supplied 16384))))))
 
 
 (defn- raw-entry-row

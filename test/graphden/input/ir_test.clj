@@ -2625,3 +2625,21 @@
     (is (= {"a" 1} (validator/validate! check {"a" 1})))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check {:a 1})))
     (is (nil? (#'ir/shallow-invocation-read graph {address (assoc cell :binding-id (random-uuid))} {} address expected)))))
+
+
+(deftest supplied-uuid-fallback-stays-in-its-own-frame
+  (let [scope [(random-uuid) []]
+        source [scope [(random-uuid)]]
+        target [scope [(random-uuid)]]
+        expressions {source {:op :supplied :type [:union :null :uuid]}
+                     target {:op :supplied :type :any :default-source source}}
+        check (fn [cells]
+                (try (#'ir/references! cells) :valid
+                     (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
+    (is (= :valid (check expressions)))
+    (is (= :invalid-default-source (check (assoc-in expressions [source :default] nil))))
+    (is (= :invalid-default-source (check (assoc-in expressions [source :type] :any))))
+    (is (= :invalid-default-source (check (assoc-in expressions [target :type] :text))))
+    (let [foreign [[(random-uuid) []] (second source)]]
+      (is (= :invalid-default-source
+             (check (-> expressions (assoc foreign (expressions source)) (assoc-in [target :default-source] foreign))))))))

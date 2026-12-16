@@ -1639,9 +1639,12 @@
                       (when (empty? additional-types)
                         (lookup-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type))
+                        (or (list-domain/filtered-records-for-vec analysis expressions scopes address expected-type)
+                            (list-domain/projected-filter-sort-read-type analysis expressions scopes address expected-type)))
                       (when (and (= :read op) (empty? additional-types) (types/record-type? expected-type))
-                        (projected-record-read analysis expressions address expected-type))
+                        (or (projected-record-read analysis expressions address expected-type)
+                            (when (validatable-record? expected-type)
+                              (list-domain/filter-item-comparison analysis expressions scopes closures address expected-type))))
                       (generic/read-type analysis scopes address expected-type)
                       (mapped-records/read-check analysis expressions scopes closures address expected-type)
                       (when (and (= :read op) (empty? additional-types) (types/list-type? expected-type)
@@ -2592,6 +2595,19 @@
       (into #{} (comp (mapcat (comp :fields val)) (map second)) defaults))))
 
 
+(defn- sibling-default?
+  "An optional field may fall back to a supplied UUID in the same frame.
+   The source cannot itself have a fallback or point outside that frame."
+  [expressions [scope path :as address] [owner fields :as source]]
+  (let [cell (expressions source)
+        target (expressions address)]
+    (and (= scope owner) (= 1 (count path) (count fields)) (not= path fields)
+         (= :supplied (:op target) (:op cell))
+         (not (contains? cell :default)) (nil? (:default-source cell))
+         (= [:union :null :uuid] (:type cell))
+         (contains? #{:any [:union :null :uuid]} (:type target)))))
+
+
 (defn- references!
   [expressions]
   (doseq [[address {:keys [op source default-source]}] expressions]
@@ -2599,7 +2615,8 @@
       ;; Reading a descendant of an opaque whole-record producer needs an
       ;; explicit projection operation with presence semantics, not flattening.
       (reject! :projection-source-required {:address address :source source}))
-    (when (and default-source (not (contains? #{:literal :invoke} (get-in expressions [default-source :op]))))
+    (when (and default-source (not (contains? #{:literal :invoke} (get-in expressions [default-source :op])))
+               (not (sibling-default? expressions address default-source)))
       (reject! :invalid-default-source {:address address :source default-source})))
   (let [done (volatile! #{})]
     (letfn [(visit

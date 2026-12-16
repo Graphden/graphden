@@ -98,3 +98,57 @@
     (is (nil? (proof (assoc-in expressions [other :binding-id] first-id) scopes)))
     (is (nil? (proof expressions (assoc-in scopes [child :root-entry :effects] #{:db}))))
     (is (nil? (proof expressions (dissoc scopes outer))))))
+
+
+(defn- consumer
+  [module name fields result]
+  (let [id (ids/fn-id module name)]
+    {:base-fn-id id
+     :root-entry {:fn-id id :namespace module :name name :args fields :return result :effects #{}}
+     :argument-paths (into {} (map (fn [k] [k [(ids/slot-id id k)]]) (keys fields)))}))
+
+
+(deftest filter-rows-must-be-consumed-by-the-checked-vector
+  (let [filter-source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+        vec-source (consumer "core.collections" :vec '{:coll [:list a]} '[:list a])
+        [root writer target] (repeatedly 3 random-uuid)
+        scope [root []]
+        child [root [writer]]
+        address [scope (get-in vec-source [:argument-paths :coll])]
+        scopes {scope vec-source child filter-source}
+        check (fn [scopes row]
+                (let [t [:list row]
+                      invocation {:op :invoke :type t :scope child :target-id target :binding-id writer}
+                      bound {:binding-id writer :expected-type t :expression {:kind :ref :fn-id target}
+                             :reference {:mode :value :actual-type t}}
+                      analysis {:scopes {[] {:signature-source vec-source :bindings {address bound}}
+                                         [writer] {:fn-id target :signature-source filter-source :signature {:return t}}}}]
+                  (domain/filtered-records-for-vec analysis {address invocation} scopes address t)))
+        row {:message :any :summary :text}]
+    (is (= [:list row] (check scopes row)))
+    (is (nil? (check scopes {:messages [:list :text]})))
+    (is (nil? (check (assoc-in scopes [child :root-entry :effects] #{:db}) row)))
+    (is (nil? (check (assoc-in scopes [scope :argument-paths :coll] [(random-uuid)]) row)))))
+
+
+(deftest comparison-requires-the-actual-filter-item
+  (let [filter-source (hof-source :filter '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
+        equal (consumer "core.logic" :equal? '{:a a :b a} :bool)
+        root (random-uuid)
+        owner [root []]
+        scope [root [(random-uuid)]]
+        address [scope (get-in equal [:argument-paths :a])]
+        item [scope [(random-uuid)]]
+        pred [owner (get-in filter-source [:argument-paths :pred])]
+        row {:rule [:union :null :text] :fn-ids [:list :text]}
+        scopes {owner filter-source scope equal}
+        expressions {address {:op :read :type row :source item :nil-when-absent? true} item {:op :supplied :type row}}
+        bound {:expected-type row :reference {:source item :mode :projection :actual-type row}}
+        analysis {:scopes {[] {:signature-source filter-source}
+                           (second scope) {:signature-source equal :bindings {address bound}}}}
+        closure {:parameters [:item] :call-sites [{:name :item :address item}] :type [:fn {:item row} :bool #{} :unknown]}
+        prove #(domain/filter-item-comparison analysis expressions scopes {%1 %2} address row)]
+    (is (= row (prove pred closure)))
+    (is (nil? (prove pred (assoc-in closure [:call-sites 0 :address] address))))
+    (is (nil? (prove pred (assoc-in closure [:type 1 :item] :any))))
+    (is (nil? (prove [owner (get-in filter-source [:argument-paths :coll])] closure)))))

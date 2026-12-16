@@ -41,7 +41,7 @@
         (assoc-in [:fns id :parent-ids] [])
         (assoc-in [:fns id :input-type-fn-id] record)
         (assoc-in [:fns id :return-type-fn-id] returned)
-        (assoc-in [:fns record] (assoc (get-in ctx [:fns old]) :id record))
+        (assoc-in [:fns record] (assoc (dissoc (get-in ctx [:fns old]) :constraint) :id record))
         (assoc-in [:members record] [{:id (random-uuid) :fn-id record :slot-id field :position 0}])
         (update :bindings #(into {} (remove (fn [[_ r]] (= id (:fn-id r)))) %))
         (assoc :snapshot-id (random-uuid))
@@ -51,7 +51,7 @@
 (defn- compile-request
   [{:keys [context trusted]} id compile-stored]
   (let [parser? (= command id)
-        args (if parser? [[:body :string :value :request]] [[:request] [:command :request]])
+        args (if parser? [[:request]] [[:request] [:command :request]])
         result (if parser? dictionary [:union :null dictionary])
         returned (ids/fn-id "core.refinements" (if parser? :keyword-map :nullable-keyword-map))
         request (get-in trusted [model :signature :args :request])

@@ -136,6 +136,7 @@
     [graphden.input.offline-usage-csv :as usage-csv]
     [graphden.input.offline-usage-optionality :as usage-optionality]
     [graphden.input.offline-usage-rollups :as usage-rollups]
+    [graphden.input.offline-usage-targets :as usage-targets]
     [graphden.input.offline-verified-aliases :as verified-aliases]
     [graphden.input.offline-view-members :as view-members]
     [graphden.input.offline-view-save :as view-save]
@@ -547,8 +548,9 @@
                          explorer (view-members/replay-explorer source members original with-schema trusted)
                          auth-page (login/replay source explorer original with-schema trusted)
                          editor (editor-page/replay source auth-page original with-schema trusted)
-                         preview (preview-pages/replay source editor original with-schema trusted)]
-                     (catalog-rows/replay source preview original with-schema trusted)))
+                         preview (preview-pages/replay source editor original with-schema trusted)
+                         catalog (catalog-rows/replay source preview original with-schema trusted)]
+                     (usage-targets/replay source catalog original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

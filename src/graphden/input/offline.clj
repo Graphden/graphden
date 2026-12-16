@@ -424,8 +424,10 @@
                          queues (queue/replay source direct original with-schema trusted)
                          targets (reference-owners/replay-inherited-targets source queues original with-schema trusted)
                          refined (refinements/replay source targets original with-schema trusted)
-                         rooted (root-readers/replay source original with-schema trusted refined)]
-                     (verified-aliases/replay-local source rooted original with-schema trusted)))
+                         rooted (root-readers/replay source original with-schema trusted refined)
+                         local (verified-aliases/replay-local source rooted original with-schema trusted)
+                         shared (callback-maps/remove-redundant-callback-projections source rooted local)]
+                     (delete-guards/replay-revive source shared original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

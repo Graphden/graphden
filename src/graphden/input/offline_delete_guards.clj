@@ -1,8 +1,10 @@
 (ns graphden.input.offline-delete-guards
-  "Keep the packaged delete's checked text arguments in the migrated rows."
+  "Keep the checked arguments of packaged delete and revive actions."
   (:require
+    [graphden.input.compile :as compile]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -16,29 +18,30 @@
           (let [owner (ids/fn-id "web.crud" owner)
                 parent (ids/fn-id "web.crud" parent)
                 port (ids/slot-id parent :entity-type)]
-            [(ids/binding-id owner port) owner parent port]))
+            [owner parent port entity-type-source text]))
         [[:_delete-apply-existing :get-entity]
          [:_delete-apply-do-delete :delete-entity]
          [:_delete-pkg-guard-reason :pkg-delete-guard-reason]]))
 
 
 (defn- starts-with-validation?
-  [history bindings stamps]
+  [history bindings stamps process success]
   (let [conditional (ids/fn-id "core.logic" :cond)
         port (ids/slot-id conditional :clauses)
-        binding (get bindings (ids/binding-id process-delete port))
+        binding (get bindings (ids/binding-id process port))
         leading-items (fn [graph owner writer]
                         (when (= [conditional] (get-in graph [:fn-map owner :parent-ids]))
                           (mapv (juxt :position :ref-fn-id :value)
-                                (take 2 (get-in graph [:items-by-binding (:id writer)])))))]
+                                (cond->> (get-in graph [:items-by-binding (:id writer)]) (nil? success) (take 2)))))]
     (and (ordinary/archived-writer-stamp stamps binding)
-         (revisions/same-readers? history process-delete binding
-                                 [[0 invalid-request nil] [1 invalid-response nil]] leading-items))))
+         (revisions/same-readers? history process binding
+                                 (cond-> [[0 invalid-request nil] [1 invalid-response nil]]
+                                   success (into [[2 nil true] [3 success nil]]))
+                                 leading-items))))
 
 
-(defn replay
-  "Add text assertions to the original three reference uses and their migrated versions."
-  [source plan history]
+(defn- checked-references
+  [source plan history process success references]
   (let [[branch & siblings] (:branch source)
         bindings (into {} (map (juxt :id identity)) (:binding source))
         functions (into {} (map (juxt :id identity)) (:fn source))
@@ -49,23 +52,79 @@
         versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         stamp-cols [:branch-id :change-id :change-revision]
         shape [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id :value-present]
-        proved? (fn [[id owner parent port]]
-                  (let [binding (get bindings id)
+        proved? (fn [[owner parent port producer]]
+                  (let [id (ids/binding-id owner port)
+                        binding (get bindings id)
                         stamp (ordinary/archived-writer-stamp stamps binding)
                         [version & later] (versions id)
-                        expected [owner [] [port] "ref" entity-type-source nil false]]
+                        expected [owner [] [port] "ref" producer nil false]]
                     (and stamp version (target id) (= [parent] (:parent-ids (functions owner)))
-                         (= [owner port entity-type-source nil false]
+                         (= [owner port producer nil false]
                             ((juxt :fn-id :slot-id :ref-fn-id :type-override-fn-id :value-present) binding))
                          (empty? later) (nil? (:deleted-at version))
                          (= (mapv stamp stamp-cols) (mapv version stamp-cols))
                          (= expected (mapv (target id) shape) (mapv version shape)))))]
     (if (and branch (empty? siblings) (nil? (:base-branch-id branch)) (empty? (:branch-merge source))
-             (every? proved? consumers) (starts-with-validation? history bindings stamps))
-      (let [ids (into #{} (map first) consumers)
-            assert-text (fn [id-key rows]
-                          (mapv #(cond-> % (ids (id-key %)) (assoc :type-override-fn-id text)) rows))]
+             (every? proved? references) (starts-with-validation? history bindings stamps process success))
+      (let [types (into {} (map (fn [[owner _ port _ type]] [(ids/binding-id owner port) type])) references)
+            annotate (fn [id-key rows]
+                       (mapv #(if-let [t (types (id-key %))] (assoc % :type-override-fn-id t) %) rows))]
         (-> plan
-            (update-in [:additions :input-binding] (partial assert-text :id))
-            (update-in [:additions :input-binding-version] (partial assert-text :input-binding-id))))
+            (update-in [:additions :input-binding] (partial annotate :id))
+            (update-in [:additions :input-binding-version] (partial annotate :input-binding-id))))
+      plan)))
+
+
+(defn replay
+  "Add text assertions to the original three reference uses and their migrated versions."
+  [source plan history]
+  (checked-references source plan history process-delete nil consumers))
+
+
+(def ^:private revive (ids/fn-id "web.crud" :_revive-apply))
+(def ^:private result (ids/fn-id "web.crud" :_revive-apply-result))
+(def ^:private revived (ids/slot-id (ids/fn-id "web.crud" :_revive-nothing?) :revived))
+(def ^:private status (ids/slot-id (ids/fn-id "core.system" :_ring-response--w-status) :status))
+(def ^:private http-status (ids/fn-id "core.refinements" :http-status))
+
+
+(defn- revive-references
+  [source plan history]
+  (let [storage (ids/fn-id "web.crud" :revive-entity)
+        action (ids/fn-id "web.crud" :html-action-response)]
+    (checked-references source plan history (ids/fn-id "web.crud" :process-revive-entity) revive
+                        [[result storage (ids/slot-id storage :entity-type) entity-type-source text]
+                         [action (ids/fn-id "core.system" :ring-response) status
+                          (ids/fn-id "web.crud" :_action-status) http-status]])))
+
+
+(defn- verified-revive?
+  [base claims trusted target]
+  (try
+    (let [handler (ids/fn-id "web.crud" :revive-entity-handler)]
+      (and (ordinary/verifies-inherited-values? base claims trusted target)
+           (= :checked (get-in (compile/compile-stored (view/collect-frozen handler target) handler trusted)
+                               [:analysis :status]))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error))
+      false)))
+
+
+(defn replay-revive
+  "Keep the revive result local to the validated branch. Check the original
+   response status domain when the action reads an integer from its result."
+  [source plan {:keys [graph latest] :as history} original trusted]
+  (let [id (ids/binding-id revive revived)
+        writer (when graph (get-in (graph latest) [:binding-by-fn-slot [revive revived]]))]
+    (if (and (= [id result] ((juxt :id :ref-fn-id) writer))
+             (some #(and (= id (:id %)) (= :cross-reference-input (:code %))) (:exceptions plan))
+             (= http-status (get-in (graph latest) [:slot-map status :type-fn-id])))
+      (let [candidate (revive-references source plan history)]
+        (or (when-not (identical? candidate plan)
+              (let [base (ordinary/index-target source candidate)
+                    rows (filterv #(= id (:id %)) (:binding source))
+                    claims (original #(ordinary/inherited-value-claims source base history rows))]
+                (ordinary/install-group source candidate claims (partial verified-revive? base claims trusted))))
+            plan))
       plan)))

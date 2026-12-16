@@ -1481,10 +1481,8 @@
          version (= version (stamp (:id inherited))))))
 
 
-(defn remove-redundant-callback-projections
-  "Keep the inherited projection when a generated callback read has the same
-   physical destination and source after rebasing from its declaration."
-  [source plan]
+(defn- discard-duplicates
+  [source plan eligible?]
   (let [candidates (filter callback-map/original-capture? (get-in plan [:additions :input-binding]))]
     (if-let [branch (when (seq candidates) (original-branch source))]
       (let [{:keys [rows functions source-rows] :as context} (route-context source plan branch)
@@ -1503,7 +1501,7 @@
                                     (when (and (empty? others) (contains? local id) (not (originals id))
                                                (not (referenced id)) (not (forwarded id)) (plain-archived-projection? row)
                                                (stable-binding context (source-rows edge))
-                                               (identical-inherited-projection context originals stamp row))
+                                               (identical-inherited-projection context #(or (originals %) (not (eligible? %))) stamp row))
                                       id)))) candidates)
             discard #(mapv (fn [row] (callback-map/without-local-bindings row removed)) %)]
         (if (seq removed)
@@ -1515,6 +1513,19 @@
               (update-in [:mapping :binding-origins] #(into {} (remove (comp removed val)) %)))
           plan))
       plan)))
+
+
+(defn remove-redundant-callback-projections
+  "Keep the inherited projection when a generated callback read has the same
+   physical destination and source after rebasing from its declaration.
+   For a late pass, consider only newly installed projections."
+  ([source plan]
+   (discard-duplicates source plan (constantly true)))
+  ([source before plan]
+   (if (identical? before plan)
+     plan
+     (let [prior (into #{} (map :id) (get-in before [:additions :input-binding]))]
+       (discard-duplicates source plan (complement prior))))))
 
 
 (defn replay-shared-execute-validation

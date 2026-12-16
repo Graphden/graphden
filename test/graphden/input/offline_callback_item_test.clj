@@ -332,6 +332,10 @@
   (let [[edge owner carrier old-reader new-reader old-source new-source] (repeatedly 7 random-uuid)
         row {:constraint (callback-map/declaration edge owner carrier #{old-reader new-reader}
                                                    {old-reader old-source new-reader new-source})}]
+    (let [selectors [[(str new-reader) "operand"]]
+          packed (callback-map/pack row selectors)]
+      (is (= (callback-map/pack (callback-map/without-local-bindings row #{old-reader}) selectors)
+             (callback-map/without-local-bindings packed #{old-reader}))))
     (is (= {:constraint (callback-map/declaration edge owner carrier #{new-reader} {})}
            (callback-map/without-local-bindings row #{old-reader new-source})))
     (is (= {:constraint (callback-map/declaration edge owner carrier #{old-reader new-reader}

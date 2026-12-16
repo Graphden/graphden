@@ -134,15 +134,15 @@
   [row removed]
   (let [claims (entries row)]
     (if (some (fn [[_ _ _ locals forwarded]] (or (some removed locals) (some removed (vals forwarded)))) claims)
-      (assoc row :constraint
-             [tag (into []
-                        (keep (fn [[binding owner carrier locals forwarded]]
-                                (when-let [retained (seq (remove removed locals))]
-                                  (let [forwarded (into {} (remove (fn [[reader source]]
-                                                                     (or (removed reader) (removed source))))
-                                                        forwarded)]
-                                    (first (second (declaration binding owner carrier retained forwarded)))))))
-                        claims)])
+      (assoc-in row [:constraint 1]
+                (into []
+                      (keep (fn [[binding owner carrier locals forwarded]]
+                              (when-let [retained (seq (remove removed locals))]
+                                (let [forwarded (into {} (remove (fn [[reader source]]
+                                                                   (or (removed reader) (removed source))))
+                                                      forwarded)]
+                                  (first (second (declaration binding owner carrier retained forwarded)))))))
+                      claims))
       row)))
 
 

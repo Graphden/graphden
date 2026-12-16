@@ -475,8 +475,9 @@
                          requests (request-aliases/replay source public original with-schema trusted)
                          shared (shared-readers/replay source requests original with-schema trusted)
                          ordered (verified-aliases/replay-order source shared original with-schema trusted)
-                         writes (parsed-writes/replay source ordered original with-schema trusted)]
-                     (public-aliases/replay-pages source writes original with-schema trusted)))
+                         writes (parsed-writes/replay source ordered original with-schema trusted)
+                         pages (public-aliases/replay-pages source writes original with-schema trusted)]
+                     (positional-callbacks/verify-search source pages original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

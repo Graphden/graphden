@@ -427,3 +427,68 @@
                          (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                            (throw error))))))))))))
      plan)))
+
+
+(defn- search-inputs?
+  [idx graph owner root options analysis]
+  (let [public (mapv :name (get-in analysis [:public-input :root :fields]))
+        installed (group-by :source (:projections analysis))]
+    (and (= :checked (:status analysis))
+         (= public (if (= owner root) [:q :descriptions?] [:request]))
+         (every?
+           (fn [[field paths]]
+             (let [address [[root []] [field]]
+                   edges (installed address)
+                   reads (map (fn [{[[_ via] target] :from}] [via target]) edges)
+                   writer (get-in graph [:binding-by-fn-slot [root field]])
+                   current (get-in idx [:by-id (:id writer)])]
+               (and (seq paths) (= (count edges) (count paths)) (= (set reads) paths)
+                    (if (= owner root)
+                      (nil? writer)
+                      (and (= (:id writer) (get-in analysis [:scopes [] :bindings address :binding-id]))
+                           (= [root [] [field]] (mapv current [:fn-id :scope-path :target-path]))
+                           (if (= field (ids/slot-id owner :descriptions?))
+                             (and (:value-present writer) (:value-present current)
+                                  (boolean? (:value writer)) (= (:value writer) (:value current)))
+                             (and (uuid? (:ref-fn-id writer)) (= (:ref-fn-id writer) (:ref-fn-id current)))))))))
+           options))))
+
+
+(defn verify-search
+  "The archived discovery probe misses the boolean operand. Require identical
+   true and false traces, then check every installed query and flag read."
+  [source plan {:keys [graph latest cuts births] :as history} original trusted]
+  (let [owner (ids/fn-id "web.crud" :graph-search)
+        selector (ids/slot-id (ids/fn-id "web.crud" :_project-graph-cohort) :selector)
+        roots (when graph (conj (set (get-in (graph latest) [:children-by-fn owner])) owner))
+        pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))]
+    (or
+      (when (and (pending owner) (< 1 (count roots)) (= 1 (count (:branch source)))
+                 (contains? cuts (births owner)) (every? #(= (births owner) (births %)) roots))
+        (let [g (graph latest)
+              writer (get-in g [:binding-by-fn-slot [owner selector]])
+              reads (original #(search-readers g owner writer))
+              target (revisions/structured-target-at source plan)
+              lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+              check-cut
+              (fn [cut]
+                (let [snapshot (graph cut)
+                      idx (ordinary/index-target (target cut) {})
+                      uses (scoped/list-uses source (:by-id idx) lists (get-in source [:branch 0 :id]))
+                      paths (into {} (for [[label sites] (:options reads)]
+                                       [(ids/slot-id owner label)
+                                        (set (for [site sites]
+                                               (existing-relay idx (scoped/replay-address uses [(:uses site) [(:slot-id site)]]))))]))]
+                  (every? (fn [root]
+                            (and (or (= owner root)
+                                     (and (= [owner] (get-in snapshot [:fn-map root :parent-ids]))
+                                          (= [:request] (original #(:names (surface/surface-names root snapshot))))))
+                                 (search-inputs? idx snapshot owner root paths
+                                                 (:analysis (compile/compile-stored (view/collect-frozen root idx) root trusted)))))
+                          roots)))]
+          (when (and reads (= (:ref-fn-id writer) (ids/fn-id "web.crud" :_search-selection))
+                     (original #(revisions/same-readers? history owner writer reads search-readers))
+                     (every? check-cut (subseq cuts >= (births owner))))
+            (update plan :exceptions #(filterv (fn [{:keys [code id]}]
+                                                  (not (and (= code :rename-projection-required) (roots id)))) %)))))
+      plan)))

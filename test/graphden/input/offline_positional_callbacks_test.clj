@@ -102,3 +102,23 @@
     (is (= {closure contract} (#'positional/callback-abis analysis)))
     (is (= {closure (assoc contract :call-sites [direct])}
            (#'positional/callback-abis analysis #{restored})))))
+
+
+(deftest a-false-description-flag-must-survive-every-reader
+  (let [[owner root writer edge target] (repeatedly 5 random-uuid)
+        field (ids/slot-id owner :descriptions?)
+        source [[root []] [field]]
+        row {:id writer :fn-id root :slot-id field :value-present true :value false}
+        graph {:binding-by-fn-slot {[root field] row}}
+        current (assoc row :scope-path [] :target-path [field])
+        routes {field #{[[edge] [target]]}}
+        projection {:source source :from [[root [edge]] [target]]}
+        checked {:status :checked :public-input {:root {:fields [{:name :request}]}}
+                 :scopes {[] {:bindings {source {:binding-id writer}}}}
+                 :projections [projection]}
+        verify #(#'positional/search-inputs? {:by-id {writer %1}} graph owner root routes %2)]
+    (is (verify current checked))
+    (is (not (verify (assoc current :value true) checked)))
+    (is (not (verify (assoc current :value-present false) checked)))
+    (is (not (verify current (assoc checked :projections []))))
+    (is (not (verify current (update checked :projections conj projection))))))

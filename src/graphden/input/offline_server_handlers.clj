@@ -6,6 +6,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-middleware-inputs :as middleware-inputs]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
@@ -128,21 +129,25 @@
                                 :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot}
                                 :position position :reads []})
                              (remove (comp existing val) sources))]
-            (ordinary/install-group
-              source plan (when (seq claims) (assoc-in claims [0 :reads] rows))
-              (fn [target]
-                (let [{:keys [public-input projections]}
-                      (:analysis (compile/compile-stored (view/collect-frozen owner target) owner trusted))
-                      public (:routes public-input)
-                      links (into {} (map (juxt :from :source)) projections)]
-                  (and (= (set (keys sources)) (set (map :name (get-in public-input [:root :fields]))))
-                       (every? (fn [[field slot]]
-                                 (= [:input-field true [[owner []] [slot]]]
-                                    ((juxt :kind :whole-bindable? :address) (public [field]))))
-                               sources)
-                       (every? (fn [{:keys [scope-path target-path projection-path]}]
-                                 (= [[owner []] projection-path] (links [[owner scope-path] target-path])))
-                               rows)))))))))))
+            (when-let [installed
+                       (ordinary/install-group
+                         source plan (when (seq claims) (assoc-in claims [0 :reads] rows))
+                         (fn [target]
+                           (let [{:keys [public-input projections]}
+                                 (:analysis (compile/compile-stored (view/collect-frozen owner target) owner trusted))
+                                 public (:routes public-input)
+                                 links (into {} (map (juxt :from :source)) projections)]
+                             (and (= (set (keys sources)) (set (map :name (get-in public-input [:root :fields]))))
+                                  (every? (fn [[field slot]]
+                                            (= [:input-field true [[owner []] [slot]]]
+                                               ((juxt :kind :whole-bindable? :address) (public [field]))))
+                                          sources)
+                                  (every? (fn [{:keys [scope-path target-path projection-path]}]
+                                            (= [[owner []] projection-path] (links [[owner scope-path] target-path])))
+                                          rows)))))]
+              (if (= branch-wrap owner)
+                installed
+                (middleware-inputs/reconcile installed index owner rows)))))))))
 
 
 (defn- recover-branch-ports

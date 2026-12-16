@@ -9,6 +9,14 @@
 (def ^:private address (juxt :fn-id :scope-path :target-path))
 
 
+(defn revise
+  "Edit exactly one live copy of a row in the proposed additions."
+  [rows key id change]
+  (let [row (one (filter #(= id (key %)) rows))]
+    (prove! (nil? (:deleted-at row)))
+    (mapv #(if (= row %) (change %) %) rows)))
+
+
 (defn- move-copies
   [rows key moves]
   (let [relevant (filter #(contains? moves (key %)) rows)]

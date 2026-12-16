@@ -21,13 +21,6 @@
    (account :_root-base-view) #{"state" "theme"}})
 
 
-(defn- revise
-  [rows key id change]
-  (let [row (one (filter #(= id (key %)) rows))]
-    (prove! (nil? (:deleted-at row)))
-    (mapv #(if (= row %) (change %) %) rows)))
-
-
 (defn- catalog-run
   "Each chapter receives one run from partition-by. The inner map must
    consume that run instead of the collection of all runs."
@@ -45,8 +38,8 @@
     (prove! (and (= coll (:source-slot-id field)) (= (catalog :_catalog-lessons) (:type-fn-id field))
                  (= [owner slot [] []] (mapv reader [:fn-id :slot-id :uses :callbacks]))))
     (-> plan
-        (update-in [:additions :input-binding] revise :id id edit)
-        (update-in [:additions :input-binding-version] revise :input-binding-id id edit))))
+        (update-in [:additions :input-binding] changes/revise :id id edit)
+        (update-in [:additions :input-binding-version] changes/revise :input-binding-id id edit))))
 
 
 (defn- common-rows
@@ -67,8 +60,8 @@
                  (= 2 (count items))
                  (= (set (map account [:settings-row :organization-row])) (set (map :ref-fn-id items)))))
     (-> plan
-        (update-in [:additions :fn] revise :id builder refine)
-        (update-in [:additions :fn-version] revise :fn-id builder refine))))
+        (update-in [:additions :fn] changes/revise :id builder refine)
+        (update-in [:additions :fn-version] changes/revise :fn-id builder refine))))
 
 
 (defn- getter-fields

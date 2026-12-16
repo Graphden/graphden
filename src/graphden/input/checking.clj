@@ -158,18 +158,23 @@
           actual #(some->> (get-in by-mode [% :reference :actual-type]) (types/resolve solution))
           variable (:expected-type (first pair))
           narrow (actual :literal)
-          broad (actual :value)]
+          broad (actual :value)
+          scope (first (:address (first pair)))]
       (when (and (keyword? narrow) (not= :any narrow)
                  (or (nil? (get solution variable)) (= narrow (get solution variable)))
                  (not (types/type-any? #{variable} broad)))
         (cond
           (some #{narrow} (types/union-members broad)) [variable broad]
+          (and (= :numeric broad) (#{:int :float} narrow)
+               (native-equality? (get-in graph [:scopes (second scope)]))
+               (= variable (variables/type-in-scope scope 'a)))
+          [variable broad]
           (and (= :any broad) (json-comparison? graph variable (:literal by-mode) (:value by-mode))) [variable :jsonb])))))
 
 
 (defn- equality-solution
   "A literal can bind the shared operand variable locally before the other
-   referenced operand has a signature. Keep its known union or the JSON
+   referenced operand has a signature. Keep its known numeric or union type, or the JSON
    domain of a checked lookup with a null default."
   [initial entries graph]
   (let [operands (filter #(and (types/type-var? (:expected-type %))

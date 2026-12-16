@@ -2393,6 +2393,14 @@
         call (fn [expr impl closure obligation]
                (#'ir/assoc-callable-record-source analysis expr {child impl} closure obligation))
         closures {value {:type t}}]
+    (let [source [child (:map paths)]
+          expr (assoc expressions value {:op :closure :type t} source {:op :literal :value {}})
+          proved? #(lookup/closure-record? analysis % {child abi} closures at record)]
+      (is (proved? expr))
+      (is (not (proved? (assoc-in expr [source :value] {:extra false}))))
+      (is (not (proved? (assoc-in expr [value :op] :supplied))))
+      (is (not (proved? (assoc-in expr [value :type] :any))))
+      (is (not (proved? (assoc-in expr [k :value] :other)))))
     (is (= at (call expressions abi closures check)))
     (is (nil? (call expressions abi {} check)))
     (is (nil? (call expressions abi (assoc-in closures [value :type 3] :any) check)))

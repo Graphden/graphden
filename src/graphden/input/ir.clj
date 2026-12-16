@@ -694,11 +694,20 @@
         :any))))
 
 
+(def ^:private hiccup-list
+  [:list (types/make-union [:null :text :int :float :bool [:list :any] :hiccup-raw-string])])
+
+
 (defn- hiccup-list-read
   [analysis expressions scopes address expected]
   ;; A native list can forward a checked lazy item sequence. Check each
   ;; child against the declared hiccup domain as the renderer consumes it.
-  (when (and (types/list-type? expected) (= expected (hiccup-children-type analysis address)))
+  (when (and (types/list-type? expected)
+             (or (= expected (hiccup-children-type analysis address))
+                 (and (= expected hiccup-list)
+                      (= expected (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type]))
+                      (when-let [source (generated-list-source analysis address :operand)]
+                        (native-argument? analysis source "core.collections" :zipmap :vals)))))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
       (when (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :list)
                                  {:items [:list :any]} [:list :any] #{})
@@ -931,10 +940,6 @@
         ;; The literal constrains the comparison's shared variable. Its other
         ;; operand keeps the declared domain of its authenticated producer.
         (or boolean-read (get-in input [:reference :actual-type]))))))
-
-
-(def ^:private hiccup-list
-  [:list (types/make-union [:null :text :int :float :bool [:list :any] :hiccup-raw-string])])
 
 
 (defn- checked-stored-list-literal?
@@ -2179,6 +2184,11 @@
                             (when-let [type (wire-export-payload analysis expressions scopes scope expected-type)]
                               (= expected-type type)))))
                 (assoc-in plan [:value-obligations address] [expected-type])
+                (and (= [:container-type :container-materialization] [kind trigger])
+                     (#{[[:map :keyword :any]] [[:union :null [:map :keyword :any]]]} additional-types)
+                     (native-argument? analysis address "core.collections" :assoc :map)
+                     (lookup-abi/closure-record? analysis expressions scopes closures address expected-type))
+                (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
                 (and (= :container-type kind) (wire-export-container? analysis expressions scopes entry))
                 (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
                 (= :container-type kind)

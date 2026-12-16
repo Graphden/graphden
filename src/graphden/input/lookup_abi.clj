@@ -910,9 +910,7 @@
             expected))))))
 
 
-(defn assoc-record-value
-  "Locate the inserted value of an exact native assoc that constructs the
-   requested single-field record. The compiler must check that value separately."
+(defn- assoc-record-step
   [analysis expressions scopes [scope :as address] expected]
   (let [{:keys [op binding-id target-id] child :scope type :type} (get expressions address)
         bound (get-in analysis [:scopes (second scope) :bindings address])
@@ -926,8 +924,30 @@
                base-fn-id (= argument-paths (into {} (map #(vector % [(ids/slot-id base-fn-id %)])) [:map :key :value]))
                (= expected type (:expected-type bound) (get-in bound [:reference :actual-type]) (get-in node [:signature :return]))
                (= :literal (:op key-expression)) (simple-keyword? field) (types/record-type? expected)
-               (= #{field} (set (keys expected))))
-      [child (:value argument-paths)])))
+               (contains? expected field))
+      [field [child (:value argument-paths)] [child (:map argument-paths)]])))
+
+
+(defn assoc-record-value
+  "Locate the inserted value of an exact native assoc that constructs the
+   requested single-field record. The compiler must check that value separately."
+  [analysis expressions scopes address expected]
+  (when (and (types/record-type? expected) (= 1 (count expected)))
+    (second (assoc-record-step analysis expressions scopes address expected))))
+
+
+(defn closure-record?
+  "Every field must be a checked closure inserted exactly once into an empty map."
+  [analysis expressions scopes closures address expected]
+  (when (and (types/record-type? expected) (seq expected) (every? types/fn-type? (vals expected)))
+    (loop [address address remaining expected]
+      (if (seq remaining)
+        (when-let [[field value base] (assoc-record-step analysis expressions scopes address remaining)]
+          (when (and (= :closure (get-in expressions [value :op]))
+                     (= (get remaining field) (get-in closures [value :type]) (get-in expressions [value :type])))
+            (recur base (dissoc remaining field))))
+        (let [base (get expressions address)]
+          (and (= :literal (:op base)) (= {} (:value base))))))))
 
 
 (defn- projected-literal

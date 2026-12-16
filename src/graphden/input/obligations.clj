@@ -273,6 +273,19 @@
            (every? host/read-type [left right])))))
 
 
+(defn- closure-dictionary?
+  [graph [[_ scope] field :as address] record dictionary]
+  (let [assoc-id (ids/fn-id "core.collections" :assoc)
+        node (get-in graph [:scopes scope])
+        bound (get-in node [:bindings address])]
+    (and (keyword-map-check? dictionary) (types/record-type? record)
+         (seq record) (every? simple-keyword? (keys record)) (every? types/fn-type? (vals record))
+         (= assoc-id (get-in node [:signature-source :base-fn-id]))
+         (= field [(ids/slot-id assoc-id :map)])
+         (= :value (get-in bound [:reference :mode]))
+         (= record (:expected-type bound) (get-in bound [:reference :actual-type])))))
+
+
 (defn- retain-obligation
   [graph by-id {:keys [id expected-type] :as incoming}]
   (if-let [{prior :expected-type :as existing} (get by-id id)]
@@ -303,7 +316,9 @@
                                :additional-types (vec (distinct (conj (:additional-types existing []) :jsonb)))))
         (and (= :container-materialization (:trigger incoming))
              (or (materialized-dictionary? expected-type prior)
-                 (materialized-dictionary? prior expected-type)))
+                 (materialized-dictionary? prior expected-type)
+                 (closure-dictionary? graph (:address incoming) prior expected-type)
+                 (closure-dictionary? graph (:address incoming) expected-type prior)))
         (let [record (if (types/record-type? prior) prior expected-type)
               dictionary (if (keyword-map-check? prior) prior expected-type)]
           (assoc by-id id (assoc incoming :expected-type record :additional-types [dictionary])))

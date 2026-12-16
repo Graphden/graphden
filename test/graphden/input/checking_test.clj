@@ -41,6 +41,25 @@
     (is (= :keyword (solve [literal (assoc-in (reference union) [:address 1] [(random-uuid)])])))))
 
 
+(deftest native-numeric-comparison-keeps-the-domain-of-the-sum
+  (let [root (random-uuid)
+        scope [root []]
+        id (ids/fn-id "core.logic" :equal?)
+        variable (variables/type-in-scope scope 'a)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:a :b])
+        abi {:base-fn-id id :argument-paths paths
+             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :args '{:a a :b a} :return :bool :effects #{}}}
+        graph {:scopes {[] {:signature-source abi :signature {:return :bool}}}}
+        literal {:address [scope (paths :a)] :expected-type variable :reference {:mode :literal :actual-type :int}
+                 :expression {:kind :value :value 0}}
+        sum {:address [scope (paths :b)] :expected-type variable :reference {:mode :value :actual-type :numeric}}
+        solve #(#'checking/equality-union {variable :int} %1 %2)]
+    (is (= [variable :numeric] (solve [literal sum] graph)))
+    (is (= [variable :numeric] (solve [sum literal] graph)))
+    (is (nil? (solve [literal sum] (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)))))
+    (is (nil? (solve [literal (assoc-in sum [:reference :actual-type] :text)] graph)))))
+
+
 (deftest comparing-a-json-lookup-to-text-retains-the-json-domain
   (let [[root binding producer] (repeatedly 3 random-uuid)
         scope [root []]

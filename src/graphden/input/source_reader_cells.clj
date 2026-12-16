@@ -78,8 +78,9 @@
 
 (defn unserved-writer-read?
   "A reference placed at just one route must not leave a second traced
-   original read public. Require that reader's exact original writer frame."
-  [snapshot graph binding selected]
+   original read public. Only a verified caller override with a required
+   default at that same address can also serve the original writer."
+  [snapshot graph binding selected defaults]
   (when (and (uuid? (:ref-fn-id binding)) (= (:fn-id graph) (:fn-id binding)) (:source-origin-cells snapshot))
     (let [owner (:fn-id graph)
           free (into #{} (comp (map val) (filter #(= :input-field (:kind %))) (map :address))
@@ -94,7 +95,8 @@
                                (= owner (:fn-id origin)) (= (:id binding) (:binding-id origin)) (next readers))
                       (some (fn [reader]
                               (let [[one & more] (original-traces snapshot graph [] [] reader)]
-                                (and one (empty? more) (contains? free (:address one)) (not= selected (:address one)))))
+                                (and one (empty? more) (contains? free (:address one))
+                                     (not= selected (:address one)) (not (contains? defaults (:address one))))))
                             readers)))
                   (:readers-by-origin index))))))))
 

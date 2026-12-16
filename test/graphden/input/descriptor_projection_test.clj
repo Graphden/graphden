@@ -110,6 +110,7 @@
           field-programs (invocation fixture :_descriptor-field)]
       (doseq [[args expected-depth] [[{:input {:depth 2 :type [:list :int]}} 3]
                                      [{:input {:depth 2 :type [:list :int]} :descriptor-state {:depth 6}} 7]
+                                     [{:input {:depth 2 :type [:list :int]} :descriptor-state {:depth 0}} 1]
                                      [{:input {:depth 2 :type [:list :int]} :descriptor-state {}} 1]]
               program (vals list-programs)]
         (is (= {:value {:kind :list :type [:list :int] :element {:form :int}}

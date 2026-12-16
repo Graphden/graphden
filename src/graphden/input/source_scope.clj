@@ -521,6 +521,21 @@
                   copies)))))))
 
 
+(defn- returned-reader-policy
+  "An evaluated lookup can serve its own slot while a different physical
+   reader still accepts direct caller input. The default pass must prove
+   and install every such reader before the replay can succeed."
+  [snapshot before field binding]
+  (when-let [witness (:source-owner-value-readers snapshot)]
+    (some (fn [{:keys [binding-id] :as edge}]
+            (when (returned-callable-route? snapshot before edge)
+              (let [source (assoc edge :returned-callable-edge edge
+                                  :origin-fn-id (get-in snapshot [:bindings binding-id :fn-id]))
+                    policy (witness field binding source)]
+                (when (seq (:overridable policy)) policy))))
+          (:dependencies before))))
+
+
 (defn- binding-certificates
   [snapshot before reader-witness [arg {:keys [slot-id value-present ref-fn-id] :as binding} :as origin]]
   (when (= binding (some-> snapshot :source-callable-allocations deref (get (:id binding))))
@@ -556,8 +571,11 @@
             type (get-in before [:public-input :routes (:public-path certificate) :completion-type])
             parameters (original-parameters snapshot certificate type)
             scope (second (first (:address certificate)))
-            native (get-in before [:scopes scope :signature-source :root-entry])]
-        (when (reader-cells/unserved-writer-read? snapshot before binding (:address certificate))
+            native (get-in before [:scopes scope :signature-source :root-entry])
+            returned (some :returned-callable-edge (:edges certificate))]
+        ;; A returned lookup must wait for the checked fallback addresses.
+        (when (and (not returned)
+                   (reader-cells/unserved-writer-read? snapshot before binding (:address certificate) #{}))
           (reject! :nonunique-reference-input))
         [(cond-> certificate
            parameters (assoc :original-parameters parameters)
@@ -1357,6 +1375,11 @@
           seed (checked-graph analyze updated owner true)
           reader-index (delay (default-reader-index seed))
           default-groups (mapv (partial overridable-defaults updated seed reader-index) omitted grouped)
+          _ (doseq [[[_ binding] [primary] group] (map vector omitted grouped default-groups)
+                    :when (some :returned-callable-edge (:edges primary))]
+              (when (reader-cells/unserved-writer-read? snapshot before binding (:address primary)
+                                                        (into #{} (map :address) group))
+                (reject! :nonunique-reference-input)))
           defaults (into [] cat default-groups)
           _ (when-not (= (+ (count certificates) (count defaults))
                          (count (into #{} (map :address) (concat certificates defaults))))
@@ -1497,12 +1520,18 @@
                               routes (filter #(and (= :input-field (:kind %)) (= field (:name %)))
                                              (vals (get-in before [:public-input :routes])))
                               receipt ((:source-routed-value-readers snapshot) field binding)]
-                          {:receipt receipt :routes routes})) omissions)]
+                          {:receipt receipt :routes routes
+                           :returned-policy (when (seq (:callback-readers receipt))
+                                              (returned-reader-policy snapshot before field binding))})) omissions)]
       (and (= (count omissions) (count paths))
            (every? (fn [{:keys [receipt routes]}]
                      (and receipt (not (:writer-occurrences receipt)) (seq routes) (= (:readers receipt) (set (map :origin-field-id routes))))) facts)
-           (some (fn [{:keys [receipt routes]}]
-                   (and (seq (:callback-readers receipt)) (or (< 1 (count paths)) (< 1 (count routes))))) facts)))))
+           (some (fn [{:keys [receipt routes returned-policy]}]
+                   (and (seq (:callback-readers receipt))
+                        (or (< 1 (count paths)) (< 1 (count routes)))
+                        (not (and returned-policy
+                                  (= (:readers returned-policy) (:readers receipt))
+                                  (= (count routes) (count (:readers receipt))))))) facts)))))
 
 
 (defn public-route-certificate

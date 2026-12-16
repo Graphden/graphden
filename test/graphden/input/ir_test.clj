@@ -828,6 +828,9 @@
                            [binding-id] {:fn-id target :signature-source prefix :signature {:return [:list :any]}}}}
         read-type #(collection-results/bounded-read-type %1 {address %2} scopes address expected)
         check (read-type analysis expression)]
+    (clojure.test/testing "a producer without a native entry cannot establish a mapped element type"
+      (is (nil? (collection-results/read-type analysis {address expression} {scope mapper} {} address
+                                               [:list [:union :null :text]] (constantly false)))))
     (is (= rows check))
     (is (= [{:n 4}] (validator/validate! check [{:n 4}])))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check [{:n "invalid"}])))

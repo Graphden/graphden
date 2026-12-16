@@ -22,12 +22,12 @@
 
 (defn- native-reader?
   [analysis scopes scope name]
-  (let [hof? (#{:map :filter} name)
-        id (ids/fn-id (if hof? "core.hof" "core.collections") name)]
-    (if (= :map name)
-      (domain/native? analysis scopes scope id '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
-      (when-let [args (preserving-inputs name)]
-        (domain/native? analysis scopes scope id args '[:list a] #{})))))
+  (when (or (= :map name) (contains? preserving-inputs name))
+    (let [hof? (#{:map :filter} name)
+          id (ids/fn-id (if hof? "core.hof" "core.collections") name)]
+      (if (= :map name)
+        (domain/native? analysis scopes scope id '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
+        (domain/native? analysis scopes scope id (preserving-inputs name) '[:list a] #{})))))
 
 
 (defn- optional-native-input?

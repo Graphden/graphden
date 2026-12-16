@@ -52,6 +52,18 @@
                  (callback/packed? decl) (locals id) (not (contains? prior id)) (= expected (rest entry))))))
 
 
+(defn- version-argument
+  "Each callback selector retains its own lookup priority. Route the shared
+   required argument to the same lazy fallback as those selectors so building
+   the route does not require the caller to supply a request field."
+  [idx handler prefix field]
+  (let [source-scope [(first prefix)]
+        holder (get-in idx [:by-id (first prefix) :ref-fn-id])
+        source (paths/slot idx holder "fn-id")]
+    (prove! (and (< 1 (count prefix)) (= "ref" (:expression-kind (paths/local-row idx holder source)))))
+    (assoc (paths/project handler source [prefix [field]]) :projection-scope-path source-scope)))
+
+
 (defn- edit
   [idx ports query owner prefix row]
   (let [address [(subvec (:scope-path row) (count prefix)) (:target-path row)]
@@ -70,7 +82,9 @@
 
         :else
         (do (selector! idx owner prefix row port query)
-            [:claim [(:fn-id row) (:id row) (:id port)]])))))
+            [:claim [(:fn-id row) (:id row) (:id port)
+                     (when (and (= owner versions) (not= [query] (:projection-path port)))
+                       (version-argument idx (:fn-id row) prefix (one (:projection-path port))))]])))))
 
 
 (defn- proposal
@@ -93,6 +107,7 @@
                                        (dissoc r :author-id :author-label))]
                     :when action] action)
         {:keys [move drop claim]} (reduce (fn [m [k v]] (update m k (fnil conj []) v)) {} edits)
+        argument (one (set (keep #(nth % 3) claim)))
         claims (reduce (fn [m [id selector port]] (assoc-in m [id selector] port)) {} claim)
         member (fn [id slot pos]
                  (let [input (get-in idx [:fns id :input-type-fn-id])]
@@ -103,7 +118,7 @@
                  (= ["storage-query" "request"] (mapv #(get-in idx [:fields % :name]) [query parameter]))
                  (= [25 8 34 3 3 129] (mapv count [(:fn-id base) (:storage-query base) ports move drop claim]))
                  (= [33 96] (mapv #(count (claims (handlers %))) [versions panel]))))
-    [{:changes [{:member (member versions query 2) :rows rows}
+    [{:changes [{:member (member versions query 2) :rows (conj rows argument)}
                 {:member (member panel query 2)}
                 {:member (member panel parameter 3) :rows [request-row]}]
       :moves (sort-by (comp :id first :move) move) :drop (sort-by :id drop)

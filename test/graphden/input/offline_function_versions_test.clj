@@ -18,3 +18,20 @@
     (is (nil? (edit (assoc row :target-path [(random-uuid)]))))
     (doseq [patch [{:value-present false} {:value {}} {:fn-id panel} {:expression-kind "ref"}]]
       (is (thrown? clojure.lang.ExceptionInfo (edit (merge row patch)))))))
+
+
+(deftest mounted-version-list-uses-the-enclosing-computed-id
+  (let [[handler envelope call holder input source target] (repeatedly 7 random-uuid)
+        index {:by-id {envelope {:ref-fn-id holder}}
+               :fns {holder {:input-type-fn-id input}}
+               :members {input [{:slot-id source}]}
+               :fields {source {:name "fn-id"}}
+               :bindings {holder [{:scope-path [] :target-path [source] :expression-kind "ref"}]}}
+        argument #(#'versions/version-argument % handler [envelope call] target)]
+    (is (= (assoc (paths/project handler source [[envelope call] [target]])
+                  :projection-scope-path [envelope])
+           (argument index)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (argument (assoc-in index [:bindings holder 0 :expression-kind] "value"))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'versions/version-argument index handler [envelope] target)))))

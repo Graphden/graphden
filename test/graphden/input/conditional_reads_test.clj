@@ -183,3 +183,62 @@
     (is (nil? (proof (update-in graph [:scopes [] :bindings] dissoc then-port))))
     (is (nil? (proof (assoc-in graph [:scopes [test-edge test-read] :signature-source :root-entry :effects] #{:db}))))
     (is (nil? (proof (assoc-in graph [:scopes [] :bindings right-alias :reference :nil-when-absent?] true))))))
+
+
+(defn- refinement-graph
+  [other threshold]
+  (let [root (random-uuid)
+        source [[root []] [(random-uuid)]]
+        graph (atom {:fn-id root :scopes {} :dependencies []})
+        literal (fn [value] {:expression {:kind :value :value value} :reference {:mode :literal}})
+        read-cell (fn [[scope path :as address]]
+                    {:expression {:kind :projection :scope scope :path path}
+                     :reference {:mode :projection :source address :actual-type :any}})]
+    (letfn [(call! [path id impl args]
+              (swap! graph assoc-in [:scopes path] {:fn-id id :declaration-order [(:base-fn-id impl) id]
+                                                    :signature-source impl})
+              (doseq [[key operand] args]
+                (let [address [[root path] (get-in impl [:argument-paths key])]
+                      data (if (fn? operand)
+                             (let [edge (random-uuid)
+                                   child (conj path edge)
+                                   target (operand child id (first (second address)) edge)]
+                               (swap! graph update :dependencies conj
+                                      {:from address :to [root child] :binding-id edge :target-fn-id target :mode :value})
+                               {:binding-id edge :expression {:kind :ref :fn-id target} :reference {:mode :value}})
+                             operand)]
+                  (swap! graph assoc-in [:scopes path :bindings address] (assoc data :address address))))
+              id)
+            (native [name args]
+              (fn [path & _]
+                (let [[module fields result] (@#'conditional/selector-contracts name)
+                      base (ids/fn-id module name)
+                      impl {:base-fn-id base :root-entry {:fn-id base :namespace module :name name
+                                                          :args fields :return result :effects #{}}
+                            :argument-paths (into {} (map #(vector % [(ids/slot-id base %)])) (keys fields))}]
+                  (call! path (if (empty? path) root (random-uuid)) impl args))))
+            (pair [a b]
+              (fn [path owner field edge]
+                (let [{:keys [builder-id tail-id]} (lists/origin owner field edge)]
+                  (call! path builder-id
+                         {:base-fn-id builder-id :generated-list {:owner-id owner :operands [:item-0 :item-1]}
+                          :argument-paths {:item-0 [(random-uuid)] :item-1 [(random-uuid)] :tail [tail-id]}}
+                         {:item-0 a :item-1 b :tail (literal [])}))))]
+      ((native :if {:then (read-cell source)
+                    :test (native :and {:values (pair (native :is-a? {:type (literal :int) :value (read-cell source)})
+                                                      (native :gt {:nums (pair (read-cell (if other [[root []] [other]] source))
+                                                                               (literal threshold))}))})}) [])
+      @graph)))
+
+
+(deftest both-guards-must-test-the-returned-cell
+  (let [expected [:refine :int [:> 0]]
+        check (fn [graph alternative]
+                (conditional/guarded-refinement graph [] (get-in graph [:scopes [] :signature-source]) expected
+                                                {:bindings-info {:test {:type :bool} :else {:type alternative}}}))
+        graph (refinement-graph nil 0)]
+    (is (= expected (check graph :never)))
+    (is (nil? (check graph :null)))
+    (is (nil? (check (refinement-graph nil -1) :never)))
+    (is (nil? (check (refinement-graph (random-uuid) 0) :never)))
+    (is (nil? (check (update graph :dependencies pop) :never)))))

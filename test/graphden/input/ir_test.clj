@@ -2380,3 +2380,18 @@
     (is (nil? (check (assoc-in model [:scopes [] :bindings source :reference :actual-type] :null) expressions)))
     (is (nil? (check model (assoc-in expressions [via :nil-when-absent?] true))))
     (is (nil? (check model (assoc-in expressions [via :source] reader))))))
+
+
+(deftest only-an-inherited-literal-can-yield-to-the-local-writer
+  (let [[owner parent slot] (repeatedly 3 random-uuid)
+        scope [owner []]
+        source [scope [slot]]
+        field {:default-source source}
+        model {:scopes {[] {:fn-id owner :declaration-order [parent owner]
+                            :bindings {source {:origin-fn-id parent :reference {:mode :literal}
+                                               :expression {:kind :value :value nil}}}}}}
+        check #(#'ir/overrides-inherited-literal? %1 scope {:origin-fn-id %2} field)]
+    (is (check model owner))
+    (is (not (check model parent)))
+    (is (not (check (assoc-in model [:scopes [] :bindings source :origin-fn-id] owner) owner)))
+    (is (not (check (assoc-in model [:scopes [] :bindings source :reference :mode] :value) owner)))))

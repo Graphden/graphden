@@ -1,0 +1,108 @@
+(ns graphden.input.offline-refinements
+  "Recover the checked predicate and the error payload as one unit."
+  (:require
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-form-captures :as forms]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
+
+
+(def ^:private template (ids/fn-id "core.refinements" :_refinement-narrow))
+(def ^:private results
+  {(ids/fn-id "core.refinements" :ensure-non-empty-text) [:refine :text [:not= ""]]
+   (ids/fn-id "core.refinements" :ensure-positive-int) [:refine :int [:> 0]]})
+
+
+(defn- literal-readers
+  [idx graph owner writer]
+  (let [{:keys [markers profiles]} (forms/public-arguments graph owner)
+        trace (fn [args]
+                (let [{:keys [complete? readers-by-origin]} (routes/literal-reader-index graph owner writer args)]
+                  (when complete?
+                    (into #{} (comp (filter #(= (:id writer) (:binding-id (key %)))) (mapcat val)) readers-by-origin))))
+        sites (trace {})]
+    (when (and (= (if (= owner (:fn-id writer)) #{:value} #{}) (set (keys markers))) (seq profiles) (seq sites)
+               (every? #(= sites (trace (second %))) profiles)
+               (every? #(and (seq (:uses %)) (empty? (:callbacks %))
+                             (if (:item-id %) (ordinary/exact-list-reader? idx graph %)
+                                 (seq (routes/native-reader-slots graph %)))) sites))
+      sites)))
+
+
+(defn- omission
+  "Use a local default source. A default on the inherited membership
+   would also change the text-only siblings of these two predicates."
+  [idx {:keys [owner stamp]}]
+  (let [field (migration/derived-id :refinement-omitted-value owner)
+        input (get-in idx [:fns owner :input-type-fn-id])
+        target (paths/slot idx owner "value")]
+    (paths/prove! (not (get-in idx [:fields field])))
+    {:owner owner :name "$absent" :stamp stamp
+     :slot {:id field :name "$absent" :type-fn-id (ids/primitive-fn-id :any) :required false}
+     :member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field}
+     :position (inc (reduce max -1 (keep :position (get-in idx [:members input]))))
+     :reads [{:id (migration/derived-id :refinement-nil owner) :fn-id owner :scope-path [] :target-path [field]
+              :expression-kind "value" :value-present true :value nil}
+             {:id (migration/derived-id :refinement-default owner) :fn-id owner :scope-path [] :target-path [target]
+              :expression-kind nil :value-present false :projection-scope-path [] :projection-path [field]}]}))
+
+
+(defn- verify!
+  [idx trusted owner]
+  (let [a (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted))
+        fields (get-in a [:public-input :root :fields])
+        storage (assoc idx :bindings (:by-id idx))]
+    (doseq [row (get-in idx [:bindings owner])] (inputs/validate-row! storage row))
+    (paths/prove! (and (= :checked (:status a))
+                       (= [[:value false :any]] (mapv (juxt :name :required :type) fields))
+                       (= (results owner) (get-in a [:scopes [] :signature :return]))))))
+
+
+(defn- recover
+  [source plan {:keys [births cuts graph] :as history} original trusted writers]
+  (let [idx (ordinary/index-target source plan)
+        claims (original #(ordinary/inherited-capture-claims source idx history (partial literal-readers idx) writers))
+        groups (group-by :owner claims)]
+    (paths/prove! (and (= (set (keys results)) (set (keys groups)))
+                       (every? #(and (= 2 (count %)) (= #{"constraint" "refine-name"} (set (map :name %)))) (vals groups))))
+    (let [installed (ordinary/install-group source plan claims (constantly true))
+          _ (paths/prove! installed)
+          connected (original #(forms/replay-refinement-values source installed history trusted))
+          target (ordinary/index-target source connected)
+          defaults (mapv #(omission target (first (groups %))) (sort (keys results)))
+          candidate (ordinary/install-group source (update-in connected [:additions :slot] into (map :slot defaults))
+                                            defaults (constantly true))]
+      (paths/prove! candidate)
+      (let [at (revisions/structured-target-at source candidate)]
+        (doseq [cut (subseq cuts >= (apply min (map births (keys results))))
+                :let [current (ordinary/index-target (at cut) {})]
+                owner (keys results) :when (<= (births owner) cut)]
+          (paths/prove! (= [template] (get-in (graph cut) [:fn-map owner :parent-ids])))
+          (verify! current trusted owner)
+          (doseq [id (:heirs (first (groups owner))) :when (<= (births id) cut)]
+            (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
+              (paths/prove! (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields]))))))))
+      candidate)))
+
+
+(defn replay
+  [source plan {:keys [births graph cuts] :as history} original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filterv #(and (contains? results (:fn-id %)) (pending (:id %)) (:value-present %)) (:binding source))]
+    (if (and graph (= 1 (count (:branch source))) (= 4 (count writers))
+             (every? #(and (births %) (contains? cuts (births %))) (keys results)))
+      (try
+        (recover source plan history original trusted (sort-by :id writers))
+        (catch clojure.lang.ExceptionInfo error
+          (if (or (= ::paths/unsupported (:type (ex-data error)))
+                  (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                             (some-> error ex-data :type namespace)))
+            plan
+            (throw error))))
+      plan)))

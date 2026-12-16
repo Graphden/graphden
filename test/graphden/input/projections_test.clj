@@ -208,3 +208,16 @@
                      (assoc-in graph [:scopes [call-id] :configured-contract :fields 0 :default] false)
                      (assoc-in graph [:scopes [call-id] :configured-contract :fields 0 :default-source] call)]]
       (is (nil? (proof changed))))))
+
+
+(deftest a-concrete-nil-default-does-not-become-required-through-a-projection
+  (let [[owner slot] (repeatedly 2 random-uuid)
+        source [[owner []] [slot]]
+        field {:default-source source}
+        graph {:scopes {[] {:bindings {source {:reference {:mode :literal}
+                                               :expression {:kind :value :value nil}}}}}}
+        concrete? #(#'projections/concrete-default? % field)]
+    (is (concrete? graph))
+    (is (not (concrete? {})))
+    (is (not (concrete? (assoc-in graph [:scopes [] :bindings source :reference :mode] :value))))
+    (is (not (concrete? (assoc-in graph [:scopes [] :bindings source :expression :kind] :ref))))))

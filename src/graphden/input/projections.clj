@@ -328,6 +328,15 @@
       seen)))
 
 
+(defn- concrete-default?
+  [graph field]
+  (or (contains? field :default)
+      (when-let [[[_ path] _ :as source] (:default-source field)]
+        (let [binding (get-in graph [:scopes path :bindings source])]
+          (and (= :literal (get-in binding [:reference :mode]))
+               (= :value (get-in binding [:expression :kind])))))))
+
+
 (defn apply-demands
   "A required projected value requires its source, including optional record
    ancestors, unless the source has a concrete default. Existing source
@@ -338,7 +347,7 @@
         scopes (into {}
                      (map (fn [[path node]]
                             (let [contract (reduce (fn [contract [_ field-path]]
-                                                     (if (contains? (descriptor/node-at contract field-path) :default)
+                                                     (if (concrete-default? graph (descriptor/node-at contract field-path))
                                                        contract
                                                        (reduce (fn [contract length]
                                                                  (descriptor/update-node

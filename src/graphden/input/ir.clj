@@ -2254,6 +2254,17 @@
       default-source (assoc :default-source default-source))))
 
 
+(defn- overrides-inherited-literal?
+  [analysis scope entry {[from :as source] :default-source}]
+  (let [node (get-in analysis [:scopes (second scope)])
+        fallback (get-in node [:bindings source])]
+    (and (= scope from)
+         (= (:fn-id node) (:origin-fn-id entry))
+         (some #{(:origin-fn-id fallback)} (butlast (:declaration-order node)))
+         (= :literal (get-in fallback [:reference :mode]))
+         (= :value (get-in fallback [:expression :kind])))))
+
+
 (defn- lower-tree
   [analysis routes scope node path]
   (let [address [scope path]
@@ -2269,7 +2280,8 @@
                      (:fields node) (lower-record scope path node)
                      :else (assoc (select-keys node [:default :default-source]) :op :supplied))
         type (or (optional-conditional-domain analysis address (:type node) (:op expression)) (:type node))]
-    (when (and (:default-source node) (not (#{:supplied :record} (:op expression))))
+    (when (and (:default-source node) (not (#{:supplied :record} (:op expression)))
+               (not (and entry (overrides-inherited-literal? analysis scope entry node))))
       (reject! :occupied-field-default {:address address}))
     (into {address (assoc expression :type type)}
           (when (= :record (:op expression))

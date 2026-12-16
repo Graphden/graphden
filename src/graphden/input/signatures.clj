@@ -586,15 +586,16 @@
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)
         checked-primary (when projected [scope [(ids/slot-id coalesce-id :value)]])
-        sequence-return (when (:return-type declaration)
-                          (lazy-list/declared-result-type implementation (:bindings-info facts)))
+        static-return (when-let [declared (:return-type declaration)]
+                        (or (lazy-list/declared-result-type implementation (:bindings-info facts))
+                            (conditional/guarded-refinement graph (second scope) implementation declared facts)))
         _ (check-rule-type! root-entry (:bindings-info facts))
         result (infer-signature
                  (cond-> (assoc facts :fn-id (:fn-id node)
                                 :root-entry inferred-entry :coalesce-primary-read checked-primary
                                 :signature-view (frozen-view ctx graph base-fn-id root-entry)
                                 :declaration declaration)
-                   sequence-return (assoc :static-return sequence-return)))
+                   static-return (assoc :static-return static-return)))
         optional (or (optional-identity-input graph scope implementation node declaration result)
                      (optional-get/input graph scope implementation node declaration))
         signature (-> result

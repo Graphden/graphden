@@ -101,6 +101,9 @@
    :is-a? ["core.logic" {:value :any :type :keyword} :bool]
    :some? ["core.logic" '{:value a} :bool]
    :nil? ["core.logic" '{:value a} :bool]
+   :and ["core.logic" {:values [:list :any]} :bool]
+   :neq ["core.arithmetic" {:values [:list :any]} :bool]
+   :gt ["core.arithmetic" {:nums [:list :numeric]} :bool]
    :or ["core.logic" {:values [:list :any]} :bool]
    :if ["core.logic" '{:test :any :then a :else b} '[:union a b]]})
 
@@ -161,6 +164,52 @@
         (when (and (seq seen)
                    (not= :projection (get-in graph [:scopes (second (first at)) :bindings at :reference :mode])))
           at)))))
+
+
+(defn- literal-equals?
+  [edge value]
+  (and (= :literal (get-in edge [:reference :mode]))
+       (= {:kind :value :value value} (:expression edge))))
+
+
+(defn- operand-pair
+  [graph path operation field]
+  (when-let [node (selector-node graph nil path operation)]
+    (let [values (selector-binding graph node path operation field)]
+      (when-let [child (selector-child graph path values)]
+        (let [builder (get-in graph [:scopes child])
+              impl (:signature-source builder)
+              {:keys [owner-id operands]} (:generated-list impl)
+              {:keys [builder-id tail-id]} (lists/origin (:fn-id node) (first (second (:address values))) (:binding-id values))
+              edge #(get-in builder [:bindings [[(:fn-id graph) child] (get-in impl [:argument-paths %])]])]
+          (when (and (= owner-id (:fn-id node)) (= builder-id (:fn-id builder) (:base-fn-id impl))
+                     (= [:item-0 :item-1] operands) (= [tail-id] (get-in impl [:argument-paths :tail]))
+                     (literal-equals? (edge :tail) []))
+            [child (edge :item-0) (edge :item-1)]))))))
+
+
+(defn guarded-refinement
+  "A successful branch returns the exact cell tested by both predicates.
+   Refine only the result, keeping the wider input on the throwing branch."
+  [graph path implementation declared facts]
+  (when-let [[operation field] ({[:refine :text [:not= ""]] [:neq :values]
+                                 [:refine :int [:> 0]] [:gt :nums]} declared)]
+    (let [impls {(get-in graph [:scopes path :fn-id]) implementation}
+          branch (selector-node graph impls path :if)
+          test (selector-child graph path (selector-binding graph branch path :if :test))
+          [both first-test second-test] (operand-pair graph test :and :values)
+          check (selector-child graph both first-test)
+          predicate (selector-node graph nil check :is-a?)
+          compare-path (selector-child graph both second-test)
+          [_ left right] (operand-pair graph compare-path operation field)
+          origin #(projection-origin graph (:address %))
+          source (origin (selector-binding graph branch path :if :then))]
+      (when (and source (= :never (get-in facts [:bindings-info :else :type]))
+                 (= :bool (get-in facts [:bindings-info :test :type]))
+                 (literal-equals? (selector-binding graph predicate check :is-a? :type) (second declared))
+                 (literal-equals? right (second (last declared)))
+                 (= source (origin (selector-binding graph predicate check :is-a? :value)) (origin left)))
+        declared))))
 
 
 (defn- disjunction-guard

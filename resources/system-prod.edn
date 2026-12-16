@@ -71,6 +71,8 @@
 
  :exec/base-fns
  {:storage #ig/ref :db/versioned
+  :stock-receipt #or [#env GRAPHDEN_STOCK_RECEIPT nil]
+  :stock-digest #or [#env GRAPHDEN_STOCK_DIGEST nil]
   :packages #ig/ref :app/packages}
 
  :exec/fn-entities

@@ -7,11 +7,15 @@
    These are thin wiring shells over `graphden.packages.sync` (which owns
    the actual sync logic)."
   (:require
+    [clojure.java.io :as io]
     [clojure.tools.logging :as log]
+    [graphden.input.artifact-edn :as artifact-edn]
+    [graphden.input.stock-catalog :as stock-catalog]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
     [graphden.packages.sync :as sync]
+    [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig]))
 
 
@@ -35,10 +39,23 @@
   (loaded/clear!))
 
 
+(defn- installed-base-fns
+  [storage packages extra-base-fns path digest]
+  (when-not (and (seq path) (seq digest) (empty? extra-base-fns))
+    (throw (ex-info "Stock boot requires a pinned installation and unmodified package implementations"
+                    {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
+  (let [receipt (artifact-edn/read-one (io/reader (io/file path) :encoding "UTF-8"))
+        catalog (stock-catalog/installed-catalog receipt digest (mapv :name (:packages packages))
+                                                 (vs/current-branch-id storage))]
+    (assoc (sync/prepare-base-fns-from-packages! packages) :stock-catalog catalog)))
+
+
 (defmethod ig/init-key :exec/base-fns
-  [_ {:keys [storage packages extra-base-fns]}]
+  [_ {:keys [storage packages extra-base-fns stock-receipt stock-digest]}]
   (log/info "Registering base functions...")
-  (let [result (sync/register-base-fns-from-packages! storage packages extra-base-fns)
+  (let [result (if (or stock-receipt stock-digest)
+                 (installed-base-fns storage packages extra-base-fns stock-receipt stock-digest)
+                 (sync/register-base-fns-from-packages! storage packages extra-base-fns))
         base-fn-defs (:base-fn-defs packages)]
     (log/info "Base functions registered:"
               (count base-fn-defs)
@@ -56,9 +73,14 @@
 
 (defmethod ig/init-key :exec/fn-entities
   [_ {:keys [storage packages base-fns skip-allowlist-gate?]}]
-  (log/info "Creating fn entities...")
-  (let [fns (sync/sync-fn-entities-from-packages!
-              storage packages base-fns
-              {:skip-allowlist-gate? skip-allowlist-gate?})]
-    (log/info "Fn entities created:" (count fns))
-    fns))
+  (if-let [catalog (:stock-catalog base-fns)]
+    ;; The installer already published the versioned graph. Replaying package
+    ;; declarations here would replace the installed bindings on restart.
+    (:fn catalog)
+    (do
+      (log/info "Creating fn entities...")
+      (let [fns (sync/sync-fn-entities-from-packages!
+                  storage packages base-fns
+                  {:skip-allowlist-gate? skip-allowlist-gate?})]
+        (log/info "Fn entities created:" (count fns))
+        fns))))

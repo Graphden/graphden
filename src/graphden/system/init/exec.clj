@@ -167,7 +167,8 @@
   ;; ctx-scoped (no global registry read). When the ref isn't wired
   ;; (older config files or tests that skip `:exec/base-fns`),
   ;; `create-context` falls back to the global registry snapshot.
-  (let [emitter (if pg-storage
+  (let [installed (or stock-catalog (:stock-catalog base-fns))
+        emitter (if pg-storage
                   (pg-notify/make-emitter (:pool pg-storage))
                   pg-notify/noop-emitter)
         ;; Fleet forward-hop seam (T2.6): only wired when this pod has a fleet
@@ -230,7 +231,7 @@
     (try
       (cond-> (-> (exec/create-context ctx-opts)
                   (assoc :notify-emitter emitter :checker-cache checker-cache :source-manifest source-manifest))
-        stock-catalog (assoc :stock-source (stock-source/bind-catalog storage stock-catalog))
+        installed (assoc :stock-source (stock-source/bind-catalog storage installed))
         vault-client (assoc :vault vault-client)
         ;; The LISTEN side of the NOTIFY pair — event-driven SSE
         ;; (`:sse-stream` :wake-on-writes) registers per-stream

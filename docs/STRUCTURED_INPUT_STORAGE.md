@@ -107,6 +107,30 @@ v1 rows and removes only the added rows. Additive SQL columns and tables remain.
 Snapshot capture itself assumes the database copy is stopped; apply detects a
 different snapshot rather than treating it as approval to continue.
 
+## Restarting an installed stock graph
+
+For a successful migration of the public main branch, prepare the installation
+receipt from the checked artifact and the installer’s independently approved
+source fingerprint, ordered package names, branch UUID and set of stock owner
+UUIDs (including generated declarations). Use the same package names when
+building the artifact. Keep the receipt private.
+
+```clojure
+(require '[graphden.input.stock-catalog :as stock])
+(def receipt (stock/installation-receipt checked admission))
+(spit "/private/graphden-stock.edn" (offline/encode receipt) :encoding "UTF-8")
+(stock/installation-digest receipt)
+```
+
+Set `GRAPHDEN_STOCK_RECEIPT` to that local file path and pin the returned
+digest independently in `GRAPHDEN_STOCK_DIGEST`. Both dev and prod check
+the digest, resolved package order and active branch before registering runtime
+implementations. The installed graph supplies the function rows, so startup
+skips both package publication steps. The dev package list includes
+`examples` and needs its own matching installation. A partial configuration
+or extra base function override fails startup. With both settings absent,
+startup uses the ordinary package bootstrap.
+
 ## Explicitly unsupported conversions
 
 Any exception blocks the entire artifact. The inventory remains readable and

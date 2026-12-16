@@ -2,10 +2,10 @@
   "Operator-only snapshot rehearsal. Use a stopped, isolated database copy.
    The artifact retains raw history; applying it never stamps new history."
   (:require
-    [clojure.edn :as edn]
     [clojure.walk :as walk]
     [graphden.executor.native-callback-maps :as callbacks]
     [graphden.input.access :as access]
+    [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.migration :as migration]
     [graphden.input.offline-annotations :as annotations]
     [graphden.input.offline-approval-report :as approval-report]
@@ -151,7 +151,6 @@
     [graphden.versioning.storage.resolution :as resolution])
   (:import
     (java.io
-      PushbackReader
       StringReader)
     (java.sql
       Timestamp)
@@ -581,14 +580,7 @@
 
 (defn decode
   [text]
-  (with-open [reader (PushbackReader. (StringReader. text))]
-    (let [eof (Object.)
-          opts {:eof eof :readers {'graphden/instant #(Instant/parse %)
-                                   'graphden/timestamp #(Timestamp/from (Instant/parse %))}}
-          decoded (edn/read opts reader)]
-      (when (or (identical? eof decoded) (not (identical? eof (edn/read opts reader))))
-        (throw (ex-info "Expected exactly one migration artifact" {:type :input/invalid-artifact})))
-      decoded)))
+  (artifact-edn/read-one (StringReader. text)))
 
 
 (defn- check-artifact!

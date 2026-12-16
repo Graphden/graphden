@@ -1017,8 +1017,19 @@
               :invoke (let [type (:type expression)]
                         (when (or (= type domain) (= type expected))
                           (stored-list-read analysis expressions scopes source type)))
-              :literal (when (= hiccup-list expected (get-in expressions [address :type]))
-                         (stored-list-read analysis expressions scopes source expected))
+              :literal
+              (let [{:keys [type value]} expression
+                    writer (get-in analysis [:scopes [] :bindings source])
+                    row (get (::input-bindings analysis) (:binding-id writer))]
+                ;; An optional source may hold a concrete vector. Keep the
+                ;; consumer's narrower validator through erased aliases.
+                (when (and (= expected (get-in expressions [address :type]))
+                           (or (= expected type)
+                               (and (= expected domain (nullable-list-domain type))
+                                    (= expected (get-in writer [:reference :actual-type]))))
+                           (identical? value (:value row))
+                           (stored-list-read analysis expressions scopes source type))
+                  expected))
               :supplied (when (or (supplied-read-type expression domain)
                                   (supplied-read-type expression expected))
                           expected)
@@ -1809,7 +1820,7 @@
           (when (and (seq seen) (not (bound at)) (= :value (get-in binding [:reference :mode]))
                      (= :ref (get-in binding [:expression :kind])))
             at)
-          :literal (when (and list-source? (= hiccup-list expected) (seq seen) (not (bound at))
+          :literal (when (and list-source? (types/list-type? expected) (seq seen) (not (bound at))
                               (= :literal (get-in binding [:reference :mode]))
                               (= :value (get-in binding [:expression :kind]))
                               (identical? (get-in binding [:expression :value]) (get-in expressions [at :value])))

@@ -2351,3 +2351,32 @@
     (is (nil? (call expressions (assoc-in abi [:argument-paths :value] (:key paths)) closures check)))
     (is (nil? (call (assoc-in expressions [k :value] :different) abi closures check)))
     (is (nil? (call expressions abi closures (assoc check :additional-types [[:map :keyword :any]]))))))
+
+
+(deftest projected-vector-retains-the-consumer-domain-through-an-erased-alias
+  (let [[owner writer field alias port] (repeatedly 5 random-uuid)
+        root [owner []]
+        source [root [field]]
+        via [root [alias]]
+        reader [root [port]]
+        domain [:list {:a :int}]
+        optional [:union :null domain]
+        value [{:a 1}]
+        row {:id writer :fn-id owner :target-path [field] :expression-kind "value"
+             :value-present true :value value}
+        expressions {source {:op :literal :type optional :value value}
+                     via {:op :read :type :any :source source}
+                     reader {:op :read :type domain :source via}}
+        projection (fn [from] {:expression {:kind :projection :scope root :path (second from)}
+                               :reference {:mode :projection :source from}})
+        bindings {source {:binding-id writer :origin-fn-id owner :expected-type optional
+                          :expression {:kind :value :value value}
+                          :reference {:mode :literal :actual-type domain}}
+                  via (projection source) reader (projection via)}
+        model {::ir/input-bindings {writer row} :scopes {[] {:bindings bindings}}}
+        check #(#'ir/projected-stored-list-read %1 %2 {} reader domain)]
+    (is (= domain (check model expressions)))
+    (is (nil? (check (assoc-in model [::ir/input-bindings writer :value] nil) expressions)))
+    (is (nil? (check (assoc-in model [:scopes [] :bindings source :reference :actual-type] :null) expressions)))
+    (is (nil? (check model (assoc-in expressions [via :nil-when-absent?] true))))
+    (is (nil? (check model (assoc-in expressions [via :source] reader))))))

@@ -33,3 +33,24 @@
     (is (= 11 (count (run 4 target))))
     (is (thrown? clojure.lang.ExceptionInfo (run 4 (random-uuid))))
     (is (thrown? clojure.lang.ExceptionInfo (run 5 target)))))
+
+
+(deftest cleanup-uses-the-same-path-for-delete-and-warning
+  (let [owner (ids/fn-id "app.secrets" :_delete-secret-vault-cleanup)
+        [slot edge body failure log field binding] (repeatedly 7 random-uuid)
+        source [[owner []] [slot]]
+        call [[owner []] [body]]
+        target [[owner [log]] [field]]
+        reads {:body {:slot-id body :id edge} :failure {:slot-id failure}
+               :log {:scope-path [log] :target-path [field] :id binding}}
+        a {:status :checked :fn-id owner
+           :public-input {:routes {[:path] {:kind :input-field :address source}}}
+           :closures {call {:parameters [] :captures [{:role :capture :from [[owner [edge]] [slot]] :source source}]}
+                      [[owner []] [failure]] {:parameters [:exception]}}
+           :scopes {[log] {:bindings {target {:binding-id binding :reference {:source source}}}}}}
+        valid? #(#'secret/same-cleanup? % slot reads nil)]
+    (is (valid? a))
+    (is (not (valid? (assoc-in a [:scopes [log] :bindings target :reference :source] target))))
+    (is (not (valid? (assoc-in a [:closures call :captures 0 :source] target))))
+    (is (not (valid? (assoc-in a [:public-input :routes [:log :path]] {:kind :input-field :address target}))))
+    (is (not (valid? (assoc-in a [:closures [[owner []] [failure]] :parameters] [:path]))))))

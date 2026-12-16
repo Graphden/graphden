@@ -421,3 +421,95 @@
             plan
             (throw error))))
       plan)))
+
+
+(def ^:private cleanup (secret :_delete-secret-vault-cleanup))
+(def ^:private applied (secret :_delete-secret-apply-do-vault-cleanup))
+
+
+(defn- cleanup-reads
+  [graph uses slot]
+  (let [edge (fn [id] (paths/one (filter #(= id (:ref-fn-id %)) (get-in graph [:bindings-by-fn cleanup]))))
+        body (edge (secret :_dsvc-delete))
+        failure (edge (secret :_dsvc-on-throw))
+        reader (fn [b] (paths/one (:readers (routes/supplied-reader-ownership graph (:ref-fn-id b) :path))))
+        direct (reader body)
+        logged (reader failure)]
+    (prove! (and (= [(ids/fn-id "core.system" :try)] (get-in graph [:fn-map cleanup :parent-ids]))
+                 (= [cleanup] (get-in graph [:fn-map applied :parent-ids]))
+                 (= #{applied} (get-in graph [:children-by-fn cleanup]))
+                 (empty? (get-in graph [:children-by-fn applied]))
+                 (= slot (:slot-id direct)) (empty? (:uses direct))
+                 (= (secret :_dsvc-log-data) (:fn-id logged))
+                 (every? #(empty? (:callbacks %)) [direct logged])))
+    {:body body :failure failure
+     :log (paths/project cleanup slot
+                         (scoped/replay-address uses [(into [(:id failure)] (:uses logged)) [(:slot-id logged)]]))}))
+
+
+(defn- same-cleanup?
+  [a slot {:keys [body failure log]} writer]
+  (let [root (:fn-id a)
+        address [[root []] [slot]]
+        call #(get-in a [:closures [[root []] [(:slot-id %)]]])
+        capture (:captures (call body))
+        node (get-in a [:scopes (:scope-path log) :bindings [[root (:scope-path log)] (:target-path log)]])
+        inputs (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes])))]
+    (and (= :checked (:status a))
+         (empty? (:parameters (call body))) (= [:exception] (:parameters (call failure)))
+         (= 1 (count capture))
+         (= [:capture address [[root [(:id body)]] [slot]]] (mapv (first capture) [:role :source :from]))
+         (= (:id log) (:binding-id node)) (= address (get-in node [:reference :source]))
+         (if (= cleanup root)
+           (= [address] (mapv :address inputs))
+           (and (= applied root) (= writer (get-in a [:scopes [] :bindings address :binding-id]))
+                (= #{:fn-row :parsed :storage-query} (set (map :name inputs))))))))
+
+
+(defn replay-cleanup
+  "Bind the delete path once for both the try body and the failure log."
+  [source plan {:keys [graph latest cuts births]} original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        rows (filter #(and (pending (:id %)) (#{cleanup applied} (:fn-id %))) (:binding source))]
+    (if (and graph (= 1 (count (:branch source))) (= 2 (count rows)))
+      (try
+        (let [base (ordinary/index-target source plan)
+              branch (get-in source [:branch 0 :id])
+              stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                      :functions (group-by :fn-id (:fn-version source))}
+              uses (scoped/list-uses source (:by-id base) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
+              declaration (paths/one (filter #(= cleanup (:fn-id %)) rows))
+              writer (paths/one (filter #(= applied (:fn-id %)) rows))
+              slot (:slot-id declaration)
+              port (ordinary/empty-port base (graph latest) stamps declaration)
+              stamp (ordinary/archived-writer-stamp stamps writer)
+              input (get-in base [:fns applied :input-type-fn-id])
+              members (get-in base [:members input])
+              reads (original #(cleanup-reads (graph latest) uses slot))
+              child {:owner applied :name "path" :writer (:id writer) :stamp stamp :reads []
+                     :member {:id (ids/fn-slot-id input slot) :fn-id input :slot-id slot}
+                     :position (inc (reduce max -1 (keep :position members)))}]
+          (prove! (and (= "path" (:name port)) (= slot (:slot-id writer)) (uuid? input)
+                       (= (secret :_delete-secret-path) (:ref-fn-id writer))
+                       (= (births cleanup) (births applied) (:change-revision stamp) (get-in port [:stamp :change-revision]))
+                       (contains? cuts (births cleanup))
+                       (not-any? #(= "path" (get-in base [:fields (:slot-id %) :name])) members)))
+          (let [candidate (ordinary/install-group source plan [(assoc port :reads [(:log reads)]) child] (constantly true))]
+            (prove! candidate)
+            (let [after (revisions/structured-target-at source candidate)]
+              (doseq [cut (subseq cuts >= (births cleanup))
+                      :let [idx (ordinary/index-target (after cut) {})]]
+                (prove! (= reads (original #(cleanup-reads (graph cut) uses slot))))
+                (doseq [row [declaration writer (:log reads)]]
+                  (inputs/validate-row! (assoc idx :bindings (:by-id idx)) (get-in idx [:by-id (:id row)])))
+                (doseq [id [cleanup applied]]
+                  (prove! (same-cleanup? (:analysis (compile/compile-stored (view/collect-frozen id idx) id trusted))
+                                         slot reads (:id writer)))))
+              candidate)))
+        (catch clojure.lang.ExceptionInfo error
+          (if (or (#{::unproved ::paths/unsupported} (:type (ex-data error)))
+                  (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                             (some-> error ex-data :type namespace)))
+            plan
+            (throw error))))
+      plan)))

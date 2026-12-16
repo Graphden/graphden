@@ -172,76 +172,80 @@ model's raw identity and version information, including historical membership
 tombstones; it does not invent historical parent sets that v1 never stored.
 
 `migration/legacy-binding` is a read projection for representable top-level v2
-rows only. Nested scopes/paths and projection expressions fail explicitly. It is
-not a second writer or a complete v2 runtime reader. The legacy history UI and
-interactive editor tutorials remain on v1 until their later transition stages.
+rows only. Nested paths and projection expressions fail explicitly.
+For interactive editing use the versioned commands below.
+
+## Editing function inputs
+
+Select a function in the editor. **Remaining inputs** shows the fields
+available to bind, including optional fields. Expand a record to work on
+its children. Binding the whole record occupies every child. Binding one
+child leaves its siblings available and prevents binding the whole record
+until you remove the child binding. A dictionary is a single value.
+
+On a pinned installation, start with **Extend** on an eligible native
+function. The server checks its installed implementation, live input
+schema, effects and your branch permissions. Edit the new child. Installed
+package functions remain read-only.
+
+1. Choose **Rename** on an available field to change the label callers use.
+   Renaming preserves the field UUID. Inside a record, use the displayed
+   field names when entering the complete value.
+2. Choose **Bind** to supply a literal or a compatible function reference.
+   Binding and running are separate actions.
+3. Open **Structured inputs** to inspect occupied fields. Use **Edit** to
+   replace a value without changing its binding ID, or **Remove** to free
+   the field. A second bind at an occupied path fails, even for an equal value.
+4. Reload the selected function to see its stored state. **Run** requires
+   values for all remaining required fields. Optional fields can stay absent.
+   An explicit null is a supplied value and must satisfy the field type.
+
+For example, the following whole-graph definition creates a child of the
+installed arithmetic function. Its public input name is `amount`. The
+binding uses the declared name `number`. Running it returns `17`.
+
+```clojure
+{:namespace "people.records" :name :round :parent :core.arithmetic/floor
+ :bind {:number [:value 17.75]}
+ :configure {[:number] {:public-name "amount"}}}
+```
 
 ## Editor input snapshot
 
-The standard graph subtree response may attach `structured-input` to the
-selected function row when that function has a persisted v2 input declaration.
-The server reads the branch and source grants in one read-only snapshot and
-batches both membership and binding reads by reachable owner. The projection
-contains the remaining visible fields, their types and requiredness. The
-server retains bound data, hidden fields and the route ledger. The editor
-keeps the projection with the installed subtree and displays it in the root
-card's **Remaining inputs** popover. A public primitive supplies only its
-verified shipped type identity. Incomplete analysis or unresolved runtime
-type obligations produce an unavailable status.
+The graph subtree response can include `structured-input` for the selected
+function. The server resolves branch versions and source permissions in one
+snapshot. The projection includes visible fields, types and requiredness.
+Only eligible fields receive `bind-path` or `rename-path`. Incomplete analysis
+can make editing unavailable.
 
-An authorized offline fixture adds `bind-path` only to selectable own leaves.
-The **Bind** action sends that path and the literal through preview and apply,
-then reloads the subtree so the new binding disappears from the remaining
-fields. The editor retains the proposed value when the server refuses it.
+For authorized edits, occupied entries include the path, binding ID and
+version. The editor can prefill supported literals and reference targets.
+Hidden fields and concealed types stay out of the projection. A reference
+with scoped bindings cannot be replaced as a simple reference.
 
-The same fixture can list its own occupied literal leaves in **Structured
-inputs**. Each entry carries the checked path, type, binding ID and current
-branch version. Concealed types and hidden address prefixes suppress the
-entire entry. Stored literals stay on the server. **Edit** accepts a new
-value and **Remove** opens a confirmation. Both compare the displayed
-version with their own preview before applying.
+## Preview and apply
 
-## Preview and bind one leaf
+Authenticated clients send a JSON command to
+`POST /api/structured-input/preview`, then repeat the command with the
+returned `expected-state` at `POST /api/structured-input/apply`. Include
+`expected-version` for edits and removals.
 
-An offline fixture can call `graphden.crud.structured-input-bind/preview`
-with a function ID, an ordered path of field names and an explicit literal.
-`bind!` accepts the same proposal and the preview's `expected-state`. The
-proposal creates one binding at a free field in the root declaration.
-Preview and bind both reauthorize the current branch and rederive the field
-address under the semantic writer and structured binding locks. The basis
-covers the caller, branch, live closure versions, structural identities and
-the proposed literal. Existing binding values stay outside the basis.
+| Action | Command data |
+| --- | --- |
+| `bind` | Function ID, field path and literal or reference |
+| `rename` | Function ID, field path and new name |
+| `edit` | Function ID, binding ID and replacement |
+| `remove` | Function ID and binding ID |
 
-The command checks the graph with the proposed binding before insertion.
-A fresh authorization failure, stale preview or incompatible binding
-refuses the write. Explicit `nil` and `false` survive the storage round trip.
-The offline capability still gates this command and the generic API remains
-closed for structured binding rows.
+Both phases recheck branch access and the target. A stale preview or version
+returns HTTP 409. Refresh before retrying. The writer locks the graph before
+taking binding locks. A failed edit rolls back. Two edits on the same branch
+cannot consume the same version. Separate branches can each edit an inherited
+version while it remains current on that branch.
 
-## Versioned edit and removal
-
-The offline edit and removal primitives compare the supplied version with
-the live winner on the request's branch. The semantic graph writer opens
-the transaction before the structured binding lock, winner read and write.
-Raw structured binding writes enter the same semantic writer before taking
-their binding and row locks.
-The transaction rolls back a failed edit, so its basis can be retried. Two
-edits on one branch cannot consume the same winner. Separate branches can
-each edit an inherited winner when both still resolve it.
-
-## Fixture transport
-
-The authenticated `POST /api/structured-input/preview` and
-`POST /api/structured-input/apply` routes exercise the offline commands.
-The request selects `bind`, `edit` or `remove`. Bind takes a function ID,
-field path and literal. Edit takes the function and binding IDs and a new
-literal. Remove takes the two IDs. Apply repeats the proposal and includes
-the action's `expected-state`. Edit and removal also require the version
-from their preview. A stale version or a preview for a different action
-returns `409`.
-
-Both routes require the trusted offline capability even after HTTP
-authentication. The request cannot enable that capability.
+MCP uses the same commands with an explicit working branch and phase.
+The server rejects a client-supplied `offline?` flag. Generic CRUD cannot
+directly write structured binding rows.
 
 ## Verification
 

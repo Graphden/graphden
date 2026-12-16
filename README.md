@@ -238,6 +238,7 @@ codebase can also follow the per-topic engineering map in
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | Data model, execution model, examples |
 | [PACKAGES.md](docs/PACKAGES.md) | Writing base-fns and fn-defs |
 | [TYPES.md](docs/TYPES.md) | The type system |
+| [Structured inputs](docs/STRUCTURED_INPUT_STORAGE.md#editing-function-inputs) | Bind, rename, edit and run a function |
 | [VERSIONING.md](docs/VERSIONING.md) | Branches, diff, merge |
 | [SCALING.md](docs/SCALING.md) · [DEPLOYMENT.md](docs/DEPLOYMENT.md) | Fleet, ops, deploy |
 | [ROADMAP.md](docs/ROADMAP.md) | What's shipped vs planned |

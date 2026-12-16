@@ -554,9 +554,23 @@
   (and (= "ref" (:expression-kind row)) (= selector-id (:ref-fn-id row))))
 
 
+(defn- closed-preview-query?
+  "The preview handler closes unused query aliases after installing the
+   actual request selectors. Only its generated nil initializer can do so."
+  [{:keys [fn-id id scope-path target-path value-present value expression-kind] :as row}]
+  (and (= "value" expression-kind) value-present (nil? value)
+       (= fn-id (ids/fn-id "app.editor" :_pv-handler))
+       (= 1 (count target-path))
+       (contains? #{(ids/slot-id query :request)
+                    (migration/derived-id :query-request-field (ids/fn-id "app.lookups" :fn-id-param))}
+                  (first target-path))
+       (= id (migration/derived-id :closed-query fn-id scope-path (first target-path)))
+       (not-any? some? (map row [:ref-fn-id :type-override-fn-id :resolver-fn-id :terminal :required :public-name]))))
+
+
 (defn- claimed-forwarding
   [ctx path {:keys [id origin-fn-id origin-use-path] :as row}]
-  (when (or (selector? row) (= "projection" (:expression-kind row)))
+  (when (or (selector? row) (= "projection" (:expression-kind row)) (= "value" (:expression-kind row)))
     (let [[claim & others] (filter (fn [[binding _ _ _ forwarded]]
                                      (and (= binding (peek origin-use-path)) (contains? forwarded id)))
                                    (owner-entries ctx origin-fn-id))]
@@ -567,6 +581,7 @@
             (when (and edge (seq scope-path)
                        (or (and (selector? stored)
                                 (= id (migration/derived-id :callback-envelope-lookup origin-fn-id scope-path target-path)))
+                           (closed-preview-query? stored)
                            (original-capture? stored))
                        (= [binding owner "ref" origin-fn-id handler-path]
                           (mapv edge [:id :fn-id :expression-kind :ref-fn-id :target-path])))
@@ -711,7 +726,11 @@
                                                    (or lexical? (generated-forwarding? stored)
                                                        archived?
                                                        (query-reader (:fields ctx) stored))
-                                                   (or lexical? archived? (selector? replacement) (form-data-reader? stored))
+                                                   (or lexical? archived? (selector? replacement) (form-data-reader? stored)
+                                                       (and (= "value" (:expression-kind replacement))
+                                                            (generated-forwarding? stored)
+                                                            (some #{(ids/fn-id "app.editor" :_pv-page-html)}
+                                                                  (inheritance/declaration-order ctx (:fn-id stored)))))
                                                    (or (< (count origin-use-path) (count (:origin-use-path old)))
                                                        (and (= origin-use-path (:origin-use-path old))
                                                             (action-result-reader? stored)

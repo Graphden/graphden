@@ -166,17 +166,28 @@
          (native? analysis scopes scope (ids/fn-id "core.logic" :coalesce)))))
 
 
+(defn- unused-preview-request?
+  [analysis scopes reads [scope path :as address]]
+  (let [[reader & others] (reads address)]
+    (and reader (empty? others)
+         (= path request-field)
+         (some #{(ids/fn-id "app.editor" :_pv-page-html)}
+               (get-in analysis [:scopes (second scope) :declaration-order]))
+         (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
+         (unused-query-projection? analysis scopes reads reader))))
+
+
 (defn- closed-trails
   "Share a selector only when every projection is consumed by a verified
    Ring field lookup. An unrecognized sibling invalidates the entire group."
-  [reads trails unused?]
+  [reads trails unused? relay?]
   (into #{}
         (mapcat (fn [[_ uses]]
                   (let [addresses (into #{} (mapcat second) uses)]
                     (when (every? (fn [address]
-                                    (every? #(or (addresses %) (unused? %)) (reads address)))
+                                    (every? #(or (addresses %) (unused? %) (relay? %)) (reads address)))
                                   addresses)
-                      addresses))))
+                      (into addresses (comp (mapcat reads) (filter relay?)) addresses)))))
         (group-by first trails)))
 
 
@@ -196,4 +207,5 @@
                   (ring-reader-chain analysis expressions scopes reads carriers
                                      [(:fn-id analysis) scope] field-key)))
               (:scopes analysis))
-        (partial unused-query-projection? analysis scopes reads)))))
+        (partial unused-query-projection? analysis scopes reads)
+        (partial unused-preview-request? analysis scopes reads)))))

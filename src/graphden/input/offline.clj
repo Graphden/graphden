@@ -77,6 +77,7 @@
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-preview-cards :as preview-cards]
+    [graphden.input.offline-preview-pages :as preview-pages]
     [graphden.input.offline-parsed-writes :as parsed-writes]
     [graphden.input.offline-preview-route :as preview-route]
     [graphden.input.offline-public-aliases :as public-aliases]
@@ -543,8 +544,9 @@
                          csv (usage-csv/replay source layouts original with-schema trusted)
                          members (view-members/replay source csv original with-schema trusted)
                          explorer (view-members/replay-explorer source members original with-schema trusted)
-                         auth-page (login/replay source explorer original with-schema trusted)]
-                     (editor-page/replay source auth-page original with-schema trusted)))
+                         auth-page (login/replay source explorer original with-schema trusted)
+                         editor (editor-page/replay source auth-page original with-schema trusted)]
+                     (preview-pages/replay source editor original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

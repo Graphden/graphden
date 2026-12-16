@@ -13,11 +13,13 @@
         reads {start [pair] pair [uri query]}
         both [[start #{start pair uri}] [start #{start pair query}]]
         approved #{start pair uri query}
-        check #(#'raw/closed-trails %1 %2 (constantly false))]
+        check #(#'raw/closed-trails %1 %2 #{} #{})]
     (is (= approved (check reads both)))
     (is (empty? (check reads (take 1 both))))
     (is (empty? (check (update reads pair conj other) both)))
-    (is (= approved (#'raw/closed-trails (update reads start conj other) both #{other})))))
+    (is (= approved (#'raw/closed-trails (update reads start conj other) both #{other} #{})))
+    (is (= (conj approved other) (#'raw/closed-trails (update reads start conj other) both #{} #{other})))
+    (is (empty? (#'raw/closed-trails (update reads start conj other (random-uuid)) both #{} #{other})))))
 
 
 (deftest html-inputs-must-lead-to-a-single-writer

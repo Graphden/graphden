@@ -1,14 +1,17 @@
 (ns graphden.input.offline-inspector-lint-routes
   "Restore archived Inspector lint reads, rendering and versioned writes together."
   (:require
+    [graphden.input.binding-domains :as domains]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-inspector-lint-store :as store]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.read-view :as view]
     [graphden.input.type-values :as type-values]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.field-receipt :as receipt]
     [graphden.util.ns-path :as ns-path]))
 
 
@@ -107,6 +110,18 @@
          {fk (:id row) :id (migration/derived-id :archived-lint-version fk (:id row) (:id stamp))}))
 
 
+(defn- check-declarations
+  [index born]
+  (let [check {:id check-id :parent-ids [ensure-id] :input-type-fn-id (input-id check-id)}
+        functions [check (migration/input-type-record check)]
+        fields (get-in index [:members (get-in index [:fns ensure-id :input-type-fn-id])])
+        members (mapv #(assoc % :id (ids/fn-slot-id (input-id check-id) (:slot-id %)) :fn-id (input-id check-id)) fields)]
+    (require-proof! (and (= #{(ids/slot-id ensure-id :value) type-values/validator-field} (set (map :slot-id fields)))
+                         (not-any? #(contains? (:fns index) (:id %)) functions)))
+    {:fn functions :fn-version (mapv (partial version born :fn-id) functions)
+     :fn-slot members :fn-slot-version (mapv (partial version born :fn-slot-id) members)}))
+
+
 (defn- declarations
   [index {:keys [signature impl]} {:keys [owner born]}]
   (let [args {:action :keyword :rule [:union :null :text] :fn-ids [:list :text]}
@@ -120,18 +135,14 @@
                 :parent-ids [] :input-type-fn-id (input-id writer) :return-type-fn-id sequence-id}
         list-type {:id list-id :name "_lint-suppression-fn-ids" :namespace-id (:namespace-id owner)
                    :parent-ids [] :element-fn-id (ids/primitive-fn-id :text)}
-        check {:id check-id :parent-ids [ensure-id] :input-type-fn-id (input-id check-id)}
-        check-fields (get-in index [:members (get-in index [:fns ensure-id :input-type-fn-id])])
-        members (into (mapv (fn [position field]
-                              {:id (ids/fn-slot-id (input-id writer) field) :fn-id (input-id writer)
-                               :position position :slot-id field}) (range) writer-fields)
-                      (map #(assoc % :id (ids/fn-slot-id (input-id check-id) (:slot-id %)) :fn-id (input-id check-id))) check-fields)
-        functions [native (migration/input-type-record native) list-type check (migration/input-type-record check)]]
+        members (mapv (fn [position field]
+                        {:id (ids/fn-slot-id (input-id writer) field) :fn-id (input-id writer)
+                         :position position :slot-id field}) (range) writer-fields)
+        functions [native (migration/input-type-record native) list-type]]
     (require-proof! (and (fn? impl) (:taint-propagate? signature)
                          (= [writer :_plint-change-suppressions "app.editor" args result #{:db}]
                             (mapv signature [:fn-id :name :namespace :args :return :effects]))
                          (= {:arguments expected :return-type-id sequence-id :nested-fields {}} (:physical-abi signature))
-                         (= #{(ids/slot-id ensure-id :value) type-values/validator-field} (set (map :slot-id check-fields)))
                          (not-any? #(contains? (:fns index) (:id %)) functions)
                          (not-any? #(contains? (:fields index) (:id %)) slots)))
     {:fn functions :fn-version (mapv (partial version born :fn-id) functions)
@@ -347,7 +358,7 @@
 
 
 (defn- render-plan
-  [source plan trusted]
+  [source plan trusted replace-writers?]
   (let [index (ordinary/index-target source plan)
         vec-field (ids/slot-id vec-id :coll)
         wraps (concat
@@ -364,7 +375,7 @@
                                [id {:ref-fn-id reader}])))
                       [[#uuid "8d47c04e-4d48-5a08-8ae1-bf059d50c4e4" (editor :_plint-supp-appended)]
                        [#uuid "bba4750e-747f-5b25-ba83-168f49da14ca" (editor :_plint-supp-removed)]])]
-    (data-plan plan (into setters (mapcat :edits) wraps)
+    (data-plan plan (into (if replace-writers? setters {}) (mapcat :edits) wraps)
                (into [] (mapcat :generated) wraps))))
 
 
@@ -426,6 +437,77 @@
         (assoc-in [:mapping :inspector-lint-request] (:id birth)))))
 
 
+(def ^:private renderer (editor :_insp-lint-render-with-suppressions))
+(def ^:private suppressed (ids/slot-id (editor :_lint-suppression-keys) :suppressed))
+
+
+(defn- restore-renderer-domains
+  "The suppression parameter is a list of records. Its primitive sequence
+   FK loses the element domain on both scoped uses of the same annotation."
+  [plan index trusted]
+  (let [row (only (get-in index [:bindings renderer]))
+        owner (:ref-fn-id row)
+        input (input-id owner)
+        rows (get-in index [:bindings owner])
+        domain (get-in trusted [writer :signature :return])
+        policies (into {} (map (fn [r] [(:id r) {:row r :type domain :address (addr r)
+                                                 :target-path (:target-path r) :type-override-fn-id sequence-id}])) rows)
+        proof [receipt/binding-tag [] (domains/authored owner rows policies identity)]
+        attach (fn [key entries]
+                 (require-proof! (nil? (:constraint (indexed entries key input))))
+                 (mapv #(cond-> % (= input (key %)) (assoc :constraint proof)) entries))]
+    (require-proof! (and (= ["suppressed"] (get-in index [:fns renderer :lambda-params]))
+                         (= "ref" (:expression-kind row)) (uuid? owner)
+                         (= input (get-in index [:fns owner :input-type-fn-id]))
+                         (= [:list {:rule [:union :null :text] :fn-ids [:list :text]}] domain)
+                         (= 2 (count rows) (count (receipt/bindings proof)))
+                         (every? #(and (= [suppressed] (:target-path %)) (seq (:scope-path %))
+                                       (nil? (:expression-kind %)) (= sequence-id (:type-override-fn-id %))) rows)))
+    (-> plan
+        (update-in [:additions :fn] (partial attach :id))
+        (update-in [:additions :fn-version] (partial attach :fn-id)))))
+
+
+(defn- renderer-claim
+  [source index trusted]
+  (let [input (input-id renderer)
+        members (get-in index [:members input])
+        a (:analysis (compile/analyze-stored (view/collect-frozen renderer index) renderer trusted))
+        readers (for [{:keys [kind name address whole-bindable?]} (vals (get-in a [:public-input :routes]))
+                      :when (= [:input-field :suppressed] [kind name])
+                      :let [[[id scope] path] address]]
+                  (do (require-proof! (and (= id renderer) whole-bindable? (seq scope) (= 1 (count path))))
+                      [scope path]))]
+    (require-proof! (and (= :checked (:status a)) (= input (get-in index [:fns renderer :input-type-fn-id]))
+                         (= 4 (count (set readers)))
+                         (= {suppressed 2 (ids/slot-id (editor :_anon-5c2e04105e6160f5) :suppressed) 2}
+                            (frequencies (map (comp first second) readers)))))
+    {:owner renderer :stamp (stamp source renderer) :name "suppressed"
+     :member {:id (ids/fn-slot-id input suppressed) :fn-id input :slot-id suppressed}
+     :position (inc (reduce max -1 (keep :position members)))
+     :reads (mapv (partial paths/project renderer suppressed) (sort readers))}))
+
+
+(defn- native-plan
+  [source plan {:keys [births cuts]} trusted]
+  (let [start (births renderer)
+        index (ordinary/index-target source plan)
+        guard (check-declarations index (stamp source reader))
+        rendered (-> (render-plan source plan trusted false)
+                     (update :additions #(merge-with into % guard)))
+        typed (restore-renderer-domains rendered (ordinary/index-target source rendered) trusted)
+        target (ordinary/index-target source typed)
+        claim (renderer-claim source target trusted)
+        connected (ordinary/install-group source typed [claim] (constantly true))]
+    (require-proof! (and connected (contains? cuts start) (every? #(= start (births %)) handler-ids)))
+    (let [candidate (declare-request source connected trusted)
+          at (revisions/structured-target-at source candidate)]
+      (require-proof! (verified-request-handler source candidate))
+      (doseq [cut (subseq cuts >= start)]
+        (require-proof! (checked-handlers? (at cut) trusted)))
+      candidate)))
+
+
 (defn replay
   "Install the checked archive only when the full GET and both POST bodies compile at every archived cut."
   [source plan {:keys [cuts births] :as original} trusted]
@@ -436,7 +518,8 @@
               proofs (mapv #(writer-evidence source %) [suppress restore])
               start (births reader)
               writers (reduce (fn [candidate proof] (write-plan candidate index proof)) read-plan proofs)
-              candidate (-> (render-plan source writers trusted)
+              candidate (-> (render-plan source writers trusted true)
+                            (update :additions #(merge-with into % (check-declarations index (:born (first proofs)))))
                             (update :additions #(merge-with into % (declarations index (trusted writer) (first proofs))))
                             (assoc-in [:mapping :inspector-lint-writers] (mapv (comp :id :born) proofs)))
               candidate (declare-request source candidate trusted)
@@ -445,7 +528,10 @@
                                (verified-writer-parents source candidate)
                                (verified-request-handler source candidate)))
           (if (every? #(checked-handlers? (at %) trusted) (subseq cuts >= start)) candidate plan))
-        plan))
+        (if (and births (births renderer) (births writer) (births reader)
+                 (nil? (get-in plan [:mapping :inspector-lint-request])))
+          (native-plan source plan original trusted)
+          plan)))
     (catch clojure.lang.ExceptionInfo error
       (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
         plan

@@ -21,3 +21,24 @@
         attach #(#'mounted/attach-claims #{old} % decl)]
     (is (thrown? clojure.lang.ExceptionInfo (attach {a new})))
     (is (= {a new b new c keep-id} (last (first (callback/entries (attach {a new b new}))))))))
+
+
+(deftest only-equivalent-frozen-dependencies-share-a-successful-check
+  (let [owner (random-uuid)
+        child (random-uuid)
+        seen (atom [])
+        check! (#'mounted/check-on-change
+                 (fn [id frozen]
+                   (swap! seen conj id)
+                   (when (:invalid frozen) (throw (ex-info "Rejected" {})))))
+        frozen {:snapshot-id (random-uuid) :bindings {child {:value [1]}}}]
+    (check! owner frozen)
+    (check! owner (assoc frozen :snapshot-id (random-uuid)))
+    (is (= [owner] @seen))
+    (check! child frozen)
+    (check! owner (assoc-in frozen [:bindings child :value] '(1)))
+    (check! owner (assoc frozen :markers {:secret {}}))
+    (is (= [owner child owner owner] @seen))
+    (dotimes [_ 2]
+      (is (thrown? clojure.lang.ExceptionInfo (check! owner (assoc frozen :invalid true)))))
+    (is (= 6 (count @seen)))))

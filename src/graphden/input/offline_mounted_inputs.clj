@@ -52,6 +52,28 @@
               (mapcat :claims edits)))))
 
 
+(defn- check-on-change
+  "Reuse only successful checks inside one replay with fixed implementations.
+   Compare all frozen dependencies and partitions, including literal kinds.
+   Keep the last input per owner, never the compiled closure or its results."
+  [check!]
+  (let [checked (volatile! {})]
+    (fn [id frozen]
+      (let [snapshot (dissoc frozen :snapshot-id)
+            previous (get @checked id)]
+        (when-not (and (= previous snapshot) (migration/same-edn? previous snapshot))
+          (check! id frozen)
+          (vswap! checked assoc id snapshot))))))
+
+
+(defn- check-labels!
+  [owners labels id analysis]
+  (prove! (and (= :checked (:status analysis))
+               (or (not (owners id))
+                   (= (if (map? labels) (labels id) labels)
+                      (mapv :name (get-in analysis [:public-input :root :fields])))))))
+
+
 (defn- restore
   [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions verify-analysis prepare collect callbacks]}]
   (let [idx (ordinary/index-target source plan)
@@ -64,7 +86,11 @@
         edits (observe idx latest)
         candidate (install source plan idx edits declarations version-kind)
         before (revisions/structured-target-at source plan)
-        after (revisions/structured-target-at source candidate)]
+        after (revisions/structured-target-at source candidate)
+        check! (when-not (or collect prepare verify-analysis (seq callbacks))
+                 (check-on-change
+                   (fn [id frozen]
+                     (check-labels! owners labels id (:analysis (compile/compile-stored frozen id trusted))))))]
     (prove! (contains? cuts birth))
     (doseq [cut (subseq cuts >= birth)]
       (let [current (ordinary/index-target (after cut) {})
@@ -80,16 +106,16 @@
           (let [context ((or collect view/collect-frozen) id current)
                 parts (when partitions (partitions id context))
                 prepared (when prepare (prepare context id trusted))
-                frozen (or (:context prepared) context)
-                a (:analysis (compile/compile-stored (cond-> frozen parts (assoc ::routes/partitions parts))
-                                                     id (or (:trusted prepared) trusted)))]
-            (doseq [[callback-id params] callbacks]
-              (prove! (= params (one (for [[[_ via] _ :as address] (keys (:closures a))
-                                            :when (= callback-id (get-in a [:scopes via :bindings address :expression :fn-id]))]
-                                        (get-in a [:closures address :parameters]))))))
-            (when verify-analysis (verify-analysis current (graph cut) uses original id a))
-            (prove! (and (= :checked (:status a))
-                         (or (not (owners id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))
+                frozen (cond-> (or (:context prepared) context) parts (assoc ::routes/partitions parts))]
+            (if check!
+              (check! id frozen)
+              (let [a (:analysis (compile/compile-stored frozen id (or (:trusted prepared) trusted)))]
+                (doseq [[callback-id params] callbacks]
+                  (prove! (= params (one (for [[[_ via] _ :as address] (keys (:closures a))
+                                                :when (= callback-id (get-in a [:scopes via :bindings address :expression :fn-id]))]
+                                            (get-in a [:closures address :parameters]))))))
+                (when verify-analysis (verify-analysis current (graph cut) uses original id a))
+                (check-labels! owners labels id a)))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
                                               (not (and (= code :rename-projection-required) (operations id)))) %))))
 

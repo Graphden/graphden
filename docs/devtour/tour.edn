@@ -16,8 +16,10 @@
 
            This tour explains how Graphden stores, compiles, and runs [graph
            functions](#term/graph-function). It assumes basic Clojure and HTTP knowledge. A [graph
-           function](#term/graph-function) describes a computation; an [argument slot](#term/slot)
-           identifies one input, and a [binding](#term/binding) supplies that input. An [execution
+           function](#term/graph-function) describes a computation. Its structured input is a record.
+           A [binding](#term/binding) supplies a whole field or a nested field. For example, binding
+           `profile.name` leaves `profile.email` available. A [slot](#term/slot) identifies each
+           step in the path, so a change to the public name preserves the binding. An [execution
            context](#term/context) selects storage, branch, caches, and execution policy. A [compiled
            registry](#term/compiled-registry) maps function IDs to callable Clojure
            [closures](#term/closure). Follow a linked term whenever you need its definition;
@@ -65,16 +67,17 @@
              :say "A callable function that retains values from the environment in which it was created. In
            this tour, graph reachability is called the [reachable graph](#term/reachable-graph); it
            must not be confused with a callable closure."}
-            {:id "slot" :title "Argument slot"
-             :say "The identity of a named, typed graph argument. Functions expose slots through `fn-slot`
-           links; the same slot identity can be shared by several functions. Renaming may create a
-           view linked through source-slot-id. Slot identity is different from
-           its displayed name and from a [concurrency permit](#term/concurrency-permit)."}
+            {:id "slot" :title "Input field identity"
+             :say "A typed field has a stable UUID. A record descriptor orders its fields through
+           `fn-slot` links. Two paths can end at the same field of a shared record type.
+           Their full UUID paths distinguish the occurrences. A [concurrency
+           permit](#term/concurrency-permit) controls execution capacity separately."}
             {:id "binding" :title "Binding"
-             :say "Stored information specifying a graph argument: a literal value, a reference, sequence
-           items, or caller-supplied input. Effective bindings can be inherited. This differs from
-           Clojure [dynamic bindings](#term/dynamic-binding), which temporarily supply values to
-           dynamic vars during execution."}
+             :say "A stored input binding selects a target path within a particular use of a
+           function. It can supply a literal, a reference or a projection. Binding a record
+           occupies all its children. Supplying an explicit null occupies a nullable field,
+           while omitting it leaves it available. Clojure [dynamic bindings](#term/dynamic-binding)
+           temporarily supply values to dynamic vars during execution."}
             {:id "dynamic-binding" :title "Clojure dynamic binding"
              :say "A Clojure var declared `^:dynamic` can receive a temporary, thread-local value through
            `binding`. Nested calls see that value until the scope exits and restores the earlier
@@ -83,7 +86,7 @@
            stored graph [binding](#term/binding) or a lexical [closure capture](#term/capture)."}
             {:id "free-argument" :title "Free argument"
              :say "An input that the current function has not supplied internally and exposes to its caller.
-           Identity comes from the underlying [slot](#term/slot) even when its public name changes.
+           The [field path](#term/slot) stays stable when its public name changes.
            Some free arguments reached through a callback are supplied by [capture](#term/capture)."}
             {:id "inheritance" :title "Function inheritance"
              :say "A [graph function](#term/graph-function) names parent functions and inherits their argument
@@ -484,6 +487,12 @@
            helpers. The installer supplies the expected package names and owner IDs independently.
            An existing artifact must pass a fresh comparison before it can receive a receipt."
      :see [[:storage "apply!"]]}
+    {:ns graphden.input.offline :defn install-stock!
+     :say "Builds the approved installation and applies its plan in one pass. The writer compares
+           the stopped database with the approved source under lock. A retry against the exact
+           target leaves the graph unchanged. Keep the receipt and pin its digest independently
+           for restart. Save the original artifact for recovery."
+     :see [[:storage "prepare-installation"] [:packages "check-installed-compositions!"]]}
     {:ns graphden.input.offline :defn apply!
      :say "Rehearses an additive migration on a stopped database copy. The artifact preserves raw
            history, shared binding origins and exact timestamps. Apply verifies its plan and source
@@ -1257,6 +1266,11 @@
            pre-existing namespaces by name."
      :see [[:executor "sync-fns-to-storage!"]]}
 
+    {:ns graphden.packages.sync :defn check-installed-compositions!
+     :say "Restores the type registry without writing graph rows on a pinned restart. The checker
+           resolves package declarations, generated input IDs and recovered list elements. The
+           editor compares structural fingerprints before exporting a browser component."
+     :see [[:storage "install-stock!"]]}
     {:ns graphden.packages.sync :defn sync-fn-entities-from-packages!
      :say "Synchronizes packaged definitions into storage, repairs moved identities, removes unused
            retired definitions, and checks types in [dependency order](#term/topological-order).

@@ -37,19 +37,19 @@ A map from [[file:glossary.org::#term/graph-function][graph function]] IDs to ca
 
 A callable function that retains values from the environment in which it was created. In this tour, graph reachability is called the [[file:glossary.org::#term/reachable-graph][reachable graph]]; it must not be confused with a callable closure.
 
-* Argument slot
+* Input field identity
 :PROPERTIES:
 :CUSTOM_ID: term/slot
 :END:
 
-The identity of a named, typed graph argument. Functions expose slots through ~fn-slot~ links; the same slot identity can be shared by several functions. Renaming may create a view linked through source-slot-id. Slot identity is different from its displayed name and from a [[file:glossary.org::#term/concurrency-permit][concurrency permit]].
+A typed field has a stable UUID. A record descriptor orders its fields through ~fn-slot~ links. Two paths can end at the same field of a shared record type. Their full UUID paths distinguish the occurrences. A [[file:glossary.org::#term/concurrency-permit][concurrency permit]] controls execution capacity separately.
 
 * Binding
 :PROPERTIES:
 :CUSTOM_ID: term/binding
 :END:
 
-Stored information specifying a graph argument: a literal value, a reference, sequence items, or caller-supplied input. Effective bindings can be inherited. This differs from Clojure [[file:glossary.org::#term/dynamic-binding][dynamic bindings]], which temporarily supply values to dynamic vars during execution.
+A stored input binding selects a target path within a particular use of a function. It can supply a literal, a reference or a projection. Binding a record occupies all its children. Supplying an explicit null occupies a nullable field, while omitting it leaves it available. Clojure [[file:glossary.org::#term/dynamic-binding][dynamic bindings]] temporarily supply values to dynamic vars during execution.
 
 * Clojure dynamic binding
 :PROPERTIES:
@@ -63,7 +63,7 @@ A Clojure var declared ~^:dynamic~ can receive a temporary, thread-local value t
 :CUSTOM_ID: term/free-argument
 :END:
 
-An input that the current function has not supplied internally and exposes to its caller. Identity comes from the underlying [[file:glossary.org::#term/slot][slot]] even when its public name changes. Some free arguments reached through a callback are supplied by [[file:glossary.org::#term/capture][capture]].
+An input that the current function has not supplied internally and exposes to its caller. The [[file:glossary.org::#term/slot][field path]] stays stable when its public name changes. Some free arguments reached through a callback are supplied by [[file:glossary.org::#term/capture][capture]].
 
 * Function inheritance
 :PROPERTIES:

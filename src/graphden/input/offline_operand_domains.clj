@@ -18,7 +18,11 @@
 
 
 (def ^:private registry-sequences
-  {(ids/fn-id "app.registry" :_pub-fn-changes)
+  {(ids/fn-id "app.registry" :_fork-owned-names)
+   ;; The inherited coalesce accepts nil. This particular writer always
+   ;; supplies the non-null list arm, whose physical annotation is sequence.
+   {:reader #uuid "f68fdf34-9ef1-5fb2-be3c-8f85570e72c0" :nullable? true :type [:list [:map :keyword :any]]}
+   (ids/fn-id "app.registry" :_pub-fn-changes)
    {:reader (ids/fn-id "app.registry" :_compat-old-public) :type [:list [:map :keyword :any]]}
    (ids/fn-id "app.registry" :_pub-dep-changes)
    {:reader (ids/fn-id "app.registry" :_dep-old-map) :type [:list {:name :text :version :text}]}})
@@ -52,6 +56,14 @@
                (or (types/union-members contract) [contract])))))
 
 
+(defn- registry-argument?
+  [{:keys [nullable?] domain :type} type argument]
+  (and (or (= json-sequence type (:type argument))
+           (and domain (= (if nullable? [:union :null type] type) (:type argument))
+                (= domain (types/resolve-alias type))))
+       (= (if nullable? (ids/primitive-fn-id :any) sequence-id) (:type-id argument))))
+
+
 (defn- claim
   [{:keys [definitions fns fields trusted paths by-id canonical-fields]} {:keys [fn-id slot-id ref-fn-id id] :as writer}]
   (let [definition (definitions fn-id)
@@ -72,10 +84,7 @@
         physical (if (types/map-type? type) jsonb-id sequence-id)]
     (when (and (map? spec) (uuid? ref-fn-id)
                (if canonical-fields
-                 (and (or (= json-sequence type (:type argument))
-                          (when-let [domain (:type registry-sequence)]
-                            (and (= type (:type argument)) (= domain (types/resolve-alias type)))))
-                      (= sequence-id (:type-id argument)))
+                 (registry-argument? registry-sequence type argument)
                  (fits-native-collection? type argument))
                (= physical (:type-override-fn-id writer))
                (keyword? (:ref spec)) (= parent (:fn-id argument))

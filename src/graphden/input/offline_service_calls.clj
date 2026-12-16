@@ -162,16 +162,8 @@
 
 (defn- install
   [source plan idx edits]
-  ;; Labels coexist with writers at the same address. Preserve each writer's origin.
-  (let [candidate (changes/install source plan idx (mapcat :changes edits) (keys calls) :service-input-version)
-        labels (mapcat :labels edits)
-        versions (mapv (fn [row]
-                         (ordinary/projection-version
-                           (one (filter #(= (:fn-id row) (:fn-id %)) (:fn-version source))) row)) labels)]
-    (prove! (not-any? (comp (set (map :id labels)) :id) (vals (:by-id idx))))
-    (-> candidate
-        (update-in [:additions :input-binding] into labels)
-        (update-in [:additions :input-binding-version] into versions))))
+  (let [candidate (changes/install source plan idx (mapcat :changes edits) (keys calls) :service-input-version)]
+    (changes/install-labels source candidate idx (mapcat :labels edits))))
 
 
 (defn- restore

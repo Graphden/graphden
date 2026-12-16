@@ -493,8 +493,9 @@
                          restored (history-restore/replay source install original with-schema trusted)
                          lookups (registry-versions/replay source restored original with-schema trusted)
                          verified (registry-dependencies/verify-input source lookups original with-schema trusted)
-                         published (registry-export/replay-panel source verified original with-schema trusted)]
-                     (registry-update/verify-materialization source published original with-schema trusted (:fields field-domains))))
+                         published (registry-export/replay-panel source verified original with-schema trusted)
+                         materialized (registry-update/verify-materialization source published original with-schema trusted (:fields field-domains))]
+                     (registry-versions/replay-pin source materialized original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

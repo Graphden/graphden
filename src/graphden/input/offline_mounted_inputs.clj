@@ -16,12 +16,14 @@
 (defn- install
   [source plan idx edits operations version-kind]
   (let [moves (mapcat :moves edits)
-        edited (concat (map (comp first :move) moves) (mapcat :drop moves))
+        drops (concat (mapcat :drop moves) (mapcat :drop edits))
+        edited (concat (map (comp first :move) moves) drops)
         ids (set (map :id edited))]
     (prove! (and (= (count ids) (count edited)) (not-any? (comp ids :id) (:binding source))
                  (not-any? #(some ids (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
-    (changes/install source (reduce public/relocate (shared/prune plan (mapcat :drop moves)) (map :move moves))
-                     idx (mapcat :changes edits) (keys operations) version-kind)))
+    (let [moved (reduce public/relocate (shared/prune plan drops) (map :move moves))
+          added (changes/install source moved idx (mapcat :changes edits) (keys operations) version-kind)]
+      (changes/install-labels source added idx (mapcat :labels edits)))))
 
 
 (defn- restore
@@ -40,7 +42,7 @@
       (let [current (ordinary/index-target (after cut) {})
             storage (assoc current :bindings (:by-id current))]
         (prove! (= edits (observe (ordinary/index-target (before cut) {}) cut)))
-        (doseq [row (concat (mapcat :rows (mapcat :changes edits)) (map (comp second :move) (mapcat :moves edits)))]
+        (doseq [row (concat (mapcat :labels edits) (mapcat :rows (mapcat :changes edits)) (map (comp second :move) (mapcat :moves edits)))]
           (let [stored (get-in current [:by-id (:id row)])]
             (prove! (= row (select-keys stored (keys row))))
             (inputs/validate-row! storage stored)))

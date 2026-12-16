@@ -18,3 +18,19 @@
       (is (= [row] (additions current)))
       (is (= [7] (mapv :change-revision (additions history))))
       (is (not (contains? (first (additions history)) :org-id))))))
+
+
+(deftest a-label-and-an-existing-writer-can-share-an-address
+  (let [[owner field writer] (repeatedly 3 random-uuid)
+        source {:fn-version [{:id (random-uuid) :branch-id (random-uuid) :fn-id owner
+                              :change-id (random-uuid) :change-revision 8}]}
+        label {:id (random-uuid) :fn-id owner :scope-path [] :target-path [field]
+               :public-name "resolved-version" :value-present false}
+        plan {:mapping {:binding-origins {[[owner []] [field]] writer}}
+              :additions {:input-binding [] :input-binding-version []}}
+        idx {:by-id {writer {:id writer}}}
+        installed (changes/install-labels source plan idx [label])]
+    (is (= (:mapping plan) (:mapping installed)))
+    (is (= [label] (get-in installed [:additions :input-binding])))
+    (is (= 8 (get-in installed [:additions :input-binding-version 0 :change-revision])))
+    (is (thrown? clojure.lang.ExceptionInfo (changes/install-labels source plan idx [(assoc label :id writer)])))))

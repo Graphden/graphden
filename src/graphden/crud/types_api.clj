@@ -706,24 +706,28 @@
         target-name (:name (get fn-by-id target-id))
         paths (ns-path/path-map (:namespaces graph))
         links (refs/edges graph)
-        roots (reachability-roots parsed ctx fn-by-id)]
+        roots (reachability-roots parsed ctx fn-by-id)
+        reachability (reachability-facts parsed graph links roots)
+        visible? (contains? fn-by-id target-id)
+        incoming (if visible?
+                   (into [] (comp (filter #(= target-id (:target-id %))) (map usage-link-facts)) links)
+                   [])
+        constraints (if visible? (mapv usage-link-facts (constraint-links target-name graph)) [])
+        ;; Shortest paths need the entire concealed graph. Only rows referenced
+        ;; by this response need to enter the graph's typed summary callbacks.
+        ids (into #{target-id} (map :fn-id)
+                  (concat incoming constraints (:roots reachability) (:path reachability)))
+        summaries (select-keys fn-by-id ids)]
     {:target-id target-id
      :target-name (some-> target-name str)
-     :visible? (contains? fn-by-id target-id)
-     ;; Summaries need identity metadata, never implementation fields from
-     ;; the concealed snapshot (including references beyond this slice).
-     :fns (update-vals fn-by-id
+     :visible? visible?
+     :fns (update-vals summaries
                        #(merge {:name nil :role nil :namespace-id nil :anonymous-hash nil}
                                (select-keys % [:id :name :role :namespace-id :anonymous-hash])))
-     :namespace-paths (select-keys paths (keep :namespace-id (vals fn-by-id)))
-     ;; Edges may point outside the visible slice. Their IDs are not facts
-     ;; an independent graph consumer is authorized to enumerate.
-     :links (into [] (comp (filter #(contains? fn-by-id (:target-id %)))
-                           (map usage-link-facts)) links)
-     :constraints (if (contains? fn-by-id target-id)
-                    (mapv usage-link-facts (constraint-links target-name graph))
-                    [])
-     :reachability (reachability-facts parsed graph links roots)}))
+     :namespace-paths (select-keys paths (keep :namespace-id (vals summaries)))
+     :links incoming
+     :constraints constraints
+     :reachability reachability}))
 
 
 (defn all-rich-types

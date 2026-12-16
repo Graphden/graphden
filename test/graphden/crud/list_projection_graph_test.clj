@@ -95,6 +95,12 @@
       (tenancy/with-org "projection-owner"
                         (let [facts (facts-fn {:target-id target} ctx conceal)]
                           (is (not (contains? (:fns facts) foreign)))
+                          (is (every? #(= target (:target-id %)) (:links facts)))
+                          (is (= (set (keys (:fns facts)))
+                                 (into #{target} (map :fn-id)
+                                       (concat (:links facts) (:constraints facts)
+                                               (get-in facts [:reachability :roots])
+                                               (get-in facts [:reachability :path])))))
                           (is (every? #(every? #{:id :name :role :namespace-id :anonymous-hash} (keys %))
                                       (vals (:fns facts))))
                           (is (not (contains? (:namespace-paths facts) denied-namespace-id)))

@@ -68,26 +68,29 @@
     (is (nil? (prove callback (assoc-in sites [1 :value-path] [:nested]))))))
 
 
-(deftest a-native-map-retains-the-invocation-cell-for-large-pure-callback-inputs
-  (let [owner (random-uuid)
-        scope [owner []]
-        native (ids/fn-id "core.hof" :map)
-        argument [(ids/slot-id native :func)]
-        abi {:base-fn-id native
-             :root-entry {:fn-id native :namespace "core.hof" :name :map
-                          :args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
-                          :return '[:list b] :effects #{}}
-             :argument-paths {:func argument :coll [(ids/slot-id native :coll)]}}
-        analysis {:scopes {[] {:signature-source abi}}}
-        reader [[owner [(random-uuid)]] [(random-uuid)]]
-        call-sites [{:target reader :parameter :item :value-path []}]
-        callback [:fn {:item [:map :keyword :any]} :any #{} :unknown]
-        prove (fn [model callable]
-                (#'ir/opaque-walk-arguments model {scope abi} [scope argument] callable [:item] call-sites))]
-    (is (= [reader] (prove analysis callback)))
-    (is (nil? (prove analysis (assoc callback 3 #{:db}))))
-    (is (nil? (prove (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
-                     callback)))))
+(deftest native-projections-retain-the-invocation-cell-for-large-pure-callback-inputs
+  (doseq [[module op slot data args result]
+          [["core.hof" :map :func :coll
+            '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
+           ["core.collections" :update-vals :f :m
+            '{:f [:fn {:value v} w :any :unknown] :m [:union :null [:map a :any]]} :any]]]
+    (let [owner (random-uuid)
+          scope [owner []]
+          native (ids/fn-id module op)
+          argument [(ids/slot-id native slot)]
+          abi {:base-fn-id native
+               :root-entry {:fn-id native :namespace module :name op :args args :return result :effects #{}}
+               :argument-paths {slot argument data [(ids/slot-id native data)]}}
+          analysis {:scopes {[] {:signature-source abi}}}
+          reader [[owner [(random-uuid)]] [(random-uuid)]]
+          call-sites [{:target reader :parameter :item :value-path []}]
+          callback [:fn {:item [:map :keyword :any]} :any #{} :unknown]
+          prove (fn [model callable]
+                  (#'ir/opaque-walk-arguments model {scope abi} [scope argument] callable [:item] call-sites))]
+      (is (= [reader] (prove analysis callback)))
+      (is (nil? (prove analysis (assoc callback 3 #{:db}))))
+      (is (nil? (prove (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
+                       callback))))))
 
 
 (deftest type-defaults-cross-only-the-checked-immediate-callback-argument

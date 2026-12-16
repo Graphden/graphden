@@ -3187,6 +3187,7 @@
              (captures/direct-unary-sites? parameters call-sites))
     (let [filter-id (ids/fn-id "core.hof" :filter)
           map-id (ids/fn-id "core.hof" :map)
+          values-id (ids/fn-id "core.collections" :update-vals)
           walk-id (ids/fn-id "core.collections" :postwalk)]
       (when (or (and (= [(ids/slot-id filter-id :pred)] path)
                      (list-domain/native? analysis scopes scope filter-id
@@ -3196,6 +3197,12 @@
                      (list-domain/native? analysis scopes scope map-id
                                           '{:func [:fn {:item a} b :any :unknown]
                                             :coll [:union :null [:list a]]} '[:list b] #{}))
+                ;; Registry entries can contain opaque resolved bindings. A pure
+                ;; value projection uses the checked argument cell for each entry.
+                (and (= [(ids/slot-id values-id :f)] path)
+                     (list-domain/native? analysis scopes scope values-id
+                                          '{:m [:union :null [:map a :any]]
+                                            :f [:fn {:value v} w :any :unknown]} :any #{}))
                 (and (= 1 (count call-sites)) (= [(ids/slot-id walk-id :f)] path)
                      (list-domain/native? analysis scopes scope walk-id
                                           '{:f [:fn {:value v} v :any :unknown] :coll :any} :any #{})))

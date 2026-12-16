@@ -290,7 +290,8 @@
                                                              (ids/fn-id "app.ui-components" :api-editor-configuration-plan)))
                queries (callback-maps/replay-query source positional with-schema
                                                    (get-in packages [:base-fn-defs :_callback-envelope-value]))
-               instances (ordinary-captures/replay-service-instances source queries original trusted)
+               sorted (ordinary-captures/replay-sort-captures source queries original trusted)
+               instances (ordinary-captures/replay-service-instances source sorted original trusted)
                usages (ordinary-captures/replay-type-usages source instances original trusted)
                validation (ordinary-captures/replay-request-validation source usages original trusted)
                forms (form-captures/replay source validation original trusted)

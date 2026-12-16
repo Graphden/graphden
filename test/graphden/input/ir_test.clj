@@ -2539,3 +2539,46 @@
     (doseq [bad [(dissoc item "nested") (assoc-in item ["nested" :n] "wrong")]]
       (is (thrown? clojure.lang.ExceptionInfo (read-one bad)))
       (is (thrown? clojure.lang.ExceptionInfo (read-list ["prefix" bad]))))))
+
+
+(deftest nullable-record-lists-check-scalar-fields-on-demand
+  (let [[owner edge field target] (repeatedly 4 random-uuid)
+        address [[owner []] [field]]
+        child [owner [edge]]
+        port [:refine :int [:and [:>= 1] [:<= 65535]]]
+        proof (fn [item]
+                (let [result [:list item]
+                      expected [:union :null result]
+                      binding {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type expected
+                               :reference {:mode :value :actual-type result}}
+                      analysis {:scopes {[] {:bindings {address binding}} [edge] {:fn-id target :signature {:return result}}}}
+                      cell {:op :invoke :scope child :target-id target :binding-id edge :type expected}]
+                  (#'ir/shallow-invocation-read analysis {address cell} {} address expected)))
+        item {:host [:union :null :text] :port [:union :null port]}]
+    (is (= [:list item] (mapped/computed-list-type (proof item))))
+    (is (nil? (proof {:nested [:list :int]})))
+    (is (nil? (proof {:rows {:value :text}})))))
+
+
+(deftest nested-native-record-requires-materialized-result-and-exact-signature
+  (let [[owner edge field] (repeatedly 3 random-uuid)
+        address [[owner []] [field]]
+        child [owner [edge]]
+        id (ids/fn-id "fixture" :batch)
+        result {:rows [:list {:id :int}]}
+        abi {:base-fn-id id :argument-paths {}
+             :root-entry {:fn-id id :namespace "fixture" :name :batch :args {} :effects #{:db}
+                          :return result :materialized-result? true}}
+        binding {:binding-id edge :expression {:kind :ref :fn-id id} :expected-type result
+                 :reference {:mode :value :actual-type result}}
+        graph {:scopes {[] {:bindings {address binding}}
+                        [edge] {:fn-id id :signature-source abi :signature {:return result}}}}
+        cell {:op :invoke :scope child :target-id id :binding-id edge :type result}
+        proof (fn [analysis native expected]
+                (#'ir/realized-native-record? analysis {address cell} {child native} address expected))
+        untrusted (update abi :root-entry dissoc :materialized-result?)]
+    (is (proof graph abi result))
+    (is (not (proof graph abi {:rows [:list {:id :text}]})))
+    (is (not (proof graph untrusted result)))
+    (is (not (proof (assoc-in graph [:scopes [edge] :signature-source] untrusted) abi result)))
+    (is (not (proof (assoc-in graph [:scopes [edge] :signature-source] untrusted) untrusted result)))))

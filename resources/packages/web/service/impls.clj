@@ -42,6 +42,6 @@
 
 (def impls
   {:_service-rows service-rows
-   :_service-instance-facts service-instance-facts
+   :_service-instance-facts {:impl service-instance-facts :materialized-result? true}
    :_temporary-service-endpoint temporary-service-endpoint
    :_addon-service-endpoint addon-service-endpoint})

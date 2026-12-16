@@ -276,6 +276,18 @@
       domain)))
 
 
+(defn- scalar-record?
+  "These checks read individual record fields without traversing nested collections."
+  [t]
+  (and (types/record-type? t)
+       (every? (fn [field]
+                 (every? (fn [arm]
+                           (or (contains? #{:null :text :int :keyword :bool :uuid :numeric} arm)
+                               (and (types/refine-type? arm) (= :int (types/refine-base arm)))))
+                         (or (types/union-members field) [field])))
+               (vals t))))
+
+
 (defn- shallow-invocation-read
   [analysis expressions scopes [scope path :as address] expected]
   (when (= :invoke (get-in expressions [address :op]))
@@ -295,7 +307,7 @@
           ;; return nil on an empty map despite their declared list result.
           (and (= expected (:expected-type binding)) optional-element
                (or (= expected actual) (= optional-list actual))
-               (validator/shallow-type? optional-element)
+               (or (validator/shallow-type? optional-element) (scalar-record? optional-element))
                (validatable-type? expected))
           (cond-> (mapped-records/->ComputedElements optional-element)
             (or (= expected actual) (collection-results/empty-map-sequence-result? analysis scopes source))
@@ -1616,11 +1628,22 @@
       source)))
 
 
+(defn- realized-native-record?
+  "Only a native implementation declaring a fully materialized result
+   can authorize traversal of its nested collections here."
+  [analysis expressions scopes address expected]
+  (let [producer (list-domain/value-scope analysis expressions address)
+        {:keys [fn-id args return effects materialized-result?]} (get-in scopes [producer :root-entry])]
+    (and producer (true? materialized-result?) (= expected return) (validatable-record? expected)
+         (list-domain/native? analysis scopes producer fn-id args return effects))))
+
+
 (defn- computed-native-record?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
              (types/record-type? expected-type)
-             (obligations/materializable-record? (update-vals expected-type types/strip-null)))
+             (or (obligations/materializable-record? (update-vals expected-type types/strip-null))
+                 (realized-native-record? analysis expressions scopes address expected-type)))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
       (let [[scope] address
             {:keys [target-id type]} (get expressions address)

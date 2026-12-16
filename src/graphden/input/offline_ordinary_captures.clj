@@ -665,6 +665,23 @@
                   compile/compile-stored public-claim))
 
 
+(defn replay-sort-captures
+  "A sort key can capture an outer reference while receiving its item
+   from the native sort. Rejoin the shared argument at the outer writer."
+  [source plan history trusted]
+  (let [sort-id (ids/fn-id "core.hof" :sort-by)
+        key-field (ids/slot-id sort-id :key-fn)
+        sorters (into #{} (keep #(when (= [sort-id] (:parent-ids %)) (:id %))) (:fn source))]
+    (replay-writers source plan history trusted
+                    #(and (sorters (:fn-id %)) (:ref-fn-id %) (nil? (:type-override-fn-id %)))
+                    (fn [graph {:keys [callbacks uses]}]
+                      (let [[[owner field target edge]] callbacks
+                            row (get-in graph [:binding-by-fn-slot [owner field]])]
+                        (and (= 1 (count callbacks)) (sorters owner) (= key-field field)
+                             (= edge (first uses) (:id row)) (= target (:ref-fn-id row)))))
+                    compile/compile-stored public-claim)))
+
+
 (defn replay-service-instances
   "Restore the service ID readers inside the original mounted request handler."
   [source plan history trusted]

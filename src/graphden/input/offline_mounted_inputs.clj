@@ -53,7 +53,7 @@
 
 
 (defn- restore
-  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions]}]
+  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions verify-analysis]}]
   (let [idx (ordinary/index-target source plan)
         owners (merge operations companions)
         birth (one (set (map births (keys owners))))
@@ -79,6 +79,7 @@
           (let [context (view/collect-frozen id current)
                 parts (when partitions (partitions id context))
                 a (:analysis (compile/compile-stored (cond-> context parts (assoc ::routes/partitions parts)) id trusted))]
+            (when verify-analysis (verify-analysis current (graph cut) uses original id a))
             (prove! (and (= :checked (:status a))
                          (or (not (owners id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]

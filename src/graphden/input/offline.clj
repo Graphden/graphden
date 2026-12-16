@@ -23,6 +23,7 @@
     [graphden.input.offline-delete-guards :as delete-guards]
     [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-execution-items :as execution-items]
+    [graphden.input.offline-execution-results :as execution-results]
     [graphden.input.offline-export-list-inputs :as export-list-inputs]
     [graphden.input.offline-filter-predicates :as filter-predicates]
     [graphden.input.offline-form-captures :as form-captures]
@@ -510,8 +511,9 @@
                          failures (recent-failures/replay source listed original with-schema trusted)
                          traces (mcp-trace/replay source failures original with-schema trusted field-domains)
                          descriptors (descriptor-state/replay source traces original with-schema trusted)
-                         resolved (registry-remote/replay source descriptors original with-schema trusted)]
-                     (theme-create/replay-presence source resolved original with-schema trusted)))
+                         resolved (registry-remote/replay source descriptors original with-schema trusted)
+                         forms (theme-create/replay-presence source resolved original with-schema trusted)]
+                     (execution-results/replay source forms original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

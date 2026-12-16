@@ -2675,3 +2675,21 @@
     (is (not (refine? {:items '() :name "Example"})))
     (is (not (refine? {:items []})))
     (is (not (#'ir/empty-vector-fields? {:items [] :name 42} (assoc actual :name :int) expected)))))
+
+
+(deftest constant-record-keeps-its-checked-empty-vector-read
+  (let [scope [(random-uuid) []]
+        address [scope [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
+        actual {:name :text :items [:list :any]}
+        declared {:name :text :items [:list {:id :uuid}]}
+        check (fn [value result]
+                (let [binding {:binding-id (random-uuid) :expression {:kind :value :value value}
+                               :reference {:mode :literal :actual-type actual}}
+                      node {:bindings {address binding} :signature {:return result}}]
+                  (#'ir/constant-record-type {:scopes {[] node}}
+                                             {address {:op :literal :value value :type actual}} {} address)))]
+    (with-redefs [list-domain/native? (constantly true)]
+      (is (= actual (check {:name "A" :items []} declared)))
+      (is (nil? (check {:name "A" :items ["invalid"]} declared)))
+      (is (nil? (check {:name "A" :items []} (assoc declared :name :int))))
+      (is (nil? (check {:name "A" :items []} (assoc declared :items :text)))))))

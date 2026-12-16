@@ -11,6 +11,7 @@
     [graphden.input.offline-ambient-methods :as ambient]
     [graphden.input.offline-execution-inputs :as execution-inputs]
     [graphden.input.offline-form-captures :as form-captures]
+    [graphden.input.offline-group-domains :as group-domains]
     [graphden.input.offline-guarded-parser :as guarded]
     [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-layout-domains :as layout-domains]
@@ -542,7 +543,8 @@
                (let [current (migration/target-snapshot (select-keys source kinds)
                                                         (update-vals (select-keys guarded [:changes :additions]) #(select-keys % kinds)))
                      current-index (target-index current)
-                     typed (checked-plan guarded #(layout-domains/replay source guarded current current-index trusted prepared all-targets?))
+                     with-groups (checked-plan guarded #(group-domains/replay source guarded current current-index trusted all-targets?))
+                     typed (checked-plan with-groups #(layout-domains/replay source with-groups current current-index trusted prepared all-targets?))
                      restored (checked-plan typed #(elements/replay source typed history current current-index trusted all-targets?))
                      methods (checked-plan restored #(ambient/replay source restored history current-index trusted prepared))
                      pages (checked-plan methods #(rendered-page/replay source methods history trusted))

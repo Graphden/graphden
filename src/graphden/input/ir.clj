@@ -468,22 +468,6 @@
        (= source (subvec path 0 (count source)))))
 
 
-(defn- constant-record-type
-  [analysis expressions scopes [scope path :as operand]]
-  (let [constant (ids/fn-id "core.logic" :const)
-        {:keys [op value type]} (get expressions operand)
-        node (get-in analysis [:scopes (second scope)])
-        binding (get-in node [:bindings operand])]
-    (when (and (= [(ids/slot-id constant :value)] path)
-               (list-domain/native? analysis scopes scope constant '{:value a} 'a #{})
-               (= :literal op) (map? value) (uuid? (:binding-id binding))
-               (= {:kind :value :value value} (:expression binding))
-               (= :literal (get-in binding [:reference :mode]))
-               (= type (literals/classify-literal value)
-                  (get-in binding [:reference :actual-type]) (get-in node [:signature :return])))
-      type)))
-
-
 (defn- empty-vector-fields?
   "Empty literal vectors carry no element evidence. Only refine those
    fields, leaving the full expected record validator on the consuming read."
@@ -495,6 +479,27 @@
                      (and (= [:list :any] type) (types/list-type? (expected field))
                           (vector? (value field)) (empty? (value field)))))
                actual)))
+
+
+(defn- constant-record-type
+  [analysis expressions scopes [scope path :as operand]]
+  (let [constant (ids/fn-id "core.logic" :const)
+        {:keys [op value type]} (get expressions operand)
+        node (get-in analysis [:scopes (second scope)])
+        binding (get-in node [:bindings operand])
+        declared (get-in node [:signature :return])]
+    (when (and (= [(ids/slot-id constant :value)] path)
+               (list-domain/native? analysis scopes scope constant '{:value a} 'a #{})
+               (= :literal op) (map? value) (uuid? (:binding-id binding))
+               (= {:kind :value :value value} (:expression binding))
+               (= :literal (get-in binding [:reference :mode]))
+               (= type (literals/classify-literal value) (get-in binding [:reference :actual-type]))
+               (or (= type declared)
+                   (and (validatable-record? declared)
+                        (some (fn [[k t]] (and (= [:list :any] t) (not= t (declared k))
+                                               (vector? (value k)) (empty? (value k)))) type)
+                        (empty-vector-fields? value type declared))))
+      type)))
 
 
 (defn- stored-record-literal-read-type

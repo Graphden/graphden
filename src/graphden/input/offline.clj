@@ -88,6 +88,7 @@
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-export :as registry-export]
     [graphden.input.offline-registry-remote :as registry-remote]
+    [graphden.input.offline-retry :as retry]
     [graphden.input.offline-registry-mirror :as registry-mirror]
     [graphden.input.offline-registry-hub :as registry-hub]
     [graphden.input.offline-registry-import :as registry-import]
@@ -523,8 +524,10 @@
                          items (inheritance-command/verify-item source branches original with-schema trusted)
                          approvals (approval-report/replay source items original with-schema trusted)
                          filtered-ns (namespace-filter/replay source approvals original with-schema trusted)
-                         render (form-render/replay source filtered-ns original with-schema trusted)]
-                     (http-inputs/replay source render original with-schema trusted)))
+                         render (form-render/replay source filtered-ns original with-schema trusted)
+                         http (http-inputs/replay source render original with-schema trusted)
+                         previews (inheritance-command/verify-previews source http original with-schema trusted)]
+                     (retry/replay source previews original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
@@ -596,6 +599,7 @@
                  (into #{} (filter (comp parent-changes :id)) (concat (:fn source) (get-in plan [:changes :fn]))))
         origins (get-in plan [:mapping :return-type-origins])
         nullaries (get-in plan [:mapping :inferred-nullary-handlers] #{})
+        retry-step (retry/verified-step source plan)
         request-handler (inspector-lint-routes/verified-request-handler source plan)
         owner (case entity :fn :id :fn-version :fn-id)
         return-ids (case entity
@@ -605,7 +609,7 @@
             (cond-> (assoc (select-keys row [:id :constraint]) :input-type-fn-id (:input-type-fn-id row))
               (contains? proved row) (assoc :parent-ids (:parent-ids row))
               (return-ids (:id row)) (assoc :return-type-fn-id (:return-type-fn-id row))
-              (or (nullaries (owner row)) (= request-handler (owner row))) (assoc :lambda-params (:lambda-params row)))) rows)))
+              (or (nullaries (owner row)) (= retry-step (owner row)) (= request-handler (owner row))) (assoc :lambda-params (:lambda-params row)))) rows)))
 
 
 (defn- write-changes!

@@ -1401,6 +1401,20 @@
         expected))))
 
 
+(defn- projected-nullary?
+  "A projected callback can have a more precise checked result than the
+   declared function port through which it was supplied."
+  [analysis expressions closures address expected]
+  (let [[[_ via] _ :as source] (get-in expressions [address :source])
+        {:keys [mode actual-type callable-type capture-resolved?]} (get-in analysis [:scopes via :bindings source :reference])]
+    (and (= :closure (get-in expressions [source :op]))
+         (= :graph-callable mode) capture-resolved?
+         (= [] (get-in closures [source :parameters]))
+         (= actual-type callable-type)
+         (types/fn-type? expected) (empty? (types/fn-args expected))
+         (reference/checked-closure-subtype? callable-type expected false))))
+
+
 (defn- read-validator
   [analysis expressions scopes closures {:keys [address kind trigger expected-type additional-types]}]
   (let [op (get-in expressions [address :op])
@@ -1414,6 +1428,8 @@
                             (= expected-type (:type closure))
                             (= (types/set-predicate-signature expected-type) (:type closure))
                             (reference/same-unary-contract? expected-type (:type closure))
+                            (and (= :read op) (empty? additional-types)
+                                 (projected-nullary? analysis expressions closures address expected-type))
                             (when (and (= :read op) (= 1 (count additional-types)))
                               (when-let [source (hof/projected-call analysis address (:type closure) expected-type)]
                                 (identical? closure (get closures source)))))

@@ -53,15 +53,16 @@
 
 
 (defn- restore
-  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions verify-analysis prepare collect]}]
+  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions verify-analysis prepare collect callbacks]}]
   (let [idx (ordinary/index-target source plan)
         owners (merge operations companions)
-        birth (one (set (map births (keys owners))))
+        declarations (merge owners callbacks)
+        birth (one (set (map births (keys declarations))))
         uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                (get-in source [:branch 0 :id]))
         observe (fn [t cut] (observe-at t (graph cut) uses original trusted))
         edits (observe idx latest)
-        candidate (install source plan idx edits owners version-kind)
+        candidate (install source plan idx edits declarations version-kind)
         before (revisions/structured-target-at source plan)
         after (revisions/structured-target-at source candidate)]
     (prove! (contains? cuts birth))
@@ -82,6 +83,10 @@
                 frozen (or (:context prepared) context)
                 a (:analysis (compile/compile-stored (cond-> frozen parts (assoc ::routes/partitions parts))
                                                      id (or (:trusted prepared) trusted)))]
+            (doseq [[callback-id params] callbacks]
+              (prove! (= params (one (for [[[_ via] _ :as address] (keys (:closures a))
+                                            :when (= callback-id (get-in a [:scopes via :bindings address :expression :fn-id]))]
+                                        (get-in a [:closures address :parameters]))))))
             (when verify-analysis (verify-analysis current (graph cut) uses original id a))
             (prove! (and (= :checked (:status a))
                          (or (not (owners id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))

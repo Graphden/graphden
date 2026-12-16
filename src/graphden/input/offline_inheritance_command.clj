@@ -7,6 +7,7 @@
     [graphden.input.offline-reader-paths :as paths :refer [prove! one alias-source slot local-row original-reads project]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.stored-route-scopes :as partitions]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -240,4 +241,65 @@
                   (contains? #{"input" "types" "compile"} (some-> e ex-data :type namespace)))
             plan
             (throw e))))
+      plan)))
+
+
+(def ^:private previews
+  {(parser :_inheritance-preview) (parser :_inheritance-command)
+   (ids/fn-id "app.editor" :_inheritance-intent-preview) (ids/fn-id "app.editor" :_inheritance-intent-command)})
+
+
+(defn- check-preview
+  [idx graph uses original owner analysis]
+  (let [ports (get-in analysis [:public-input :routes])
+        writer (local-row idx owner (slot idx owner "command"))
+        expected (get previews owner)
+        links (into {} (map (juxt :from :source)) (:projections analysis))
+        reads (original #(:readers (routes/supplied-reader-ownership graph owner :request)))
+        command [[owner [(:id writer)]] [(slot idx expected "request")]]
+        request [[owner []] [(slot idx owner "request")]]]
+    (prove! (and (= expected (:ref-fn-id writer))
+                 (= command (:address (ports [:command :request])))
+                 (= request (:address (ports [:request])))
+                 (= {command 3 request 1} (frequencies (map (partial paths/terminal links uses owner) reads)))
+                 (every? (fn [[path r]]
+                           (or (not= :input-field (:kind r))
+                               (= :request (first path))
+                               (= [:command :request] (take 2 path)))) ports)))))
+
+
+(defn verify-previews
+  "Both request paths are supplied by the stored adapter. Check the original
+   model reader and the three parser readers in each unchanged or edited cut."
+  [source plan {:keys [births graph cuts]} original trusted]
+  (let [issues (set (for [id (keys previews)] {:code :rename-projection-required :entity :fn :id id}))
+        birth (get births (first (keys previews)))]
+    (if (and birth graph (contains? cuts birth) (every? #(= birth (births %)) (keys previews))
+             (every? (set (:exceptions plan)) issues))
+      (try
+        (let [at (revisions/structured-target-at source plan)
+              appends (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+              cache (volatile! {})]
+          (doseq [cut (subseq cuts >= birth)]
+            (let [idx (ordinary/index-target (at cut) {})
+                  uses (scoped/list-uses source (:by-id idx) appends (get-in source [:branch 0 :id]))]
+              (doseq [id (keys previews)]
+                (let [ctx (view/collect-frozen id idx)
+                      snapshot (dissoc ctx :snapshot-id)
+                      [previous cached] (get @cache id)
+                      parts (partitions/command-partitions ctx id)]
+                  (prove! (seq parts))
+                  (let [analysis (if (= snapshot previous)
+                                   cached
+                                   (:analysis (compile/compile-stored (assoc ctx ::partitions/partitions parts) id trusted)))]
+                    (prove! (= :checked (:status analysis)))
+                    (check-preview idx (graph cut) uses original id analysis)
+                    (vswap! cache assoc id [snapshot (select-keys analysis [:status :public-input :projections])]))))))
+          (update plan :exceptions #(filterv (complement issues) %)))
+        (catch clojure.lang.ExceptionInfo error
+          (if (or (= ::paths/unsupported (:type (ex-data error)))
+                  (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                             (some-> error ex-data :type namespace)))
+            plan
+            (throw error))))
       plan)))

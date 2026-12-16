@@ -17,6 +17,7 @@
     [graphden.input.mcp-upsert-guard :as mcp-guard]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.registry-import-memo :as registry-import]
+    [graphden.input.retry-memo :as retry]
     [graphden.input.runtime :as input]
     [graphden.input.secret-list-memo :as secret-list]
     [graphden.input.test-run-memo :as test-run]
@@ -337,7 +338,7 @@
                 (ir/reject! :guarded-branch-sharing-required {:address address}))))
         _ (when-let [address (mcp-request/decoded-bundle-mismatch plan analysis)]
             (ir/reject! :decoded-bundle-program-required {:address address}))
-        leaf-reads (secret-list/reads plan analysis)
+        leaf-reads (merge (secret-list/reads plan analysis) (retry/reads plan analysis))
         test-runs (test-run/reads plan analysis)
         registry-reads (registry-version-read-scopes plan analysis)
         form-registry-reads (form-registry-read-scopes plan analysis)

@@ -14,6 +14,7 @@
     [graphden.input.generic-runtime :as generic]
     [graphden.input.hof-contracts :as hof]
     [graphden.input.host-callable :as host]
+    [graphden.input.layout-reads :as layout-reads]
     [graphden.input.lazy-list-abi :as lazy-list]
     [graphden.input.legacy-lookup-reads :as legacy-lookups]
     [graphden.input.list-builder :as lists]
@@ -1457,6 +1458,7 @@
                           (when (validatable-type? type) type)))
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
+                            (layout-reads/read-type analysis expressions scopes address expected-type)
                             (when (and (= :invoke op) (validatable-type? expected-type))
                               (preview/read-type analysis expressions scopes address expected-type))
                             (when (types/record-type? expected-type)

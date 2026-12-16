@@ -55,6 +55,7 @@
     [graphden.input.offline-install-step :as install-step]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
+    [graphden.input.offline-layout-pipeline :as layout-pipeline]
     [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
     [graphden.input.offline-list-reprs :as list-reprs]
     [graphden.input.offline-list-returns :as list-returns]
@@ -532,8 +533,9 @@
                          previews (inheritance-command/verify-previews source http original with-schema trusted)
                          retried (retry/replay source previews original with-schema trusted)
                          saved (view-save/replay source retried original with-schema trusted)
-                         reported (feedback/replay source saved original with-schema trusted)]
-                     (candidate-effects/replay source reported original with-schema trusted)))
+                         reported (feedback/replay source saved original with-schema trusted)
+                         candidates (candidate-effects/replay source reported original with-schema trusted)]
+                     (layout-pipeline/replay source candidates original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

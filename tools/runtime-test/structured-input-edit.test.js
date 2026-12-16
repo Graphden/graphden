@@ -29,6 +29,7 @@ async function run() {
     openFnPicker: config => { picker = config; },
     openInlineEditPopover: config => { popover = config; },
     authFetch: async (url, {body}) => {
+      assert.equal(ctx.gdInputWritePending(), url === '/apply');
       requests.push([url, JSON.parse(body)]);
       if (url === '/preview' && previewError) {
         return {ok: false, json: async () => ({ok: false, error: 'Reference is incompatible'})};
@@ -71,7 +72,15 @@ async function run() {
   assert.deepEqual(requests.splice(0), [['/preview', bind]]);
   previewError = false;
   await popover.doSave(control, {isConnected: true});
+  assert.equal(ctx.gdInputWritePending(), false);
   assert.deepEqual(requests, [['/preview', bind], ['/apply', {...bind, 'expected-state': 'preview'}]]);
+  const send = ctx.authFetch;
+  ctx.authFetch = (url, options) => {
+    if (url === '/apply') throw new Error('Write interrupted');
+    return send(url, options);
+  };
+  await assert.rejects(() => popover.doSave(control, {isConnected: true}), /Write interrupted/);
+  assert.equal(ctx.gdInputWritePending(), false);
 }
 
 run().catch(error => {

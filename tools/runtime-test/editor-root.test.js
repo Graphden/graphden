@@ -40,6 +40,23 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const transientRefusal = () => ({ok: false, status: 422,
   json: async () => ({ok: false, code: 'policy-refresh-required', retryable: true})});
 (async () => {
+  const editing = fixture();
+  let writing = true;
+  editing.context.gdInputWritePending = () => writing;
+  const plan = editing.window.gdEditorRoot.reload();
+  editing.requests[0].resolve(transientRefusal());
+  await flush();
+  editing.policyWaits.shift().resolve();
+  await flush();
+  assert.equal(editing.requests.length, 1, 'a pending input write delays the policy retry');
+  writing = false;
+  editing.policyWaits.shift().resolve();
+  await flush();
+  editing.reply(1, true, 'after input write');
+  await plan;
+  assert.deepEqual(editing.executed, ['after input write']);
+  editing.window.gdEditorRoot.dispose();
+
   const f = fixture();
   const first = f.window.gdEditorRoot.reload();
   f.window.gdPrefOwner = 'second';

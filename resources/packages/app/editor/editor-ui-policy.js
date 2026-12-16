@@ -41,8 +41,12 @@ window.gdReadGraphResponse = async (request, signal, current, retryResponse, max
     if (retryResponse?.(response, result) && responseRetries < maxResponseRetries
       && performance.now() < deadline) {
       responseRetries++;
-      await window.gdWaitForGraphPolicy(signal);
-      assertCurrent();
+      // A checked input write can keep the policy stale for several seconds.
+      // Let the write settle before each component retries its rejected read.
+      do {
+        await window.gdWaitForGraphPolicy(signal);
+        assertCurrent();
+      } while (globalThis.gdInputWritePending?.() && performance.now() < deadline);
       if (performance.now() < deadline) continue;
     }
     return {response, result};

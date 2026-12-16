@@ -1,3 +1,7 @@
+// Only the write phase changes the policy snapshot used by editor plans.
+let pendingInputWrites = 0;
+globalThis.gdInputWritePending = () => pendingInputWrites > 0;
+
 // Structured input actions share the inline edit popover.
 function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {
   const {fnId, isCurrent} = target;
@@ -187,7 +191,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         }
         const proposal = {...command, 'expected-state': basis};
         if (bindingId) proposal['expected-version'] = versionId;
-        return await request(applyEndpoint, proposal);
+        pendingInputWrites++;
+        try {
+          return await request(applyEndpoint, proposal);
+        } finally {
+          pendingInputWrites--;
+        }
       } finally {
         if (control) control.readOnly = !!ref || nullOption?.checked === true;
         for (const button of modeButtons) button.disabled = false;

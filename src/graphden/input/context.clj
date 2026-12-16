@@ -57,4 +57,4 @@
   (binding [types/*type-aliases-override* (atom aliases)
             types/*alias-view* aliases
             shapes/*marker-registry-override* (atom markers)]
-    (f)))
+    (types/call-with-union-cache f)))

@@ -251,14 +251,23 @@
 (declare subtype?)
 
 
-(defn make-union
-  "Smart constructor for `[:union …]`. Flattens nested unions, drops
-   duplicates, and collapses singletons (a 1-member union IS that
-   member). Result: either a non-union type or a `[:union T1 T2 …]`
-   with ≥2 distinct flattened members.
+(def ^:dynamic *type-compare-depth*
+  "Recursion-depth guard shared by `subtype?` / `unify`. Neither has a
+   structural fixpoint, so two DISTINCT mutually-recursive aliases with
+   the same outer constructor — e.g. `:tree-a = {:kids [:list :tree-a]}`
+   vs `:tree-b = {:kids [:list :tree-b]}` — recurse forever: `normalise`
+   unfolds one alias level per call and the `(= sub sup)` short-circuit
+   never fires because the names differ at every level. The cap turns
+   that StackOverflow (which would crash a `bb rebuild` sync or 500 an
+   `/api/types/compatible` call) into a clean fail-closed error. Real
+   types nest a handful of levels; the cap is far above any legit depth."
+  0)
 
-   Use this instead of building `[:union …]` literals directly so
-   the rest of the system can rely on the canonical shape."
+
+(def ^:private ^:dynamic *union-cache* nil)
+
+
+(defn- canonical-union
   [members]
   (let [flat (mapcat (fn [m] (if (union-type? m) (union-members m) [m]))
                      members)
@@ -341,6 +350,51 @@
       (= 1 (count unique)) (first unique)
       (some #{:any} unique) :any        ; :any absorbs everything
       :else (into [:union] unique))))
+
+
+(declare ^:dynamic *type-aliases-override*)
+
+
+(defn call-with-union-cache
+  "Share small canonical unions while checking an isolated input snapshot.
+   The caller binds private alias and marker registries for that snapshot."
+  [f]
+  (if (and *type-aliases-override* shapes/*marker-registry-override*)
+    (binding [*union-cache* {:aliases @*type-aliases-override*
+                             :markers (shapes/markers-snapshot)
+                             :entries (atom {})}]
+      (f))
+    (f)))
+
+
+(defn- simple-member?
+  [member]
+  (or (keyword? member)
+      (and (vector? member) (nil? (meta member)) (every? keyword? member))))
+
+
+(defn make-union
+  "Smart constructor for `[:union …]`. Flattens nested unions, drops
+   duplicates, and collapses singletons (a 1-member union IS that
+   member). Result: either a non-union type or a `[:union T1 T2 …]`
+   with ≥2 distinct flattened members.
+
+   Use this instead of building `[:union …]` literals directly so
+   the rest of the system can rely on the canonical shape."
+  [members]
+  ;; Record order, metadata and type variables can carry more information
+  ;; than equality of the cache key. Keep those on the full path, along
+  ;; with comparisons nested under the recursion guard.
+  (if (and *union-cache* (zero? *type-compare-depth*)
+           (vector? members) (<= 2 (count members) 16) (every? simple-member? members)
+           *type-aliases-override* (identical? (:aliases *union-cache*) @*type-aliases-override*)
+           shapes/*marker-registry-override* (identical? (:markers *union-cache*) (shapes/markers-snapshot)))
+    (let [entries (:entries *union-cache*)]
+      (or (get @entries members)
+          (let [result (canonical-union members)]
+            (swap! entries #(if (< (count %) 256) (assoc % members result) %))
+            result)))
+    (canonical-union members)))
 
 
 (defn strip-null
@@ -1247,19 +1301,6 @@
     (or (atom-implies? a b)
         ;; Unknown leaf shape — fall back to structural equality.
         false)))
-
-
-(def ^:dynamic *type-compare-depth*
-  "Recursion-depth guard shared by `subtype?` / `unify`. Neither has a
-   structural fixpoint, so two DISTINCT mutually-recursive aliases with
-   the same outer constructor — e.g. `:tree-a = {:kids [:list :tree-a]}`
-   vs `:tree-b = {:kids [:list :tree-b]}` — recurse forever: `normalise`
-   unfolds one alias level per call and the `(= sub sup)` short-circuit
-   never fires because the names differ at every level. The cap turns
-   that StackOverflow (which would crash a `bb rebuild` sync or 500 an
-   `/api/types/compatible` call) into a clean fail-closed error. Real
-   types nest a handful of levels; the cap is far above any legit depth."
-  0)
 
 
 (def ^:private max-type-compare-depth 512)

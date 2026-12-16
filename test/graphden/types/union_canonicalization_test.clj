@@ -2,7 +2,8 @@
   "Canonical union order, absorption and bounded per-member preprocessing."
   (:require
     [clojure.test :refer [deftest is testing]]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.core.shapes :as shapes]))
 
 
 (deftest mutually-subtyping-aliases-retain-the-first-canonical-member
@@ -63,3 +64,26 @@
     (is (= [:union :bool :int :text :uuid] result))
     (is (<= @printed 4) "Sort keys are printed at most once per distinct member")
     (is (= 4 @inspected) "Execution-variable walks do not repeat for sibling pairs")))
+
+
+(deftest snapshot-unions-follow-alias-and-marker-changes
+  (let [members [:alias :numeric]
+        calls (atom 0)
+        subtype? types/subtype?
+        check (fn [a b] (swap! calls inc) (subtype? a b))]
+    (binding [types/*type-aliases-override* (atom {:alias :int})
+              shapes/*marker-registry-override* (atom {})]
+      (with-redefs [types/subtype? check]
+        (types/call-with-union-cache
+          (fn []
+            (is (= :numeric (types/make-union members)))
+            (reset! calls 0)
+            (is (= :numeric (types/make-union members)))
+            (is (zero? @calls))
+            (binding [shapes/*marker-registry-override* (atom {:private {}})]
+              (is (= :numeric (types/make-union members)))
+              (is (pos? @calls)))
+            (swap! types/*type-aliases-override* assoc :alias :text)
+            (is (= [:union :alias :numeric] (types/make-union members))))))
+      (types/call-with-union-cache
+        #(is (= [:union :alias :numeric] (types/make-union members)))))))

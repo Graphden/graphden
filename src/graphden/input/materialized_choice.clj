@@ -22,6 +22,7 @@
 (def ^:private lookup-arguments '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any})
 (def ^:private concat-arguments {:colls [:list [:list :any]]})
 (def ^:private vector-arguments '{:coll [:list a]})
+(def ^:private map-arguments '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]})
 (def ^:private filter-arguments '{:coll [:union :null [:list a]] :pred [:fn {:item a} :bool #{} :unknown]})
 
 
@@ -95,7 +96,7 @@
                                              (or (types/primitive? t) (= [:map :text :any] t)
                                                  (and (types/refine-type? t) (types/primitive? (types/refine-base t))
                                                       (domain/shallow-element-type? (types/refine-base t)))))) %) arms)
-                      (#{:if :try :call :reduce :zipmap} construct)))
+                      (#{:if :try :call :reduce :zipmap :cond} construct)))
                (if (= address value-address)
                  (= declared-result result)
                  (let [source-binding (get-in analysis [:scopes (second (first value-address)) :bindings value-address])]
@@ -161,8 +162,7 @@
                                           (constructed? input [:list type] visited))))
                             :map (let [mapper (port child :func)
                                        element (types/list-elem type)]
-                                   (and (= '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
-                                           (:args entry))
+                                   (and (= map-arguments (:args entry))
                                         (= '[:list b] (:return entry)) (= #{} (:effects entry))
                                         (= :closure (:op (expressions mapper)))
                                         (= element (result (source-scope mapper)))
@@ -186,6 +186,11 @@
                           :sort (and (= '{:coll [:union [:list a] [:set a]]} (:args entry))
                                      (= '[:list a] (:return entry)) (= #{} (:effects entry))
                                      (domain/shallow-element-type? (types/list-elem type)))
+                          ;; core.hof/map realizes every callback before returning.
+                          :map (and (= map-arguments (:args entry)) (= '[:list b] (:return entry))
+                                    (= #{} (:effects entry)) (types/list-type? type)
+                                    (= :closure (:op (expressions (port child :func))))
+                                    (validator/shallow-type? (types/list-elem type)))
                           :filter (and (= filter-arguments (:args entry)) (= '[:list a] (:return entry))
                                        (= #{} (:effects entry)) (validator/shallow-type? (types/list-elem type)))
                           :const (next? (port child :value))

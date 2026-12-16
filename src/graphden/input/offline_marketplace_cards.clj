@@ -82,6 +82,9 @@
                      [callback aggregate] :marketplace-callback-member)))
 
 
+(def ^:private item-card (market :_mki-card))
+
+
 (defn- typed-maps
   "The storage FK erases text keys. Retain the reader's dictionary check
    on each aggregate writer, including the test's computed install counts."
@@ -93,10 +96,13 @@
                                 [(str slot-id) (str json) (str id) position [:map :text :any]])))
                       (sort-by :position (get-in index [:members input])))
         edit (fn [{:keys [constraint] :as row}]
-               (prove! (and (= receipt/tag (first constraint)) (= 1 (count (receipt/entries constraint)))
-                            (= constraint (get-in index [:fns input :constraint]))))
-               (update-in row [:constraint 1] into entries))]
-    (prove! (= (if (= live owner) 2 1) (count entries)))
+               (prove! (= constraint (get-in index [:fns input :constraint])))
+               (if (= owner item-card)
+                 (do (prove! (nil? constraint))
+                     (assoc row :constraint [receipt/tag entries]))
+                 (do (prove! (and (= receipt/tag (first constraint)) (= 1 (count (receipt/entries constraint)))))
+                     (update-in row [:constraint 1] into entries))))]
+    (prove! (= (if (#{live item-card} owner) 2 1) (count entries)))
     (-> plan
         (update-in [:additions :fn] changes/revise :id input edit)
         (update-in [:additions :fn-version] changes/revise :fn-id input edit))))
@@ -157,3 +163,48 @@
                  plan
                  (throw error)))))
       plan)))
+
+
+(defn- separate-tag-item
+  "The card and the tag callback both spell their input item. Give the
+   card writer its own field so it cannot supply the callback parameter."
+  [plan index]
+  (let [tags (market :_mki-tags)
+        input (get-in index [:fns tags :input-type-fn-id])
+        rows (get-in index [:bindings tags])
+        writer (one (filter #(= item-card (:ref-fn-id %)) rows))
+        field (one (:target-path writer))
+        slot (get-in index [:fields field])
+        member (one (filter #(= field (:slot-id %)) (get-in index [:members input])))
+        replacement (ids/slot-id tags :card)
+        move (fn [m] (prove! (= field (:slot-id m))) (assoc m :slot-id replacement))
+        redirect (fn [row]
+                   (let [k (if (= "ref" (:expression-kind row)) :target-path :projection-path)]
+                     (prove! (= [field] (row k)))
+                     (assoc row k [replacement])))]
+    (prove! (and (= "item" (:name slot)) (= [] (:scope-path writer))
+                 (= {"ref" 1 "projection" 2} (frequencies (map :expression-kind rows)))
+                 (nil? (get-in index [:fields replacement]))))
+    (reduce (fn [p {:keys [id] :as original}]
+              (prove! (= [field] (if (= id (:id writer)) (:target-path original) (:projection-path original))))
+              (-> p
+                  (update-in [:additions :input-binding] changes/revise :id id redirect)
+                  (update-in [:additions :input-binding-version] changes/revise :input-binding-id id redirect)))
+            (-> plan
+                (update-in [:additions :slot] conj (assoc slot :id replacement))
+                (update-in [:additions :fn-slot] changes/revise :id (:id member) move)
+                (update-in [:additions :fn-slot-version] changes/revise :fn-slot-id (:id member) move))
+            rows)))
+
+
+(defn replay-item
+  [source plan]
+  (if (some #(= item-card (:fn-id %)) (:binding source))
+    (let [index (ordinary/index-target source plan)]
+      (try
+        (prove! (= #{(market :marketplace-install-map) (market :marketplace-review-map) (market :_mki-rows)}
+                   (set (keep :ref-fn-id (get-in index [:bindings item-card])))))
+        (separate-tag-item (typed-maps index plan item-card) index)
+        (catch clojure.lang.ExceptionInfo e
+          (if (= ::paths/unsupported (:type (ex-data e))) plan (throw e)))))
+    plan))

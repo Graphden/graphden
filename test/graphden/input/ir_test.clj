@@ -1495,7 +1495,7 @@
         relay-proof (assoc-in nodes [[] :bindings relay]
                               {:expression {:kind :projection :scope (first invocation) :path (second invocation)}
                                :reference {:mode :projection :source invocation}})
-        deferred #(#'ir/projected-zipmap-record-type {:scopes relay-proof} % natives relay expected)
+        deferred #(#'ir/zipmap-record-read-type {:scopes relay-proof} % natives relay expected)
         payload (lazy-seq (throw (ex-info "Unexpected realization" {})))]
     (is (= expected (:type receipt)))
     (is (identical? payload (:payload (check {:name "example" :payload payload}))))
@@ -1517,6 +1517,7 @@
       (is (nil? (materialized-record/proof {:scopes consumer}
                                             (assoc inferred (address tail) {:op :supplied :type [:list domain]})
                                             natives wider-obligation))))
+    (is (= expected (#'ir/zipmap-record-read-type {:scopes nodes} lowered natives invocation expected)))
     (is (= expected (deferred projected)))
     (is (nil? (deferred (assoc-in projected [relay :nil-when-absent?] true))))
     (is (nil? (deferred (assoc projected (address tail) {:op :supplied :type [:list domain]}))))))

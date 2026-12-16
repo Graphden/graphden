@@ -1355,13 +1355,18 @@
             (assoc (mapped-records/->ComputedElements :keyword) :nullable? true)))))))
 
 
-(defn- projected-zipmap-record-type
-  "Keep a shallow check on a materialized zipmap record forwarded through stored projections."
+(defn- zipmap-record-read-type
+  "Keep the exact check on a fixed-key zipmap, directly or via a stored
+   projection. Unconstrained values and integer counts need no traversal."
   [analysis expressions scopes address expected]
-  (when (and (validatable-record? expected) (every? validator/shallow-type? (vals expected)))
-    (when-let [source (checked-projection-source analysis expressions address expected #{})]
-      (when-let [producer (list-domain/value-scope analysis expressions source)]
-        (when (zipmap/closed-record-result? analysis expressions scopes producer expected)
+  (when (and (validatable-record? expected)
+             (every? #(or (= :any %) (= [:refine :int [:>= 0]] %) (validator/shallow-type? %)) (vals expected)))
+    (let [source (if (= :invoke (get-in expressions [address :op]))
+                   address
+                   (checked-projection-source analysis expressions address expected #{}))]
+      (when-let [producer (and source (list-domain/value-scope analysis expressions source))]
+        (when (and (= expected (get-in expressions [source :type]))
+                   (zipmap/closed-record-result? analysis expressions scopes producer expected))
           expected)))))
 
 
@@ -1568,7 +1573,7 @@
                       (zipmap/literal-key-prefix-read-type analysis expressions scopes address expected-type)
                       (zipmap/closed-record-operand-type analysis expressions scopes address expected-type)
                       (when (empty? additional-types)
-                        (projected-zipmap-record-type analysis expressions scopes address expected-type))
+                        (zipmap-record-read-type analysis expressions scopes address expected-type))
                       (when (and (empty? additional-types) (types/union-type? expected-type))
                         (or (lookup-abi/zipmap-read-type analysis expressions scopes address expected-type)
                             (zipmap/direct-lookup-read-type analysis expressions scopes address expected-type)))
@@ -2943,6 +2948,11 @@
                      (list-domain/native-source? native id
                                                  '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                                                  '[:list a] #{})))
+      :reduce (let [id (ids/fn-id "core.hof" :reduce)]
+                (and (= [(ids/slot-id id :func)] path)
+                     (list-domain/native-source? native id
+                                                 '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]}
+                                                 'a #{})))
       :call (let [id (ids/fn-id "core.system" :call)]
               (and (= [(ids/slot-id id :func)] path)
                    (list-domain/native-source? native id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})))

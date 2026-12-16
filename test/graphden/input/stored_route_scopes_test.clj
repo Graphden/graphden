@@ -86,3 +86,18 @@
         (is (nil? (scopes/partitions (frozen 5) id))))
       (with-redefs [owned/owned-fn-id? (disj ids lookup)]
         (is (nil? (scopes/partitions (frozen 4) id)))))))
+
+
+(deftest marketplace-partitions-require-authorized-complete-paths
+  (let [market (partial ids/fn-id "app.marketplace")
+        route (market :api-marketplace-index)
+        query (market :_mkf-by-q)
+        edges (repeatedly 4 #(hash-map :id (random-uuid) :fn-id route :expression-kind "ref"
+                                       :scope-path [] :ref-fn-id query))
+        ctx {:bindings (into {} (map (juxt :id identity)) edges)}]
+    (with-redefs [owned/owned-fn-id? #{route}]
+      (is (nil? (scopes/partitions ctx route))))
+    (with-redefs [owned/owned-fn-id? #{route query}]
+      (is (= (set (map (comp vector :id) edges)) (scopes/partitions ctx route)))
+      (is (nil? (scopes/partitions (update ctx :bindings dissoc (:id (first edges))) route)))
+      (is (nil? (scopes/partitions (assoc-in ctx [:fns query :parent-ids] [route]) route))))))

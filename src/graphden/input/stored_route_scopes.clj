@@ -190,39 +190,45 @@
 (def ^:private usage-roots (set (map secret [:find-fn-usages :_delete-secret-usages])))
 
 
+(defn- exact-partitions
+  "Bound the reverse walk and require the complete expected occurrence counts."
+  [{:keys [bindings fns]} owner expected]
+  (let [refs (filter #(= "ref" (:expression-kind %)) (vals bindings))
+        rows (group-by :fn-id refs)
+        parents (reduce (fn [m {:keys [fn-id ref-fn-id]}] (update m ref-fn-id (fnil conj #{}) fn-id))
+                        (reduce-kv (fn [m id f] (reduce #(update %1 %2 (fnil conj #{}) id) m (:parent-ids f))) {} fns)
+                        refs)
+        relevant (loop [todo (vec (keys expected)) seen #{}]
+                   (if-let [id (peek todo)]
+                     (recur (into (pop todo) (remove seen) (parents id)) (conj seen id))
+                     seen))
+        budget (volatile! 512)
+        found (volatile! {})]
+    (letfn [(visit [id path seen]
+              (when (and (relevant id) (pos? (vswap! budget dec)))
+                (if (or (seen id) (> (count path) 64))
+                  (vreset! budget 0)
+                  (let [seen (conj seen id)]
+                    (when (expected id) (vswap! found assoc path id))
+                    (doseq [parent (get-in fns [id :parent-ids])] (visit parent path seen))
+                    (doseq [row (rows id)]
+                      (visit (:ref-fn-id row) (conj (into path (input-rows/uuid-path (:scope-path row))) (:id row)) seen))))))]
+      (visit owner [] #{})
+      (when (and (pos? @budget) (= expected (frequencies (vals @found)))
+                 (every? (fn [[path id]] (= id (get-in bindings [(peek path) :ref-fn-id]))) @found))
+        (set (keys @found))))))
+
+
 (defn cleanup-partitions
   "Bound each reverse list lookup and each cleanup phase independently.
    Only follow paths to these three declarations, including inherited uses."
-  [{:keys [bindings fns]} owner]
+  [ctx owner]
   (when (or (usage-roots owner) (#{secret-data secret-handler secret-route} owner))
     (let [lookup (secret :_find-fn-usages-li-bindings)
           apply-id (secret :_delete-secret-apply)
           storage (secret :_delete-secret-apply-do-storage-cleanup)
-          expected (if (usage-roots owner) {lookup 4} {lookup 4 apply-id 1 storage 1})
-          refs (filter #(= "ref" (:expression-kind %)) (vals bindings))
-          rows (group-by :fn-id refs)
-          parents (reduce (fn [m {:keys [fn-id ref-fn-id]}] (update m ref-fn-id (fnil conj #{}) fn-id))
-                          (reduce-kv (fn [m id f] (reduce #(update %1 %2 (fnil conj #{}) id) m (:parent-ids f))) {} fns)
-                          refs)
-          relevant (loop [todo (vec (keys expected)) seen #{}]
-                     (if-let [id (peek todo)]
-                       (recur (into (pop todo) (remove seen) (parents id)) (conj seen id))
-                       seen))
-          budget (volatile! 512)
-          found (volatile! {})]
-      (letfn [(visit [id path seen]
-                (when (and (relevant id) (pos? (vswap! budget dec)))
-                  (if (or (seen id) (> (count path) 64))
-                    (vreset! budget 0)
-                    (let [seen (conj seen id)]
-                      (when (expected id) (vswap! found assoc path id))
-                      (doseq [parent (get-in fns [id :parent-ids])] (visit parent path seen))
-                      (doseq [row (rows id)]
-                        (visit (:ref-fn-id row) (conj (into path (input-rows/uuid-path (:scope-path row))) (:id row)) seen))))))]
-        (visit owner [] #{})
-        (when (and (pos? @budget) (= expected (frequencies (vals @found)))
-                   (every? (fn [[path id]] (= id (get-in bindings [(peek path) :ref-fn-id]))) @found))
-          (set (keys @found)))))))
+          expected (if (usage-roots owner) {lookup 4} {lookup 4 apply-id 1 storage 1})]
+      (exact-partitions ctx owner expected))))
 
 
 (defn- owned-cleanup-partitions
@@ -273,6 +279,26 @@
     (filter-partitions ctx owner)))
 
 
+(def ^:private market (partial ids/fn-id "app.marketplace"))
+
+
+(def ^:private market-paths
+  (let [query (market :_mkf-by-q)
+        item {(market :marketplace-item-root) 1 (market :_mki-rows) 29}]
+    (into {(market :api-marketplace-index) {query 4}
+           (market :partial-marketplace) {query 8}}
+          (map #(vector (market %) item))
+          [:partial-marketplace-item :api-marketplace-install :api-marketplace-apply
+           :api-marketplace-review :api-marketplace-review-delete :api-marketplace-listing])))
+
+
+(defn- market-partitions
+  [ctx owner]
+  (when-let [expected (market-paths owner)]
+    (when (every? package/known? (cons owner (keys expected)))
+      (exact-partitions ctx owner expected))))
+
+
 (defn partitions
   "Keep the normal analysis bound for each authenticated method or tool occurrence."
   [ctx owner]
@@ -286,4 +312,5 @@
         (when (and (command-roots owner) (package/known? owner) (package/known? single-command))
           (command-partitions ctx owner))
         (owned-cleanup-partitions ctx owner)
-        (owned-filter-partitions ctx owner))))
+        (owned-filter-partitions ctx owner)
+        (market-partitions ctx owner))))

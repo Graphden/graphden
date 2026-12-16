@@ -21,6 +21,7 @@
     [graphden.input.text-record :as text-record]
     [graphden.input.stored-implementations :as stored]
     [graphden.input.stored-inheritance-program :as inheritance-program]
+    [graphden.input.stored-marketplace :as marketplace]
     [graphden.input.stored-reference-program :as reference-program]
     [graphden.input.stored-request-program :as request-program]
     [graphden.input.stored-route-scopes :as route-scopes]
@@ -194,7 +195,8 @@
   (let [trusted (stored/boot-native-roots base-implementations frozen)
         partitions (route-scopes/partitions frozen owner)
         reused (prepare-form frozen owner trusted)
-        prepared (or reused (inheritance-program/prepare frozen owner trusted compile-stored)
+        prepared (or reused (when partitions (marketplace/prepare frozen owner trusted compile-stored))
+                     (inheritance-program/prepare frozen owner trusted compile-stored)
                      (request-program/prepare frozen owner trusted compile-stored-frame)
                      {:context frozen :trusted trusted})
         references (reference-program/prepare (:context prepared) owner (:trusted prepared) compile-stored-frame)

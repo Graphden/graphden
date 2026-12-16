@@ -67,3 +67,29 @@
       (is (= [expected] (:input-binding changes)))
       (is (= [(assoc version :scope-path [edge] :target-path [port])] (:input-binding-version changes)))
       (is (thrown? clojure.lang.ExceptionInfo (relocate (update-in plan [:additions :input-binding-version] conj version)))))))
+
+
+(deftest tag-callback-and-card-have-independent-item-identities
+  (let [tags (ids/fn-id "app.marketplace" :_mki-tags)
+        card (ids/fn-id "app.marketplace" :_mki-card)
+        [input field] (repeatedly 2 random-uuid)
+        member {:id (random-uuid) :fn-id input :slot-id field :position 3}
+        writer {:id (random-uuid) :expression-kind "ref" :scope-path [] :target-path [field] :ref-fn-id card}
+        projection #(hash-map :id (random-uuid) :expression-kind "projection"
+                              :scope-path [(random-uuid)] :target-path [(random-uuid)] :projection-path [field])
+        rows [writer (projection) (projection)]
+        index {:fns {tags {:input-type-fn-id input}} :members {input [member]}
+               :fields {field {:id field :name "item"}} :bindings {tags rows}}
+        plan {:additions {:fn-slot [member] :fn-slot-version [(assoc member :fn-slot-id (:id member))]
+                          :input-binding rows :input-binding-version (mapv #(assoc % :input-binding-id (:id %)) rows)}}
+        edited (:additions (#'cards/separate-tag-item plan index))
+        new-field (get-in edited [:fn-slot 0 :slot-id])]
+    (is (not= field new-field))
+    (is (= new-field (get-in edited [:fn-slot-version 0 :slot-id])))
+    (is (= "item" (:name (first (:slot edited)))))
+    (doseq [kind [:input-binding :input-binding-version]]
+      (is (= (mapv :id rows) (mapv :id (edited kind))))
+      (is (= [new-field] (get-in edited [kind 0 :target-path])))
+      (is (= [[new-field] [new-field]] (mapv :projection-path (rest (edited kind))))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (#'cards/separate-tag-item plan (assoc-in index [:bindings tags 1 :projection-path] [(random-uuid)]))))))

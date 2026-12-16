@@ -322,6 +322,27 @@ function racingRoutes(ctxRef, typesBody) {
 
   {
     let finishTypes;
+    let reads = 0;
+    const sub = {fns: [{id: 'f1'}], bindings: [], slots: [], 'fn-slots': [], 'list-items': []};
+    const b = boot({routes: url => {
+      if (url === '/api/types') return new Promise(resolve => { finishTypes = resolve; });
+      if (url.includes('scope=subtree')) { reads++; return json(sub); }
+      return json(TREE);
+    }});
+    b.ctx.location.hash = '';
+    vm.runInContext('graphData = {fns: [], bindings: []}', b.ctx);
+    await b.ctx.ensureSubtreeFor('f1');
+    const refresh = b.ctx.loadGraphData();
+    await new Promise(resolve => setImmediate(resolve));
+    assert(reads === 2, 'selected subtree refresh starts before the type registry finishes');
+    assert(!b.ctx.graphTypesReady() && !b.ctx.gdGraphEditsReady() && Object.values(b.surfaces).every(el => el.inert), 'parallel subtree load keeps edits locked');
+    finishTypes(json({fresh: true}));
+    await refresh;
+    assert(b.ctx.graphTypesReady() && reads === 2, 'one subtree read completes the new generation');
+  }
+
+  {
+    let finishTypes;
     const sub = {fns: [{id: 'f1'}], bindings: [], slots: [], 'fn-slots': [], 'list-items': []};
     const b = boot({routes: url => url === '/api/types'
       ? new Promise(resolve => { finishTypes = resolve; })

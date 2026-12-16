@@ -639,17 +639,15 @@ async function loadGraphData({keepExpandedTypePath} = {}) {
   resetGraphCaches();
   const typesEpoch = _subtreeResetEpoch;
   let treeResp;
-  let typeResp;
+  let typesRequest;
   try {
     // Refresh the rich-type registry alongside the tree: a mutation can
     // change a fn's INFERRED type (literal narrowing, type-override,
     // structural edits), and `richTypes` feeds every type-chip. value-kinds
     // / services are NOT re-fetched (they only change on type-create /
     // service edits, which keep using `initGraph`).
-    [treeResp, typeResp] = await Promise.all([
-      fetch(API.api_graph_entities + '?scope=tree'),
-      fetch(API.api_types).catch(() => null),
-    ]);
+    typesRequest = fetch(API.api_types).catch(() => null);
+    treeResp = await fetch(API.api_graph_entities + '?scope=tree');
   } catch (err) {
     if (authEpoch !== _graphAuthEpoch) return;
     // Surface network drops in DevTools — caller (post-mutation
@@ -662,21 +660,20 @@ async function loadGraphData({keepExpandedTypePath} = {}) {
     console.error('loadGraphData HTTP', treeResp.status, treeResp.statusText);
     return;
   }
-  // A broken types body keeps the prior richTypes rather than blanking chips.
-  const installed = await installGraphShell(await treeResp.json(), typeResp, () => {}, authEpoch, typesEpoch);
-  if (!installed) return;
-  // Re-fetch subtree for the previously-rendered fn so overlays /
-  // type-chips reflect the mutation. `renderGraph` would do this
-  // anyway, but a fresh prime here keeps any synchronous reads of
-  // `lookups` from racing on stale-empty state between this
-  // function returning and the next paint.
-  if (prevRoot) {
-    try { await ensureSubtreeFor(prevRoot); }
-    catch (err) {
-      console.error('loadGraphData subtree refresh failed', err);
-    }
+  // The selected subtree needs the new shell but does not depend on
+  // rich types. Keep edits locked until both reads finish for this generation.
+  const installed = await installGraphShell(await treeResp.json(), null, () => {}, authEpoch, typesEpoch);
+  if (!installed) {
+    await typesRequest;
+    return;
   }
-  if (authEpoch !== _graphAuthEpoch) return;
+  await Promise.all([
+    typesRequest.then(resp => installGraphTypes(resp, () => {}, authEpoch, typesEpoch)),
+    prevRoot && ensureSubtreeFor(prevRoot).catch(err => {
+      console.error('loadGraphData subtree refresh failed', err);
+    }),
+  ]);
+  if (authEpoch !== _graphAuthEpoch || typesEpoch !== _subtreeResetEpoch) return;
   if (keepExpanded.length > 0 && prevRoot === selectedFnId && prevRoot === _subtreeRootId) {
     for (const path of keepExpanded) expandedTypePaths.add(path);
   }

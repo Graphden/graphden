@@ -240,12 +240,84 @@
     node))
 
 
+(def ^:private fold-id (ids/fn-id "core.hof" :reduce))
+
+
+(defn- numeric-fold
+  "Reduce passes [accumulator item] to a pure step. A literal integer seed
+   is one possible accumulator, not a restriction on later numeric results."
+  [root path {:keys [signature-source configured-contract substitution bindings] :as node}]
+  (if (and (= fold-id (:base-fn-id signature-source))
+           (domain/native-source? signature-source fold-id
+                                  '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]} 'a #{}))
+    (let [scope [root path]
+          {:keys [func init coll]} (:argument-paths signature-source)
+          step [scope func]
+          seed (bindings [scope init])
+          reference (:reference (bindings step))
+          actual (:callable-type reference)
+          accumulator (variables/type-in-scope scope 'a)
+          element (variables/type-in-scope scope 'b)
+          expected [:fn {:pair [:list :any]} accumulator #{} :unknown]
+          specialized (assoc-in expected [1 :pair] [:list :numeric])]
+      (if (and (= :graph-callable (:mode reference)) (:capture-resolved? reference)
+               (types/fn-type? actual) (= [:fn {:pair [:list :numeric]} :numeric #{}] (subvec actual 0 4))
+               (= :literal (get-in seed [:reference :mode])) (number? (get-in seed [:expression :value]))
+               (#{:int :float :numeric} (get substitution accumulator))
+               (or (not (contains? substitution element)) (#{:int :float :numeric} (get substitution element)))
+               (= expected (descriptor/read-type-at configured-contract func))
+               (= accumulator (descriptor/read-type-at configured-contract init))
+               (= [:list element] (descriptor/read-type-at configured-contract coll)))
+        (-> node
+            (update :configured-contract descriptor/update-node func #(assoc % :type specialized))
+            (assoc-in [:bindings step :expected-type] specialized)
+            (update :substitution assoc accumulator :numeric element :numeric))
+        node))
+    node))
+
+
+(def ^:private invoke-id (ids/fn-id "core.system" :invoke))
+
+
+(defn- open-invocation-result
+  "When a caller supplies the unary function through a local alias, the
+   root invocation returns its result directly. Only the independent result
+   binder is open. A nested call can still be constrained by its caller."
+  [root path {:keys [signature-source configured-contract substitution bindings] :as node}]
+  (if (and (empty? path) (= invoke-id (:base-fn-id signature-source))
+           (domain/native-source? signature-source invoke-id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+           (empty? (:metadata-proofs node)))
+    (let [scope [root []]
+          {:keys [func arg]} (:argument-paths signature-source)
+          bound (bindings [scope func])
+          alias (get-in bound [:expression :path])
+          a (variables/type-in-scope scope 'a)
+          b (variables/type-in-scope scope 'b)
+          callable [:fn {:arg a} b :any :unknown]]
+      (if (and (= :projection (get-in bound [:reference :mode]))
+               (= {:kind :projection :scope scope :path alias} (:expression bound))
+               (= 1 (count alias)) (not (contains? bindings [scope alias]))
+               (= callable (descriptor/read-type-at configured-contract func)
+                  (descriptor/read-type-at configured-contract alias))
+               (= a (descriptor/read-type-at configured-contract arg))
+               (= :value (get-in bindings [[scope arg] :reference :mode]))
+               (= :numeric (get substitution a)) (not (contains? substitution b))
+               (= 3 (count (:fields configured-contract))))
+        (assoc-in node [:substitution b] :any)
+        node))
+    node))
+
+
 (defn check-graph
   "Reconcile scoped solutions, then replay directional checks against that
    common solution. This connects constructor inputs/returns and projections
    without introducing another type engine. Literal payloads stay opaque."
   [graph check-expression]
-  (let [graph (update graph :scopes #(into {} (map (fn [[path node]] [path (restore-equality-domain (:fn-id graph) path node)])) %))
+  (let [prepare (fn [[path node]]
+                  [path (->> node (restore-equality-domain (:fn-id graph) path)
+                             (numeric-fold (:fn-id graph) path)
+                             (open-invocation-result (:fn-id graph) path))])
+        graph (update graph :scopes #(into {} (map prepare) %))
         nodes (sort-by (comp (partial mapv str) key) (:scopes graph))
         initial (reduce merge-solutions {} (map (comp :substitution val) nodes))
         entries (into []

@@ -2514,6 +2514,23 @@
     (is (nil? (proof (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}) expressions)))))
 
 
+(deftest only-the-verified-loop-body-is-synchronous-under-a-worker
+  (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)
+        scope [(random-uuid) []]
+        body [(ids/slot-id id :body)]
+        entry {:fn-id id :namespace "core.concurrency" :name :loop-until-interrupted
+               :args {:body [:fn {} :any :any :unknown]} :return :null :effects #{}}
+        check (fn [native path]
+                (#'ir/synchronous-callback-argument?
+                  {:scopes {[] {:signature-source {:base-fn-id id :root-entry native :argument-paths {:body body}}}}}
+                  [scope path]))]
+    (is (check entry body))
+    (is (not (check entry [(random-uuid)])))
+    (is (not (check (assoc entry :fn-id (random-uuid)) body)))
+    (is (not (check (assoc entry :effects #{:process}) body)))
+    (is (not (check (assoc entry :name :future) body)))))
+
+
 (deftest only-the-native-fix-step-consumes-its-callback-synchronously
   (let [id (ids/fn-id "core.recursion" :fix)
         scope [(random-uuid) []]

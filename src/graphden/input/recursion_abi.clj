@@ -2,6 +2,7 @@
   "Match the native fix callback and the original readers of its two inputs."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-read-domain :as domain]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -113,11 +114,48 @@
                                  (or (= self-type type) (= raw type) (= (types/resolve (:substitution graph) raw) type))))))))))
 
 
+(defn- numeric-state-reader?
+  "Match an explicit step input projected into a numeric operand or compared
+   with an integer literal. The consumer keeps its own runtime type check."
+  [graph [[root via :as scope] path :as address] type]
+  (let [node (get-in graph [:scopes via])
+        source (:signature-source node)
+        operation (get-in source [:root-entry :name])
+        [use & more] (filter #(= address (:source %)) (:projections graph))
+        [consumer field] (:from use)
+        reader (get-in graph [:scopes (second consumer)])
+        input (descriptor/find-node (:configured-contract node) path)]
+    (and (= :input (:name input)) (= type (:type input))
+         (= path [(ids/slot-id (:fn-id node) :input)])
+         (not (contains? (:bindings node) address))
+         use (empty? more) (reads-parameter? reader consumer field address)
+         (case operation
+           :equal?
+           (let [id (ids/fn-id "core.logic" :equal?)
+                 other (get-in node [:bindings [scope [(ids/slot-id id :b)]]])]
+             (and (domain/native-source? source id '{:a a :b a} :bool #{})
+                  (= scope consumer) (= field [(ids/slot-id id :a)])
+                  (or (= type :int) (= type (variables/type-in-scope scope 'a)))
+                  (= :literal (get-in other [:reference :mode])) (integer? (get-in other [:expression :value]))))
+           (:mul :sub)
+           (let [id (ids/fn-id "core.arithmetic" operation)
+                 nums (get-in node [:bindings [scope [(ids/slot-id id :nums)]]])
+                 builder (:signature-source reader)]
+             (and (= :any type) (domain/native-source? source id {:nums [:list :numeric]} :numeric #{})
+                  (= :value (get-in nums [:reference :mode]))
+                  (= [root (conj via (:binding-id nums))] consumer)
+                  (= (:fn-id reader) (get-in nums [:expression :fn-id]))
+                  (:generated-list builder) (= field (get-in builder [:argument-paths :item-0]))
+                  (= :numeric (get-in builder [:root-entry :args :item-0]))))
+           false))))
+
+
 (defn reader?
   "A shared state field may feed multiple descendant lookups. Require the
    original field identity and a direct native state reader at every use."
   [graph [[_ via :as scope] path :as address] parameter type]
   (or (direct-reader? graph address parameter type)
+      (and (= :input parameter) (numeric-state-reader? graph address type))
       (and (= :input parameter) (= :any type) (= 1 (count path))
            (let [node (get-in graph [:scopes via])
                  field (descriptor/find-node (:configured-contract node) path)
@@ -162,7 +200,8 @@
                 (and (= :self name) (self-reader? graph expressions closures address))
                 (assoc-in result [address :type] :any)
 
-                (and (= :input name) (= :supplied op) (reader? graph address name type))
+                (and (= :input name) (= :supplied op) (reader? graph address name type)
+                     (not (numeric-state-reader? graph address type)))
                 (let [scope (first address)
                       node (get-in graph [:scopes (second scope)])
                       consumer [scope (if (stores-self? node scope) assoc-map-path lookup-path)]]

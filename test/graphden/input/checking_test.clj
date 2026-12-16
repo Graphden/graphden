@@ -153,3 +153,59 @@
     (is (= [variable [:union :null :bool]] (solve [lookup literal] graph)))
     (is (nil? (solve [literal lookup] (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)))))
     (is (nil? (solve [literal (assoc-in lookup [:reference :actual-type] :text)] graph)))))
+
+
+(defn- native-call
+  [module op args result fields]
+  (let [id (ids/fn-id module op)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))]
+    {:signature-source {:base-fn-id id :argument-paths paths
+                        :root-entry {:fn-id id :namespace module :name op :args args :return result :effects #{}}}
+     :configured-contract {:type fields
+                           :fields (mapv (fn [[name type]] {:id (ids/slot-id id name) :name name :type type}) fields)}}))
+
+
+(deftest numeric-fold-checks-the-accumulator-and-every-element
+  (let [root (random-uuid)
+        scope [root []]
+        a (variables/type-in-scope scope 'a)
+        b (variables/type-in-scope scope 'b)
+        args '{:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]}
+        call (native-call "core.hof" :reduce args 'a
+                          {:func [:fn {:pair [:list :any]} a #{} :unknown] :init a :coll [:list b]})
+        paths (get-in call [:signature-source :argument-paths])
+        step [scope (paths :func)]
+        expected [:fn {:pair [:list :numeric]} :numeric #{} :unknown]
+        node (assoc call :substitution {a :int}
+                         :bindings {step {:reference {:mode :graph-callable :capture-resolved? true :callable-type expected}}
+                                    [scope (paths :init)] {:reference {:mode :literal} :expression {:kind :value :value 0}}})
+        prepare #(#'checking/numeric-fold root [] %)]
+    (is (= {a :numeric b :numeric} (:substitution (prepare node))))
+    (is (= (assoc expected 2 a) (get-in (prepare node) [:bindings step :expected-type])))
+    (doseq [changed [(assoc-in node [:substitution b] :text)
+                     (assoc-in node [:bindings step :reference :callable-type 3] #{:db})
+                     (assoc-in node [:signature-source :base-fn-id] (random-uuid))]]
+      (is (= changed (prepare changed))))))
+
+
+(deftest only-an-unconstrained-root-invocation-can-open-its-result
+  (let [root (random-uuid)
+        scope [root []]
+        a (variables/type-in-scope scope 'a)
+        b (variables/type-in-scope scope 'b)
+        args '{:func [:fn {:arg a} b :any :unknown] :arg a}
+        callback [:fn {:arg a} b :any :unknown]
+        call (native-call "core.system" :invoke args 'b {:func callback :arg a :self callback})
+        paths (get-in call [:signature-source :argument-paths])
+        alias [(:id (last (get-in call [:configured-contract :fields])))]
+        node (assoc call :substitution {a :numeric}
+                         :bindings {[scope (paths :func)] {:reference {:mode :projection}
+                                                           :expression {:kind :projection :scope scope :path alias}}
+                                    [scope (paths :arg)] {:reference {:mode :value}}})
+        prepare #(#'checking/open-invocation-result root %1 %2)]
+    (is (= {a :numeric b :any} (:substitution (prepare [] node))))
+    (is (= node (prepare [(random-uuid)] node)))
+    (doseq [changed [(assoc-in node [:substitution b] :bool)
+                     (assoc-in node [:bindings [scope alias]] {:expression {:kind :value}})
+                     (assoc-in node [:signature-source :root-entry :effects] #{:process})]]
+      (is (= changed (prepare [] changed))))))

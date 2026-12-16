@@ -2933,6 +2933,12 @@
   (let [native (get-in analysis [:scopes (second scope) :signature-source])]
     (case (get-in native [:root-entry :name])
       :fix (recursion/step? (:root-entry native) [scope path] analysis)
+      ;; The loop consumes its body on the calling thread. Only the outer
+      ;; future owns the worker lifetime and may outlive its caller.
+      :loop-until-interrupted
+      (let [id (ids/fn-id "core.concurrency" :loop-until-interrupted)]
+        (and (= [(ids/slot-id id :body)] path)
+             (list-domain/native-source? native id {:body [:fn {} :any :any :unknown]} :null #{})))
       :try (let [id (ids/fn-id "core.system" :try)]
              (and (or (= [(ids/slot-id id :body)] path) (= [(ids/slot-id id :on-throw)] path))
                   (list-domain/native-source? native id

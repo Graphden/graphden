@@ -216,6 +216,17 @@
               (sp/query-entities storage :fn {:anonymous-hash hashes}))))))
 
 
+(defn expected-record-graph
+  "Resolve package records to writer input without reading or publishing rows."
+  [records ns-id-map]
+  (let [{:keys [fn slot fn-slot binding binding-list-item]} (group-records-by-kind records)]
+    {:fns (prep-fn-rows fn ns-id-map)
+     :slots (strip-kind slot)
+     :fn-slots (strip-kind fn-slot)
+     :bindings (strip-kind binding)
+     :list-items (strip-kind binding-list-item)}))
+
+
 (def ^:dynamic *before-write*
   "Optional guard `(fn [storage records])` run by `write-records!` on the
    parsed records BEFORE the first upsert — throw to refuse the whole
@@ -243,16 +254,8 @@
                        (fn []
                          (let [records (remap-anonymous-ids records (org-anonymous-rows-by-hash storage records))
                                _ (when-let [guard *before-write*] (guard storage records))
-                               {fns       :fn
-                                slots     :slot
-                                fn-slots  :fn-slot
-                                bindings  :binding
-                                items     :binding-list-item} (group-records-by-kind records)
-                               prepared {:fns (prep-fn-rows fns ns-id-map)
-                                         :slots (strip-kind slots)
-                                         :fn-slots (strip-kind fn-slots)
-                                         :bindings (strip-kind bindings)
-                                         :list-items (strip-kind items)}
+                               {:keys [fns slots fn-slots bindings] items :list-items :as prepared}
+                               (expected-record-graph records ns-id-map)
                                canonical-prepared (expected-source/canonical-graph storage prepared)]
                            ;; Order matters because of FK constraints:
                            ;; fn → slot (slot.type-fn-id FK)

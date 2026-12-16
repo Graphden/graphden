@@ -283,3 +283,16 @@
            (sync/type-row-alias-body {:fn-type [{:x 'a} 'a #{:db} execution]}))))
   (is (= [:fn {} :int :any :unknown]
          (sync/type-row-alias-body {:fn-type [{} :int]}))))
+
+
+(deftest recovered-returns-require-the-declared-element
+  (let [owner (random-uuid)
+        descriptor (random-uuid)
+        row {:id owner :return-type-fn-id (records/primitive-fn-id :sequence)}
+        resolve-row (fn [t]
+                      (#'sync/installed-declaration
+                        {owner {:return-type-fn-id descriptor}
+                         descriptor {:element-fn-id (records/primitive-fn-id t)}}
+                        {owner [:list :text]} {} row))]
+    (is (= descriptor (:return-type-fn-id (resolve-row :text))))
+    (is (= row (resolve-row :int)))))

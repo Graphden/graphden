@@ -97,7 +97,9 @@
   (if-let [catalog (:stock-catalog base-fns)]
     ;; The installer already published the versioned graph. Replaying package
     ;; declarations here would replace the installed bindings on restart.
-    (:fn catalog)
+    (do
+      (sync/check-installed-compositions! storage packages base-fns skip-allowlist-gate?)
+      (:fn catalog))
     (do
       (log/info "Creating fn entities...")
       (let [fns (sync/sync-fn-entities-from-packages!

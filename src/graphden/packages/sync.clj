@@ -29,8 +29,10 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.registry.interface :as registry]
+    [graphden.executor.source-contract :as source-contract]
     [graphden.input.access :as input-access]
     [graphden.input.format :as input-format]
+    [graphden.input.migration :as migration]
     [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.loader :as pkg]
@@ -39,10 +41,12 @@
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.records.slot-resolution :as slot-res]
+    [graphden.packages.records.types :as record-types]
     [graphden.packages.structured-bundle :as structured-bundle]
     [graphden.packages.type-declaration :as type-declaration]
     [graphden.packages.type-seed :as type-seed]
     [graphden.services.port-check :as port-check]
+    [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.postgres.graph-epoch :as epoch]
     [graphden.storage.protocol.config :as sp-config]
@@ -1244,6 +1248,140 @@
     (if dry-run? @plan (count leftovers))))
 
 
+(defn- composition-input
+  [packages base-fns-info]
+  (let [fn-defs (into [] (comp (remove primitive/literal-descendant?)
+                               (map #(assoc % :fn-id (records/fn-id (:namespace %) (:name %)))))
+                      (:fn-defs packages))
+        ns-id-map (or (:ns-id-map base-fns-info) {})
+        extra-name->id (or (:all-name->id base-fns-info) {})
+        ;; Hand the base-fn defs into the composed-fn sync so the slot
+        ;; resolver sees their `:args` declarations — without these,
+        ;; bindings on slots owned by base-fns wouldn't resolve.
+        extra-defs (into {}
+                         (keep (fn [[fn-name fn-def]]
+                                 (when fn-name
+                                   [fn-name (assoc fn-def :name fn-name)])))
+                         (:base-fn-defs packages))]
+    {:fn-defs fn-defs :ns-id-map ns-id-map :extra-name->id extra-name->id :extra-defs extra-defs}))
+
+
+(defn- check-compositions!
+  [storage {:keys [fn-defs extra-name->id extra-defs]} fns
+   {:keys [skip-type-check? skip-allowlist-gate?]}]
+  ;; Snapshot composed fn-defs into the in-memory rich-type registry
+  ;; so the editor's `:effects` strip and arg-type hints can resolve
+  ;; their declared shape. Two passes:
+  ;;
+  ;; 1. Seed each fn-def's declared shape (return + args + declared
+  ;;    `:effects`). Without this, `check-all-defs!` would fail to
+  ;;    resolve refs to peer fn-defs whose entries don't exist yet.
+  ;; 2. Run the full type-checker so `:effects` propagate transitively
+  ;;    through every parent + ref edge — that's what powers the
+  ;;    editor's effects-strip showing the union of every category
+  ;;    a fn-def TRANSITIVELY pulls in. Wrap in try/catch: a single
+  ;;    fn-def's type-mismatch shouldn't block server startup.
+  ;; Refinement aliases are registered earlier in `:exec/base-fns` so
+  ;; base-fn arg types (`:port`, `:user-port`, …) resolve to their
+  ;; structural form during the base-fn rich-type pass.
+  ;; Composed definitions contain bindings, not argument declarations.
+  ;; The seed adapter preserves their declared return/effects even when
+  ;; a binding cannot be read as a base-function argument specification.
+  (type-seed/seed! fn-defs)
+  ;; Type-check in dependency (topological) order: every fn-def is
+  ;; checked AFTER the parents and refs it reads, so a SINGLE sweep
+  ;; reaches the fixpoint — `check-fn-def!` always sees its
+  ;; dependencies' final rich-types, never a stale seed. This is
+  ;; what eliminates the order-dependent under-convergence a fixed
+  ;; pass count over arbitrary order suffered (a deep chain it
+  ;; couldn't propagate, leaving composed fn-defs absent or
+  ;; mis-typed). A fn-def that throws here is genuinely absent from
+  ;; the rich-type registry — the editor would miss its effect strip
+  ;; / computed return — so the per-failure detail is logged at
+  ;; DEBUG and a single summary WARN runs at the end. Per-fn-def
+  ;; WARNs were too noisy in prod startup logs (~22 baseline
+  ;; entries from `:router-result` / `:merge-in` / friends whose
+  ;; producer-of-callable shape the typchecker can't unify yet —
+  ;; runtime behaviour is correct, the editor just doesn't get a
+  ;; computed return-type for those slots). DEBUG keeps the signal
+  ;; available; the summary count makes regressions visible.
+  ;; Inline `{:parent :X :args …}` anon fn-defs appear in arg-binding
+  ;; position throughout `branches/`, `secrets/`, and `execution/`
+  ;; packages. The parser's storage-sync pass lifts each into a
+  ;; synthetic named `_anon-<hash>` fn-def — so storage / runtime
+  ;; see the expanded form — but the type-check sweep reads the
+  ;; ORIGINAL EDN, which still carries the literal map. Without
+  ;; pre-expansion the sweep classifies each inline anon as a
+  ;; record-type literal and fails 20+ bindings against slots that
+  ;; expect the parent's structural return type (eg. `:ref` against
+  ;; `[:union :null :text]`, `:string` against predicates).
+  ;;
+  ;; Run the same `expand-inline-anons-in-module` pass on the
+  ;; type-check input so the sweep sees the synthetic refs.
+  (let [{expanded-fn-defs :fn-defs :as prepared}
+        (records-parse/prepare-module fn-defs extra-name->id extra-defs)]
+    ;; Include synthetic anons, then guard callable declarations before
+    ;; the compiler can mistake a callable producer for a callback body.
+    ;; Ordinary sweep warnings and its allowlist are unchanged.
+    (type-seed/assert-callable-returns! expanded-fn-defs
+                                        (type-seed/seed! expanded-fn-defs))
+    (when-not skip-type-check?
+      ;; The sweep records its final failure set into the per-branch
+      ;; diagnostics store — key it by the branch this sync ran on
+      ;; (nil for an unversioned/base storage = default branch).
+      (let [failures (run-type-check-sweep! prepared skip-allowlist-gate?
+                                            (vs/current-branch-id storage))]
+        (certify-written-source! expanded-fn-defs failures fns))
+      ;; Port-collision scan — runs against the expanded fn-def
+      ;; set so synthetic anons that bind `:port` get inspected
+      ;; too. Logs a WARN per colliding port; doesn't fail
+      ;; bootstrap because the OS still tells the truth at
+      ;; reconcile time. Catches admin-misconfig (two web-server
+      ;; fn-defs both bound to :port 8080) BEFORE any service is
+      ;; even created — earlier than `:start-failed-at`.
+      (port-check/warn-on-collisions! expanded-fn-defs))))
+
+
+(defn- installed-declaration
+  "Account for generated inputs and recovered list returns in expected writer
+   rows. The list element must match the independent package annotation."
+  [installed returns names {:keys [id return-type-fn-id] :as row}]
+  (let [pinned (installed id)
+        input-id (migration/derived-id :input-type id)
+        result-id (:return-type-fn-id pinned)
+        descriptor (installed result-id)
+        declared (returns id)
+        [form element] (when (vector? declared) declared)]
+    (cond-> row
+      (and (= input-id (:input-type-fn-id pinned)) (contains? installed input-id))
+      (assoc :input-type-fn-id input-id)
+
+      (and (= (records/primitive-fn-id :sequence) return-type-fn-id)
+           (= :list form) (= 2 (count declared)) (keyword? element)
+           (uuid? (:element-fn-id descriptor))
+           (empty? (:parent-ids descriptor)) (nil? (:return-type-fn-id descriptor))
+           (= (:element-fn-id descriptor) (record-types/resolve-type-ref element names)))
+      (assoc :return-type-fn-id result-id))))
+
+
+(defn check-installed-compositions!
+  "Restore package types on a pinned boot. Derive structural witnesses from
+   authored declarations and deterministic input IDs, never from live bodies."
+  [storage packages {:keys [stock-catalog] :as base-fns-info} skip-allowlist-gate?]
+  (let [{:keys [fn-defs extra-name->id extra-defs] :as input} (composition-input packages base-fns-info)]
+    (when (seq fn-defs)
+      (let [records (fn-core/fn-defs->records fn-defs extra-name->id extra-defs)
+            ns-ids (into {} (map (fn [[id path]] [path id])) (ns-path-index storage))
+            installed (into {} (map (juxt :id identity)) (:fn stock-catalog))
+            returns (into {} (map (juxt :fn-id :return-type)) fn-defs)
+            attach (partial installed-declaration installed returns extra-name->id)
+            graph (update (fn-core/expected-record-graph records ns-ids) :fns #(mapv attach %))
+            canonical (expected-source/canonical-graph storage graph)
+            fingerprints (when canonical (source-contract/fingerprints canonical))]
+        (check-compositions! storage input (with-meta {} {::fn-core/source-fingerprints fingerprints})
+                             {:skip-allowlist-gate? skip-allowlist-gate?})))))
+
+
 (defn sync-fn-entities-from-packages!
   "Pure side-effects: sync composed fn-defs to storage, snapshot their
    rich-types, run a topological-order type-check sweep. Returns the
@@ -1265,20 +1403,9 @@
   ([storage packages base-fns-info]
    (sync-fn-entities-from-packages! storage packages base-fns-info nil))
   ([storage packages base-fns-info
-    {:keys [skip-type-check? skip-allowlist-gate?]}]
-   (let [fn-defs (into [] (comp (remove primitive/literal-descendant?)
-                                (map #(assoc % :fn-id (records/fn-id (:namespace %) (:name %)))))
-                       (:fn-defs packages))
-         ns-id-map (or (:ns-id-map base-fns-info) {})
-         extra-name->id (or (:all-name->id base-fns-info) {})
-         ;; Hand the base-fn defs into the composed-fn sync so the slot
-         ;; resolver sees their `:args` declarations — without these,
-         ;; bindings on slots owned by base-fns wouldn't resolve.
-         extra-defs (into {}
-                          (keep (fn [[fn-name fn-def]]
-                                  (when fn-name
-                                    [fn-name (assoc fn-def :name fn-name)])))
-                          (:base-fn-defs packages))
+    opts]
+   (let [{:keys [fn-defs ns-id-map extra-name->id extra-defs] :as input}
+         (composition-input packages base-fns-info)
          ;; The bundled-package bulk sync writes every fn/slot/binding row
          ;; of the whole graph in single batches — 10485 fn rows as of
          ;; past the 10000 `*max-batch-size*` cap, which
@@ -1320,77 +1447,7 @@
 
      (owned/record-owned-ids! (::fn-core/written-fn-ids (meta fns)))
 
-     ;; Snapshot composed fn-defs into the in-memory rich-type registry
-     ;; so the editor's `:effects` strip and arg-type hints can resolve
-     ;; their declared shape. Two passes:
-     ;;
-     ;; 1. Seed each fn-def's declared shape (return + args + declared
-     ;;    `:effects`). Without this, `check-all-defs!` would fail to
-     ;;    resolve refs to peer fn-defs whose entries don't exist yet.
-     ;; 2. Run the full type-checker so `:effects` propagate transitively
-     ;;    through every parent + ref edge — that's what powers the
-     ;;    editor's effects-strip showing the union of every category
-     ;;    a fn-def TRANSITIVELY pulls in. Wrap in try/catch: a single
-     ;;    fn-def's type-mismatch shouldn't block server startup.
-     ;; Refinement aliases are registered earlier in `:exec/base-fns` so
-     ;; base-fn arg types (`:port`, `:user-port`, …) resolve to their
-     ;; structural form during the base-fn rich-type pass.
-     ;; Composed definitions contain bindings, not argument declarations.
-     ;; The seed adapter preserves their declared return/effects even when
-     ;; a binding cannot be read as a base-function argument specification.
-     (type-seed/seed! fn-defs)
-     ;; Type-check in dependency (topological) order: every fn-def is
-     ;; checked AFTER the parents and refs it reads, so a SINGLE sweep
-     ;; reaches the fixpoint — `check-fn-def!` always sees its
-     ;; dependencies' final rich-types, never a stale seed. This is
-     ;; what eliminates the order-dependent under-convergence a fixed
-     ;; pass count over arbitrary order suffered (a deep chain it
-     ;; couldn't propagate, leaving composed fn-defs absent or
-     ;; mis-typed). A fn-def that throws here is genuinely absent from
-     ;; the rich-type registry — the editor would miss its effect strip
-     ;; / computed return — so the per-failure detail is logged at
-     ;; DEBUG and a single summary WARN runs at the end. Per-fn-def
-     ;; WARNs were too noisy in prod startup logs (~22 baseline
-     ;; entries from `:router-result` / `:merge-in` / friends whose
-     ;; producer-of-callable shape the typchecker can't unify yet —
-     ;; runtime behaviour is correct, the editor just doesn't get a
-     ;; computed return-type for those slots). DEBUG keeps the signal
-     ;; available; the summary count makes regressions visible.
-     ;; Inline `{:parent :X :args …}` anon fn-defs appear in arg-binding
-     ;; position throughout `branches/`, `secrets/`, and `execution/`
-     ;; packages. The parser's storage-sync pass lifts each into a
-     ;; synthetic named `_anon-<hash>` fn-def — so storage / runtime
-     ;; see the expanded form — but the type-check sweep reads the
-     ;; ORIGINAL EDN, which still carries the literal map. Without
-     ;; pre-expansion the sweep classifies each inline anon as a
-     ;; record-type literal and fails 20+ bindings against slots that
-     ;; expect the parent's structural return type (eg. `:ref` against
-     ;; `[:union :null :text]`, `:string` against predicates).
-     ;;
-     ;; Run the same `expand-inline-anons-in-module` pass on the
-     ;; type-check input so the sweep sees the synthetic refs.
-     (let [{expanded-fn-defs :fn-defs :as prepared}
-           (records-parse/prepare-module fn-defs extra-name->id extra-defs)]
-       ;; Include synthetic anons, then guard callable declarations before
-       ;; the compiler can mistake a callable producer for a callback body.
-       ;; Ordinary sweep warnings and its allowlist are unchanged.
-       (type-seed/assert-callable-returns! expanded-fn-defs
-                                           (type-seed/seed! expanded-fn-defs))
-       (when-not skip-type-check?
-         ;; The sweep records its final failure set into the per-branch
-         ;; diagnostics store — key it by the branch this sync ran on
-         ;; (nil for an unversioned/base storage = default branch).
-         (let [failures (run-type-check-sweep! prepared skip-allowlist-gate?
-                                               (vs/current-branch-id storage))]
-           (certify-written-source! expanded-fn-defs failures fns))
-         ;; Port-collision scan — runs against the expanded fn-def
-         ;; set so synthetic anons that bind `:port` get inspected
-         ;; too. Logs a WARN per colliding port; doesn't fail
-         ;; bootstrap because the OS still tells the truth at
-         ;; reconcile time. Catches admin-misconfig (two web-server
-         ;; fn-defs both bound to :port 8080) BEFORE any service is
-         ;; even created — earlier than `:start-failed-at`.
-         (port-check/warn-on-collisions! expanded-fn-defs)))
+     (check-compositions! storage input fns opts)
      ;; Every bump the sync made is applied by construction — the
      ;; registry is compiled AFTER this returns. Un-noted, they read as
      ;; aborted 45 s into every boot and cost one spurious heal.

@@ -177,6 +177,55 @@
         (when (and (pos? @budget) (= 7 (count @found))) @found)))))
 
 
+(def ^:private secret (partial ids/fn-id "app.secrets"))
+(def ^:private secret-data (secret :_delete-secret-data))
+(def ^:private secret-handler (secret :delete-secret-handler))
+(def ^:private secret-route (ids/fn-id "app.routes" :api-secret-delete))
+
+
+(defn cleanup-partitions
+  "Bound each reverse list lookup and each cleanup phase independently.
+   Only follow paths to these three declarations, including inherited uses."
+  [{:keys [bindings fns]} owner]
+  (when (#{secret-data secret-handler secret-route} owner)
+    (let [lookup (secret :_find-fn-usages-li-bindings)
+          apply-id (secret :_delete-secret-apply)
+          storage (secret :_delete-secret-apply-do-storage-cleanup)
+          expected {lookup 4 apply-id 1 storage 1}
+          refs (filter #(= "ref" (:expression-kind %)) (vals bindings))
+          rows (group-by :fn-id refs)
+          parents (reduce (fn [m {:keys [fn-id ref-fn-id]}] (update m ref-fn-id (fnil conj #{}) fn-id))
+                          (reduce-kv (fn [m id f] (reduce #(update %1 %2 (fnil conj #{}) id) m (:parent-ids f))) {} fns)
+                          refs)
+          relevant (loop [todo (vec (keys expected)) seen #{}]
+                     (if-let [id (peek todo)]
+                       (recur (into (pop todo) (remove seen) (parents id)) (conj seen id))
+                       seen))
+          budget (volatile! 512)
+          found (volatile! {})]
+      (letfn [(visit [id path seen]
+                (when (and (relevant id) (pos? (vswap! budget dec)))
+                  (if (or (seen id) (> (count path) 64))
+                    (vreset! budget 0)
+                    (let [seen (conj seen id)]
+                      (when (expected id) (vswap! found assoc path id))
+                      (doseq [parent (get-in fns [id :parent-ids])] (visit parent path seen))
+                      (doseq [row (rows id)]
+                        (visit (:ref-fn-id row) (conj (into path (input-rows/uuid-path (:scope-path row))) (:id row)) seen))))))]
+        (visit owner [] #{})
+        (when (and (pos? @budget) (= expected (frequencies (vals @found)))
+                   (every? (fn [[path id]] (= id (get-in bindings [(peek path) :ref-fn-id]))) @found))
+          (set (keys @found)))))))
+
+
+(defn- owned-cleanup-partitions
+  [ctx owner]
+  (when (and (#{secret-data secret-handler secret-route} owner)
+             (every? owned/owned-fn-id? [owner secret-data (secret :_find-fn-usages-li-bindings)
+                                         (secret :_delete-secret-apply) (secret :_delete-secret-apply-do-storage-cleanup)]))
+    (cleanup-partitions ctx owner)))
+
+
 (defn partitions
   "Keep the normal analysis bound for each authenticated method or tool occurrence."
   [ctx owner]
@@ -186,4 +235,4 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))
-    (or (crud-partitions ctx owner) (command-partitions ctx owner))))
+    (or (crud-partitions ctx owner) (command-partitions ctx owner) (owned-cleanup-partitions ctx owner))))

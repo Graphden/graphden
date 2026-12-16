@@ -10,6 +10,7 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.stored-route-scopes :as partitions]
     [graphden.packages.records.ids :as ids]
     [graphden.versioning.storage.input :as inputs]))
 
@@ -350,11 +351,11 @@
 (def ^:private parent-check (secret :_anon-34f574c89ebae99f))
 
 
-(defn- rotation-row
+(defn- identity-row
   "The callback forwards the lookup itself. Its enclosing identity check
    also declares a required nullable row, supplied by the same parsed writer."
-  [target graph uses]
-  (let [source (paths/local-row target rotation row-argument)
+  [target graph uses owner]
+  (let [source (paths/local-row target owner row-argument)
         field (paths/slot target parent-check "fn-row")
         original (get-in target [:fields field :source-slot-id])
         [via] (paths/one
@@ -366,7 +367,7 @@
     (prove! (and (= (secret :_parsed-fn-row) (:ref-fn-id source))
                  (true? (get-in target [:fields field :required]))
                  (nil? (:expression-kind (paths/local-row target parent-check field)))))
-    (projection rotation via [field] row-argument)))
+    (projection owner via [field] row-argument)))
 
 
 (defn- rotation-plan
@@ -378,7 +379,7 @@
         t (ordinary/index-target (before latest) {})
         uses (scoped/list-uses source (:by-id t) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                (:id (paths/one (:branch source))))
-        at (fn [target cut] (with-original #(rotation-row target (graph cut) uses)))
+        at (fn [target cut] (with-original #(identity-row target (graph cut) uses rotation)))
         row (at t latest)
         candidate (install-rows plan t stamp nil [] [row] {})
         after (revisions/structured-target-at source candidate)]
@@ -506,6 +507,154 @@
                   (prove! (same-cleanup? (:analysis (compile/compile-stored (view/collect-frozen id idx) id trusted))
                                          slot reads (:id writer)))))
               candidate)))
+        (catch clojure.lang.ExceptionInfo error
+          (if (or (#{::unproved ::paths/unsupported} (:type (ex-data error)))
+                  (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                             (some-> error ex-data :type namespace)))
+            plan
+            (throw error))))
+      plan)))
+
+
+(def ^:private delete-data (secret :_delete-secret-data))
+(def ^:private usages (secret :_delete-secret-usages))
+(def ^:private usage-row (secret :_find-fn-usages-row))
+
+
+(defn- usage-id-reads
+  [graph uses]
+  (let [writer (only (get-in graph [:bindings-by-fn usages]))
+        targets {(secret :_anon-05f893d7a828cdce) 1 (secret :_find-fn-usages-parent-owners) 4}
+        supplied (surface/translate-arguments (surface/surface-entries usages graph)
+                                              {:parsed (Object.) :target-fn-id (Object.)})
+        observe (fn [args]
+                  (let [trace (routes/reference-reader-index graph usages writer args)
+                        selected #(= (:id writer) (:binding-id (key %)))
+                        sites (into #{} (comp (filter selected) (mapcat val) (filter #(targets (:fn-id %))))
+                                    (:readers-by-origin trace))]
+                    (prove! (and (:complete? trace) (= targets (frequencies (map :fn-id sites)))
+                                 (= #{:value} (into #{} (comp (filter selected) (mapcat val) (map :mode)) (:initializers trace)))
+                                 (every? #(and (= :fn-id (:name %)) (empty? (:callbacks %)) (nil? (:item-id %))) sites)))
+                    sites))
+        sites (observe {})]
+    (prove! (= sites (observe supplied) (observe (update-vals supplied (constantly nil)))))
+    (mapv #(paths/project usages (:slot-id writer) (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
+          (sort-by :uses sites))))
+
+
+(defn- usage-item-reads
+  [idx graph uses]
+  (let [sites (:readers (routes/supplied-reader-ownership graph usage-row :item))
+        item (only (filter #(empty? (:uses %)) sites))
+        binding (only (get-in graph [:bindings-by-fn usage-row]))
+        first-item (only (filter #(zero? (:position %)) (get-in graph [:items-by-binding (:id binding)])))]
+    (prove! (and (= {usage-row 1 (secret :_find-fn-usages-row-name) 1 (secret :_find-fn-usages-row-reason) 1}
+                    (frequencies (map :fn-id sites)))
+                 (= {:as :item} (:value first-item))
+                 (ordinary/exact-list-reader? idx graph (assoc item :item-id (:id first-item) :item-owner usage-row
+                                                              :item-position 0 :list-slot-id (:slot-id binding)))
+                 (every? #(and (empty? (:callbacks %)) (ordinary/exact-list-reader? idx graph %)) sites)))
+    (mapv #(paths/project usage-row (:slot-id item) (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
+          (sort-by :uses (disj (set sites) item)))))
+
+
+(defn- delete-reads
+  [idx graph uses writer]
+  (let [lookup (secret :find-fn-usages)
+        rows (secret :_find-fn-usages-rows)
+        branch (ids/fn-id "core.logic" :if)
+        arm #(get-in graph [:binding-by-fn-slot [lookup (ids/slot-id branch %)]])
+        leaf (get-in graph [:binding-by-fn-slot [delete-data (:slot-id writer)]])
+        reader (only (ordinary/stable-list-readers idx graph delete-data leaf))]
+    (prove! (and (= (:id writer) (:id leaf)) (= (secret :_secret-leaf-fn-id) (:ref-fn-id leaf))
+                 (:item-id reader) (empty? (:callbacks reader)) (= :secret-leaf-id (:name reader))
+                 (= [lookup] (get-in graph [:fn-map usages :parent-ids]))
+                 (= [branch] (get-in graph [:fn-map lookup :parent-ids]))
+                 (= [true []] ((juxt :value-present :value) (arm :else)))
+                 (= rows (:ref-fn-id (arm :then))) (= [(ids/fn-id "core.hof" :map)] (get-in graph [:fn-map rows :parent-ids]))
+                 (every? #(empty? (get-in graph [:children-by-fn %])) [delete-data usages usage-row])))
+    (into [(identity-row idx graph uses delete-data)
+           (paths/project delete-data (:slot-id writer) (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]]))]
+          (concat (usage-id-reads graph uses) (usage-item-reads idx graph uses)))))
+
+
+(defn- annotate-usages
+  [plan id]
+  (let [annotate (fn [key rows]
+                   (let [row (only (filter #(= id (key %)) rows))]
+                     (prove! (and (nil? (:deleted-at row)) (nil? (:type-override-fn-id row))
+                                  (= [delete-data [] "ref" usages] (mapv row [:fn-id :scope-path :expression-kind :ref-fn-id]))))
+                     (mapv #(if (= % row) (assoc % :type-override-fn-id (ids/primitive-fn-id :sequence)) %) rows)))]
+    (-> plan
+        (update-in [:additions :input-binding] (partial annotate :id))
+        (update-in [:additions :input-binding-version] (partial annotate :input-binding-id)))))
+
+
+(defn- verify-delete
+  [idx trusted writer rows]
+  (doseq [row rows]
+    (let [stored (get-in idx [:by-id (:id row)])]
+      (prove! (= row (select-keys stored (keys row))))
+      (inputs/validate-row! (assoc idx :bindings (:by-id idx)) stored)))
+  (let [ctx (view/collect-frozen delete-data idx)
+        parts (partitions/cleanup-partitions ctx delete-data)
+        _ (prove! (seq parts))
+        a (:analysis (compile/compile-stored (assoc ctx ::partitions/partitions parts) delete-data trusted))
+        address [[delete-data []] [(:slot-id writer)]]
+        fields (filter #(= :input-field (:kind %)) (vals (get-in a [:public-input :routes])))]
+    (prove! (and (= :checked (:status a))
+                 (= (:id writer) (get-in a [:scopes [] :bindings address :binding-id]))
+                 (not-any? #(#{:secret-leaf-id :fn-id :fn-row :item :usages} (:name %)) fields)))))
+
+
+(defn- delete-plan
+  [source plan {:keys [graph latest cuts births]} original trusted writer]
+  (let [branch (get-in source [:branch 0 :id])
+        stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
+                :functions (group-by :fn-id (:fn-version source))}
+        stamp (ordinary/archived-writer-stamp stamps writer)
+        base (ordinary/index-target source plan)
+        uses (scoped/list-uses source (:by-id base) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
+        input (get-in base [:fns delete-data :input-type-fn-id])
+        members (get-in base [:members input])
+        field (:slot-id writer)
+        born (births delete-data)
+        usage (only (filter #(and (= usages (:ref-fn-id %)) (empty? (:scope-path %))) (get-in base [:bindings delete-data])))
+        rows (original #(delete-reads base (graph latest) uses writer))
+        claim {:owner delete-data :name "secret-leaf-id" :writer (:id writer) :stamp stamp :reads []
+               :member {:id (ids/fn-slot-id input field) :fn-id input :slot-id field}
+               :position (inc (reduce max -1 (keep :position members)))}]
+    (prove! (and (contains? cuts born) (= born (:change-revision stamp)) (uuid? input)
+                 (= "secret-leaf-id" (get-in base [:fields field :name]))
+                 (not-any? #(= "secret-leaf-id" (get-in base [:fields (:slot-id %) :name])) members)))
+    (let [candidate (ordinary/install-group source (annotate-usages plan (:id usage)) [claim] (constantly true))]
+      (prove! candidate)
+      (let [target (ordinary/index-target source candidate)
+            result (reduce (fn [p row]
+                             (let [version (only (get-in stamps [:functions (:fn-id row)]))]
+                               (prove! (and (= branch (:branch-id version)) (= born (:change-revision version))
+                                            (nil? (:deleted-at version))))
+                               (ordinary/append-archived-projection p target version row))) candidate rows)
+            before (revisions/structured-target-at source plan)
+            after (revisions/structured-target-at source result)]
+        (prove! (= (count rows) (- (count (get-in result [:additions :input-binding]))
+                                    (count (get-in candidate [:additions :input-binding])))))
+        (doseq [cut (subseq cuts >= born)]
+          (when-not (= latest cut)
+            (let [prior (ordinary/index-target (before cut) {})]
+              (prove! (= rows (original #(delete-reads prior (graph cut) uses writer))))))
+          (verify-delete (ordinary/index-target (after cut) {}) trusted writer rows))
+        result))))
+
+
+(defn replay-delete
+  "Reconstruct the guarded usage scan and its per-row item reads at every revision."
+  [source plan history original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        writers (filter #(and (= delete-data (:fn-id %)) (pending (:id %))) (:binding source))]
+    (if (and (:graph history) (= 1 (count (:branch source)) (count writers)))
+      (try
+        (delete-plan source plan history original trusted (first writers))
         (catch clojure.lang.ExceptionInfo error
           (if (or (#{::unproved ::paths/unsupported} (:type (ex-data error)))
                   (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}

@@ -564,7 +564,7 @@
         (when-let [{:keys [scope-path target-path] :as stored} (covered-row ctx path row)]
           (let [[binding owner _ _ forwarded] claim
                 edge (some-> (get-in ctx [:bindings binding]) rows/normalize)]
-            (when (and (seq scope-path)
+            (when (and edge (seq scope-path)
                        (or (and (selector? stored)
                                 (= id (migration/derived-id :callback-envelope-lookup origin-fn-id scope-path target-path)))
                            (original-capture? stored))
@@ -682,6 +682,31 @@
                           local)]
         (filterv #(not (removed (:id %))) local))
       local)))
+
+
+(defn effective-action-rows
+  "Use the same inherited action reader as compilation for structural
+   collision checks. Every declared callback use must select the same
+   local operand. Extra writers and unproved overlaps remain conflicts."
+  [ctx owner inherited own]
+  (let [all (concat inherited own)]
+    (if-let [uses (seq (entries (get-in ctx [:fns owner])))]
+      (let [by-address (group-by (juxt :scope-path :target-path) (filter rows/occupied? all))
+            covered? (fn [{:keys [scope-path target-path id] :as row}]
+                       (when (action-result-reader? row)
+                         (let [peers (by-address [scope-path target-path])
+                               [replacement] (remove #(= id (:id %)) peers)]
+                           (and (= 2 (count peers)) (= owner (:fn-id replacement))
+                                (= (count uses) (count (get-in ctx [:fns owner :constraint 1])))
+                                (plain-reference? replacement owner scope-path target-path selector-id)
+                                (every? (fn [[edge parent]]
+                                          (let [local (mapv #(assoc % :scope-path [] :origin-fn-id (:fn-id %)
+                                                                    :origin-use-path [edge]) peers)]
+                                            (= [(:id replacement)]
+                                               (mapv :id (with-forwarding ctx [parent (into [edge] scope-path)] local)))))
+                                        uses)))))]
+        (concat (remove covered? inherited) own))
+      all)))
 
 
 (defn parameters

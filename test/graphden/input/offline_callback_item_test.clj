@@ -200,7 +200,12 @@
         overlay (fn [row] (assoc row :scope-path [] :origin-fn-id (:fn-id row) :origin-use-path [edge]))
         original (overlay projection)
         replacement (overlay selector)
-        both [original replacement]]
+        both [original replacement]
+        structural #(callback-map/effective-action-rows % callback [projection] [selector])]
+    (is (= [selector] (structural ctx)))
+    (is (= [projection selector] (structural (update-in ctx [:bindings] dissoc edge))))
+    (is (= [projection selector] (structural (assoc-in ctx [:bindings old :required] true))))
+    (is (= [projection selector selector] (callback-map/effective-action-rows ctx callback [projection] [selector selector])))
     (is (= [replacement] (callback-map/with-forwarding ctx [parent path] both)))
     (is (= [original] (callback-map/with-forwarding ctx [parent path] [original])))
     (is (= both (callback-map/with-forwarding (assoc-in ctx [:fns callback :parent-ids] []) [parent path] both)))

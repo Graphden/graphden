@@ -182,7 +182,7 @@
                              (and (<= (count a) (count b))
                                   (= a (subvec b 0 (count a))))))]
           (reject! :terminal-seal))
-        (rows/state (map #(assoc % :fn-id fn-id) (concat inherited own)))))
+        (rows/state (map #(assoc % :fn-id fn-id) (callback-map/effective-action-rows view fn-id inherited own)))))
     view))
 
 

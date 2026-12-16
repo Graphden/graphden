@@ -31,6 +31,7 @@
     [graphden.input.nullable-operands :as nullable-operands]
     [graphden.input.obligations :as obligations]
     [graphden.input.parsed-record-proof :as parsed-record]
+    [graphden.input.preview-operands :as preview]
     [graphden.input.query-operands :as query-operands]
     [graphden.input.raw-ring-lookup :as raw-ring]
     [graphden.input.record-write :as record-write]
@@ -1398,6 +1399,8 @@
                           (when (validatable-type? type) type)))
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
+                            (when (and (= :invoke op) (validatable-type? expected-type))
+                              (preview/read-type analysis expressions scopes address expected-type))
                             (when (types/record-type? expected-type)
                               (let [record (materialized-record/proof analysis expressions scopes
                                                                       {:address address :expected-type expected-type

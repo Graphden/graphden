@@ -544,10 +544,10 @@
    :description "`:postwalk` replacing every 1 with 100 reaches inside nested vectors: `[1 [1 2]]` → `[100 [100 2]]`."
    :parent :assert-eq
    :args {:actual {:parent :postwalk
-                   :args {:f {:parent :if
-                              :args {:test {:parent :equal? :args {:a {:as :value} :b 1}}
-                                     :then 100
-                                     :else {:as :value}}}
+                   :args {:f {:parent :get
+                              :args {:coll {:value {1 100}}
+                                     :key {:as :value}
+                                     :default {:parent :const :args {:value {:as :value}}}}}
                           :coll [1 [1 2]]}}
           :expected [100 [100 2]]}}
 

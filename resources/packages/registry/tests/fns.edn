@@ -361,14 +361,18 @@
                                                  {:parent :str-contains? :args {:string :_t-card-html-bare-str :substring {:value "mk-mirror"}}}]}}}}}}
 
   {:name :card-html-clips-the-description-at-160
-   :description "The description paragraph is `[:p attrs text]` at index 4 of the article. Indexed through an `:any` widening: a hiccup element computes as the union of everything a node can be, which `:get-in` will not accept as a map/vector."
+   :description "The description paragraph is `[:p attrs text]` at index 4 of the article. Read its text at index 2."
    :parent :assert-eq
    :args {:actual {:parent :count
                    :args {:coll {:parent :get-in
-                                 :args {:map {:parent :const :return-type :any :return-type-wide? true
-                                              :args {:value {:parent :marketplace-card-html
-                                                             :args {:item {:parent :assoc :args {:map {:value {:name "long"}} :key {:value :description} :value :_t-long-text}}}}}}
-                                        :path [{:value 4} {:value 2}] :default nil}}}}
+                                 :args {:map {:parent :assoc
+                                              :args {:map {:value {}} :key {:value :card}
+                                                     :value {:parent :marketplace-card-html
+                                                             :args {:item {:parent :assoc
+                                                                           :args {:map {:value {:name "long"}}
+                                                                                  :key {:value :description}
+                                                                                  :value :_t-long-text}}}}}}
+                                        :path [{:value :card} {:value 4} {:value 2}] :default nil}}}}
           :expected 160}}
 
   ;; =====================================================================

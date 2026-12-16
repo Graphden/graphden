@@ -41,8 +41,8 @@
   [component domain fields]
   (let [expected (case component
                    :plain-div []
-                   :card [[:attrs {:attrs :any} false]]
-                   :form [[:attrs [:union :null [:map [:union :keyword :text] :any]] false]])]
+                   (:card :stack :row) [[:attrs {:attrs :any} false]]
+                   [[:attrs [:union :null [:map [:union :keyword :text] :any]] false]])]
     (= (conj expected [:children domain false])
        (mapv (juxt :name :type :required-now?) fields))))
 
@@ -98,6 +98,16 @@
 
 
 (defn replay
-  "Restore the plain layout wrapper's list annotation."
+  "Restore independently verified children annotations on direct hiccup wrappers.
+   Card and form are checked together with the contact page."
   [source plan target index trusted prepared all-targets?]
-  (replay-component source plan target index trusted prepared all-targets? :plain-div))
+  (let [components (for [{component :name :keys [namespace parent args]} (:fn-defs prepared)
+                         :when (and (= "web.components" namespace) (= :hiccup parent)
+                                    (= :children (get-in args [:children :as]))
+                                    (not (#{:card :form} component)))]
+                     component)
+        result (reduce (fn [current component]
+                         (or (replay-component source current target index trusted prepared all-targets? component)
+                             current))
+                       plan (sort components))]
+    (when-not (identical? plan result) result)))

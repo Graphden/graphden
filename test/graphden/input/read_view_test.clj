@@ -6,6 +6,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-forwarded-defaults :as defaults]
     [graphden.input.read-view :as view]
+    [graphden.input.stock-source :as stock]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -97,9 +98,9 @@
                        operand-ids callback-storage/ports literals)
         row {:id owner :constraint (callback-map/declaration writer caller carrier
                                                              (conj operand-ids selector-id) {})}
-        unpacked {:fns {owner row selector-type {:id selector-type} carrier {:id carrier}}
+        unpacked {:fns {owner row selector-type {:id selector-type :name "selector"} carrier {:id carrier :name "carrier"}}
                   :fields {arg {:id arg :name "arg"}}
-                  :members {carrier [{:fn-id carrier :slot-id arg}]}
+                  :members {carrier [{:id (random-uuid) :fn-id carrier :slot-id arg}]}
                   :bindings {owner (conj operands scoped-binding)}}
         indexed (assoc unpacked :bindings (into {} (map (juxt :id identity)) (get-in unpacked [:bindings owner])))
         encoded (callback-storage/encode-selector indexed owner (first (callback-map/entries row)) scoped-binding)
@@ -110,6 +111,15 @@
     (is (= [(str selector-id) ["uuid" (str (first path))] ["keyword" "query"] [1 (str fallback-field)]]
            encoded))
     (is (= (collect unpacked) (collect packed)))
+    (let [catalog (stock/bind-catalog nil {:branch (random-uuid) :fn (vec (vals (:fns packed)))
+                                           :slot (vec (vals (:fields packed))) :fn-slot (get-in packed [:members carrier])
+                                           :input-binding [scoped-binding]})
+          resolved (collect packed)]
+      (is (nil? (stock/verify-authorized! catalog resolved)))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (stock/verify-authorized! catalog (assoc-in resolved [:bindings (second operand-ids) :value] :altered))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (stock/verify-authorized! catalog (update resolved :bindings dissoc (last operand-ids))))))
     (check-packed-default packed owner scoped-binding fallback-field (last operand-ids))
     (is (= (collect (assoc-in unpacked [:bindings owner] []))
            (collect (assoc-in packed [:bindings owner] []))))

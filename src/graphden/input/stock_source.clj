@@ -3,6 +3,8 @@
   (:require
     [graphden.executor.browser-contracts :as contracts]
     [graphden.executor.browser-source :as source]
+    [graphden.input.callback-map :as callback-map]
+    [graphden.input.callback-storage :as callback-storage]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
@@ -86,6 +88,20 @@
            (reject!))))}))
 
 
+(defn- expanded-catalog
+  "Mirror read-view expansion using only installer data. Boot authorization
+   still checks physical rows before the first selector is expanded."
+  [catalog owners]
+  (let [fns (select-keys (:fns catalog) owners)]
+    (if (some callback-map/packed? (vals fns))
+      (let [rows (mapcat (:bindings catalog) owners)
+            expanded (callback-storage/expand
+                       {:fns fns :members (:members catalog) :fields (:slots catalog)
+                        :bindings (by-id :input-binding rows)})]
+        (assoc catalog :fns (:fns expanded) :bindings (group-by :fn-id (vals (:bindings expanded)))))
+      catalog)))
+
+
 (defn verify-authorized!
   "Compare an authorized closed read-view with the matching installer rows.
    This check does not read storage, grant access or replace the viewer
@@ -96,7 +112,7 @@
                  (every? #(every? (fn [[id row]] (= id (:id row))) %) [fns fields bindings])
                  (every? (fn [[id rows]] (every? #(= id (:fn-id %)) rows)) members))
     (reject!))
-  (let [check (policy catalog)
+  (let [check (policy (expanded-catalog catalog (keys fns)))
         verify! (::view/verify-rows! (meta check))]
     (doseq [[id row] fns]
       (if (= {:id id} row)

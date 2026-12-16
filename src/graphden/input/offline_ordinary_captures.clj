@@ -10,6 +10,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-builder :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-parsed-captures :as parsed-captures]
     [graphden.input.offline-query :as query]
@@ -1236,11 +1237,16 @@
                                           (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                                             false (throw error)))))
                                     (callers owner)))))
-            trial (install-group source plan claims (constantly true))]
+            proofs (into {} (map (fn [id] [id (borrowed/closed-dictionaries base id)])) (distinct (map :owner claims)))
+            install-closed (fn [group]
+                             (let [typed (into {} (mapcat proofs) (distinct (map :owner group)))
+                                   precise (borrowed/attach plan (get-in plan [:additions :fn-slot]) typed)]
+                               (install-group source precise group (constantly true))))
+            trial (install-closed claims)]
         (or (when trial
               (let [index (index-target source trial)
                     accepted (into [] cat (filter (partial valid? base index) (vals (group-by :owner claims))))
-                    result (install-group source plan accepted (constantly true))
+                    result (install-closed accepted)
                     original (into {} (map (juxt :writer identity)) candidates)]
                 (when result
                   (let [before (revisions/structured-target-at source plan)
@@ -1250,7 +1256,9 @@
                                       (or (empty? active)
                                           (let [idx (index-target (after cut) {})
                                                 prior (index-target (before cut) {})]
-                                            (and (every? #(= % (closed-port prior (original (:writer %)))) active)
+                                            (and (every? #(= (proofs %) (borrowed/closed-dictionaries prior %))
+                                                         (distinct (map :owner active)))
+                                                 (every? #(= % (closed-port prior (original (:writer %)))) active)
                                                  (every? (partial valid? prior idx) (vals (group-by :owner active))))))))
                                   cuts)
                       result)))))

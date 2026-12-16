@@ -261,3 +261,33 @@
     (is (nil? (check (assoc-in context [:emitted edge :ref-fn-id] (random-uuid)) domains)))
     (is (nil? (check context (assoc-in domains [slot :row :required] true))))
     (is (nil? (check context (assoc-in domains [slot :canonical?] false))))))
+
+
+(deftest a-hidden-dictionary-borrows-only-a-unique-checked-consumer
+  (let [[owner input writer constant dictionary edge reader record slot membership] (repeatedly 10 random-uuid)
+        field (migration/derived-id :lexical-field writer)
+        physical (ids/primitive-fn-id :jsonb)
+        const-id (ids/fn-id "core.logic" :const)
+        projection {:expression-kind "projection" :scope-path [edge] :target-path [slot]
+                    :projection-scope-path [] :projection-path [field]}
+        constraint [receipt/tag [[(str slot) (str physical) (str membership) 0 [:map :text :any]]]]
+        index {:fns {owner {:input-type-fn-id input}
+                     input {:id input}
+                     reader {:input-type-fn-id record}
+                     record {:constraint constraint}
+                     constant {:parent-ids [const-id] :return-type-fn-id (ids/primitive-fn-id :any)}
+                     dictionary {:parent-ids [(ids/fn-id "core.collections" :zipmap)]}}
+               :by-id {edge {:ref-fn-id reader}}
+               :fields {field {:type-fn-id physical} slot {:type-fn-id physical}}
+               :members {input [{:slot-id field :id (migration/derived-id :lexical-member writer)}]
+                         record [{:id membership :slot-id slot :position 0}]}
+               :bindings {owner [{:id writer :expression-kind "ref" :scope-path [] :target-path [field] :ref-fn-id constant}
+                                 projection]
+                          constant [{:expression-kind "ref" :scope-path [] :target-path [(ids/slot-id const-id :value)]
+                                     :ref-fn-id dictionary}]}}
+        infer #(borrowed/closed-dictionaries % owner)]
+    (is (= {field {:physical physical :type [:map :text :any]}} (infer index)))
+    (is (empty? (infer (update-in index [:bindings owner] conj projection))))
+    (is (empty? (infer (assoc-in index [:members record 0 :id] (random-uuid)))))
+    (is (empty? (infer (assoc-in index [:fns record :constraint 1 0 4] [:map :keyword :any]))))
+    (is (empty? (infer (assoc-in index [:fns dictionary :parent-ids] []))))))

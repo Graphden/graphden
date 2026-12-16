@@ -200,3 +200,39 @@
         (-> plan
             (update-in [:additions :fn] (partial revise :id))
             (update-in [:additions :fn-version] (partial revise :fn-id)))))))
+
+
+(defn- dictionary-proof
+  [{:keys [bindings by-id members fns fields]} owner writer]
+  (let [field (migration/derived-id :lexical-field (:id writer))
+        input (:input-type-fn-id (fns owner))
+        [member & others] (filter #(= field (:slot-id %)) (members input))
+        producer (:ref-fn-id writer)
+        [value & extra] (bindings producer)
+        [read & more] (filter #(= [field] (:projection-path %)) (bindings owner))
+        target (:ref-fn-id (by-id (peek (:scope-path read))))
+        record (:input-type-fn-id (fns target))
+        slot (first (:target-path read))
+        physical (ids/primitive-fn-id :jsonb)]
+    (when (and member (empty? others) (empty? more) (empty? extra)
+               (= (:id member) (migration/derived-id :lexical-member (:id writer)))
+               (= ["ref" [] [field] nil] (mapv writer [:expression-kind :scope-path :target-path :type-override-fn-id]))
+               (= [identity-fn] (:parent-ids (fns producer)))
+               (= erased-id (:return-type-fn-id (fns producer)))
+               (= ["ref" [] [identity-port]] (mapv value [:expression-kind :scope-path :target-path]))
+               (= [(ids/fn-id "core.collections" :zipmap)] (:parent-ids (fns (:ref-fn-id value))))
+               (= physical (:type-fn-id (fields field)) (:type-fn-id (fields slot)))
+               (= ["projection" [] [slot]] (mapv read [:expression-kind :projection-scope-path :target-path]))
+               (nil? (:constraint (fns input)))
+               (some (fn [{:keys [field-id type-id membership-id position type]}]
+                       (and (= [slot physical [:map :text :any]] [field-id type-id type])
+                            (some #(= [membership-id slot position] (mapv % [:id :slot-id :position])) (members record))))
+                     (receipt/entries (:constraint (fns record)))))
+      [field {:physical physical :type [:map :text :any]}])))
+
+
+(defn closed-dictionaries
+  "A closed const over zipmap retains its sole consumer's checked key domain.
+   Only the generated lexical member changes. Keep the physical JSON type."
+  [index owner]
+  (into {} (keep #(when (:ref-fn-id %) (dictionary-proof index owner %))) (get-in index [:bindings owner])))

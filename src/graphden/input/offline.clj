@@ -37,6 +37,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
+    [graphden.input.offline-http-inputs :as http-inputs]
     [graphden.input.offline-descriptor-state :as descriptor-state]
     [graphden.input.offline-function-versions :as function-versions]
     [graphden.input.offline-history-restore :as history-restore]
@@ -521,8 +522,9 @@
                          branches (form-branch/replay source results original with-schema trusted)
                          items (inheritance-command/verify-item source branches original with-schema trusted)
                          approvals (approval-report/replay source items original with-schema trusted)
-                         filtered-ns (namespace-filter/replay source approvals original with-schema trusted)]
-                     (form-render/replay source filtered-ns original with-schema trusted)))
+                         filtered-ns (namespace-filter/replay source approvals original with-schema trusted)
+                         render (form-render/replay source filtered-ns original with-schema trusted)]
+                     (http-inputs/replay source render original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

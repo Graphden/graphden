@@ -53,7 +53,7 @@
 
 
 (defn- restore
-  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions verify-analysis prepare]}]
+  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions companions verify-analysis prepare collect]}]
   (let [idx (ordinary/index-target source plan)
         owners (merge operations companions)
         birth (one (set (map births (keys owners))))
@@ -76,7 +76,7 @@
         (doseq [id (distinct (concat (keys owners) (mapcat :callers edits)
                                      (for [[handler _] (mapcat :claims edits)]
                                        (second (one (callback/entries (get-in current [:fns handler])))))))]
-          (let [context (view/collect-frozen id current)
+          (let [context ((or collect view/collect-frozen) id current)
                 parts (when partitions (partitions id context))
                 prepared (when prepare (prepare context id trusted))
                 frozen (or (:context prepared) context)

@@ -1,11 +1,48 @@
 (ns graphden.input.hof-contracts
-  "Reconcile a native unary list operation's two checked callback contracts."
+  "Reconcile checked callback contracts at native unary call sites."
   (:require
     [graphden.input.callback-input :as callbacks]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.packages.records.ids :as ids]
     [graphden.types.core :as types]))
+
+
+(defn projected-call
+  "Resolve a native positional call through exact projections. The captured
+   graph itself must implement both the declared and inferred signatures."
+  [graph [[_ via] path :as address] left right]
+  (let [id (ids/fn-id "core.system" :call)
+        signature (get-in graph [:scopes via :signature-source])
+        declared (get-in graph [:scopes via :bindings address :expected-type])]
+    (when (and (types/fn-type? left) (types/fn-type? right) (not= left right)
+               (= 1 (count (types/fn-args left)) (count (types/fn-args right)))
+               (contains? #{left right} declared)
+               (= path [(ids/slot-id id :func)])
+               (domain/native-source? signature id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{}))
+      (loop [[[root scope] _ :as at] address seen #{}]
+        (when-not (seen at)
+          (let [{:keys [reference expression expected-type]} (get-in graph [:scopes scope :bindings at])
+                [[owner prefix :as parent] field :as source] (:source reference)]
+            (when (= declared expected-type)
+              (case (:mode reference)
+                :projection
+                (when (and (= declared (:actual-type reference)) (= root owner)
+                           (vector? prefix) (<= (count prefix) (count scope)) (= prefix (subvec scope 0 (count prefix)))
+                           (= expression {:kind :projection :scope parent :path field})
+                           (not-any? reference [:nil-when-absent? :presence-source]))
+                  (recur source (conj seen at)))
+
+                :graph-callable
+                (let [actual (get-in graph [:closures at :callable-type])]
+                  (when (and (seq seen) (:capture-resolved? reference) (= :ref (:kind expression))
+                             (= actual (:callable-type reference)) (types/fn-type? actual)
+                             (= 1 (count (types/fn-args actual)))
+                             (not-any? #(types/type-any? types/type-var? %) [actual left right])
+                             (types/subtype? actual left) (types/subtype? actual right))
+                    at))
+
+                nil))))))))
 
 
 (defn- authored-list-site?

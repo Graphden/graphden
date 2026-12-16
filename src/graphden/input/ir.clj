@@ -485,7 +485,7 @@
 
 (defn- stored-record-literal-read-type
   [analysis expressions scopes [scope :as address] expected]
-  (when (and (some types/record-type? (types/union-members expected))
+  (when (and (some types/record-type? (or (types/union-members expected) [expected]))
              (validatable-type? expected))
     (when-let [producer (list-domain/value-scope analysis expressions address)]
       (let [operand [producer [(ids/slot-id (ids/fn-id "core.logic" :const) :value)]]
@@ -1413,7 +1413,10 @@
                   (when (or (contains? (::hof/contracts closure) expected-type)
                             (= expected-type (:type closure))
                             (= (types/set-predicate-signature expected-type) (:type closure))
-                            (reference/same-unary-contract? expected-type (:type closure)))
+                            (reference/same-unary-contract? expected-type (:type closure))
+                            (when (and (= :read op) (= 1 (count additional-types)))
+                              (when-let [source (hof/projected-call analysis address (:type closure) expected-type)]
+                                (identical? closure (get closures source)))))
                     expected-type)
                   (or (when (and (= :invoke op) (empty? additional-types))
                         (lookup-abi/secret-text-read analysis expressions scopes address expected-type))
@@ -1975,8 +1978,6 @@
 (defn- projected-closed-record-argument?
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
-             (types/record-type? expected-type)
-             (every? #(or (= :jsonb %) (validator/shallow-type? %)) (vals expected-type))
              (validatable-record? expected-type))
     (let [[scope path] address
           {:keys [base-fn-id root-entry argument-paths]} (get scopes scope)
@@ -1989,7 +1990,10 @@
             (let [returned (get-in analysis [:scopes (second producer) :signature :return])]
               (and (types/record-type? returned) (= (set (keys expected-type)) (set (keys returned)))
                    (types/subtype? returned expected-type)
-                   (zipmap/closed-record-result? analysis expressions scopes producer returned)))))))))
+                   (or (and (every? #(or (= :jsonb %) (validator/shallow-type? %)) (vals expected-type))
+                            (zipmap/closed-record-result? analysis expressions scopes producer returned))
+                       (and (= source (exact-record-projection-origin analysis expressions address expected-type))
+                            (stored-record-literal-read-type analysis expressions scopes source expected-type)))))))))))
 
 
 (defn- inherited-value-checks

@@ -309,6 +309,7 @@
              (or (nullable-record-dictionary? prior expected-type)
                  (nullable-record-dictionary? expected-type prior)
                  (hof/specialization graph (:address incoming) prior expected-type)
+                 (hof/projected-call graph (:address incoming) prior expected-type)
                  (projected-host-call-checks? graph (:address incoming) prior expected-type)))
         (assoc by-id id (assoc existing :additional-types [expected-type]))
         jsonb-collection

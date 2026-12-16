@@ -119,3 +119,36 @@
     (is (not (proof graph (assoc-in expressions [key :value] [:flag :flag]))))
     (is (not (proof graph (assoc-in expressions [operand :type] :any))))
     (is (not (proof (assoc-in graph [:scopes [writer item] :signature :return] :any) expressions)))))
+
+
+(deftest projected-unary-call-needs-one-closure-satisfying-both-contracts
+  (let [id (ids/fn-id "core.system" :call)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])
+        owner (random-uuid)
+        scope [owner []]
+        address [scope (:func paths)]
+        field [(random-uuid)]
+        source [scope field]
+        declared [:fn {:request :text} :any :any :unknown]
+        inferred [:fn {:arg :any} :int :any :unknown]
+        actual [:fn {:request :any} :int #{} :unknown]
+        signature {:base-fn-id id :argument-paths paths
+                   :root-entry {:fn-id id :namespace "core.system" :name :call :effects #{}
+                                :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        projection {:expected-type declared :expression {:kind :projection :scope scope :path field}
+                    :reference {:mode :projection :source source :actual-type declared}}
+        closure {:expected-type declared :expression {:kind :ref :fn-id (random-uuid)}
+                 :reference {:mode :graph-callable :capture-resolved? true :callable-type actual}}
+        graph {:scopes {[] {:signature-source signature :bindings {address projection source closure}}}
+               :closures {source {:callable-type actual}}}
+        resolve-call #(hof/projected-call % address declared inferred)
+        ref-path [:scopes [] :bindings address :reference]]
+    (is (= source (resolve-call graph)))
+    (is (= source (hof/projected-call graph address inferred declared)))
+    (is (nil? (hof/projected-call graph address declared (assoc inferred 2 :text))))
+    (is (nil? (hof/projected-call graph address declared (assoc inferred 1 {:a :text :b :text}))))
+    (is (nil? (resolve-call (assoc-in graph (conj ref-path :presence-source) source))))
+    (is (nil? (resolve-call (assoc-in graph (conj ref-path :source) address))))
+    (is (nil? (resolve-call (assoc-in graph [:scopes [] :bindings source :reference :capture-resolved?] false))))
+    (is (nil? (resolve-call (assoc-in graph [:closures source :callable-type] declared))))
+    (is (nil? (resolve-call (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}))))))

@@ -107,7 +107,11 @@
     (let [[site & sites] call-sites
           external-targets (set (map :target external-captures))]
       (if (and (empty? sites) (= [] (:value-path site)))
-        {:primary (:target site) :ports external-targets :removed external-targets}
+        ;; A scalar argument can coexist with external record leaves. Only
+        ;; whole ports can receive this argument. Each still needs an original
+        ;; positional witness, and the other captures must survive unchanged.
+        (let [ports (into #{} (filter #(= 1 (count (second %)))) external-targets)]
+          {:primary (:target site) :ports ports :removed ports})
         (when-let [{:keys [address type type-id]} (record-port analysis call-sites)]
           (when (and (uuid? type-id) (= (count external-targets) (count external-captures)))
             (let [groups (group-by (fn [{[scope path] :target}] [scope (vec (butlast path))]) external-captures)
@@ -181,8 +185,10 @@
          (= (callback-abis before targets) (callback-abis after))
          (lexical/surviving-leaves-match? before after targets)
          (no-captured-reader-left? after targets)
-         (every? (fn [{:keys [from primary targets]}]
-                   (and (= [] (get-in after [:closures from :external-captures]))
+         (every? (fn [{:keys [from primary targets removed]}]
+                   (and (= (filterv (complement (comp removed :target))
+                                         (get-in before [:closures from :external-captures]))
+                           (get-in after [:closures from :external-captures]))
                         (every? (fn [[[_ path] :as address]]
                                   (= {:kind :projection :scope (first primary) :path (second primary)}
                                      (get-in after [:scopes path :bindings address :expression])))

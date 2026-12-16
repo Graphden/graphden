@@ -122,3 +122,18 @@
     (is (not (verify (assoc current :value-present false) checked)))
     (is (not (verify current (assoc checked :projections []))))
     (is (not (verify current (update checked :projections conj projection))))))
+
+
+(deftest positional-scalar-preserves-external-record-leaves
+  (let [frame [(random-uuid) []]
+        primary [frame [(random-uuid)]]
+        argument [frame [(random-uuid)]]
+        setting [frame [(random-uuid) (random-uuid)]]
+        closure {:parameters [:candidate]
+                 :call-sites [{:parameter :candidate :target primary :value-path []}]
+                 :external-captures [{:target argument :value-path []}
+                                     {:target setting :value-path [:mode]}]}
+        layout #(@#'positional/parameter-layout {} %)]
+    (is (= {:primary primary :ports #{argument} :removed #{argument}} (layout closure)))
+    (is (empty? (:ports (layout (update closure :external-captures subvec 1)))))
+    (is (nil? (layout (assoc closure :parameters [:mode]))))))

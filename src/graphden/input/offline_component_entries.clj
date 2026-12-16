@@ -9,6 +9,7 @@
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-positional-callbacks :as positional]
     [graphden.input.offline-public-aliases :as aliases]
     [graphden.input.offline-public-readers :as readers]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
@@ -259,38 +260,55 @@
         (borrowed/attach (map :member items) proofs))))
 
 
+(defn- replay-owners
+  [source plan {:keys [births graph latest cuts]} original trusted owners]
+  (if (and (seq owners) graph (= 1 (count (:branch source))))
+    (let [idx (ordinary/index-target source plan)
+          uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                 (get-in source [:branch 0 :id]))
+          children (reduce (fn [out row]
+                             (reduce #(update %1 %2 (fnil conj []) (:id row)) out (:parent-ids row)))
+                           {} (:fn source))
+          g (graph latest)
+          claims (into (sorted-map)
+                       (keep (fn [id]
+                               (when-let [items (and (births id) (attempt #(candidate idx id trusted g original uses children)))]
+                                 [id items]))) owners)]
+      (if (empty? claims)
+        plan
+        (let [draft (install source plan idx claims)
+              before (revisions/structured-target-at source plan)
+              after (revisions/structured-target-at source draft)
+              checked (reduce
+                        (fn [remaining cut]
+                          (if (some #(<= (births %) cut) (keys remaining))
+                            (let [a (ordinary/index-target (before cut) {})
+                                  b (ordinary/index-target (after cut) {})
+                                  old (graph cut)]
+                              (into (sorted-map)
+                                    (filter (fn [[id items]]
+                                              (or (< cut (births id))
+                                                  (attempt #(and (= items (candidate a id trusted old original uses children))
+                                                                 (verified? b id trusted items)))))) remaining))
+                            remaining))
+                        claims cuts)]
+          (if (seq checked) (install source plan idx checked) plan))))
+    plan))
+
+
 (defn replay
-  [source plan {:keys [births graph latest cuts]} original trusted prepared]
-  (let [owners (candidates source prepared)]
-    (if (and (seq owners) graph (= 1 (count (:branch source))))
-      (let [idx (ordinary/index-target source plan)
-            uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-                                   (get-in source [:branch 0 :id]))
-            children (reduce (fn [out row]
-                               (reduce #(update %1 %2 (fnil conj []) (:id row)) out (:parent-ids row)))
-                             {} (:fn source))
-            g (graph latest)
-            claims (into (sorted-map)
-                         (keep (fn [id]
-                                 (when-let [items (and (births id) (attempt #(candidate idx id trusted g original uses children)))]
-                                   [id items]))) owners)]
-        (if (empty? claims)
-          plan
-          (let [draft (install source plan idx claims)
-                before (revisions/structured-target-at source plan)
-                after (revisions/structured-target-at source draft)
-                checked (reduce
-                          (fn [remaining cut]
-                            (if (some #(<= (births %) cut) (keys remaining))
-                              (let [a (ordinary/index-target (before cut) {})
-                                    b (ordinary/index-target (after cut) {})
-                                    old (graph cut)]
-                                (into (sorted-map)
-                                      (filter (fn [[id items]]
-                                                (or (< cut (births id))
-                                                    (attempt #(and (= items (candidate a id trusted old original uses children))
-                                                                   (verified? b id trusted items)))))) remaining))
-                              remaining))
-                          claims cuts)]
-            (if (seq checked) (install source plan idx checked) plan))))
-      plan)))
+  [source plan history original trusted prepared]
+  (let [owners (candidates source prepared)
+        appearance (ids/fn-id "app.ui-appearance" :appearance-view)
+        restore #(replay-owners source %1 history original trusted %2)
+        ;; Option values read a positional argument inside a closure over
+        ;; settings. Publish the repair only with the verified entry surface.
+        repaired (when (and (:graph history) (= 1 (count (:branch source))) (some #{appearance} owners))
+                   (attempt #(positional/replay-with-complete-surface
+                               source plan history trusted appearance
+                               (fn [draft]
+                                 (let [result (restore draft [appearance])]
+                                   (when-not (identical? draft result) result))))))]
+    (if (and repaired (not (identical? plan repaired)))
+      (restore repaired (remove #{appearance} owners))
+      (restore plan owners))))

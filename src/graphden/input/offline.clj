@@ -85,6 +85,7 @@
     [graphden.input.offline-theme-create :as theme-create]
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-try-captures :as try-captures]
+    [graphden.input.offline-type-picker :as type-picker]
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
@@ -426,8 +427,9 @@
                          refined (refinements/replay source targets original with-schema trusted)
                          rooted (root-readers/replay source original with-schema trusted refined)
                          local (verified-aliases/replay-local source rooted original with-schema trusted)
-                         shared (callback-maps/remove-redundant-callback-projections source rooted local)]
-                     (delete-guards/replay-revive source shared original with-schema trusted)))
+                         shared (callback-maps/remove-redundant-callback-projections source rooted local)
+                         revived (delete-guards/replay-revive source shared original with-schema trusted)]
+                     (type-picker/replay source revived original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

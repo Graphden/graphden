@@ -296,6 +296,16 @@
           (sort-by (comp :uses second) sites))))
 
 
+(defn- list-shape?
+  [graph analysis]
+  (let [aliases (filter #(get-in graph [:slot-map (:slot-id %) :source-slot-id])
+                        (get-in graph [:fn-slots-by-fn shape]))]
+    (and (= [item] (mapv :slot-id aliases))
+         (= alias-field (get-in graph [:slot-map item :source-slot-id]))
+         (= [[:item [item]] [:fn-row [row-field]] [:storage-query [backend]]]
+            (mapv (juxt :name (comp second :address)) (get-in analysis [:public-input :root :fields]))))))
+
+
 (defn- list-plan
   [source plan {:keys [graph latest cuts births]} with-original trusted _config]
   (let [branch (:id (only (:branch source)))
@@ -337,13 +347,15 @@
           (doseq [id [shape predicate route]]
             (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id target) id trusted))]
               (prove! (= :checked (:status analysis)))
+              (when (= id shape) (prove! (list-shape? original analysis)))
               (if (= id route)
                 (prove! (= {[:storage-query backend true] 1}
                            (frequencies (for [[_ r] (get-in analysis [:public-input :routes]) :when (= :input-field (:kind r))]
                                           ((juxt :name :origin-field-id :required) r)))))
                 (prove! (= (with-original #(:names (surface/surface-names id original)))
                            (mapv :name (get-in analysis [:public-input :root :fields])))))))))
-      candidate)))
+      (update candidate :exceptions
+              #(filterv (fn [e] (not= [:rename-projection-required :fn shape] ((juxt :code :entity :id) e))) %)))))
 
 
 (def ^:private rotation (secret :_rotate-secret-data))

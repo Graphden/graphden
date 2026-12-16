@@ -78,3 +78,16 @@
     (is (thrown? clojure.lang.ExceptionInfo (project index {})))
     (is (thrown? clojure.lang.ExceptionInfo
                  (project (update-in index [:members input] conj {:slot-id other}) graph)))))
+
+
+(deftest keep-the-callback-item-distinct-from-the-optional-function-row
+  (let [id @#'secret/shape
+        item @#'secret/item
+        row @#'secret/row-field
+        graph {:fn-slots-by-fn {id [{:slot-id item}]}
+               :slot-map {item {:source-slot-id @#'secret/alias-field}}}
+        analysis {:public-input {:root {:fields (mapv (fn [k f] {:name k :address [[id []] [f]]})
+                                                      [:item :fn-row :storage-query] [item row @#'secret/backend])}}}]
+    (is (#'secret/list-shape? graph analysis))
+    (is (not (#'secret/list-shape? graph (assoc-in analysis [:public-input :root :fields 1 :address] [[id []] [item]]))))
+    (is (not (#'secret/list-shape? (assoc-in graph [:slot-map item :source-slot-id] row) analysis)))))

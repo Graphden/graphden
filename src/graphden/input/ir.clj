@@ -1530,7 +1530,8 @@
                         (let [scope (second (first address))
                               bound (get-in analysis [:scopes scope :bindings address])
                               selected (:selected-read-type bound)]
-                          (or (when (and selected (types/subtype? selected expected-type) (validatable-type? selected)
+                          (or (lookup-abi/text-keys-read analysis expressions scopes address expected-type)
+                              (when (and selected (types/subtype? selected expected-type) (validatable-type? selected)
                                          (= selected (conditional/selected-read-type analysis nil scope bound)))
                                 selected)
                               (when (validatable-type? expected-type)

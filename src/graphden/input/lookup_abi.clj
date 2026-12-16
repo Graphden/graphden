@@ -412,6 +412,60 @@
 (def ^:private keys-field (ids/slot-id keys-id :map))
 
 
+(def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
+
+
+(def ^:private lookup-id (ids/fn-id "core.collections" :get))
+
+
+(defn- value-producer
+  [graph [[_ path] :as address]]
+  (let [{:keys [binding-id reference expression]} (get-in graph [:scopes path :bindings address])
+        source (get-in graph [:scopes (conj path binding-id)])]
+    (when (and (uuid? binding-id) (= :ref (:kind expression)) (= :value (:mode reference))
+               (= (:fn-id expression) (:fn-id source)))
+      source)))
+
+
+(defn- fresh-text-key
+  [source]
+  (let [{base :map key-fact :key} (get-in source [:signature :resolved-bindings])]
+    (when (and (= assoc-id (get-in source [:signature-source :base-fn-id]))
+               (:value-present base) (= {} (:value base))
+               (:value-present key-fact) (string? (:value key-fact)))
+      (:value key-fact))))
+
+
+(defn literal-text-keys?
+  "Record inference normalizes field names. A fresh assoc preserves the
+   original string, including through a get of the same freshly written key."
+  [graph [_ path :as address]]
+  (when (= [keys-field] path)
+    (let [source (value-producer graph address)]
+      (boolean
+        (or (fresh-text-key source)
+            (when (= lookup-id (get-in source [:signature-source :base-fn-id]))
+              (let [{:keys [coll key]} (get-in source [:signature :resolved-bindings])
+                    outer (value-producer graph (:address coll))]
+                (and (:value-present key) (string? (:value key)) (= (:value key) (fresh-text-key outer))
+                     (fresh-text-key (value-producer graph (get-in outer [:signature :resolved-bindings :value :address])))))))))))
+
+
+(defn text-keys-read
+  "Native keys enumerates a proven text dictionary without reading its values."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [node (get-in analysis [:scopes (second scope)])
+        actual (get-in node [:bindings address :reference :actual-type])]
+    (when (and (= [keys-field] path) (types/map-type? expected)
+               (= :keyword (types/map-key expected)) (types/record-type? actual)
+               (= 1 (count actual)) (= (types/map-val expected) (first (vals actual)))
+               (= [:list :text] (get-in node [:signature :return]))
+               (domain/value-scope analysis expressions address)
+               (domain/native? analysis scopes scope keys-id '{:map [:map k v]} '[:list k] #{})
+               (literal-text-keys? analysis address))
+      [:map :text :any])))
+
+
 (defn keys-map-read-domain
   "The value binder of native keys is private to its map argument. Preserve
    the checked key type, or keep the nil of an optional lookup into an unpinned map."

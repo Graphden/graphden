@@ -551,3 +551,29 @@
     (is (nil? (lookup (assoc-in expressions [[child [tail]] :value] [:id]))))
     (is (nil? (lookup (assoc-in expressions [path :target-id] (random-uuid)))))
     (is (nil? (lookup (assoc-in expressions [operand :op] :literal))))))
+
+
+(deftest keys-retains-text-only-from-a-proven-fresh-map
+  (let [[root get-id outer-id inner-id a b c] (repeatedly 7 random-uuid)
+        native #(ids/fn-id "core.collections" %)
+        address [[root []] [(ids/slot-id (native :keys) :map)]]
+        coll [[root [a]] [(ids/slot-id (native :get) :coll)]]
+        value [[root [a b]] [(ids/slot-id (native :assoc) :value)]]
+        edge (fn [id fn-id] {:binding-id id :reference {:mode :value} :expression {:kind :ref :fn-id fn-id}})
+        literal (fn [x] {:value-present true :value x})
+        fresh (fn [id k] {:fn-id id :signature-source {:base-fn-id (native :assoc)}
+                          :signature {:resolved-bindings {:map (literal {}) :key (literal k) :value {:address value}}}})
+        graph {:scopes {[] {:bindings {address (edge a get-id)}}
+                        [a] {:fn-id get-id :signature-source {:base-fn-id (native :get)}
+                             :signature {:resolved-bindings {:coll {:address coll} :key (literal "post")}}
+                             :bindings {coll (edge b outer-id)}}
+                        [a b] (assoc (fresh outer-id "post") :bindings {value (edge c inner-id)})
+                        [a b c] (fresh inner-id "handler")}}
+        proven? #(lookup/literal-text-keys? % address)]
+    (is (proven? graph))
+    (is (proven? (assoc-in graph [:scopes [a]] (fresh get-id "handler"))))
+    (is (not (proven? (assoc-in graph [:scopes [a] :signature :resolved-bindings :key] (literal "missing")))))
+    (is (not (proven? (assoc-in graph [:scopes [a b c]] (fresh inner-id :handler)))))
+    (is (not (proven? (assoc-in graph [:scopes [a b c] :signature :resolved-bindings :map] (literal {:extra 1})))))
+    (is (not (proven? (assoc-in graph [:scopes [a b] :bindings value :reference :mode] :graph-callable))))
+    (is (not (proven? (assoc-in graph [:scopes [a b c] :fn-id] (random-uuid)))))))

@@ -425,6 +425,7 @@
 
 
 (def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
+(def ^:private keys-id (ids/fn-id "core.collections" :keys))
 
 
 (defn- projected-coalesce-type
@@ -583,6 +584,10 @@
                              (dissoc :return-type-rule))
                          inferred-entry)
         inferred-entry (nullable-operands/map-removal-signature node inferred-entry)
+        inferred-entry (if (and (= keys-id base-fn-id)
+                                (lookup-abi/literal-text-keys? graph (get-in facts [:bindings-info :map :address])))
+                         (-> inferred-entry (assoc :return [:list :text]) (dissoc :return-type-rule))
+                         inferred-entry)
         nullable-list (nullable-list-substitution inferred-entry (get-in facts [:bindings-info :coll :type]))
         inferred-entry (variables/resolve-signature nullable-list inferred-entry)
         checked-primary (when projected [scope [(ids/slot-id coalesce-id :value)]])

@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.offline-inline-secret :as secret]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -54,3 +55,26 @@
     (is (not (valid? (assoc-in a [:closures call :captures 0 :source] target))))
     (is (not (valid? (assoc-in a [:public-input :routes [:log :path]] {:kind :input-field :address target}))))
     (is (not (valid? (assoc-in a [:closures [[owner []] [failure]] :parameters] [:path]))))))
+
+
+(deftest identity-read-follows-the-unique-archived-row-slot
+  (let [owner (ids/fn-id "app.secrets" :_delete-secret-data)
+        parent @#'secret/parent-check
+        [slot other field original input nested via child] (repeatedly 8 random-uuid)
+        id (ids/binding-id owner slot)
+        source {:id id :scope-path [] :target-path [slot] :ref-fn-id (ids/fn-id "app.secrets" :_parsed-fn-row)}
+        index {:fns {owner {:input-type-fn-id input} parent {:input-type-fn-id nested}}
+               :members {input [{:slot-id slot}] nested [{:slot-id field}]}
+               :fields {slot {:name "fn-row"} other {:name "fn-row"}
+                        field {:name "fn-row" :source-slot-id original :required true}}
+               :bindings {owner [source] parent [{:scope-path [] :target-path [field]}]}
+               :by-id {via {:ref-fn-id parent}}}
+        graph {:binding-by-fn-slot {[owner slot] {:id id}}}
+        project (fn [target old]
+                  (with-redefs [paths/original-reads (fn [_ _] [{:uses [via child] :slot-id original}])]
+                    (#'secret/identity-row target old {} owner)))]
+    (is (= [[via] [field] [slot]]
+           ((juxt :scope-path :target-path :projection-path) (project index graph))))
+    (is (thrown? clojure.lang.ExceptionInfo (project index {})))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (project (update-in index [:members input] conj {:slot-id other}) graph)))))

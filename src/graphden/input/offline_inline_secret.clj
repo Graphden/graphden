@@ -347,7 +347,6 @@
 
 
 (def ^:private rotation (secret :_rotate-secret-data))
-(def ^:private row-argument #uuid "1072e04b-79ba-556c-af65-e09d33c4589a")
 (def ^:private parent-check (secret :_anon-34f574c89ebae99f))
 
 
@@ -355,7 +354,8 @@
   "The callback forwards the lookup itself. Its enclosing identity check
    also declares a required nullable row, supplied by the same parsed writer."
   [target graph uses owner]
-  (let [source (paths/local-row target owner row-argument)
+  (let [row-argument (paths/slot target owner "fn-row")
+        source (paths/local-row target owner row-argument)
         field (paths/slot target parent-check "fn-row")
         original (get-in target [:fields field :source-slot-id])
         [via] (paths/one
@@ -364,7 +364,9 @@
                       :when (and (< 1 (count path)) (= [original] port)
                                  (= parent-check (get-in target [:by-id (peek (pop path)) :ref-fn-id])))]
                   [(pop path)]))]
-    (prove! (and (= (secret :_parsed-fn-row) (:ref-fn-id source))
+    (prove! (and (= (:id source) (ids/binding-id owner row-argument)
+                    (get-in graph [:binding-by-fn-slot [owner row-argument] :id]))
+                 (= (secret :_parsed-fn-row) (:ref-fn-id source))
                  (true? (get-in target [:fields field :required]))
                  (nil? (:expression-kind (paths/local-row target parent-check field)))))
     (projection owner via [field] row-argument)))

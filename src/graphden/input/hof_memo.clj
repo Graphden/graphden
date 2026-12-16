@@ -121,6 +121,29 @@
          :external @outside}))))
 
 
+(defn- local-record
+  "Only a single flat parameter supplied entirely by this callback frame
+   can be compared by program. Keep caller-owned records cell-specific."
+  [expressions local {:keys [scope parameters parameter-surface record-addresses record-parameter-leaves call-sites]}]
+  (let [[field & more] (get-in parameter-surface [:root :fields])
+        {:keys [address fields type]} field
+        node (get expressions address)
+        leaves (mapv :address fields)
+        relative (fn [[at path]] [(relative-scope scope at) path])]
+    (when (and (empty? more) (= parameters [(:name field)]) (= record-addresses #{address})
+               (local (first address)) (= :record (:op node)) (types/record-type? type)
+               (= type (:type node)) (seq fields) (not-any? :fields fields)
+               (= (mapv (juxt :name :address) fields) (:fields node))
+               (= (set leaves) (set record-parameter-leaves) (set (map :address call-sites)))
+               (= (count leaves) (count record-parameter-leaves) (count call-sites) (count type))
+               (every? (fn [{:keys [address name] field-type :type}]
+                         (and (local (first address)) (= :supplied (:op (expressions address)))
+                              (= field-type (get type name) (:type (expressions address))))) fields))
+      (-> field
+          (update :address relative)
+          (update :fields #(mapv (fn [leaf] (update leaf :address relative)) %))))))
+
+
 (defn- checked-program
   [plan analysis [[creator path :as address] {:keys [scope] :as closure}]]
   (let [{:keys [scopes expressions frame-layouts routed]} plan
@@ -135,14 +158,19 @@
         allowed-effects (if (and method (= [(ids/slot-id id :body)] path)) registry-download-effects {})
         expression (expressions address)
         layout (frame-layouts scope)
-        local (set (:scopes layout))]
+        local (set (:scopes layout))
+        record (when (and (operators id) (seq (:record-addresses closure)))
+                 (local-record expressions local closure))]
     (when (and operator (= path (:path operator)) (not (routed address)) (= :closure (:op expression))
                (list-domain/native? analysis (:scopes plan) creator id (:args operator) (:result operator) #{})
                (seq local) (every? (partial relative-scope scope) local)
                (not (:recursive-parameters? closure)) (empty? (:raw-envelope-parameters closure))
-               (empty? (:enclosing-inputs closure)) (empty? (:literal-addresses closure)) (empty? (:record-addresses closure)))
+               (empty? (:enclosing-inputs closure)) (empty? (:literal-addresses closure))
+               (or (empty? (:record-addresses closure)) record))
       (when-let [program (callback-program plan closure expression local (:required-addresses layout) allowed-effects method)]
-        [address (cond-> program (registry-hub-methods [root target]) (assoc :hub-request? true))]))))
+        [address (cond-> program
+                   record (update :body conj [record (:required-parameters closure)])
+                   (registry-hub-methods [root target]) (assoc :hub-request? true))]))))
 
 
 (defn profiles

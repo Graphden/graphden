@@ -469,6 +469,19 @@
         check (fn [graph expected]
                 (let [cells (assoc-in expressions [reader :type] expected)]
                   (get (#'ir/projected-stored-list-read graph cells {} reader expected) :type)))]
+    (let [id (ids/fn-id "core.collections" :vec)
+          abi {:base-fn-id id :argument-paths {:coll [(ids/slot-id id :coll)]}
+               :root-entry {:fn-id id :namespace "core.collections" :name :vec :effects #{}
+                            :args '{:coll [:list a]} :return '[:list a]}}
+          graph (-> analysis
+                    (assoc-in [:scopes [] :bindings source :expected-type] :any)
+                    (assoc-in [:scopes [writer] :signature-source] abi))
+          cells (assoc-in expressions [source :type] :any)
+          read-vector #(#'ir/projected-vector-read %1 %2 {producer abi} reader optional-list)]
+      (is (= list-type (read-vector graph cells)))
+      (is (nil? (read-vector graph (assoc-in cells [source :binding-id] (random-uuid)))))
+      (is (nil? (read-vector (assoc-in graph [:scopes [writer] :signature :return] [:list :int]) cells)))
+      (is (nil? (read-vector (assoc-in graph [:scopes [writer] :signature-source :root-entry :effects] #{:db}) cells))))
     (doseq [expected [list-type optional-list]]
       (is (= :text (check analysis expected)))
       (is (nil? (check (assoc-in analysis [:scopes [writer] :signature :return] [:list :int]) expected)))
@@ -591,6 +604,22 @@
         expressions {address {:op :invoke :type expected :scope producer :target-id zipper :binding-id writer}}
         check #(collection-results/lookup-map-result %1 expressions %2 address expected)
         scopes {root reader producer zip}]
+    (let [getter (host-abi (ids/fn-id "core.collections" :get) :get
+                           '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any)
+          port [root (get-in getter [:argument-paths :coll])]
+          actual [:map :keyword [:union :numeric [:list [:map :keyword :any]]]]
+          domain [:union :null [:list :any] [:map :keyword :any] [:set :any]]
+          graph (-> analysis
+                    (assoc-in [:scopes [] :signature-source] getter)
+                    (assoc-in [:scopes [] :bindings] {port (-> bound (assoc :expected-type domain)
+                                                                (assoc-in [:reference :actual-type] actual))})
+                    (assoc-in [:scopes [writer] :signature :return] actual))
+          cells {port (assoc (expressions address) :type domain)}
+          read-map #(collection-results/lookup-map-result % cells {root getter producer zip} port domain)]
+      (is (= [:map :keyword :any] (read-map graph)))
+      (is (nil? (read-map (assoc-in graph [:scopes [writer] :signature :return] dict))))
+      (is (nil? (read-map (assoc-in graph [:scopes [] :bindings port :binding-id] (random-uuid)))))
+      (is (nil? (read-map (assoc-in graph [:scopes [writer] :signature-source :root-entry :effects] #{:db})))))
     (is (= dict (check analysis scopes)))
     (is (= {"editor.js" "editor.js"} (validator/validate! dict {"editor.js" "editor.js"})))
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! dict #{"editor.js"})))

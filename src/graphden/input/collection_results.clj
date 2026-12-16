@@ -223,6 +223,25 @@
       field)))
 
 
+(defn- keyword-zipmap
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [lookup (ids/fn-id "core.collections" :get)
+        entry (get-in scopes [scope :root-entry])
+        dictionary [:map :keyword :any]
+        bound (get-in analysis [:scopes (second scope) :bindings address])
+        actual (get-in bound [:reference :actual-type])]
+    (when (and (= #{:null [:list :any] dictionary [:set :any]} (set (types/union-members expected)))
+               (= expected (:expected-type bound) (get-in expressions [address :type]))
+               (= {:argument :coll :path path} (lookup-abi/dictionary-reader-argument entry 'a))
+               (domain/native? analysis scopes scope lookup (:args entry) :any #{})
+               (types/map-type? actual) (= :keyword (types/map-key actual)))
+      (when-let [child (domain/value-scope analysis expressions address)]
+        (when (and (= actual (get-in analysis [:scopes (second child) :signature :return]))
+                   (domain/native? analysis scopes child (ids/fn-id "core.collections" :zipmap)
+                                   '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+          dictionary)))))
+
+
 (defn lookup-map-result
   "Check a materialized native map at its lookup or membership test."
   [analysis expressions scopes [scope path :as address] expected]
@@ -235,27 +254,29 @@
         arms #{:null [:list :any] dictionary}
         ensure-type (ids/fn-id "core.logic" :ensure-type)
         bound (get-in analysis [:scopes (second scope) :bindings address])]
-    (when (and returned (contains? #{arms (conj arms [:set :any])} (set (types/union-members expected)))
-               (= expected (:expected-type bound) (get-in expressions [address :type]))
-               (= {:argument :coll :path path} (lookup-abi/dictionary-reader-argument entry 'a))
-               (domain/native? analysis scopes scope lookup (:args entry) returned #{}))
-      (when-let [producer (domain/value-scope analysis expressions address)]
-        (or (when (= dictionary (get-in bound [:reference :actual-type]))
-              (or (lookup-record-dictionary analysis expressions scopes producer dictionary)
-                  (when (and (= dictionary (get-in analysis [:scopes (second producer) :signature :return]))
-                             (domain/native? analysis scopes producer (ids/fn-id "core.collections" :zipmap)
-                                             '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
-                    dictionary)))
-            (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
-                                      '{:m [:union :null [:map a :any]]
-                                        :f [:fn {:value v} w :any :unknown]} :any #{})
-                      (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
-                                      {:entries [:list :any]} dictionary #{})
-                      (and (domain/native? analysis scopes producer ensure-type {:type :any :value :any} :any #{})
-                           (= {:op :literal :value dictionary}
-                              (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
-                                           [:op :value]))))
-              dictionary))))))
+    (if (and (= :any returned) (some #{[:map :keyword :any]} (types/union-members expected)))
+      (keyword-zipmap analysis expressions scopes address expected)
+      (when (and returned (contains? #{arms (conj arms [:set :any])} (set (types/union-members expected)))
+                 (= expected (:expected-type bound) (get-in expressions [address :type]))
+                 (= {:argument :coll :path path} (lookup-abi/dictionary-reader-argument entry 'a))
+                 (domain/native? analysis scopes scope lookup (:args entry) returned #{}))
+        (when-let [producer (domain/value-scope analysis expressions address)]
+          (or (when (= dictionary (get-in bound [:reference :actual-type]))
+                (or (lookup-record-dictionary analysis expressions scopes producer dictionary)
+                    (when (and (= dictionary (get-in analysis [:scopes (second producer) :signature :return]))
+                               (domain/native? analysis scopes producer (ids/fn-id "core.collections" :zipmap)
+                                               '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+                      dictionary)))
+              (when (or (domain/native? analysis scopes producer (ids/fn-id "core.collections" :update-vals)
+                                        '{:m [:union :null [:map a :any]]
+                                          :f [:fn {:value v} w :any :unknown]} :any #{})
+                        (domain/native? analysis scopes producer (ids/fn-id "core.collections" :pairs->map)
+                                        {:entries [:list :any]} dictionary #{})
+                        (and (domain/native? analysis scopes producer ensure-type {:type :any :value :any} :any #{})
+                             (= {:op :literal :value dictionary}
+                                (select-keys (get expressions [producer [(ids/slot-id ensure-type :type)]])
+                                             [:op :value]))))
+                dictionary)))))))
 
 
 (defn approval-id-read-type

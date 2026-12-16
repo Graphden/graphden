@@ -1028,6 +1028,18 @@
             (mapped-records/->ComputedElements (types/list-elem expected))))))))
 
 
+(defn- projected-vector-read
+  "An erased intermediate field can carry a realized vector. Validate its
+   elements at the original read, without inspecting lazy list producers."
+  [analysis expressions scopes address expected]
+  (when (and (= :read (get-in expressions [address :op]))
+             (= expected (get-in expressions [address :type])))
+    (when-let [domain (nullable-list-domain expected)]
+      (when (and (list-domain/shallow-element-type? (types/list-elem domain)) (validatable-type? domain))
+        (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
+          (list-domain/vector-result-type analysis expressions scopes source domain :any))))))
+
+
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
@@ -1498,6 +1510,7 @@
                         (selected-keyword-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
                         (or (projected-stored-list-read analysis expressions scopes address expected-type)
+                            (projected-vector-read analysis expressions scopes address expected-type)
                             (projected-call-list analysis expressions scopes closures address expected-type)))
                       (when (empty? additional-types)
                         (projected-row-list analysis expressions scopes address expected-type))

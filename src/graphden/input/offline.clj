@@ -82,6 +82,7 @@
     [graphden.input.offline-service-indexes :as service-indexes]
     [graphden.input.offline-service-popover :as service-popover]
     [graphden.input.offline-test-selection :as test-selection]
+    [graphden.input.offline-test-results :as test-results]
     [graphden.input.offline-theme-create :as theme-create]
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-try-captures :as try-captures]
@@ -428,8 +429,9 @@
                          rooted (root-readers/replay source original with-schema trusted refined)
                          local (verified-aliases/replay-local source rooted original with-schema trusted)
                          shared (callback-maps/remove-redundant-callback-projections source rooted local)
-                         revived (delete-guards/replay-revive source shared original with-schema trusted)]
-                     (type-picker/replay source revived original with-schema trusted)))
+                         revived (delete-guards/replay-revive source shared original with-schema trusted)
+                         picker (type-picker/replay source revived original with-schema trusted)]
+                     (test-results/replay source picker original trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

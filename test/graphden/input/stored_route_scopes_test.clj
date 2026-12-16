@@ -1,6 +1,7 @@
 (ns graphden.input.stored-route-scopes-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.stored-marketplace :as marketplace]
     [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
@@ -110,3 +111,53 @@
       (is (= (set (map (comp vector :id) edges)) (scopes/partitions ctx route)))
       (is (nil? (scopes/partitions (update ctx :bindings dissoc (:id (first edges))) route)))
       (is (nil? (scopes/partitions (assoc-in ctx [:fns query :parent-ids] [route]) route))))))
+
+
+(deftest standalone-marketplace-views-retain-their-route-bounds
+  (let [market (partial ids/fn-id "app.marketplace")]
+    (doseq [[view target occurrences] [[:marketplace-listing :_mkf-by-q 4]
+                                       [:marketplace-root :_mkf-by-q 8]
+                                       [:marketplace-item-root :_mki-rows 29]
+                                       [:storefront-listing :_sf-by-q 4]
+                                       [:storefront-body :_sf-by-q 8]]]
+      (let [root (market view)
+            query (market target)
+            make-edge #(hash-map :id (random-uuid) :fn-id root :expression-kind "ref"
+                                 :scope-path [] :ref-fn-id query)
+            edges (repeatedly occurrences make-edge)
+            extra (make-edge)
+            ctx {:bindings (into {} (map (juxt :id identity)) edges)}]
+        (with-redefs [owned/owned-fn-id? #{root query}]
+          (is (= (set (map (comp vector :id) edges)) (scopes/partitions ctx root)))
+          (is (nil? (scopes/partitions (assoc-in ctx [:bindings (:id extra)] extra) root)))
+          (is (nil? (scopes/partitions (update ctx :bindings dissoc (:id (first edges))) root))))))))
+
+
+(deftest standalone-listings-compile-the-catalog-once-and-read-it-per-invocation
+  (let [market (partial ids/fn-id "app.marketplace")]
+    (doseq [[view catalog uses] [[:storefront-listing :storefront-cards 1]
+                                 [:marketplace-listing :marketplace-cards 2]]]
+      (let [owner (market view)
+            cards (market catalog)
+            edges (repeatedly uses #(hash-map :id (random-uuid) :fn-id owner :expression-kind "ref"
+                                              :scope-path [] :ref-fn-id cards))
+            frozen {:fns {owner {:id owner} cards {:id cards :name (name catalog)}}
+                    :members {} :fields {} :bindings (into {} (map (juxt :id identity)) edges)}
+            calls (atom [])
+            compile! (fn [_ id _]
+                       (swap! calls conj id)
+                       {:analysis {:status :checked :required-addresses #{}
+                                   :public-input {:root {:fields []}}
+                                   :scopes {[] {:signature {:return [:list :text] :effects #{:db}
+                                                            :call-time-effects #{} :execution #{:jvm-server}}}}}
+                        :invoke (fn [_ ctx] [(:item ctx)])})]
+        (with-redefs [owned/owned-fn-id? #{owner cards}]
+          (let [program (marketplace/prepare frozen owner {} compile!)
+                read! (get-in program [:trusted cards :impl])]
+            (is (= catalog (get-in program [:trusted cards :signature :name])))
+            (is (= ["first"] (read! {} {:item "first"})))
+            (is (= ["second"] (read! {} {:item "second"}))))
+          (is (nil? (marketplace/prepare (assoc-in frozen [:bindings (random-uuid)]
+                                                  {:scope-path [(:id (first edges))]})
+                                         owner {} compile!)))
+          (is (= [cards] @calls)))))))

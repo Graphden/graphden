@@ -290,9 +290,19 @@
 
 (def ^:private market-paths
   (let [query (market :_mkf-by-q)
-        item {(market :marketplace-item-root) 1 (market :_mki-rows) 29}]
+        public-query (market :_sf-by-q)
+        item-rows {(market :_mki-rows) 29}
+        item (assoc item-rows (market :marketplace-item-root) 1)]
+    ;; A standalone view starts at the same subtree as its route.
+    ;; Only count the item-root edge when the caller traverses it.
     (into {(market :api-marketplace-index) {query 4}
-           (market :partial-marketplace) {query 8}}
+           (market :marketplace-listing) {query 4}
+           (market :partial-marketplace) {query 8}
+           (market :marketplace-root) {query 8}
+           (market :marketplace-item-root) item-rows
+           (market :marketplace-item-html) item
+           (market :storefront-listing) {public-query 4}
+           (market :storefront-body) {public-query 8}}
           (map #(vector (market %) item))
           [:partial-marketplace-item :api-marketplace-install :api-marketplace-apply
            :api-marketplace-review :api-marketplace-review-delete :api-marketplace-listing])))

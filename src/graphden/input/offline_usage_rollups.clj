@@ -166,6 +166,23 @@
                                      [[scope (if (originals id) [rows-port] path)] id]))) origins)))))
 
 
+(defn- verify-retargeted!
+  [before after ids field]
+  (let [storage (assoc after :bindings (:by-id after))]
+    (doseq [id ids
+            :let [old (get-in before [:by-id id])
+                  row (get-in after [:by-id id])]]
+      (prove! (and old (= row (assoc old :scope-path [] :target-path [field]))))
+      (inputs/validate-row! storage row))))
+
+
+(defn- close-writers
+  "Close only the cross-reference diagnostics of the checked original rows."
+  [plan ids]
+  (update plan :exceptions
+          #(filterv (fn [{:keys [code id]}] (not (and (= code :cross-reference-input) (contains? ids id)))) %)))
+
+
 (defn- usage-plan
   [source plan {:keys [graph latest cuts births]} with-original trusted]
   (let [original (graph latest)
@@ -264,6 +281,7 @@
               before (resolve plan cut)
               after (resolve candidate cut)
               use-sites (scoped/list-uses source (:by-id before) lists branch)]
+          (verify-retargeted! before after originals rows-port)
           (prove! (= sites (with-original #(archived-sites historical owner :rows use-sites))))
           (prove! (= pass-days (mapv #(scoped-name before historical with-original use-sites % :days) (sort expected-owners))))
           (doseq [row rows] (inputs/validate-row! (assoc after :bindings (:by-id after)) row))
@@ -272,7 +290,7 @@
                   observed (mapv :name (get-in analysis [:public-input :root :fields]))
                   names (with-original #(:names (surface/surface-names id historical)))]
               (prove! (and (= :checked (:status analysis)) (= names observed)))))))
-      candidate)))
+      (close-writers candidate originals))))
 
 
 (defn- failure-input
@@ -411,7 +429,9 @@
       (doseq [cut (subseq cuts >= birth)]
         (let [historical (graph cut)
               after (resolve candidate cut)
-              at-cut (scope-uses (resolve plan cut))]
+              before (resolve plan cut)
+              at-cut (scope-uses before)]
+          (verify-retargeted! before after (map :id writers) (ids/slot-id failure-selector :rows))
           (doseq [[id [name]] failure-inputs]
             (prove! (= (get-in claims [id :sites]) (with-original #(archived-sites historical id name at-cut)))))
           (prove! (and (= #{(:site days)} (with-original #(archived-sites historical (:owner days) :days at-cut)))
@@ -423,7 +443,7 @@
             (let [analysis (:analysis (compile/compile-stored (view/collect-frozen id after) id trusted))
                   names (with-original #(:names (surface/surface-names id historical)))]
               (prove! (and (= :checked (:status analysis)) (= names (mapv :name (get-in analysis [:public-input :root :fields])))))))))
-      candidate)))
+      (close-writers candidate (set (map :id writers))))))
 
 
 (defn- checked-replay

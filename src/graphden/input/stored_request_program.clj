@@ -49,6 +49,29 @@
           {:shape (vec (sort-by pr-str entries)) :rows rows :ids row-ids})))))
 
 
+(defn- covered-projections
+  "Each selector in a shared extraction must replace the same generated
+   request projection at the exact relative address, across every use."
+  [bindings profiles forwarded removed]
+  (let [claims (select-keys forwarded removed)
+        request (ids/slot-id extractor-parent :request)
+        covered (for [[prefix {:keys [rows]}] profiles
+                      {:keys [id ref-fn-id scope-path target-path]} rows
+                      :when (= callback-map/selector-id ref-fn-id)]
+                  (let [relative (subvec scope-path (count prefix))
+                        projection (migration/derived-id :forwarded-field extractor-parent relative (first target-path))
+                        row (bindings projection)]
+                    (when (and (= projection (claims id) (:id row))
+                               (= [extractor-parent relative target-path]
+                                  (mapv row [:fn-id :scope-path :target-path]))
+                               (= [request] (callback-map/forwarding-source row)))
+                      projection)))]
+    (cond
+      (empty? claims) #{}
+      (and (= (count claims) (count covered)) (every? some? covered) (= 12 (count (set covered))))
+      (set covered))))
+
+
 (defn- candidate
   [{:keys [fns bindings members fields] :as ctx} owner handler occurrences]
   (let [[receipt & extras] (callback-map/entries (fns handler))
@@ -72,8 +95,10 @@
         (when (and (= occurrences (count profiles)) (= references (into #{} (map peek) (keys profiles)))
                    (every? some? (vals profiles)) (apply = (map :shape (vals profiles))))
           (let [removed (into #{} (mapcat :ids) (vals profiles))]
-            (when (and (every? locals removed) (not-any? removed (keys forwarded)))
-              {:receipt receipt :handler handler :carrier carrier :arg arg :profiles profiles :removed removed})))))))
+            (when (every? locals removed)
+              (when-let [covered (covered-projections bindings profiles forwarded removed)]
+                {:receipt receipt :handler handler :carrier carrier :arg arg :profiles profiles
+                 :removed removed :covered covered}))))))))
 
 
 (defn- metadata-only?
@@ -84,7 +109,7 @@
 
 
 (defn- prepare-extractor
-  [{:keys [fns fields members bindings] :as ctx} {:keys [carrier arg profiles]} trusted compile-stored]
+  [{:keys [fns fields members bindings] :as ctx} {:keys [carrier arg profiles covered]} trusted compile-stored]
   (let [[prefix {:keys [rows]}] (first (sort-by key profiles))
         descriptors (set (map #(get-in fns [% :input-type-fn-id]) [extractor extractor-parent]))
         request-slots (into #{} (comp (mapcat members) (map :slot-id) (filter #(= "request" (:name (fields %))))) descriptors)
@@ -98,7 +123,7 @@
             without-request (fn [members id] (update members id #(filterv (fn [member] (not= request (:slot-id member))) %)))
             working {:fns (assoc fns wrapped row) :fields fields
                      :members (reduce without-request members descriptors)
-                     :bindings (assoc (group-by :fn-id (vals (dissoc bindings (:id meta-binding)))) wrapped rows)}
+                     :bindings (assoc (group-by :fn-id (vals (reduce dissoc bindings (conj covered (:id meta-binding))))) wrapped rows)}
             frozen (view/collect-frozen wrapped working)
             prepared (compile-stored frozen wrapped trusted [[wrapped []] [arg]])
             {:keys [analysis]} prepared
@@ -148,7 +173,7 @@
         (-> ctx
             (assoc :snapshot-id (random-uuid) :bindings (into physical (map (juxt :id identity)) projected))
             (assoc-in [:fns extractor] (assoc (fns extractor) :parent-ids [] :input-type-fn-id carrier :return-type-fn-id id))
-            (assoc-in [:fns handler :constraint] (callback-map/declaration edge owner carrier local-ids forwarded))
+            (assoc-in [:fns handler :constraint] (callback-map/declaration edge owner carrier local-ids (reduce dissoc forwarded removed)))
             (assoc-in [:fns id] {:id id :parent-ids []})
             (assoc-in [:members id] members)
             (update :fields into fields)

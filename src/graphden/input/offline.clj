@@ -84,6 +84,7 @@
     [graphden.input.offline-rendered-page :as rendered-page]
     [graphden.input.offline-rendered-values :as rendered-values]
     [graphden.input.offline-representation-dispatch :as representations]
+    [graphden.input.offline-request-aliases :as request-aliases]
     [graphden.input.offline-request-relays :as request-relays]
     [graphden.input.offline-root-readers :as root-readers]
     [graphden.input.offline-route-assembly :as route-assembly]
@@ -467,8 +468,9 @@
                          filtered (marketplace-filters/replay source cards original with-schema trusted)
                          uninstalled (uninstall/replay source filtered original with-schema trusted)
                          preview (preview-route/replay source uninstalled original with-schema trusted
-                                                       (get-in packages [:base-fn-defs :_callback-envelope-value]))]
-                     (public-aliases/replay source preview original with-schema trusted)))
+                                                       (get-in packages [:base-fn-defs :_callback-envelope-value]))
+                         public (public-aliases/replay source preview original with-schema trusted)]
+                     (request-aliases/replay source public original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

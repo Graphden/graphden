@@ -77,3 +77,37 @@
     (is (allowed graph))
     (is (not (allowed (assoc-in graph [:scopes [] :bindings key-address :expression :value] :replacement))))
     (is (not (allowed (assoc-in graph [:scopes [] :bindings [scope (:value paths)]] (project state)))))))
+
+
+(deftest shared-recursive-input-must-reach-only-direct-state-readers
+  (let [[owner state edge other] (repeatedly 4 random-uuid)
+        root [owner []]
+        address [root [state]]
+        lookup (ids/fn-id "core.collections" :get)
+        coll [(ids/slot-id lookup :coll)]
+        key-field [(ids/slot-id lookup :key)]
+        signature {:fn-id lookup :namespace "core.collections" :name :get :effects #{} :return :any
+                   :args '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any}}
+        project (fn [scope]
+                  {:expression {:kind :projection :scope scope :path [state]}
+                   :reference {:mode :projection :source [scope [state]]}})
+        add-reader (fn [g id]
+                     (let [scope [owner [id]]
+                           target [scope [state]]]
+                       (-> g
+                           (update :projections conj {:from target :source address :actual-type :any})
+                           (assoc-in [:scopes [id]]
+                                     {:signature-source {:base-fn-id lookup :argument-paths {:coll coll} :root-entry signature}
+                                      :bindings {target (project root)
+                                                 [scope coll] (project scope)
+                                                 [scope key-field] {:expression {:kind :value :value :pending}
+                                                                    :reference {:mode :literal}}}}))))
+        graph (reduce add-reader {:scopes {[] {:configured-contract {:fields [{:id state :name :input :type :any}]}}}
+                                  :projections []} [edge other])
+        allowed #(recursion/reader? % address :input :any)]
+    (is (allowed graph))
+    (is (not (allowed (assoc graph :projections []))))
+    (is (not (allowed (assoc-in graph [:projections 1 :actual-type] :text))))
+    (is (not (allowed (assoc-in graph [:scopes [other] :bindings [[owner [other]] coll]] (project root)))))
+    (is (not (allowed (assoc-in graph [:scopes [] :bindings address] (project root)))))
+    (is (not (recursion/reader? graph address :self recursion/self-type)))))

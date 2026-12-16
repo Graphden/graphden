@@ -42,6 +42,7 @@
     [graphden.input.offline-inspector-lint-routes :as inspector-lint-routes]
     [graphden.input.offline-inspector-lint-store :as inspector-lint-store]
     [graphden.input.offline-inspector-return :as inspector-return]
+    [graphden.input.offline-install-step :as install-step]
     [graphden.input.offline-json-readers :as json-readers]
     [graphden.input.offline-layout :as layout]
     [graphden.input.offline-lexical-callbacks :as lexical-callbacks]
@@ -484,8 +485,9 @@
                          ;; Sort keys can read materialized service rows. Check them after
                          ;; the staged native result and list domains are installed.
                          sorted (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))
-                         services (service-calls/replay source sorted original with-schema trusted)]
-                     (typed-aliases/replay source services original with-schema trusted)))
+                         services (service-calls/replay source sorted original with-schema trusted)
+                         typed (typed-aliases/replay source services original with-schema trusted)]
+                     (install-step/replay source typed original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

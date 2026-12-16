@@ -73,7 +73,7 @@
          (= :literal (get-in key-binding [:reference :mode])))))
 
 
-(defn reader?
+(defn- direct-reader?
   "The alias must feed the original native lookup or invocation argument in
    that same checked scope."
   [graph [scope path :as address] parameter type]
@@ -111,6 +111,26 @@
                                (= 'b (:return root-entry))
                                (let [raw (variables/type-in-scope scope (get-in root-entry [:args :func]))]
                                  (or (= self-type type) (= raw type) (= (types/resolve (:substitution graph) raw) type))))))))))
+
+
+(defn reader?
+  "A shared state field may feed multiple descendant lookups. Require the
+   original field identity and a direct native state reader at every use."
+  [graph [[_ via :as scope] path :as address] parameter type]
+  (or (direct-reader? graph address parameter type)
+      (and (= :input parameter) (= :any type) (= 1 (count path))
+           (let [node (get-in graph [:scopes via])
+                 field (descriptor/find-node (:configured-contract node) path)
+                 uses (filter #(= address (:source %)) (:projections graph))]
+             (and (= :input (:name field)) (= :any (:type field))
+                  (not (contains? (:bindings node) [scope path]))
+                  (seq uses)
+                  (every? (fn [{[[owner child :as target] field-path :as from] :from :keys [actual-type]}]
+                            (and (= :any actual-type) (= owner (first scope)) (= path field-path)
+                                 (< (count via) (count child)) (= via (subvec child 0 (count via)))
+                                 (reads-parameter? (get-in graph [:scopes child]) target path address)
+                                 (direct-reader? graph from parameter type)))
+                          uses))))))
 
 
 (defn- self-reader?

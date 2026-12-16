@@ -1,5 +1,5 @@
 (ns graphden.input.field-default
-  "Validated scalar defaults for optional input fields."
+  "Validated defaults for optional input fields."
   (:require
     [graphden.input.context :as context]
     [graphden.packages.records.ids :as ids]
@@ -22,14 +22,23 @@
                      (catch clojure.lang.ExceptionInfo _ false))))))
 
 
+(defn- empty-filter?
+  [{:keys [required type-fn-id]} type value]
+  (and (false? required)
+       (or (and (= :bool type) (= type-fn-id (ids/primitive-fn-id :bool)) (false? value))
+           (and (= :sequence type) (= type-fn-id (ids/primitive-fn-id :sequence))
+                (vector? value) (empty? value)))))
+
+
 (defn read-envelope
   [field type envelope]
   (when-not (and (map? envelope) (= #{:value} (set (keys envelope)))
                  (uuid? (:type-fn-id field))
-                 (if (= nullable-text-id (:type-fn-id field))
-                   (= nullable-text type)
-                   (nil? (:value envelope)))
-                 (supported? (:required field) type (:value envelope)))
+                 (or (empty-filter? field type (:value envelope))
+                     (and (if (= nullable-text-id (:type-fn-id field))
+                            (= nullable-text type)
+                            (nil? (:value envelope)))
+                          (supported? (:required field) type (:value envelope)))))
     (context/reject! :invalid-field-default {:field-id (:id field)}))
   (:value envelope))
 

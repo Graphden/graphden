@@ -1143,6 +1143,25 @@
                   nil))))))))
 
 
+(def ^:private explorer-lists
+  {(ids/fn-id "app.views" :_explorer-uses-all) :uses-all
+   (ids/fn-id "app.views" :_explorer-also-all) :also-all})
+
+
+(defn- explorer-list-read
+  "The two saved-view axes are materialized by vec. Check every identity
+   at their original list boundary, without invoking the referenced functions."
+  [analysis expressions scopes [scope path :as address] expected]
+  (when (= [:list :uuid] expected)
+    (let [id (get-in scopes [scope :target-id])
+          axis (explorer-lists id)
+          native (ids/fn-id "core.collections" :vec)]
+      (when (and axis (= [:read expected] ((juxt :op :type) (expressions address)))
+                 (list-domain/native? analysis scopes scope native '{:coll [:list a]} '[:list a] #{})
+                 (or (= path [(ids/slot-id native :coll)]) (= path [(ids/slot-id id axis)])))
+        expected))))
+
+
 (defn- projected-row-list
   "Keep row validation lazy when a coalesce consumes a projected table."
   [analysis expressions scopes [scope path :as address] expected]
@@ -1460,6 +1479,7 @@
                       (when (empty? additional-types)
                         (or (type-expression/read-check analysis expressions scopes address expected-type)
                             (layout-reads/read-type analysis expressions scopes address expected-type)
+                            (explorer-list-read analysis expressions scopes address expected-type)
                             (when (and (= :invoke op) (validatable-type? expected-type))
                               (preview/read-type analysis expressions scopes address expected-type))
                             (when (types/record-type? expected-type)

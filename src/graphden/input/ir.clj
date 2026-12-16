@@ -1040,36 +1040,64 @@
           (list-domain/vector-result-type analysis expressions scopes source domain :any))))))
 
 
+(defn- projected-sequence-result
+  "An archived sequence alias can erase the list element type. Keep the
+   producer's exact result check at the reader without realizing its value."
+  [analysis expressions address source domain]
+  (let [[scope field] source
+        node (get-in analysis [:scopes (second scope)])
+        {:keys [binding-id expected-type origin-fn-id reference]} (get-in node [:bindings source])
+        row (get (::input-bindings analysis) binding-id)
+        expression (expressions source)
+        producer (list-domain/value-scope analysis expressions source)
+        result (get-in analysis [:scopes (second producer) :signature :return])
+        declared (:type (descriptor/find-node (:declared-contract node) field))]
+    (when (and producer (= expected-type (:type expression))
+               (or (= declared expected-type)
+                   (some-> declared nullable-list-domain types/list-elem types/type-var?))
+               (or (= :sequence expected-type) (= domain (nullable-list-domain expected-type)))
+               (= :invoke (:op expression))
+               (= domain result (:actual-type reference)
+                  (get-in analysis [:scopes (second (first address)) :bindings address :reference :actual-type]))
+               (validatable-type? domain)
+               (uuid? binding-id) (= binding-id (:id row) (:binding-id expression))
+               (= origin-fn-id (:fn-id row)) (= field (:target-path row))
+               (= "ref" (:expression-kind row)) (= (:target-id expression) (:ref-fn-id row)))
+      (mapped-records/->ComputedElements (types/list-elem domain)))))
+
+
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
     (when (= :read (get-in expressions [address :op]))
       (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
-        ;; A declared root list remains an ordinary stored reference even
-        ;; when an intermediate native alias erases its element type.
-        (when (= [(ffirst address) []] (first source))
-          (let [expression (get expressions source)]
-            (case (:op expression)
-              :invoke (let [type (:type expression)]
-                        (when (or (= type domain) (= type expected))
-                          (stored-list-read analysis expressions scopes source type)))
-              :literal
-              (let [{:keys [type value]} expression
-                    writer (get-in analysis [:scopes [] :bindings source])
-                    row (get (::input-bindings analysis) (:binding-id writer))]
-                ;; An optional source may hold a concrete vector. Keep the
-                ;; consumer's narrower validator through erased aliases.
-                (when (and (= expected (get-in expressions [address :type]))
-                           (or (= expected type)
-                               (and (= expected domain (nullable-list-domain type))
-                                    (= expected (get-in writer [:reference :actual-type]))))
-                           (identical? value (:value row))
-                           (stored-list-read analysis expressions scopes source type))
-                  expected))
-              :supplied (when (or (supplied-read-type expression domain)
-                                  (supplied-read-type expression expected))
-                          expected)
-              nil)))))))
+        (or (when (= :invoke (get-in expressions [source :op]))
+              (projected-sequence-result analysis expressions address source domain))
+            ;; A declared root list remains an ordinary stored reference even
+            ;; when an intermediate native alias erases its element type.
+            (when (= [(ffirst address) []] (first source))
+              (let [expression (get expressions source)]
+                (case (:op expression)
+                  :invoke (let [type (:type expression)]
+                            (when (or (= type domain) (= type expected))
+                              (stored-list-read analysis expressions scopes source type)))
+                  :literal
+                  (let [{:keys [type value]} expression
+                        writer (get-in analysis [:scopes [] :bindings source])
+                        row (get (::input-bindings analysis) (:binding-id writer))]
+                    ;; An optional source may hold a concrete vector. Keep the
+                    ;; consumer's narrower validator through erased aliases.
+                    (when (and (= expected (get-in expressions [address :type]))
+                               (or (= expected type)
+                                   (and (= expected domain (nullable-list-domain type))
+                                        (= expected (get-in writer [:reference :actual-type]))))
+                               (identical? value (:value row))
+                               (stored-list-read analysis expressions scopes source type))
+                      expected))
+                  :supplied (when (or (supplied-read-type expression domain)
+                                      (supplied-read-type expression expected))
+                              expected)
+                  nil))))))))
 
 
 (defn- projected-row-list

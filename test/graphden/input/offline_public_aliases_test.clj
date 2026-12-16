@@ -1,6 +1,8 @@
 (ns graphden.input.offline-public-aliases-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-public-aliases :as public]))
 
 
@@ -40,3 +42,20 @@
                  (#'public/relocate (assoc-in plan [:mapping :binding-origins [[owner [outer]] [dst]]] stamp) move)))
     (is (thrown? clojure.lang.ExceptionInfo
                  (#'public/moves [[(assoc row :expression-kind "ref") 1]] [{:rows [port]}])))))
+
+
+(deftest closed-page-assets-retain-their-list-builder-and-reader
+  (let [[owner field id consumer edge] (repeatedly 5 random-uuid)
+        path [(migration/derived-id :public-html-field field)]
+        root [[owner []] path]
+        writer {:id id :slot-id field :list-append true}
+        row {:id id :fn-id owner :scope-path [] :target-path path :expression-kind "ref"
+             :ref-fn-id (:builder-id (builder/origin owner field))}
+        a {:projections [{:source root :from [[owner [edge]] [field]]}]
+           :scopes {[] {:bindings {root {:binding-id id}}} [edge] {:fn-id consumer}}}
+        check #(#'public/option-bound? {:by-id {id %1}} %2 owner writer {:field field :reader {:fn-id consumer}})]
+    (is (check row a))
+    (is (not (check (assoc row :ref-fn-id (random-uuid)) a)))
+    (is (not (check (assoc row :target-path [field]) a)))
+    (is (not (check row (assoc-in a [:scopes [edge] :fn-id] (random-uuid)))))
+    (is (not (check row (update a :projections into (:projections a)))))))

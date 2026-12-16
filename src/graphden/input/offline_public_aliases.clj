@@ -4,6 +4,9 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-html-page :as html]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
@@ -239,4 +242,63 @@
                                     (attempt #(claim idx g uses proved original id trusted (consumers id))))))
                               (sort pending)))]
         (or (when (seq claims) (attempt #(restore source plan history idx original trusted uses claims))) plan))
+      plan)))
+
+
+(defn- option-bound?
+  [idx a owner writer {:keys [field reader]}]
+  (let [row (get-in idx [:by-id (:id writer)])
+        target [(migration/derived-id :public-html-field field)]
+        root [[owner []] target]
+        [edge & others] (filter #(= root (:source %)) (:projections a))
+        via (second (first (:from edge)))]
+    (and (= field (:slot-id writer))
+         (= (:id writer) (get-in a [:scopes [] :bindings root :binding-id]))
+         (= [owner [] target] (mapv row [:fn-id :scope-path :target-path]))
+         (if (:list-append writer)
+           (= ["ref" (:builder-id (builder/origin owner field))] ((juxt :expression-kind :ref-fn-id) row))
+           (and (:value-present writer) (:value-present row) (= "value" (:expression-kind row))
+                (migration/same-edn? (:value writer) (:value row))))
+         edge (empty? others) (= (:fn-id reader) (get-in a [:scopes via :fn-id])))))
+
+
+(defn- closed-page?
+  [idx graph original trusted page proved options id writers]
+  (let [a (analysis idx id trusted)
+        ms (aliases/aliases graph id)
+        fields (set (map :field (vals options)))]
+    (and (seq ms) (= [page] (get-in graph [:fn-map id :parent-ids]))
+         (every? #(or (proved (:id %)) (and (= page (:fn-id %)) (fields (:slot-id %)))) ms)
+         (= {:names [] :accepted #{}} (original #(surface/surface-names id graph)))
+         (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields]))
+         (every? (fn [[k opt]] (option-bound? idx a id (writers k) opt)) options))))
+
+
+(defn replay-pages
+  "Check the migrated option fields for fully supplied pages. List builders
+   keep their archived identity even though the public field UUID changes."
+  [source plan {:keys [graph latest cuts births] :as history} original trusted]
+  (let [page (ids/fn-id "web.html" :html-page)
+        pending (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan))
+        owners (when graph (filter #(= [page] (get-in (graph latest) [:fn-map % :parent-ids])) pending))]
+    (if-let [options (when (and (seq owners) (= 1 (count (:branch source)))) (original #(html/original-options history)))]
+      (let [proved (get-in plan [:mapping :proved-rename-memberships] #{})
+            writers (into {} (keep (fn [id]
+                                     (when-let [ws (original #(html/original-option-writers history id options))]
+                                       (when (and (= (set (keys ws)) (set (keys options))) (contains? cuts (births id)))
+                                         [id ws])))) owners)
+            target (revisions/structured-target-at source plan)
+            verified (reduce
+                       (fn [remaining cut]
+                         (if (some #(<= (births %) cut) (keys remaining))
+                           (let [idx (ordinary/index-target (target cut) {})
+                                 g (graph cut)]
+                             (into {} (filter (fn [[id ws]]
+                                                (or (< cut (births id))
+                                                    (attempt #(closed-page? idx g original trusted page proved options id ws)))))
+                                   remaining))
+                           remaining))
+                       writers (rseq cuts))]
+        (update plan :exceptions #(filterv (fn [{:keys [code id]}]
+                                              (not (and (= :rename-projection-required code) (contains? verified id)))) %)))
       plan)))

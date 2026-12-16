@@ -46,7 +46,8 @@
              (= installed (into #{} (map (partial paths/alias-source idx)) ports))))))
 
 
-(defn- verified?
+(defn verified?
+  "Check every inherited membership and the complete named surface in one revision."
   [idx graph uses owner members proved original trusted]
   (try
     (and (= members (aliases graph owner))

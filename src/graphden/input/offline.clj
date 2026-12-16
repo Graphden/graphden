@@ -33,6 +33,7 @@
     [graphden.input.offline-inheritance-command :as inheritance-command]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
+    [graphden.input.offline-inherited-selectors :as inherited-selectors]
     [graphden.input.offline-inline-secret :as inline-secret]
     [graphden.input.offline-inspector :as inspector]
     [graphden.input.offline-inspector-lint-routes :as inspector-lint-routes]
@@ -434,8 +435,9 @@
                          revived (delete-guards/replay-revive source shared original with-schema trusted)
                          picker (type-picker/replay source revived original with-schema trusted)
                          results (test-results/replay source picker original trusted)
-                         updated (record-updates/replay source results original trusted)]
-                     (branch-popover/replay source updated original with-schema trusted)))
+                         updated (record-updates/replay source results original trusted)
+                         branches (branch-popover/replay source updated original with-schema trusted)]
+                     (inherited-selectors/replay source branches original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

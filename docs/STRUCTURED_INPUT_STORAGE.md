@@ -122,6 +122,12 @@ building the artifact. Keep the receipt private.
 (stock/installation-digest receipt)
 ```
 
+When starting from a fresh approved source snapshot, use
+`(stock/prepare-installation source admission)` to produce both `:artifact`
+and `:receipt` in one pass. This entry point computes the complete plan
+itself. For an existing artifact, `installation-receipt` still recomputes
+the plan and compares it before issuing the receipt.
+
 Set `GRAPHDEN_STOCK_RECEIPT` to that local file path and pin the returned
 digest independently in `GRAPHDEN_STOCK_DIGEST`. Both dev and prod check
 the digest, resolved package order and active branch before registering runtime

@@ -104,6 +104,11 @@
                               :expected-digest (stock-catalog/installation-digest receipt)
                               :package-names (:package-names admission)}
                         catalog (:catalog receipt)]
+                    (is (= {:artifact artifact :receipt receipt}
+                           (stock-catalog/prepare-installation original admission)))
+                    (is (= :stock-installation-mismatch
+                           (try (stock-catalog/prepare-installation original (assoc admission :source-fingerprint "changed"))
+                                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
                     (is (contains? (into #{} (map :id) (:fn catalog)) bare-type))
                     (is (= :stock-artifact-mismatch
                            (try (stock-catalog/from-checked-artifact (assoc artifact :target-fingerprint "changed") admission)

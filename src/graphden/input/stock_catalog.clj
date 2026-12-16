@@ -68,20 +68,18 @@
           (view/installation-batches owners))))
 
 
-(defn from-checked-artifact
-  "Resolve the exact public main branch of a clean migration artifact in memory.
-   Installer evidence supplies the approved source fingerprint, package names,
-   branch UUID and function UUIDs, including generated stock declarations.
-   The artifact is rechecked against those inputs before any rows are returned."
-  [{:keys [source plan] :as artifact} {:keys [source-fingerprint package-names branch-id owner-ids]}]
+(defn- check-admission!
+  [{:keys [plan] :as artifact} {:keys [source-fingerprint package-names branch-id owner-ids]}]
   (when-not (and (string? source-fingerprint) (= source-fingerprint (:source-fingerprint plan))
                  (seq package-names) (= package-names (:package-names artifact))
                  (uuid? branch-id) (set? owner-ids) (seq owner-ids) (every? uuid? owner-ids))
     (reject! :stock-installation-mismatch))
   (when (seq (:exceptions plan))
-    (reject! :migration-incomplete))
-  (when-not (= artifact ((requiring-resolve 'graphden.input.offline/artifact) source {:package-names package-names}))
-    (reject! :stock-artifact-mismatch))
+    (reject! :migration-incomplete)))
+
+
+(defn- resolve-catalog
+  [{:keys [source plan]} {:keys [branch-id owner-ids]}]
   (let [target (migration/target-snapshot source plan)
         [branch & duplicates] (filter #(= branch-id (:id %)) (:branch target))]
     (when-not (and (= "main" (:name branch)) (nil? (:base-branch-id branch))
@@ -104,6 +102,18 @@
        :input-binding (vec (sort-by :id bindings))})))
 
 
+(defn from-checked-artifact
+  "Resolve the exact public main branch of a clean migration artifact in memory.
+   Installer evidence supplies the approved source fingerprint, package names,
+   branch UUID and function UUIDs, including generated stock declarations.
+   The artifact is rechecked against those inputs before any rows are returned."
+  [{:keys [source package-names] :as artifact} admission]
+  (check-admission! artifact admission)
+  (when-not (= artifact ((requiring-resolve 'graphden.input.offline/artifact) source {:package-names package-names}))
+    (reject! :stock-artifact-mismatch))
+  (resolve-catalog artifact admission))
+
+
 (defn installation-receipt
   "Record the verified package catalog for an installation. The deployment
    supplies its digest from the installer along with the receipt."
@@ -111,6 +121,19 @@
   {:format :graphden/stock-installation-v1
    :package-names (:package-names admission)
    :catalog (from-checked-artifact artifact admission)})
+
+
+(defn prepare-installation
+  "Build the migration artifact and its receipt together from an approved
+   source. Never accept a caller-supplied plan on this path."
+  [source {:keys [package-names source-fingerprint] :as admission}]
+  (when-not (and (seq package-names) (= source-fingerprint (migration/fingerprint source)))
+    (reject! :stock-installation-mismatch))
+  (let [artifact ((requiring-resolve 'graphden.input.offline/artifact) source {:package-names package-names})]
+    (check-admission! artifact admission)
+    {:artifact artifact
+     :receipt {:format :graphden/stock-installation-v1 :package-names package-names
+               :catalog (resolve-catalog artifact admission)}}))
 
 
 (defn installation-digest

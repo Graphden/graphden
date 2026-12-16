@@ -4,6 +4,8 @@
     [graphden.editor.component-config :as component-config]
     [graphden.editor.config-resolution :as resolution]
     [graphden.graph.metadata :as metadata]
+    [graphden.input.migration :as migration]
+    [graphden.packages.owned :as owned]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]))
 
@@ -33,3 +35,21 @@
         (is (= :storage/failure
                (try (resolution/owned-writable-view? nil current :fn-picker) nil
                     (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))))
+
+
+(deftest installed-root-requires-exact-generated-inputs
+  (let [app (random-uuid)
+        config (random-uuid)
+        canonical (:root @(deref #'resolution/fixed-sources))
+        attach (fn [{:keys [id] :as row}]
+                 (assoc row :namespace-id config :input-type-fn-id (migration/derived-id :input-type id)))
+        graph (update canonical :fns #(mapv attach %))
+        snapshot {:graph graph :namespaces [{:id app :name "app"}
+                                            {:id config :name "ui-config" :parent-id app}]}
+        owners (into #{} (mapcat (juxt :id :input-type-fn-id)) (:fns graph))]
+    (with-redefs [owned/owned-fn-id? (partial contains? owners)]
+      (is (nil? (resolution/assert-protected-root-source! snapshot)))
+      (doseq [bad [nil (random-uuid) (get-in graph [:fns 1 :input-type-fn-id])]]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (resolution/assert-protected-root-source!
+                       (assoc-in snapshot [:graph :fns 0 :input-type-fn-id] bad))))))))

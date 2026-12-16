@@ -11,6 +11,7 @@
     [graphden.executor.source-contract :as contract]
     [graphden.executor.structural-projection :as projection]
     [graphden.graph.metadata :as metadata]
+    [graphden.input.migration :as migration]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
@@ -87,6 +88,19 @@
             (recur (:parent-id row) (conj seen id) (cons (:name row) segments))))))))
 
 
+(defn- expected-source
+  "An installed resolver has a generated input declaration. Derive its
+   identity independently and retain the complete structural comparison."
+  [canonical]
+  (update canonical :fns
+          (fn [rows]
+            (mapv (fn [{:keys [id] :as row}]
+                    (let [input (migration/derived-id :input-type id)]
+                      (cond-> row
+                        (owned/owned-fn-id? input) (assoc :input-type-fn-id input))))
+                  rows))))
+
+
 (defn- assert-protected-source*
   [{:keys [graph namespaces]} names-to-protect source-kind]
   (let [protected-ids (set (map #(ids/fn-id path %) names-to-protect))
@@ -100,7 +114,7 @@
     (when-not (and (= protected-ids (set (map :id protected)))
                    (every? #(and (public-row? %) (owned/owned-fn-id? (:id %))
                                  (= path (complete-public-path by-id (:namespace-id %)))) protected)
-                   (contract/matches? (get @fixed-sources source-kind) normalized protected-ids))
+                   (contract/matches? (expected-source (get @fixed-sources source-kind)) normalized protected-ids))
       (throw (ex-info "Editor resolver source is unavailable"
                       {:type :browser-plan/unsupported :reason :resolver-source-mismatch}))))
   nil)

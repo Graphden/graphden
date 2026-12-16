@@ -67,3 +67,22 @@
     (is (nil? (path row #{other})))
     (is (nil? (path (assoc row :ref-fn-id other) #{other target})))
     (is (nil? (path (assoc row :id (random-uuid)) #{target})))))
+
+
+(deftest standalone-secret-usage-search-accepts-only-the-four-owned-lookups
+  (let [lookup (ids/fn-id "app.secrets" :_find-fn-usages-li-bindings)
+        owner (ids/fn-id "app.secrets" :find-fn-usages)
+        child (ids/fn-id "app.secrets" :_delete-secret-usages)
+        ids #{owner child lookup}
+        calls (vec (repeatedly 5 random-uuid))
+        frozen (fn [n]
+                 {:fns {owner {} child {:parent-ids [owner]} lookup {}}
+                  :bindings (into {} (for [id (take n calls)]
+                                       [id {:id id :fn-id owner :expression-kind "ref" :scope-path [] :ref-fn-id lookup}]))})]
+    (doseq [id [owner child]]
+      (with-redefs [owned/owned-fn-id? ids]
+        (is (= (set (map vector (take 4 calls))) (scopes/partitions (frozen 4) id)))
+        (is (nil? (scopes/partitions (frozen 3) id)))
+        (is (nil? (scopes/partitions (frozen 5) id))))
+      (with-redefs [owned/owned-fn-id? (disj ids lookup)]
+        (is (nil? (scopes/partitions (frozen 4) id)))))))

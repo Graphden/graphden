@@ -150,7 +150,9 @@
 
 
 (def ^:private command-roots
-  (into #{(ids/fn-id "app.editor" :_inheritance-intent-command)}
+  (into #{(ids/fn-id "app.editor" :_inheritance-intent-command)
+          (ids/fn-id "app.editor" :_inheritance-intent-preview)
+          (ids/fn-id "app.inheritance" :_inheritance-preview)}
         (concat (map #(ids/fn-id "app.routes" %) [:api-inheritance-preview :api-inheritance-apply])
                 (map #(ids/fn-id "app.inheritance" %) [:parse-inheritance-command :_inheritance-command :_inheritance-apply
                                                        :_inheritance-preview-handler :_inheritance-apply-handler]))))
@@ -185,15 +187,18 @@
 (def ^:private secret-route (ids/fn-id "app.routes" :api-secret-delete))
 
 
+(def ^:private usage-roots (set (map secret [:find-fn-usages :_delete-secret-usages])))
+
+
 (defn cleanup-partitions
   "Bound each reverse list lookup and each cleanup phase independently.
    Only follow paths to these three declarations, including inherited uses."
   [{:keys [bindings fns]} owner]
-  (when (#{secret-data secret-handler secret-route} owner)
+  (when (or (usage-roots owner) (#{secret-data secret-handler secret-route} owner))
     (let [lookup (secret :_find-fn-usages-li-bindings)
           apply-id (secret :_delete-secret-apply)
           storage (secret :_delete-secret-apply-do-storage-cleanup)
-          expected {lookup 4 apply-id 1 storage 1}
+          expected (if (usage-roots owner) {lookup 4} {lookup 4 apply-id 1 storage 1})
           refs (filter #(= "ref" (:expression-kind %)) (vals bindings))
           rows (group-by :fn-id refs)
           parents (reduce (fn [m {:keys [fn-id ref-fn-id]}] (update m ref-fn-id (fnil conj #{}) fn-id))
@@ -222,9 +227,10 @@
 
 (defn- owned-cleanup-partitions
   [ctx owner]
-  (when (and (#{secret-data secret-handler secret-route} owner)
-             (every? owned/owned-fn-id? [owner secret-data (secret :_find-fn-usages-li-bindings)
-                                         (secret :_delete-secret-apply) (secret :_delete-secret-apply-do-storage-cleanup)]))
+  (when (or (and (usage-roots owner) (every? package/known? [owner (secret :_find-fn-usages-li-bindings)]))
+            (and (#{secret-data secret-handler secret-route} owner)
+                 (every? owned/owned-fn-id? [owner secret-data (secret :_find-fn-usages-li-bindings)
+                                             (secret :_delete-secret-apply) (secret :_delete-secret-apply-do-storage-cleanup)])))
     (cleanup-partitions ctx owner)))
 
 
@@ -277,7 +283,7 @@
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))
     (or (crud-partitions ctx owner)
-        (when (and (command-roots owner) (owned/owned-fn-id? owner) (owned/owned-fn-id? single-command))
+        (when (and (command-roots owner) (package/known? owner) (package/known? single-command))
           (command-partitions ctx owner))
         (owned-cleanup-partitions ctx owner)
         (owned-filter-partitions ctx owner))))

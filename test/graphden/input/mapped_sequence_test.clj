@@ -161,3 +161,17 @@
         (is (= [:tail] @events))))
     (is (thrown? clojure.lang.ExceptionInfo ((mapped/build-check required) nil)))
     (is (nil? ((mapped/build-check optional) nil)))))
+
+
+(deftest nested-equality-checks-leave-unread-tails-alone
+  (let [guard (mapped/build-check (assoc (mapped/->ComputedElements [:list [:map :keyword :any]]) :comparison? true))
+        events (atom [])
+        inside (cons {:id 1} (lazy-seq (swap! events conj :inner) (list {"bad" 0})))
+        outside (cons inside (lazy-seq (swap! events conj :outer) (list [])))
+        checked (guard outside)]
+    (is (not= [[{:id 2}]] checked))
+    (is (empty? @events))
+    (is (= [{:path [0 1 0 :key] :code :type-mismatch}]
+           (try (second (first checked)) nil (catch clojure.lang.ExceptionInfo e (:errors (ex-data e))))))
+    (is (= [:inner] @events))
+    (is (= {:id 3} (get-in (guard [[{:id 3}]]) [0 0])))))

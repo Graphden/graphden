@@ -1526,6 +1526,8 @@
                                  (validatable-type? expected-type))
                         expected-type)
                       recursive
+                      (when (and (#{:invoke :literal} op) (empty? additional-types))
+                        (asserted-dictionary/collection-read analysis expressions scopes address expected-type))
                       (when (and (#{:invoke :literal} op) (empty? additional-types) (types/record-type? expected-type))
                         (or (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type)
                             (asserted-dictionary/selected-record-read analysis expressions scopes address expected-type)

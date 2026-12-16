@@ -112,18 +112,40 @@
       (if (:nullable? receipt) (types/make-union [:null domain]) domain))))
 
 
+(defn- checked-at
+  [check value path]
+  (try (check value)
+       (catch clojure.lang.ExceptionInfo e
+         (when-not (= :execution-error/type-mismatch (:type (ex-data e))) (throw e))
+         (throw (ex-info (ex-message e)
+                         (update (ex-data e) :errors
+                                 #(mapv (fn [error] (update error :path (partial into path))) %))
+                         e)))))
+
+
 (defn- checked-items
   [items index check]
   (lazy-seq
     (when-let [items (seq items)]
-      (cons (try (check (first items))
-                 (catch clojure.lang.ExceptionInfo e
-                   (when-not (= :execution-error/type-mismatch (:type (ex-data e))) (throw e))
-                   (throw (ex-info (ex-message e)
-                                   (update (ex-data e) :errors
-                                           #(mapv (fn [error] (update error :path (partial into [index]))) %))
-                                   e))))
+      (cons (check (first items) index)
             (lazy-seq (checked-items (rest items) (inc index) check))))))
+
+
+(defn- comparison-check
+  "Equality may stop within the first nested sequence. Carry the complete
+   index path to a delayed leaf without realizing either remaining tail."
+  [type]
+  (if (and (types/list-type? type) (not= [:list :any] type))
+    (let [shape (validator/build [:list :any])
+          child (comparison-check (types/list-elem type))]
+      (fn [value path]
+        (checked-at shape value path)
+        (let [item (fn [v i] (child v (conj path i)))]
+          (if (vector? value)
+            (mapv item value (range))
+            (checked-items value 0 item)))))
+    (let [check (validator/build type)]
+      (fn [value path] (checked-at check value path)))))
 
 
 (defn build-check
@@ -131,11 +153,15 @@
    its indexed representation. A native map result must be a LazySeq."
   [receipt]
   (when (or (instance? ElementCheck receipt) (instance? ComputedElements receipt))
-    (let [element-check (validator/build (:type receipt))
-          whole (some-> (computed-list-type receipt) validator/build)]
+    (let [validate (validator/build (:type receipt))
+          element-check (fn [v i] (checked-at validate v [i]))
+          whole (some-> (computed-list-type receipt) validator/build)
+          compare-items (when (and whole (:comparison? receipt))
+                          (comparison-check [:list (:type receipt)]))]
       (fn [value]
         (cond
           (and (:nullable? receipt) (nil? value)) nil
+          compare-items (compare-items value [])
           (instance? LazySeq value) (checked-items value 0 element-check)
           (and whole (seq? value) (not (list? value))) (checked-items value 0 element-check)
           whole (whole value)

@@ -4,6 +4,7 @@
     [graphden.input.collection-results :as collected]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-read-domain :as domain]
+    [graphden.input.mapped-sequence :as mapped]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
@@ -95,13 +96,30 @@
       solution)))
 
 
+(defn- shallow-value?
+  [t]
+  (or (and (types/union-type? t) (every? shallow-value? (types/union-members t)))
+      (contains? #{:keyword :text :bool :int :float :numeric :uuid :null [:list :any]} t)
+      (and (types/record-type? t) (every? shallow-value? (vals t)))))
+
+
+(defn- open-collection?
+  [t]
+  (cond
+    (types/union-type? t) (and (some open-collection? (types/union-members t))
+                               (every? #(or (open-collection? %) (shallow-value? %)) (types/union-members t)))
+    (types/list-type? t) (or (= [:list :any] (types/list-elem t))
+                             (open-collection? (types/list-elem t)))
+    (types/map-type? t) (and (= :keyword (types/map-key t)) (#{:any [:list :any]} (types/map-val t)))))
+
+
 (defn- selected-record?
   "Check the fixed expected value against the selected fields, including
    refinements such as nonnegative counts. Keep collection members lazy."
   [source broad literal]
   (and (map? literal) (types/record-type? broad) (seq broad)
        (= (set (keys broad)) (set (keys literal)))
-       (every? #(or (= :any %) (validator/shallow-type? %) (types/refine-type? %)) (vals broad))
+       (every? #(or (= :any %) (shallow-value? %) (types/refine-type? %)) (vals broad))
        (or (domain/native-source? source (ids/fn-id "core.collections" :select-keys)
                                   '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{})
            (domain/native-source? source zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
@@ -135,6 +153,7 @@
                                      broad (get-in expected [:expression :value]))
                    (and (= broad (get-in node [:signature :return]))
                         (or (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
+                            (open-collection? broad)
                             ;; The heterogeneous list constructor owns its element
                             ;; checks. Equality must not force nested lazy sequences.
                             (and (= [:list :any] broad) (types/list-type? narrow)
@@ -168,12 +187,6 @@
                (domain/native? analysis scopes scope assertion assertion-args 'a #{}))
       (when-let [checked (zipmap-abi/open-dictionary-read-type analysis expressions scopes [scope actual-path] expected)]
         [:map :keyword (types/map-val checked)]))))
-
-
-(defn- shallow-value?
-  [t]
-  (or (contains? #{:keyword :text :bool :int :float :numeric :uuid :null [:list :any]} t)
-      (and (types/record-type? t) (every? shallow-value? (vals t)))))
 
 
 (defn dynamic-record-read
@@ -252,3 +265,33 @@
                                   t))
                               addresses fixed-values)]
             (when (every? some? checked) (zipmap (map :value fixed-keys) checked))))))))
+
+
+(defn collection-read
+  "An assertion that compares a checked collection with a narrower constant
+   retains the producer's contract. Validate computed items as equality asks
+   for them, leaving unrequested tails alone."
+  [graph expressions scopes [root path :as address] expected]
+  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
+             (open-collection? expected)
+             (domain/native? graph scopes root assertion assertion-args 'a #{}))
+    (let [other [root actual-path]
+          child (domain/value-scope graph expressions other)
+          literal (expressions [root expected-path])
+          bound (get-in graph [:scopes [] :bindings [root expected-path]])
+          narrow (get-in bound [:reference :actual-type])
+          collection (types/strip-null expected)]
+      (when (and child (= child (invoked-scope graph root actual-path))
+                 (= expected (get-in graph [:scopes [] :bindings other :reference :actual-type])
+                    (get-in graph [:scopes (second child) :signature :return]) (get-in expressions [address :type]))
+                 (= :literal (:op literal) (get-in bound [:reference :mode]))
+                 (= {:kind :value :value (:value literal)} (:expression bound))
+                 narrow (types/subtype? narrow expected))
+        (cond
+          (types/map-type? expected) expected
+          (and (types/list-type? collection)
+               (or (= expected collection) (= expected [:union :null collection])))
+          (cond-> (mapped/->ComputedElements (types/list-elem collection))
+            (and (types/list-type? (types/list-elem collection))
+                 (not= [:list :any] (types/list-elem collection))) (assoc :comparison? true)
+            (not= expected collection) (assoc :nullable? true)))))))

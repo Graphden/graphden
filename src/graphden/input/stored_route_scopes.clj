@@ -64,7 +64,7 @@
 
 
 (defn- call-path
-  [{:keys [fields fns]} by-owner owner steps]
+  [{:keys [fields fns]} by-owner known? owner steps]
   (let [reference (fn [from field {:keys [target parent]}]
                     (let [[row & others]
                           (filter (fn [{:keys [target-path]}]
@@ -77,7 +77,7 @@
                           historical-slot (when (and (= mcp-traced from) (= dissoc-id parent)
                                                      (= traced-result-map slot))
                                             (ids/slot-id dissoc-id :map))]
-                      (when (and row (empty? others) (owned/owned-fn-id? to)
+                      (when (and row (empty? others) (known? to)
                                  (or (= (:id row) (ids/binding-id from slot))
                                      (and historical-slot (= (:id row) (ids/binding-id from historical-slot))))
                                  (= "ref" (:expression-kind row)) (false? (:value-present row))
@@ -92,16 +92,16 @@
 
 
 (defn- run-partitions
-  [ctx by-owner execute-scope]
-  (let [head (call-path ctx by-owner mcp-execute
+  [ctx by-owner known? execute-scope]
+  (let [head (call-path ctx by-owner known? mcp-execute
                         [["text" {:parent (ids/fn-id "core.system" :to-json-string)}]
                          ["data" {:target mcp-result}]])
-        inline (call-path ctx by-owner mcp-result [["else" {:target mcp-run}]])
-        traced (call-path ctx by-owner mcp-result [["then" {:target mcp-traced}]])
-        result (call-path ctx by-owner mcp-traced
+        inline (call-path ctx by-owner known? mcp-result [["else" {:target mcp-run}]])
+        traced (call-path ctx by-owner known? mcp-result [["then" {:target mcp-traced}]])
+        result (call-path ctx by-owner known? mcp-traced
                           [["map" {:parent dissoc-id}]
                            ["map" {:target mcp-run}]])
-        trace (call-path ctx by-owner mcp-traced
+        trace (call-path ctx by-owner known? mcp-traced
                          [["value" {:target (ids/fn-id "app.mcp" :_mcp-exec-trace-rows)}]
                           ["id" {:target (ids/fn-id "app.mcp" :_mcp-exec-execution-id)}]
                           ["string" {:parent (ids/fn-id "core.collections" :get)}]
@@ -112,12 +112,13 @@
         [(into root inline) (into traced result) (into traced trace)]))))
 
 
-(defn- mcp-partitions
-  [{:keys [bindings fns] :as ctx}]
+(defn mcp-partitions
+  "Match the exact MCP route and run branches against boot ownership or the archived source set."
+  [{:keys [bindings fns] :as ctx} known?]
   (let [handler (ids/binding-id mcp-route (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
         row (bindings handler)
         [entry & others] (callback-map/entries (fns mcp-dispatch))]
-    (when (and (every? owned/owned-fn-id? (into [mcp-route mcp-dispatch mcp-here mcp-tools] tool-order))
+    (when (and (every? known? (into [mcp-route mcp-dispatch mcp-here mcp-tools] tool-order))
                (= [handler mcp-route mcp-dispatch "ref"] (mapv row [:id :fn-id :ref-fn-id :expression-kind]))
                (empty? others) (= [handler mcp-route] (vec (take 2 entry))))
       (context/call-with-types
@@ -140,7 +141,7 @@
               (let [here-path (into (conj (:scope-path row) handler) here)
                     tools-path (into here-path tools)
                     tool-paths (into {} (map #(vector (:ref-fn-id %) (conj tools-path builder (:id %)))) branches)]
-                (when-let [runs (run-partitions ctx by-owner (tool-paths mcp-execute))]
+                (when-let [runs (run-partitions ctx by-owner known? (tool-paths mcp-execute))]
                   (into #{here-path tools-path} (concat (vals tool-paths) runs)))))))))))
 
 
@@ -270,7 +271,7 @@
   [ctx owner]
   (if (= mcp-route owner)
     (try
-      (mcp-partitions ctx)
+      (mcp-partitions ctx owned/owned-fn-id?)
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))

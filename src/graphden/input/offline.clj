@@ -75,6 +75,8 @@
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-refinements :as refinements]
+    [graphden.input.offline-mcp-trace :as mcp-trace]
+    [graphden.input.offline-recent-failures :as recent-failures]
     [graphden.input.offline-registry-dependencies :as registry-dependencies]
     [graphden.input.offline-registry-dependency-calls :as registry-dependency-calls]
     [graphden.input.offline-registry-export :as registry-export]
@@ -501,8 +503,10 @@
                          lookup (registry-dependencies/replay-lookup source pinned original with-schema trusted)
                          removed (uninstall/replay-row source lookup original with-schema trusted)
                          exported (registry-export/verify-filters source removed original with-schema trusted)
-                         mirrored (registry-mirror/replay source exported original with-schema trusted)]
-                     (function-versions/replay source mirrored original with-schema trusted)))
+                         mirrored (registry-mirror/replay source exported original with-schema trusted)
+                         listed (function-versions/replay source mirrored original with-schema trusted)
+                         failures (recent-failures/replay source listed original with-schema trusted)]
+                     (mcp-trace/replay source failures original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

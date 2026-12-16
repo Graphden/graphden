@@ -81,7 +81,7 @@
         field (paths/slot idx versions "fn-id")
         query (one (set (map (comp one second) (:storage-query base))))
         parameter (one (second request))
-        project (fn [id slot sites] (mapv #(paths/project id slot %) (sort sites)))
+        project (fn [id slot sites] (mapv #(mounted/forwarded (paths/project id slot %)) (sort sites)))
         rows (into (project versions field (:fn-id base)) (project versions query (:storage-query base)))
         request-row (paths/project panel parameter request)
         ports (into {} (map (juxt (juxt :scope-path :target-path) identity)) (conj rows request-row))

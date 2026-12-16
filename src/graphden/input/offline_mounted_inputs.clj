@@ -1,7 +1,9 @@
 (ns graphden.input.offline-mounted-inputs
   "Install shared public arguments together with the caller bindings they replace."
   (:require
+    [graphden.input.callback-map :as callback]
     [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as public]
@@ -11,7 +13,24 @@
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-shared-readers :as shared]
     [graphden.input.read-view :as view]
+    [graphden.input.stored-route-scopes :as routes]
     [graphden.versioning.storage.input :as inputs]))
+
+
+(defn forwarded
+  "Use the projection identity checked when the enclosing callback is mounted."
+  [{:keys [fn-id scope-path target-path] :as row}]
+  (let [port (assoc row :id (migration/derived-id :forwarded-field fn-id scope-path (one target-path)))]
+    (prove! (callback/generated-forwarding? port))
+    port))
+
+
+(defn- attach-claims
+  [removed claims row]
+  (let [[_ _ _ _ prior] (one (callback/entries row))]
+    (prove! (and (not-any? removed (keys prior))
+                 (every? (fn [[selector target]] (or (not (removed target)) (contains? claims selector))) prior)))
+    (request/attach claims (callback/without-local-bindings row removed))))
 
 
 (defn- install
@@ -25,7 +44,7 @@
     (let [moved (reduce public/relocate (shared/prune plan drops) (map :move moves))
           added (changes/install source moved idx (mapcat :changes edits) (keys operations) version-kind)]
       (reduce (fn [p [handler claims]]
-                (let [attach (partial request/attach claims)]
+                (let [attach (partial attach-claims (set (map :id drops)) claims)]
                   (-> p
                       (update-in [:changes :fn] changes/revise :id handler attach)
                       (update-in [:changes :fn-version] changes/revise :fn-id handler attach))))
@@ -34,7 +53,7 @@
 
 
 (defn- restore
-  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind]}]
+  [source plan {:keys [births graph latest cuts]} original trusted {:keys [operations labels observe-at version-kind partitions]}]
   (let [idx (ordinary/index-target source plan)
         birth (one (set (map births (keys operations))))
         uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
@@ -53,8 +72,12 @@
           (let [stored (get-in current [:by-id (:id row)])]
             (prove! (= row (select-keys stored (keys row))))
             (inputs/validate-row! storage stored)))
-        (doseq [id (concat (keys operations) (set (mapcat :callers edits)))]
-          (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
+        (doseq [id (distinct (concat (keys operations) (mapcat :callers edits)
+                                     (for [[handler _] (mapcat :claims edits)]
+                                       (second (one (callback/entries (get-in current [:fns handler])))))))]
+          (let [context (view/collect-frozen id current)
+                parts (when partitions (partitions id context))
+                a (:analysis (compile/compile-stored (cond-> context parts (assoc ::routes/partitions parts)) id trusted))]
             (prove! (and (= :checked (:status a))
                          (or (not (operations id)) (= (if (map? labels) (labels id) labels) (mapv :name (get-in a [:public-input :root :fields]))))))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]

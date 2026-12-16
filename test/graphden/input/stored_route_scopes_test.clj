@@ -55,3 +55,15 @@
       (is (nil? (scopes/partitions (assoc-in ctx [:bindings last-id :scope-path] [last-id]) search))))
     (with-redefs [owned/owned-fn-id? (disj owned-ids mine)]
       (is (nil? (scopes/partitions ctx search))))))
+
+
+(deftest mcp-run-path-needs-the-selected-source-identity
+  (let [[owner target other field] (repeatedly 4 random-uuid)
+        row {:id (ids/binding-id owner field) :fn-id owner :target-path [field]
+             :ref-fn-id target :expression-kind "ref" :value-present false}
+        ctx {:fields {field {:name "value"}}}
+        path #(#'scopes/call-path ctx {owner [%1]} %2 owner [["value" {:target target}]])]
+    (is (= [(:id row)] (path row #{target})))
+    (is (nil? (path row #{other})))
+    (is (nil? (path (assoc row :ref-fn-id other) #{other target})))
+    (is (nil? (path (assoc row :id (random-uuid)) #{target})))))

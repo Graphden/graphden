@@ -11,6 +11,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.util.ns-path :as ns-path]
     [graphden.versioning.storage.input :as inputs]))
 
 
@@ -36,6 +37,15 @@
   (migration/derived-id :rendered-value id))
 
 
+(defn- program-fingerprint
+  "Namespace IDs are allocated at boot. Pin qualified names here while
+   preserving physical IDs in the archive and in all emitted rows."
+  [source program]
+  (let [paths (ns-path/path-map (:ns source) "<missing>")
+        qualify (fn [row] (update row :namespace-id paths))]
+    (migration/fingerprint (update program :fn #(mapv qualify %)))))
+
+
 (defn- children
   [source]
   (let [rows (filterv #(some #{template} (:parent-ids %)) (:fn source))
@@ -44,8 +54,8 @@
                  (every? #(and (= [template] (:parent-ids %)) (nil? (:org-id %)) (nil? (:input-type-fn-id %))
                                (re-matches #"_anon-[0-9a-f]{16}" (or (:name %) ""))) rows)
                  (not-any? #(some ids (:parent-ids %)) (:fn source))
-                 (= "404b577bfb2bf1d24fdeb150837527ad367da31c6f94c9d7f4d1f42417ab2a70"
-                    (migration/fingerprint {:fn rows :binding (filter (comp ids :fn-id) (:binding source))}))))
+                 (= "1ef78ae63e8c42c554a28e09158324b2fb92057cdb0e40c42b06865dc2ad6599"
+                    (program-fingerprint source {:fn rows :binding (filter (comp ids :fn-id) (:binding source))}))))
     (into {} (map (juxt :id identity)) rows)))
 
 
@@ -108,15 +118,15 @@
 
 
 (defn- install
-  [plan target writers born]
+  [source plan target writers born]
   (let [line (mapv #(get-in target [:by-id % :ref-fn-id]) path)
         originals (into [template renderer] line)
         functions (mapv #(clean (get-in target [:fns %])) originals)
         bindings (mapv clean (mapcat (:bindings target) originals))
         ;; Pin the actual guarded program, including the three deferred
         ;; type-expr annotations. Never promote arbitrary annotations.
-        _ (prove! (= "719244af3131fe26ac43736e9be81cf71b994b8e05bd000d6815fd31cf5dabd6"
-                     (migration/fingerprint {:fn functions :input-binding bindings})))
+        _ (prove! (= "ef3d5ed1b24bbbf7fd0568fc693586e1dfb4d7e0d9443a8d84ef227b59964568"
+                     (program-fingerprint source {:fn functions :input-binding bindings})))
         stamps (group-by :fn-id (get-in plan [:changes :fn-version]))
         versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
         stamp (fn [xs] (let [v (one xs)] (prove! (= born (:change-revision v))) v))
@@ -174,7 +184,7 @@
         born (births template)
         before (ordinary/index-target ((revisions/structured-target-at source plan) latest) {})
         writers (mapv #(one (get-in before [:bindings %])) ids)
-        candidate (install plan before writers born)
+        candidate (install source plan before writers born)
         at (revisions/structured-target-at source candidate)]
     (prove! (and (= 1 (count (:branch source))) (contains? cuts born) (every? #(= born (births %)) ids)
                  (= (set ids) (verified-parents source candidate))))

@@ -29,3 +29,16 @@
   (is (nil? (rendered/verified-parents {} {})))
   (is (thrown? clojure.lang.ExceptionInfo
         (rendered/verified-parents {} {:mapping {:rendered-values [(random-uuid)]}}))))
+
+
+(deftest boot-local-namespace-ids-do-not-change-the-guarded-program
+  (let [[app tests owner] (repeatedly 3 random-uuid)
+        fingerprint (fn [id root name value]
+                      (#'rendered/program-fingerprint
+                        {:ns [{:id app :name root} {:id id :name name :parent-id app}]}
+                        {:fn [{:id owner :namespace-id id}] :binding [{:fn-id owner :value value}]}))
+        expected (fingerprint tests "app" "tests" [1 2])]
+    (is (= expected (fingerprint (random-uuid) "app" "tests" [1 2])))
+    (is (not= expected (fingerprint tests "other" "tests" [1 2])))
+    (is (not= expected (fingerprint tests "app" "reprs" [1 2])))
+    (is (not= expected (fingerprint tests "app" "tests" [1 nil])))))

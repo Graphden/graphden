@@ -21,6 +21,7 @@
     [graphden.input.offline-catalog-rows :as catalog-rows]
     [graphden.input.offline-stylesheet :as stylesheet]
     [graphden.input.offline-command-inputs :as command-inputs]
+    [graphden.input.offline-component-entries :as component-entries]
     [graphden.input.offline-component-inputs :as component-inputs]
     [graphden.input.offline-cdn-script :as cdn-script]
     [graphden.input.offline-delete-guards :as delete-guards]
@@ -552,8 +553,9 @@
                          catalog (catalog-rows/replay source preview original with-schema trusted)]
                      (let [usage (usage-targets/replay source catalog original with-schema trusted)
                            listing (shared-readers/replay-listing source usage original with-schema trusted)
-                           cards (marketplace-cards/replay-item source listing)]
-                       (public-aliases/replay-closed-children source cards original with-schema trusted))))
+                           cards (marketplace-cards/replay-item source listing)
+                           children (public-aliases/replay-closed-children source cards original with-schema trusted)]
+                       (component-entries/replay source children original with-schema trusted (:prepared field-domains)))))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

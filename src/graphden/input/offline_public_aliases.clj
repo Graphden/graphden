@@ -22,7 +22,8 @@
     [graphden.versioning.storage.input :as inputs]))
 
 
-(defn- terminal
+(defn terminal
+  "Resolve an original use through the checked projection chain."
   [links uses owner {:keys [slot-id item-id] :as reader}]
   (prove! (nil? item-id))
   (let [[via path] (scoped/replay-address uses [(:uses reader) [slot-id]])]

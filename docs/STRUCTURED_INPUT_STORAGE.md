@@ -254,6 +254,32 @@ version. The editor can prefill supported literals and reference targets.
 Hidden fields and concealed types stay out of the projection. A reference
 with scoped bindings cannot be replaced as a simple reference.
 
+## Finding consumers
+
+After binding a function reference, open the target function's **Used by**
+section. The caller appears under **Referenced by** with the leaf field name.
+A resolver appears under **Resolver in**. A record type used as a function's
+input appears under **Input type of**. Repeated reads of the same target by
+the same caller at a field with the same name collapse into one entry.
+
+The Explorer's dependency filters use the same visible calls. A hidden
+implementation contributes no binding links to these results. Uninstalling
+a package checks branch consumers independently, including structured
+references and input types.
+
+## Migrating shared component inputs
+
+A component can read one argument in many places. The installer compares
+the original argument readers with the resolved projection paths at each
+revision before creating a shared field. When the only child already
+forwards those reads, the installer can reuse its field or forward its
+private value to the new public field. The child's own writer stays in
+place. The installer checks the child's input signature after the change.
+
+A projected union of shallow records can require a different record shape
+in each branch. The selected branch validates its record on demand. A
+value valid for a sibling branch can still fail at that read.
+
 ## Preview and apply
 
 Authenticated clients send a JSON command to

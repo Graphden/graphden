@@ -57,6 +57,14 @@
       (is (nil? (scopes/partitions ctx search))))))
 
 
+(deftest persisted-handler-prefix-matches-the-analyzed-occurrence
+  (let [prefix (vec (repeatedly 4 random-uuid))
+        handler (random-uuid)
+        expected (conj prefix handler)]
+    (doseq [path [prefix (mapv str prefix)]]
+      (is (= expected (#'scopes/handler-path {:scope-path path :id handler}))))))
+
+
 (deftest mcp-run-path-needs-the-selected-source-identity
   (let [[owner target other field] (repeatedly 4 random-uuid)
         row {:id (ids/binding-id owner field) :fn-id owner :target-path [field]

@@ -113,6 +113,12 @@
         [(into root inline) (into traced result) (into traced trace)]))))
 
 
+(defn- handler-path
+  [{:keys [scope-path id]}]
+  ;; PostgreSQL JSON paths contain strings. Scope analysis uses UUID keys.
+  (conj (input-rows/uuid-path scope-path) id))
+
+
 (defn mcp-partitions
   "Match the exact MCP route and run branches against boot ownership or the archived source set."
   [{:keys [bindings fns] :as ctx} known?]
@@ -139,7 +145,7 @@
             (when (and here tools builder (= (* 2 (count tool-order)) (count operands))
                        (= tool-order (mapv :ref-fn-id branches))
                        (every? #(= "ref" (:expression-kind %)) branches))
-              (let [here-path (into (conj (:scope-path row) handler) here)
+              (let [here-path (into (handler-path row) here)
                     tools-path (into here-path tools)
                     tool-paths (into {} (map #(vector (:ref-fn-id %) (conj tools-path builder (:id %)))) branches)]
                 (when-let [runs (run-partitions ctx by-owner known? (tool-paths mcp-execute))]

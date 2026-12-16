@@ -149,3 +149,15 @@
     (is (not (matches? source domain (assoc literal :other true))))
     (is (not (matches? source (assoc domain :items [:list :text]) literal)))
     (is (not (matches? (assoc source :base-fn-id (random-uuid)) domain literal)))))
+
+
+(deftest collection-comparison-keeps-required-row-fields
+  (let [source (native "core.collections" :vec '{:coll [:list a]} '[:list a])
+        rows [:list {:count [:refine :int [:>= 0]] :fn-name :any}]
+        literal [{:count 2 :fn-name "a" :fn-id (random-uuid)}]
+        accepts? @#'asserted/selected-rows?]
+    (is (accepts? source rows literal))
+    (is (not (accepts? source rows (assoc-in literal [0 :count] -1))))
+    (is (not (accepts? source rows [(dissoc (first literal) :fn-name)])))
+    (is (not (accepts? source rows [])))
+    (is (not (accepts? (assoc source :base-fn-id (random-uuid)) rows literal)))))

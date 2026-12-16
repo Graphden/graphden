@@ -7,6 +7,7 @@
     [graphden.input.compile :as stored]
     [graphden.input.context :as context]
     [graphden.input.hof-contracts :as hof]
+    [graphden.input.obligations :as obligations]
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input]
     [graphden.input.source-package-fixtures :as fx]
@@ -152,3 +153,28 @@
     (is (nil? (resolve-call (assoc-in graph [:scopes [] :bindings source :reference :capture-resolved?] false))))
     (is (nil? (resolve-call (assoc-in graph [:closures source :callable-type] declared))))
     (is (nil? (resolve-call (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}))))))
+
+
+(deftest direct-unary-call-keeps-the-checked-argument
+  (let [id (ids/fn-id "core.system" :call)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])
+        scope [(random-uuid) []]
+        address [scope (:func paths)]
+        argument [scope (:arg paths)]
+        signature {:base-fn-id id :argument-paths paths
+                   :root-entry {:fn-id id :namespace "core.system" :name :call :effects #{}
+                                :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        actual [:fn {:item :any} :numeric #{} :unknown]
+        narrow [:fn {:arg :int} :numeric :any :unknown]
+        broad (assoc-in narrow [1 :arg] :any)
+        bound {:expected-type narrow :expression {:kind :ref}
+               :reference {:mode :graph-callable :callable-type actual :capture-resolved? true}}
+        graph {:closures {address {:callable-type actual}}
+               :scopes {[] {:signature-source signature
+                            :bindings {address bound argument {:expected-type :int :reference {:actual-type :int}}}}}}
+        accepts? #(@#'obligations/direct-call-check? % address narrow broad)]
+    (is (accepts? graph))
+    (is (not (accepts? (assoc-in graph [:scopes [] :bindings argument :reference :actual-type] :text))))
+    (is (not (accepts? (assoc-in graph [:scopes [] :bindings address :reference :capture-resolved?] false))))
+    (is (not (accepts? (assoc-in graph [:closures address :callable-type] narrow))))
+    (is (not (accepts? (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}))))))

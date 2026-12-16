@@ -113,22 +113,43 @@
     (types/map-type? t) (and (= :keyword (types/map-key t)) (#{:any [:list :any]} (types/map-val t)))))
 
 
+(defn- comparable-row?
+  [row]
+  (and (types/record-type? row) (seq row)
+       (every? #(or (= :any %) (shallow-value? %)
+                    (and (types/refine-type? %) (types/primitive? (types/refine-base %)))) (vals row))))
+
+
+(defn- fits?
+  [domain literal]
+  (try (validator/validate! domain literal)
+       true
+       (catch clojure.lang.ExceptionInfo error
+         (if (contains? #{:types/unsupported-validator :execution-error/type-mismatch} (:type (ex-data error)))
+           false
+           (throw error)))))
+
+
+(defn- selected-rows?
+  [source broad literal]
+  (and (types/list-type? broad) (comparable-row? (types/list-elem broad))
+       (vector? literal) (seq literal) (every? map? literal)
+       (or (domain/native-source? source (ids/fn-id "core.collections" :vec) '{:coll [:list a]} '[:list a] #{})
+           (domain/native-source? source (ids/fn-id "core.hof" :map)
+                                  '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{}))
+       (fits? broad literal)))
+
+
 (defn- selected-record?
   "Check the fixed expected value against the selected fields, including
    refinements such as nonnegative counts. Keep collection members lazy."
   [source broad literal]
-  (and (map? literal) (types/record-type? broad) (seq broad)
+  (and (map? literal) (comparable-row? broad)
        (= (set (keys broad)) (set (keys literal)))
-       (every? #(or (= :any %) (shallow-value? %) (types/refine-type? %)) (vals broad))
        (or (domain/native-source? source (ids/fn-id "core.collections" :select-keys)
                                   '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{})
            (domain/native-source? source zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
-       (try (validator/validate! broad literal)
-            true
-            (catch clojure.lang.ExceptionInfo error
-              (if (contains? #{:types/unsupported-validator :execution-error/type-mismatch} (:type (ex-data error)))
-                false
-                (throw error))))))
+       (fits? broad literal)))
 
 
 (defn- literal-domain
@@ -151,6 +172,8 @@
                (= broad (get-in graph [:scopes (second child) :signature :return]))
                (or (selected-record? (get-in graph [:scopes (second child) :signature-source])
                                      broad (get-in expected [:expression :value]))
+                   (selected-rows? (get-in graph [:scopes (second child) :signature-source])
+                                   broad (get-in expected [:expression :value]))
                    (and (= broad (get-in node [:signature :return]))
                         (or (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
                             (open-collection? broad)
@@ -309,8 +332,12 @@
                  (= expected (get-in expressions [address :type]))
                  (= :literal (:op literal) (get-in bound [:reference :mode]))
                  (= {:kind :value :value (:value literal)} (:expression bound))
-                 narrow (types/subtype? narrow expected))
+                 narrow)
         (cond
+          (and (= expected (get-in graph [:scopes (second child) :signature :return]))
+               (selected-rows? (get-in graph [:scopes (second child) :signature-source]) expected (:value literal)))
+          (mapped/->ComputedElements (types/list-elem expected))
+          (not (types/subtype? narrow expected)) nil
           (not= expected (get-in graph [:scopes (second child) :signature :return]))
           (when (and (types/list-type? expected) (vector? (:value literal)))
             (literal-list-check graph scopes child expected narrow))

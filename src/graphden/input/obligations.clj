@@ -169,6 +169,32 @@
              (some #(and (= slot (:id %)) (= narrow (:type %))) (get-in node [:configured-contract :fields])))))))
 
 
+(defn- direct-call-check?
+  "A positional closure can discharge the provisional Any argument as
+   well as its final call-site type. Keep the concrete argument check."
+  [graph [scope path :as address] narrow broad]
+  (when (and (types/fn-type? narrow) (types/fn-type? broad)
+             (= [:arg] (keys (types/fn-args narrow)))
+             (= broad (assoc-in narrow [1 :arg] :any)))
+    (let [node (get-in graph [:scopes (second scope)])
+          native (:signature-source node)
+          bound (get-in node [:bindings address])
+          ref (:reference bound)
+          actual (get-in graph [:closures address :callable-type])
+          argument (get-in node [:bindings [scope (get-in native [:argument-paths :arg])]])]
+      (and (list-domain/native-source? native (ids/fn-id "core.system" :call)
+                                       '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+           (= path (get-in native [:argument-paths :func]))
+           (= narrow (:expected-type bound))
+           (= :graph-callable (:mode ref)) (:capture-resolved? ref)
+           (= :ref (get-in bound [:expression :kind]))
+           (= actual (:callable-type ref)) (types/fn-type? actual)
+           (= 1 (count (types/fn-args actual)))
+           (= (:arg (types/fn-args narrow)) (:expected-type argument) (get-in argument [:reference :actual-type]))
+           (not-any? #(types/type-any? types/type-var? %) [actual narrow])
+           (types/subtype? actual narrow) (types/subtype? actual broad)))))
+
+
 (defn- named-call-check?
   "call-with passes one map. Its generic empty argument map is specialized
    by a checked closure or a typed root argument at this call site."
@@ -204,6 +230,7 @@
            (not (types/type-any? types/type-var? narrow)))
       (and (= :field-read trigger) (= [:map :any :any] narrow)
            (lookup-abi/open-keys-input? graph address broad))
+      (and (= :field-read trigger) (direct-call-check? graph address narrow broad))
       (and (= :field-read trigger) (named-call-check? graph address narrow broad))
       (and (= :field-read trigger) (projected-unary-check-implies? graph address narrow broad))
       (when (and (types/union-type? broad)

@@ -279,9 +279,15 @@
     (when (and zip (types/map-type? result)
                (= expected (:expected-type bound) (get-in expressions [address :type]))
                (= result (get-in analysis [:scopes (second zip) :signature :return]))
-               (or (= expected result) (and (types/union-type? expected) (types/subtype? result expected)))
+               (or (= expected result) (and (or (types/union-type? expected) (types/map-type? expected))
+                                            (types/subtype? result expected)))
                (native-zipmap? analysis scopes zip))
       (cond
+        (and (types/map-type? expected) (= :text (types/map-key result) (types/map-key expected))
+             (types/record-type? (types/map-val result))
+             (every? #(or (validator/shallow-type? %)
+                          (and (types/refine-type? %) (types/primitive? (types/refine-base %))))
+                     (vals (types/map-val result)))) result
         (every? #(or (= :any %) (validator/shallow-type? %)) [(types/map-key result) (types/map-val result)]) result
         ;; Reading keys or one untyped lookup must not force every value.
         (and (= [:list :any] (types/map-key result))

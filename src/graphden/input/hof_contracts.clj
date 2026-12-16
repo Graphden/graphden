@@ -119,7 +119,7 @@
           ;; The filter passes one original item to its compiled predicate.
           ;; Its declared parameter cell can check a dynamic item on entry.
           (and (= :filter name) (= :any (get (types/fn-args configured) :item))
-               (contains? #{:sequence [:list :any]} element)
+               (contains? #{:sequence [:list :any] [:map :keyword :any]} element)
                (= [element] (vals (types/fn-args actual)))
                (every? #(authored-list-site? graph target (first params) element %) (:call-sites plan)))
           {:type alternate :contracts #{left right} :guard element

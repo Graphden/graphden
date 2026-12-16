@@ -129,6 +129,7 @@
     [graphden.input.offline-usage-optionality :as usage-optionality]
     [graphden.input.offline-usage-rollups :as usage-rollups]
     [graphden.input.offline-verified-aliases :as verified-aliases]
+    [graphden.input.offline-view-save :as view-save]
     [graphden.input.offline-version-resolution :as version-resolution]
     [graphden.input.offline-whole-export :as whole-export]
     [graphden.packages.loader :as loader]
@@ -526,8 +527,9 @@
                          filtered-ns (namespace-filter/replay source approvals original with-schema trusted)
                          render (form-render/replay source filtered-ns original with-schema trusted)
                          http (http-inputs/replay source render original with-schema trusted)
-                         previews (inheritance-command/verify-previews source http original with-schema trusted)]
-                     (retry/replay source previews original with-schema trusted)))
+                         previews (inheritance-command/verify-previews source http original with-schema trusted)
+                         retried (retry/replay source previews original with-schema trusted)]
+                     (view-save/replay source retried original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

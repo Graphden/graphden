@@ -2,6 +2,7 @@
   "Recover original reader paths through installed aliases."
   (:require
     [graphden.input.migration :as migration]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]))
 
 
@@ -63,3 +64,14 @@
   {:id (migration/derived-id :inherited-reader owner via target)
    :fn-id owner :scope-path via :target-path target :expression-kind "projection"
    :projection-scope-path [] :projection-path [source] :value-present false})
+
+
+(defn terminal
+  "Follow checked projections from an archived physical read to its public source."
+  [links uses id {:keys [slot-id] :as reader}]
+  (let [[via path] (scoped/replay-address uses [(:uses reader) [slot-id]])]
+    (loop [at [[id via] path] seen #{}]
+      (prove! (not (seen at)))
+      (if-let [next-address (links at)]
+        (recur next-address (conj seen at))
+        at))))

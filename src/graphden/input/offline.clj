@@ -33,6 +33,7 @@
     [graphden.input.offline-history-requests :as history-requests]
     [graphden.input.offline-history-revision :as history-revision]
     [graphden.input.offline-html-page :as html]
+    [graphden.input.offline-history-restore :as history-restore]
     [graphden.input.offline-inheritance-command :as inheritance-command]
     [graphden.input.offline-inheritance-error :as inheritance-error]
     [graphden.input.offline-inheritance-presentation :as inheritance-presentation]
@@ -486,8 +487,9 @@
                          ;; the staged native result and list domains are installed.
                          sorted (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))
                          services (service-calls/replay source sorted original with-schema trusted)
-                         typed (typed-aliases/replay source services original with-schema trusted)]
-                     (install-step/replay source typed original with-schema trusted)))
+                         typed (typed-aliases/replay source services original with-schema trusted)
+                         install (install-step/replay source typed original with-schema trusted)]
+                     (history-restore/replay source install original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

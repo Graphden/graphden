@@ -100,16 +100,6 @@
         (as-> p (reduce (partial without-method source) p (map #(duplicate-method idx %) (keys calls)))))))
 
 
-(defn- terminal
-  [links uses id {:keys [slot-id] :as reader}]
-  (let [[via path] (scoped/replay-address uses [(:uses reader) [slot-id]])]
-    (loop [at [[id via] path] seen #{}]
-      (prove! (not (seen at)))
-      (if-let [next-address (links at)]
-        (recur next-address (conj seen at))
-        at))))
-
-
 (defn- checked
   [idx trusted id]
   (let [a (:analysis (compile/compile-stored (view/collect-frozen id idx) id trusted))]
@@ -124,7 +114,7 @@
                                 (when (and (= kind :input-field) (= 1 (count (second address))))
                                   [address route]))) (vals (get-in analysis [:public-input :routes])))
         sites (into {} (for [k public-fields]
-                         [k (set (map (partial terminal links uses id)
+                         [k (set (map (partial paths/terminal links uses id)
                                       (:readers (routes/supplied-reader-ownership graph id k))))]))]
     (prove! (and (= {:names public-fields :accepted (set public-fields)} (surface/surface-names id graph))
                  (= [7 1 1 1 1 1] (mapv #(count (sites %)) public-fields))

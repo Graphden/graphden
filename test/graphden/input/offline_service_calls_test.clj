@@ -1,6 +1,7 @@
 (ns graphden.input.offline-service-calls-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-service-calls :as service]
     [graphden.packages.records.ids :as ids]))
 
@@ -27,7 +28,7 @@
   (let [[owner item constructor edge field root] (repeatedly 6 random-uuid)
         start [[owner [constructor edge]] [field]]
         end [[owner []] [root]]
-        follow #(#'service/terminal % {item {:path [constructor edge]}} owner {:slot-id field :uses [item]})]
+        follow #(paths/terminal % {item {:path [constructor edge]}} owner {:slot-id field :uses [item]})]
     (is (= end (follow {start end})))
     (is (thrown? clojure.lang.ExceptionInfo (follow {start end end start})))))
 

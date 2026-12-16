@@ -46,10 +46,10 @@
      (mapv (fn [m]
              (let [birth (stamp (owners (:fn-id m)))]
                (merge (select-keys birth [:branch-id :change-id :change-revision :created-at :author-id :author-label])
-                      m {:fn-slot-id (:id m) :id (migration/derived-id version-kind (:id m) (:id birth))})))
+                      (dissoc m :org-id) {:fn-slot-id (:id m) :id (migration/derived-id version-kind (:id m) (:id birth))})))
            members)
      :input-binding projections
-     :input-binding-version (mapv #(ordinary/projection-version (stamp (:fn-id %)) %) projections)}))
+     :input-binding-version (mapv #(ordinary/projection-version (stamp (:fn-id %)) (dissoc % :org-id)) projections)}))
 
 
 (defn install

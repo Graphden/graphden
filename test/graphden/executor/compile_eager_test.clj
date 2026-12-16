@@ -500,3 +500,18 @@
         (finally
           (sp/close storage)
           (ce/reset-compile-all-cache!))))))
+
+
+(deftest installed-inputs-exclude-archived-closures-from-full-and-delta-compilation
+  (let [storage (setup/create-test-storage)]
+    (try
+      (let [lookups (build-trivial-lookups storage)
+            id (first (keys (ce/compile-all lookups)))
+            graph (assoc-in lookups [:fn-map id :input-type-fn-id] (random-uuid))
+            installed (assoc graph ::ce/installed-inputs? true)
+            prior (ce/compile-all graph)]
+        (is (contains? prior id))
+        (is (not (contains? (ce/compile-all installed) id)))
+        (is (not (contains? (ce/compile-subset installed prior #{id}) id)))
+        (is (contains? (ce/compile-all graph) id)))
+      (finally (sp/close storage)))))

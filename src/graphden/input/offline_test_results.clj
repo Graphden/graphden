@@ -1,11 +1,8 @@
 (ns graphden.input.offline-test-results
   "Retain the selected test runner's result vector at the inspector's first read."
   (:require
-    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
-    [graphden.input.offline-ordinary-captures :as ordinary]
-    [graphden.input.offline-revisions :as revisions]
-    [graphden.input.read-view :as view]
+    [graphden.input.offline-reference-type :as reference-type]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -41,44 +38,14 @@
          (= [(tests :_tests-execute-selected)] (parent (tests :_tests-results))))))
 
 
-(defn- checked?
-  [target trusted]
-  (let [idx (ordinary/index-target target {})
-        row (get-in idx [:by-id writer])]
-    (and (= element (get-in idx [:fns result-list :element-fn-id]))
-         (= [reader [] [port] "ref" result-list]
-            (mapv row [:fn-id :scope-path :target-path :expression-kind :type-override-fn-id]))
-         (= :checked (get-in (compile/compile-stored (view/collect-frozen route idx) route trusted)
-                             [:analysis :status])))))
-
-
 (defn replay
   "Narrow only the list read from :results, never the counts in the same map."
-  [source plan {:keys [graph cuts births]} trusted]
-  (let [birth (get births reader)
-        signature (get-in trusted [(tests :_tests-execute-selected) :signature])
-        [row & more] (filter #(= writer (:id %)) (:binding source))]
-    (if (and graph birth (= birth (births route)) (contains? cuts birth)
-             row (empty? more) (= 1 (count (:branch source)))
-             (= [:list [:map :keyword :any]] (:return signature))
-             (nil? (:type-override-fn-id row))
-             (every? #(same-results? (graph %)) (subseq cuts >= birth)))
-      (let [shape [:fn-id :scope-path :target-path :expression-kind :ref-fn-id :type-override-fn-id]
-            valid? (fn [k rows]
-                     (let [[r & others] (filter #(= writer (k %)) rows)]
-                       (and r (empty? others) (nil? (:deleted-at r))
-                            (= [reader [] [port] "ref" (:ref-fn-id row) nil] (mapv r shape)))))
-            annotate (fn [k rows] (mapv #(cond-> % (= writer (k %)) (assoc :type-override-fn-id result-list)) rows))]
-        (if (and (valid? :id (get-in plan [:additions :input-binding]))
-                 (valid? :input-binding-id (get-in plan [:additions :input-binding-version])))
-          (let [candidate (-> plan
-                              (update-in [:additions :input-binding] (partial annotate :id))
-                              (update-in [:additions :input-binding-version] (partial annotate :input-binding-id)))
-                at (revisions/structured-target-at source candidate)]
-            (try
-              (if (every? #(checked? (at %) trusted) (subseq cuts >= birth)) candidate plan)
-              (catch clojure.lang.ExceptionInfo error
-                (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
-                  plan (throw error)))))
-          plan))
-      plan)))
+  [source plan history trusted]
+  (if (= [:list [:map :keyword :any]] (get-in trusted [(tests :_tests-execute-selected) :signature :return]))
+    (reference-type/replay source plan history trusted
+                           {:reader reader :port port :writer writer :result-type result-list :route route
+                            :valid-type? #(= element (get-in % [:fns result-list :element-fn-id]))
+                            :matches? (fn [graph getter]
+                                        (and (= getter (get-in graph [:binding-by-fn-slot [reader port] :ref-fn-id]))
+                                             (same-results? graph)))})
+    plan))

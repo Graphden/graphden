@@ -56,6 +56,7 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-queue :as queue]
+    [graphden.input.offline-record-updates :as record-updates]
     [graphden.input.offline-reference-alias :as reference-alias]
     [graphden.input.offline-reference-owners :as reference-owners]
     [graphden.input.offline-refinements :as refinements]
@@ -430,8 +431,9 @@
                          local (verified-aliases/replay-local source rooted original with-schema trusted)
                          shared (callback-maps/remove-redundant-callback-projections source rooted local)
                          revived (delete-guards/replay-revive source shared original with-schema trusted)
-                         picker (type-picker/replay source revived original with-schema trusted)]
-                     (test-results/replay source picker original trusted)))
+                         picker (type-picker/replay source revived original with-schema trusted)
+                         results (test-results/replay source picker original trusted)]
+                     (record-updates/replay source results original trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

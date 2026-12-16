@@ -557,6 +557,7 @@
                            children (public-aliases/replay-closed-children source cards original with-schema trusted)]
                        (component-entries/replay source children original with-schema trusted (:prepared field-domains)))))
                  plan)
+          plan (scoped/relay-shared-reads plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

@@ -961,3 +961,64 @@
      :borrowed-types (merge (select-keys proofs (map :slot-id (:fn-slot implicit))) nullable)
      :implicit-members (into (:fn-slot implicit) typed-members)
      :additions (merge-with into shared-rows implicit)}))
+
+
+(defn- same-installation?
+  [versions rows]
+  (let [stamps (mapv (fn [row]
+                       (let [[version & others] (versions (:id row))]
+                         (when (and version (empty? others) (nil? (:deleted-at version))
+                                    (uuid? (:branch-id version)) (uuid? (:change-id version))
+                                    (integer? (:change-revision version))
+                                    (= (select-keys row [:scope-path :target-path :projection-path :ref-fn-id])
+                                       (select-keys version [:scope-path :target-path :projection-path :ref-fn-id])))
+                           (select-keys version [:branch-id :change-id :change-revision]))))
+                     rows)]
+    (and (first stamps) (apply = stamps))))
+
+
+(defn- shared-prefix
+  [by-id relays members versions writer {:keys [scope-path target-path id] :as row}]
+  (some (fn [n]
+          (let [edge (by-id (scope-path (dec n)))
+                owner (:ref-fn-id edge)
+                suffix (subvec scope-path n)
+                relay (relays [owner suffix target-path])]
+            (when (and relay (= "ref" (:expression-kind edge)) (= [] (:scope-path edge))
+                       (= (:projection-path row) [(migration/derived-id :lexical-field (:id writer))])
+                       (= id (migration/derived-id :lexical-read (:id writer) scope-path target-path))
+                       (members (migration/derived-id :implicit-input-member owner (first target-path)))
+                       (= (:id relay) (migration/derived-id :lexical-read (first suffix) suffix target-path))
+                       (same-installation? versions [writer row relay edge]))
+              [id (subvec scope-path 0 n)])))
+        (range 1 (count scope-path))))
+
+
+(defn relay-shared-reads
+  "A later pass may have installed an implicit port at a descendant.
+   Feed that port once instead of overwriting its generated reader."
+  [plan]
+  (let [rows (get-in plan [:additions :input-binding])
+        readers (filter #(and (= "projection" (:expression-kind %)) (= [] (:projection-scope-path %))
+                              (= 1 (count (:target-path %))) (seq (:scope-path %))) rows)
+        key-of (juxt :fn-id :scope-path :target-path)
+        relays (into {} (keep #(when (= (:target-path %) (:projection-path %)) [(key-of %) %])) readers)
+        by-id (into {} (map (juxt :id identity)) rows)
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        members (set (map :id (get-in plan [:additions :fn-slot])))
+        writers (into {} (keep #(when (= [] (:scope-path %)) [[(:fn-id %) (:target-path %)] %])) rows)
+        moves (into {} (keep (fn [{:keys [fn-id projection-path] :as row}]
+                               (when-let [writer (writers [fn-id projection-path])]
+                                 (shared-prefix by-id relays members versions writer row)))) readers)
+        rewrite (fn [key rows]
+                  (mapv (fn [row]
+                          (if-let [prefix (moves (key row))] (assoc row :scope-path prefix) row)) rows))]
+    (if (seq moves)
+      (let [updated (rewrite :id rows)
+            counts (frequencies (map key-of updated))]
+        (if (every? #(= 1 (counts (key-of %))) (filter (comp moves :id) updated))
+          (-> plan
+              (assoc-in [:additions :input-binding] updated)
+              (update-in [:additions :input-binding-version] (partial rewrite :input-binding-id)))
+          plan))
+      plan)))

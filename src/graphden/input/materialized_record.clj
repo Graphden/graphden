@@ -172,6 +172,42 @@
           (apply set/intersection (set fields) decoded))))))
 
 
+(defn- literal-record
+  "Keep a closed constant's narrower validators when an outer projection
+   requests a record with wider fields, including opaque union arms."
+  [analysis expressions scopes invocation producer expected]
+  (let [constant (ids/fn-id "core.logic" :const)
+        address [producer [(ids/slot-id constant :value)]]
+        cell (expressions address)
+        node (get-in analysis [:scopes (second producer)])
+        binding (get-in node [:bindings address])
+        actual (:type cell)]
+    (when (and (= :literal (:op cell)) (map? (:value cell))
+               (types/record-type? actual) (every? validator/shallow-type? (vals actual))
+               (= (set (keys actual)) (set (keys expected)) (set (keys (:value cell))))
+               (= :literal (get-in binding [:reference :mode]))
+               (= {:kind :value :value (:value cell)} (:expression binding))
+               (= actual (get-in node [:signature :return]) (get-in binding [:reference :actual-type])
+                  (get-in analysis [:scopes (second (first invocation)) :bindings invocation :reference :actual-type]))
+               (= expected (get-in expressions [invocation :type]))
+               (types/subtype? actual expected)
+               (domain/native? analysis scopes producer constant '{:value a} 'a #{}))
+      (->Fields actual))))
+
+
+(defn- forwarded-literal
+  [analysis expressions scopes invocation producer expected]
+  (let [constant (ids/fn-id "core.logic" :const)
+        input [producer [(ids/slot-id constant :value)]]]
+    (when (and (domain/native? analysis scopes producer constant '{:value a} 'a #{})
+               (exact-record-edge? analysis expressions invocation expected)
+               (= expected (get-in analysis [:scopes (second producer) :signature :return]))
+               (= :read (get-in expressions [input :op])))
+      (when-let [source (invocation-address analysis expressions input expected)]
+        (when-let [origin (domain/value-scope analysis expressions source)]
+          (literal-record analysis expressions scopes source origin expected))))))
+
+
 (defn proof
   [analysis expressions scopes {:keys [address trigger expected-type additional-types]}]
   (when (and (= :container-materialization trigger) (empty? additional-types)
@@ -179,18 +215,20 @@
     (when-let [invocation (invocation-address analysis expressions address expected-type)]
       (when-let [producer (domain/value-scope analysis expressions invocation)]
         (let [decoded-choice (conditional-decoded-fields analysis expressions scopes invocation producer expected-type)]
-          (when (or (seq decoded-choice)
-                    (checked-result? analysis expressions scopes invocation producer expected-type)
-                    (and (= invocation address) (mcp-rebranch/materialized? analysis expressions scopes address expected-type))
-                    (and (= invocation address) (every? plain-field? (vals expected-type))
-                         (pinned-identity? analysis expressions scopes address producer expected-type)))
-            (try
-              (when (= expected-type (validator/checked-type expected-type))
-                (let [decoded (or (not-empty decoded-choice)
-                                  (type-expression/decoded-fields analysis expressions scopes producer expected-type))]
-                  (cond-> (->Fields expected-type) (seq decoded) (assoc :decoded-fields decoded))))
-              (catch clojure.lang.ExceptionInfo error
-                (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error))))))))))
+          (or (literal-record analysis expressions scopes invocation producer expected-type)
+              (forwarded-literal analysis expressions scopes invocation producer expected-type)
+              (when (or (seq decoded-choice)
+                        (checked-result? analysis expressions scopes invocation producer expected-type)
+                        (and (= invocation address) (mcp-rebranch/materialized? analysis expressions scopes address expected-type))
+                        (and (= invocation address) (every? plain-field? (vals expected-type))
+                             (pinned-identity? analysis expressions scopes address producer expected-type)))
+                (try
+                  (when (= expected-type (validator/checked-type expected-type))
+                    (let [decoded (or (not-empty decoded-choice)
+                                      (type-expression/decoded-fields analysis expressions scopes producer expected-type))]
+                      (cond-> (->Fields expected-type) (seq decoded) (assoc :decoded-fields decoded))))
+                  (catch clojure.lang.ExceptionInfo error
+                    (when-not (= :types/unsupported-validator (:type (ex-data error))) (throw error)))))))))))
 
 
 (defn- field-check

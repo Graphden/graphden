@@ -1056,3 +1056,101 @@
                       (contains? #{nil nullable-uuid} (:type-override-fn-id %)))]
     (replay-writers source plan history trusted writer? (fn [_ reader] (empty? (:callbacks reader)))
                     compile/compile-stored query-request-claim)))
+
+
+(defn- direct-callback-reader
+  [graph owner slot field]
+  (let [[edge & others] (filter :is-fn (bindings/collect-bindings owner graph))
+        writer (::bindings/origin (meta edge))]
+    (when (and edge (empty? others) (false? (:produces-callable? edge))
+               (= owner (:fn-id writer)) (= :ref (:kind edge))
+               (= (:ref-id edge) (:ref-fn-id writer))
+               (= (:id writer) (ids/binding-id owner (:slot-id edge)))
+               (empty? (get-in graph [:children-by-fn owner])))
+      (let [readers #(routes/callback-readers graph owner edge {% (Object.)})
+            named (readers field)
+            physical (readers slot)
+            expected {:fn-id (:ref-id edge) :slot-id slot :name field :callbacks [] :uses []}
+            parameter (:parameter (routes/callback-parameter-readers graph owner edge))]
+        (when (and parameter (not= field parameter) (seq (:positional named))
+                   (= named physical) (= [expected] (vec (:ambient named))))
+          {:edge (:id writer) :callback (:ref-id edge) :port (:slot-id edge) :parameter parameter})))))
+
+
+(defn- empty-capture
+  [idx graph stamps {:keys [fn-id slot-id id] :as row}]
+  (let [name (get-in idx [:fields slot-id :name])
+        input (get-in idx [:fns fn-id :input-type-fn-id])
+        members (get-in idx [:members input])
+        stamp (archived-writer-stamp stamps row)]
+    (when (and name input stamp (false? (:value-present row))
+               (not-any? some? (map row [:org-id :ref-fn-id :value :required
+                                         :terminal :resolver-fn-id :list-append :list-closed]))
+               (= (:type-override-fn-id row) (get-in idx [:by-id id :type-override-fn-id]))
+               (get-in idx [:by-id id])
+               (= [fn-id [] [slot-id] nil false]
+                  (mapv (get-in idx [:by-id id]) [:fn-id :scope-path :target-path :expression-kind :value-present]))
+               (not-any? #(= name (get-in idx [:fields (:slot-id %) :name])) members))
+      (when-let [reader (direct-callback-reader graph fn-id slot-id (keyword name))]
+        {:owner fn-id :name name :writer id :stamp stamp :reads [] :reader reader :override (:type-override-fn-id row)
+         :member {:id (ids/fn-slot-id input slot-id) :fn-id input :slot-id slot-id}
+         :position (inc (reduce max -1 (keep :position members)))}))))
+
+
+(defn- same-capture?
+  [analysis {:keys [owner member reader override writer]}]
+  (let [{:keys [edge parameter port]} reader
+        slot (:slot-id member)
+        address [[owner []] [port]]
+        policy (get-in analysis [:scopes [] :metadata-proofs writer])
+        closure (get-in analysis [:closures address])
+        [capture :as captures] (:captures closure)]
+    (and (= :checked (:status analysis))
+         (= (:callback reader) (get-in analysis [:scopes [edge] :fn-id]))
+         (or (nil? override)
+             (and policy (= [writer [[owner []] [slot]] override :checked :accepted]
+                            (mapv policy [:binding-id :address :type-override-fn-id :status :type-policy]))))
+         (= [parameter] (:parameters closure)) (= 1 (count captures))
+         (= [edge :capture [[owner [edge]] [slot]] [[owner []] [slot]]]
+            (mapv capture [:via :role :from :source])))))
+
+
+(defn- checked-direct-capture?
+  [target trusted {:keys [owner] :as claim}]
+  (try
+    (same-capture? (:analysis (compile/compile-stored (view/collect-frozen owner target) owner trusted)) claim)
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error)))))
+
+
+(defn replay-direct-captures
+  "Restore an empty declaration read directly by a unary callback. The
+   original positional argument and captured field must remain distinct."
+  [source plan {:keys [graph latest cuts]} original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
+    (if (and graph (seq pending) (= 1 (count (:branch source))))
+      (let [stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
+                    :functions (group-by :fn-id (:fn-version source))}
+            idx (index-target source plan)
+            g (graph latest)
+            claims (original #(into [] (comp (filter (comp pending :id)) (keep (partial empty-capture idx g stamps)))
+                                    (:binding source)))]
+        (or (when-let [candidate (install-group source plan claims (constantly true))]
+              (let [after (revisions/structured-target-at source candidate)]
+                (when (and (every? #(contains? cuts (get-in % [:stamp :change-revision])) claims)
+                           (every?
+                             (fn [cut]
+                               (let [active (filter #(<= (get-in % [:stamp :change-revision]) cut) claims)]
+                                 (or (empty? active)
+                                     (let [target (index-target (after cut) {})
+                                           before (graph cut)]
+                                       (every?
+                                         (fn [{:keys [owner member reader name] :as claim}]
+                                           (and (= reader (original #(direct-callback-reader before owner (:slot-id member) (keyword name))))
+                                                (checked-direct-capture? target trusted claim)))
+                                         active)))))
+                             cuts))
+                  candidate)))
+            plan))
+      plan)))

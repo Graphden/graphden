@@ -2556,6 +2556,13 @@
                   (#'ir/shallow-invocation-read analysis {address cell} {} address expected)))
         item {:host [:union :null :text] :port [:union :null port]}]
     (is (= [:list item] (mapped/computed-list-type (proof item))))
+    (let [seen (atom 0)
+          versions (lazy-seq (swap! seen inc) (list 1))
+          check (mapped/build-check (proof {:versions [:list :any] :count [:refine :int [:>= 0]]}))]
+      (is (identical? versions (:versions (first (check [{:versions versions :count 1}])))))
+      (is (thrown? clojure.lang.ExceptionInfo (check [{:versions {} :count 1}])))
+      (is (thrown? clojure.lang.ExceptionInfo (check [{:versions versions :count -1}])))
+      (is (zero? @seen)))
     (is (nil? (proof {:nested [:list :int]})))
     (is (nil? (proof {:rows {:value :text}})))))
 

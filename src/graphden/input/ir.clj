@@ -276,13 +276,13 @@
       domain)))
 
 
-(defn- scalar-record?
+(defn- nontraversing-record?
   "These checks read individual record fields without traversing nested collections."
   [t]
   (and (types/record-type? t)
        (every? (fn [field]
                  (every? (fn [arm]
-                           (or (contains? #{:any :null :text :int :keyword :bool :uuid :numeric} arm)
+                           (or (contains? #{:any :null :text :int :keyword :bool :uuid :numeric [:list :any]} arm)
                                (and (types/refine-type? arm) (= :int (types/refine-base arm)))))
                          (or (types/union-members field) [field])))
                (vals t))))
@@ -307,7 +307,7 @@
           ;; return nil on an empty map despite their declared list result.
           (and (= expected (:expected-type binding)) optional-element
                (or (= expected actual) (= optional-list actual))
-               (or (validator/shallow-type? optional-element) (scalar-record? optional-element))
+               (or (validator/shallow-type? optional-element) (nontraversing-record? optional-element))
                (validatable-type? expected))
           (cond-> (mapped-records/->ComputedElements optional-element)
             (or (= expected actual) (collection-results/empty-map-sequence-result? analysis scopes source))
@@ -318,7 +318,7 @@
           (mapped-records/->ComputedElements :jsonb)
 
           (and (= expected actual (:expected-type binding)) (types/list-type? expected)
-               (or (validator/shallow-type? (types/list-elem expected)) (scalar-record? (types/list-elem expected)))
+               (or (validator/shallow-type? (types/list-elem expected)) (nontraversing-record? (types/list-elem expected)))
                (or (native-argument? analysis address "core.logic" :if :then)
                    (native-argument? analysis address "core.logic" :if :else))
                (validatable-type? expected))

@@ -68,6 +68,7 @@
     [graphden.input.offline-registry-semver-replay :as semver-replay]
     [graphden.input.offline-registry-update :as registry-update]
     [graphden.input.offline-rendered-page :as rendered-page]
+    [graphden.input.offline-rendered-values :as rendered-values]
     [graphden.input.offline-representation-dispatch :as representations]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
@@ -396,8 +397,9 @@
                          rollups (usage-rollups/replay source history-mounted original with-schema trusted)
                          optional (usage-optionality/replay source rollups original with-schema trusted)
                          lint-routes (inspector-lint-routes/replay source optional original trusted)
-                         secrets (inline-secret/replay source lint-routes original with-schema trusted)]
-                     (list-reprs/replay source secrets original with-schema trusted)))
+                         secrets (inline-secret/replay source lint-routes original with-schema trusted)
+                         lists (list-reprs/replay source secrets original with-schema trusted)]
+                     (rendered-values/replay source lists original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
@@ -460,7 +462,8 @@
 (defn- editable-function-fields
   [plan entity rows & [source]]
   (let [parent-changes (when (= entity :fn)
-                         (into (or (inspector-lint-routes/verified-writer-parents source plan) #{})
+                         (into (into (or (inspector-lint-routes/verified-writer-parents source plan) #{})
+                                     (rendered-values/verified-parents source plan))
                                (keep #(% source plan))
                                [registry-import/verified-parent inspector-return/verified-parent inspector-lint-store/verified-parent]))
         proved (when (seq parent-changes)

@@ -10,6 +10,7 @@
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-aliases :as aliases]
+    [graphden.input.offline-public-readers :as readers]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
@@ -65,7 +66,7 @@
   (let [record (get-in idx [:fns owner :input-type-fn-id])
         field (ids/slot-id owner label)
         physical (declared-type idx owner ports)
-        required (one (set (map :required ports)))
+        required (boolean (some :required ports))
         org (get-in idx [:fns owner :org-id])]
     (prove! (and (uuid? physical) (boolean? required) (every? :whole-bindable? ports)
                  (not-any? #(= (name label) (get-in idx [:fields (:slot-id %) :name])) (get-in idx [:members record]))))
@@ -83,6 +84,34 @@
     a))
 
 
+(defn- complete-ports
+  "A shared optional native input can be captured by an enclosing call
+   before surface projection. Restore it only when archived named reads
+   agree for absent, nil and separately supplied arguments."
+  [a graph owner ports links uses]
+  (let [{:keys [names accepted]} (surface/surface-names owner graph)
+        archived (delay (readers/ownership graph owner))
+        hidden (into #{} (keep #(when (and (= :dependency-input (:role %)) (false? (:required? %))) (:from %)))
+                     (:input-routes a))]
+    (prove! (and (seq names) (= (set names) accepted (set (keys ports)))))
+    (mapv (fn [label]
+            (let [sites (:readers (routes/supplied-reader-ownership graph owner label))
+                  expected (set (map (partial aliases/terminal links uses owner) sites))
+                  fields (ports label)
+                  actual (set (map :address fields))
+                  extras (remove actual expected)
+                  field (first fields)]
+              (prove! (every? expected actual))
+              (when (or (seq extras) (next (set (map :required fields))))
+                (prove! (= (set sites) (set (get @archived label)))))
+              (when (seq extras)
+                (prove! (and (= #{[false :any (:origin-field-id field)]}
+                                (set (map (juxt :required :type :origin-field-id) fields)))
+                             (every? #(and (hidden %) (= [(:origin-field-id field)] (second %))) extras))))
+              [label (into fields (map #(assoc field :address %)) extras)]))
+          names)))
+
+
 (defn proposal
   "Require equality between the archived readers and all exposed field
    addresses. A coincidentally shared label does not prove common ownership."
@@ -93,16 +122,9 @@
         links (into {} (map (juxt :from :source)) (:projections a))
         record (get-in idx [:fns owner :input-type-fn-id])
         start (inc (reduce max -1 (keep :position (get-in idx [:members record]))))
-        names (original
-                (fn []
-                  (let [{:keys [names accepted]} (surface/surface-names owner graph)]
-                    (prove! (and (seq names) (= (set names) accepted (set (keys ports)))))
-                    (doseq [label names]
-                      (let [readers (:readers (routes/supplied-reader-ownership graph owner label))]
-                        (prove! (= (set (map (partial aliases/terminal links uses owner) readers))
-                                   (set (map :address (ports label)))))))
-                    names)))]
-    (mapv #(project idx a owner %1 %2 (ports %2)) (range start (+ start (count names))) names)))
+        groups (original #(complete-ports a graph owner ports links uses))]
+    (mapv (fn [position [label fields]] (project idx a owner position label fields))
+          (range start (+ start (count groups))) groups)))
 
 
 (defn- child-interface

@@ -1,8 +1,12 @@
 (ns graphden.input.offline-component-entries-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.compile.surface :as surface]
     [graphden.input.migration :as migration]
     [graphden.input.offline-component-entries :as entries]
+    [graphden.input.offline-public-aliases :as aliases]
+    [graphden.input.offline-public-readers :as readers]
+    [graphden.input.source-env-routes :as routes]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.packages.records.ids :as ids]))
 
@@ -80,3 +84,25 @@
     (is (not (matches? (assoc row :scope-path [(random-uuid)]))))
     (is (not (matches? (assoc row :target-path [(random-uuid)]))))
     (is (not (#'entries/lexical-read? (assoc-in idx [:bindings child 0 :id] (random-uuid)) child row)))))
+
+
+(deftest recovered-dependency-reads-require-original-ownership
+  (let [[owner slot site extra] (repeatedly 4 random-uuid)
+        first-read [[owner [site]] [slot]]
+        second-read [[owner [extra]] [slot]]
+        visible {:address first-read :origin-field-id slot :type :any :required false}
+        edge {:from second-read :role :dependency-input :required? false}
+        sites [first-read second-read]
+        original (atom sites)
+        complete (fn [route port]
+                   (#'entries/complete-ports {:input-routes [route]} {} owner {:default [port]} {} {}))]
+    (with-redefs [surface/surface-names (constantly {:names [:default] :accepted #{:default}})
+                  aliases/terminal (fn [_ _ _ address] address)
+                  routes/supplied-reader-ownership (constantly {:readers sites})
+                  readers/ownership (fn [_ _] {:default @original})]
+      (is (= [[:default [visible (assoc visible :address second-read)]]] (complete edge visible)))
+      (is (thrown? clojure.lang.ExceptionInfo (complete (assoc edge :role :callback) visible)))
+      (is (thrown? clojure.lang.ExceptionInfo (complete (assoc edge :required? true) visible)))
+      (is (thrown? clojure.lang.ExceptionInfo (complete edge (assoc visible :type :text))))
+      (reset! original [first-read])
+      (is (thrown? clojure.lang.ExceptionInfo (complete edge visible))))))

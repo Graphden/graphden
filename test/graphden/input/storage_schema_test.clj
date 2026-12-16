@@ -52,6 +52,12 @@
     (testing "Whole versus descendant is rejected across distinct persisted IDs"
       (is (thrown? clojure.lang.ExceptionInfo
             (rows/state [row (assoc row :id (random-uuid) :target-path [field child])]))))
+    (testing "The same binding identity can appear independently in distinct uses"
+      (let [use (random-uuid)
+            other (assoc row :scope-path [use] :target-path [field child])
+            state (rows/state [row other row other])]
+        (is (= #{[[owner []] [field]] [[owner [use]] [field child]]} (set (keys state))))
+        (is (thrown? clojure.lang.ExceptionInfo (rows/state [row other (assoc other :target-path [field])])))))
     (testing "A repeated shared origin deduplicates"
       (is (= 1 (count (rows/state [row row])))))
     (is (nil? (get-in (rows/state [row]) [[[owner []] [field]] :expression :value])))))

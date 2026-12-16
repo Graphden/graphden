@@ -84,15 +84,21 @@
   "Build occupancy keyed by owner/use scope and field path. Metadata alone
    does not occupy a field. Reuse the stage-one overlap and origin laws."
   [rows]
-  (reduce (fn [occupancy row]
-            (let [row (normalize row)]
-              (if-not (occupied? row)
-                occupancy
-                (input/merge-bindings
-                  occupancy
-                  {[[(:fn-id row) (:scope-path row)] (:target-path row)]
-                   {:binding-id (:id row)
-                    :expression (select-keys row [:expression-kind :value :value-present
-                                                  :ref-fn-id :resolver-fn-id
-                                                  :projection-scope-path :projection-path])}}))))
-          {} rows))
+  ;; Overlap and binding identity are local to one use. Comparing all
+  ;; unrelated scopes while folding a large import makes the walk quadratic.
+  (let [scopes (reduce
+                 (fn [groups raw]
+                   (let [{:keys [fn-id scope-path target-path id] :as row} (normalize raw)]
+                     (if-not (occupied? row)
+                       groups
+                       (let [scope [fn-id scope-path]
+                             entry {:binding-id id
+                                    :expression (select-keys row [:expression-kind :value :value-present
+                                                                  :ref-fn-id :resolver-fn-id
+                                                                  :projection-scope-path :projection-path])}]
+                         (assoc groups scope
+                                (input/merge-bindings (get groups scope {}) {[scope target-path] entry}))))))
+                 {} rows)]
+    (if (= 1 (count scopes))
+      (first (vals scopes))
+      (into {} cat (vals scopes)))))

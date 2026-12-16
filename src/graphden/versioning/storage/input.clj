@@ -39,12 +39,29 @@
       seen)))
 
 
+(defn- validation-context
+  "Share structural work only within one immutable postimage. Authorization
+   still checks each row and each contributing declaration independently."
+  [{:keys [fns bindings members] :as view}]
+  (let [order (memoize #(inheritance/declaration-order view %))
+        fields (fn [owner]
+                 (let [types (keep (comp :input-type-fn-id fns) (order owner))
+                       groups (reduce #(if (contains? %1 %2) %1 (assoc %1 %2 [])) members types)
+                       ctx (assoc view :members groups :bindings {} :field-default-required? false)]
+                   (into #{} (map :id) (get-in (inheritance/declared-view ctx owner) [:contract :fields]))))]
+    (assoc view
+           ::ancestors (memoize #(ancestor-ids fns %))
+           ::order order
+           ::declared-fields (memoize fields)
+           ::edge (memoize #(some-> (get bindings %) rows/normalize)))))
+
+
 (defn- scoped-owner
-  [{:keys [fns bindings]} row scope]
+  [view row scope]
   (loop [depth 0 owners [(:fn-id row)]]
     (if (= depth (count scope))
       (peek owners)
-      (let [edge (some-> (get bindings (scope depth)) rows/normalize)
+      (let [edge ((::edge view) (scope depth))
             relative (:scope-path edge)
             ;; An overlay is authored relative to one enclosing use. Its path
             ;; length identifies exactly which visited owner could declare it.
@@ -52,7 +69,7 @@
         (when-not (and (= "ref" (:expression-kind edge))
                        (<= 0 anchor)
                        (= relative (subvec scope anchor depth))
-                       (contains? (ancestor-ids fns (owners anchor)) (:fn-id edge)))
+                       (contains? ((::ancestors view) (owners anchor)) (:fn-id edge)))
           (reject! :invalid-scope))
         (recur (inc depth) (conj owners (:ref-fn-id edge)))))))
 
@@ -69,7 +86,7 @@
 
 (defn- inherited-field?
   [{:keys [fns members] :as view} row owner field]
-  (let [order (inheritance/declaration-order view owner)
+  (let [order ((::order view) owner)
         contributors (for [id (butlast order)
                            :let [origin (get fns id)
                                  container (or (:input-type-fn-id origin) id)
@@ -82,11 +99,7 @@
           (reject! :invalid-reference)))
       ;; Only declarations contribute fields. The compiler also checks name
       ;; collisions, hidden native fields and incompatible inherited types.
-      (let [types (keep (comp :input-type-fn-id fns) order)
-            members (reduce #(if (contains? %1 %2) %1 (assoc %1 %2 [])) members types)
-            ctx (assoc view :members members :bindings {} :field-default-required? false)
-            contract (:contract (inheritance/declared-view ctx owner))]
-        (some #(= field (:id %)) (:fields contract))))))
+      (contains? ((::declared-fields view) owner) field))))
 
 
 (defn- resolve-path!
@@ -110,7 +123,7 @@
                input-id path)))
 
 
-(defn validate-row!
+(defn- check-row!
   [view row]
   (let [row (rows/normalize row)
         owner (get-in view [:fns (:fn-id row)])]
@@ -128,6 +141,11 @@
     row))
 
 
+(defn validate-row!
+  [view row]
+  (check-row! (validation-context view) row))
+
+
 (defn- name-address
   [{:keys [scope-path target-path]}]
   [scope-path (pop target-path)])
@@ -136,12 +154,12 @@
 (defn- validate-public-names!
   [{:keys [fns fields members] :as view} owner name-rows]
   (when (seq name-rows)
-    (let [order (inheritance/declaration-order view owner)
+    (let [order ((::order view) owner)
           visible (mapcat name-rows order)]
       (doseq [[[scope parent] overlays] (group-by name-address visible)]
         (let [anchor {:fn-id owner :org-id (get-in fns [owner :org-id])}
               target (scoped-owner view anchor scope)
-              declarations (if (seq scope) (inheritance/declaration-order view target) order)
+              declarations (if (seq scope) ((::order view) target) order)
               containers (if (seq parent)
                            [(resolve-path! view anchor scope parent)]
                            (map #(or (get-in fns [% :input-type-fn-id]) %) declarations))
@@ -162,15 +180,16 @@
    expanded here: this is structural storage validation, not the effective
    remaining-input calculation. Public v2 writers stay disabled until that
    closure checker exists. No ref evaluation occurs here."
-  [{:keys [fns bindings] :as view}]
-  (let [normalized (mapv #(validate-row! view %) (vals bindings))
+  [{:keys [fns bindings] :as snapshot}]
+  (let [view (validation-context snapshot)
+        normalized (mapv #(check-row! view %) (vals bindings))
         by-owner (group-by :fn-id normalized)
         name-rows (group-by :fn-id (filter :public-name normalized))]
     (doseq [[_ names] (group-by (juxt :fn-id :scope-path :target-path) (mapcat val name-rows))]
       (when (next names)
         (reject! :competing-public-names)))
     (doseq [fn-id (keys fns)]
-      (let [parent-ids (disj (ancestor-ids fns fn-id) fn-id)
+      (let [parent-ids (disj ((::ancestors view) fn-id) fn-id)
             inherited (mapcat by-owner parent-ids)
             own (get by-owner fn-id)]
         (when (or (contains? name-rows fn-id) (some name-rows parent-ids))
@@ -183,7 +202,7 @@
                                   (= a (subvec b 0 (count a))))))]
           (reject! :terminal-seal))
         (rows/state (map #(assoc % :fn-id fn-id) (callback-map/effective-action-rows view fn-id inherited own)))))
-    view))
+    snapshot))
 
 
 (defn validate-candidates!

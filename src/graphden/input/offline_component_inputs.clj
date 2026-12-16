@@ -78,18 +78,39 @@
           ["input" "default"] [start (inc start)])))
 
 
+(defn- projected-reads
+  [idx owner slot]
+  (filter #(and (= [slot] (:projection-path %)) (seq (:scope-path %)))
+          (get-in idx [:bindings owner])))
+
+
+(defn- without-captures
+  "Reconstruct the original proof even if an earlier stage already installed
+   a subset. Remove only its memberships and scoped reads from the proof index."
+  [index writers]
+  (reduce (fn [idx {:keys [fn-id slot-id]}]
+            (let [input (get-in idx [:fns fn-id :input-type-fn-id])
+                  reads (projected-reads idx fn-id slot-id)]
+              (-> idx
+                  (update-in [:members input] #(filterv (fn [m] (not= slot-id (:slot-id m))) %))
+                  (update :by-id #(apply dissoc % (map :id reads))))))
+          index writers))
+
+
 (defn- restore
-  [source plan {:keys [births latest graph cuts] :as history} original trusted writers]
+  [source plan {:keys [births latest graph cuts] :as history} original trusted writers pending]
   (let [index (ordinary/index-target source plan)
         grouped (group-by :fn-id writers)
         birth (one (set (map births (keys views))))
         before (graph latest)
         trace (partial ordinary/stable-value-readers (fn [_ reader] (seq (:uses reader))))
-        claims (original #(ordinary/inherited-capture-claims source index history trace writers))]
+        prior (remove (comp pending :id) writers)
+        proof-index (without-captures index prior)
+        claims (original #(ordinary/inherited-capture-claims source proof-index history trace writers))]
     (prove! (and (contains? cuts birth) (= (set (keys views)) (set (keys grouped)))
                  (every? #(and (= #{:input :default} (:inputs %)) (empty? (:heirs %))) claims)
                  (= views (update-vals (group-by :owner claims) #(set (map :name %))))))
-    (let [captured (ordinary/install-group source plan claims (constantly true))
+    (let [captured (ordinary/install-group source plan (filterv (comp pending :writer) claims) (constantly true))
           _ (prove! captured)
           captured-index (ordinary/index-target source captured)
           edits (vec (mapcat #(getter-fields captured-index % (grouped %)) (sort (keys grouped))))
@@ -102,6 +123,11 @@
               g (graph cut)]
           (prove! (= (get-in before [:slot-map (ids/slot-id (catalog :_section-rows) :run)])
                      (get-in g [:slot-map (ids/slot-id (catalog :_section-rows) :run)])))
+          (doseq [{:keys [owner member reads]} claims]
+            (prove! (= (:slot-id member) (paths/slot current owner (get-in current [:fields (:slot-id member) :name]))))
+            (prove! (= (set (map :id reads)) (set (map :id (projected-reads current owner (:slot-id member))))))
+            (doseq [r reads]
+              (prove! (= r (select-keys (get-in current [:by-id (:id r)]) (keys r))))))
           (doseq [id (concat (map :writer claims) (map :id (mapcat :reads claims)) (map :id (mapcat :rows edits)))]
             (inputs/validate-row! storage (get-in current [:by-id id])))
           (doseq [owner (keys views)]
@@ -113,10 +139,10 @@
   "Validate all three component view interfaces at every shipped revision."
   [source plan history original trusted]
   (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
-        writers (filterv #(and (views (:fn-id %)) (pending (:id %))) (:binding source))]
-    (if (and (:graph history) (= 5 (count writers)) (= 1 (count (:branch source))))
+        writers (filterv #(views (:fn-id %)) (:binding source))]
+    (if (and (:graph history) (= 5 (count writers)) (some (comp pending :id) writers) (= 1 (count (:branch source))))
       (try
-        (restore source plan history original trusted writers)
+        (restore source plan history original trusted writers pending)
         (catch clojure.lang.ExceptionInfo error
           (let [type (:type (ex-data error))]
             (if (or (= ::paths/unsupported type)

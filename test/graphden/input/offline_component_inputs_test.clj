@@ -20,3 +20,18 @@
     (is (= [[default] [default]] (mapv :projection-path (:rows fallback))))
     (is (thrown? clojure.lang.ExceptionInfo (propose (assoc-in index [:fields ka :type-fn-id] any))))
     (is (thrown? clojure.lang.ExceptionInfo (propose (assoc-in index [:fields kb :required] true))))))
+
+
+(deftest preinstalled-readers-are-excluded-only-from-the-reconstruction
+  (let [[owner carrier slot other edge local prior unrelated] (repeatedly 8 random-uuid)
+        rows [{:id local :scope-path [] :projection-path [slot]}
+              {:id prior :scope-path [edge] :projection-path [slot]}
+              {:id unrelated :scope-path [edge] :projection-path [other]}]
+        index {:fns {owner {:input-type-fn-id carrier}}
+               :members {carrier [{:slot-id slot} {:slot-id other}]}
+               :bindings {owner rows} :by-id (into {} (map (juxt :id identity)) rows)}
+        proof (#'components/without-captures index [{:fn-id owner :slot-id slot}])]
+    (is (= #{local unrelated} (set (keys (:by-id proof)))))
+    (is (= [{:slot-id other}] (get-in proof [:members carrier])))
+    (is (= [prior] (mapv :id (#'components/projected-reads index owner slot))))
+    (is (= index (#'components/without-captures index [])))))

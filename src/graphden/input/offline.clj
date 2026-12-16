@@ -299,8 +299,7 @@
                                                              (ids/fn-id "app.ui-components" :api-editor-configuration-plan)))
                queries (callback-maps/replay-query source positional with-schema
                                                    (get-in packages [:base-fn-defs :_callback-envelope-value]))
-               sorted (ordinary-captures/replay-sort-captures source queries original trusted)
-               instances (ordinary-captures/replay-service-instances source sorted original trusted)
+               instances (ordinary-captures/replay-service-instances source queries original trusted)
                usages (ordinary-captures/replay-type-usages source instances original trusted)
                validation (ordinary-captures/replay-request-validation source usages original trusted)
                forms (form-captures/replay source validation original trusted)
@@ -476,8 +475,11 @@
                          shared (shared-readers/replay source requests original with-schema trusted)
                          ordered (verified-aliases/replay-order source shared original with-schema trusted)
                          writes (parsed-writes/replay source ordered original with-schema trusted)
-                         pages (public-aliases/replay-pages source writes original with-schema trusted)]
-                     (positional-callbacks/verify-search source pages original with-schema trusted)))
+                         pages (public-aliases/replay-pages source writes original with-schema trusted)
+                         search (positional-callbacks/verify-search source pages original with-schema trusted)]
+                     ;; Sort keys can read materialized service rows. Check them after
+                     ;; the staged native result and list domains are installed.
+                     (with-schema (fn [] (ordinary-captures/replay-sort-captures source search original trusted)))))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

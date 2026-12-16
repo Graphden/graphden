@@ -316,16 +316,16 @@
 
 (defn- required-sources
   [routes]
-  (loop [pending (mapv :source (filter :required? routes)) seen #{}]
-    (if-let [[scope path :as address] (peek pending)]
-      (if (contains? seen address)
-        (recur (pop pending) seen)
-        (let [next-sources (keep (fn [{[target-scope target-path] :from :keys [source callback-only?]}]
-                                   (when (and (not callback-only?) (= scope target-scope)
-                                              (or (prefix? path target-path) (prefix? target-path path)))
-                                     source)) routes)]
-          (recur (into (pop pending) next-sources) (conj seen address))))
-      seen)))
+  (let [by-scope (group-by (comp first :from) (remove :callback-only? routes))]
+    (loop [pending (mapv :source (filter :required? routes)) seen #{}]
+      (if-let [[scope path :as address] (peek pending)]
+        (if (contains? seen address)
+          (recur (pop pending) seen)
+          (let [next-sources (keep (fn [{[_ target-path] :from :keys [source]}]
+                                     (when (or (prefix? path target-path) (prefix? target-path path))
+                                       source)) (by-scope scope))]
+            (recur (into (pop pending) next-sources) (conj seen address))))
+        seen))))
 
 
 (defn- concrete-default?
@@ -344,6 +344,7 @@
    unrelated reference use required."
   [graph]
   (let [demands (group-by (comp second first) (required-sources (concat (:projections graph) (:input-routes graph))))
+        hidden (group-by first (:hidden-input-addresses graph))
         scopes (into {}
                      (map (fn [[path node]]
                             (let [contract (reduce (fn [contract [_ field-path]]
@@ -358,9 +359,8 @@
                                   scope [(:fn-id graph) path]
                                   remaining (input/remaining-input contract (:bindings node) scope)
                                   visible? (fn [field-path]
-                                             (not-any? (fn [[hidden-scope hidden-path]]
-                                                         (and (= scope hidden-scope) (prefix? hidden-path field-path)))
-                                                       (:hidden-input-addresses graph)))]
+                                             (not-any? (fn [[_ hidden-path]] (prefix? hidden-path field-path))
+                                                       (hidden scope)))]
                               [path (assoc node :remaining-contract (:descriptor remaining)
                                            :required-addresses (into [] (comp (filter visible?) (map #(vector scope %))) (:missing remaining)))])))
                      (:scopes graph))]

@@ -429,20 +429,23 @@
           [other-columns json-columns])))))
 
 
+(def ^:private lookup-id (ids/fn-id "core.collections" :get))
+(def ^:private lookup-collection-path [(ids/slot-id lookup-id :coll)])
+
+
 (defn- lookup-collection-type
   [ir [scope path] type]
-  (let [id (ids/fn-id "core.collections" :get)]
-    (if (and (= [(ids/slot-id id :coll)] path)
-             (list-domain/native-source? (get-in ir [:scopes scope]) id
-                                         '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
-                                           :key :any :default :any} :any #{}))
-      (variables/canonical-value-binders type)
-      type)))
+  (if (and (= lookup-collection-path path)
+           (list-domain/native-source? (get-in ir [:scopes scope]) lookup-id
+                                       '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                                         :key :any :default :any} :any #{}))
+    (variables/canonical-value-binders type)
+    type))
 
 
 (defn- empty-lookup-fallback
   [ir scope]
-  (let [id (ids/fn-id "core.collections" :get)
+  (let [id lookup-id
         native (get-in ir [:scopes scope])
         address (fn [port] [scope (get-in native [:argument-paths port])])
         coll (address :coll)

@@ -258,6 +258,18 @@
       (open-dictionary-read-type analysis (assoc-in expressions [address :type] result) scopes address result))))
 
 
+(defn- key-only-consumer?
+  [analysis scopes [scope path] expected result]
+  (let [keys-id (ids/fn-id "core.collections" :keys)
+        get-id (ids/fn-id "core.collections" :get)]
+    (or (and (= path [(ids/slot-id keys-id :map)]) (= expected result)
+             (domain/native? analysis scopes scope keys-id '{:map [:map k v]} '[:list k] #{}))
+        (and (= path [(ids/slot-id get-id :coll)])
+             (= #{:null [:list :any] [:map [:list :any] :any] [:set :any]} (set (types/union-members expected)))
+             (domain/native? analysis scopes scope get-id
+                             '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})))))
+
+
 (defn shallow-dictionary-read-type
   "Check a native zipmap's materialized dictionary with shallow key and value guards."
   [analysis expressions scopes [scope :as address] expected]
@@ -268,6 +280,9 @@
                (= expected (:expected-type bound) (get-in expressions [address :type]))
                (= result (get-in analysis [:scopes (second zip) :signature :return]))
                (or (= expected result) (and (types/union-type? expected) (types/subtype? result expected)))
-               (every? #(or (= :any %) (validator/shallow-type? %)) [(types/map-key result) (types/map-val result)])
                (native-zipmap? analysis scopes zip))
-      result)))
+      (cond
+        (every? #(or (= :any %) (validator/shallow-type? %)) [(types/map-key result) (types/map-val result)]) result
+        ;; Reading keys or one untyped lookup must not force every value.
+        (and (= [:list :any] (types/map-key result))
+             (key-only-consumer? analysis scopes address expected result)) [:map [:list :any] :any]))))

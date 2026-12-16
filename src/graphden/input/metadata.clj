@@ -53,7 +53,17 @@
                         (uuid? (:type-override-fn-id proof))
                         (= (:type-override-fn-id proof) (:type-id field))
                         (= expected-type (:asserted-type proof) (:type field))
-                        (types/subtype? expected-type actual)
+                        (or (types/subtype? expected-type actual)
+                            ;; A guarded lookup may return nil. A pin on
+                            ;; the selected branch checks the dictionary
+                            ;; when the consumer demands it.
+                            (and (= [:map :keyword :any] expected-type)
+                                 (= :deferred (:status proof))
+                                 (or (= :null actual)
+                                     (and (types/union-type? actual)
+                                          (= #{:null (types/strip-null actual)} (set (types/union-members actual)))
+                                          (types/record-type? (types/strip-null actual))
+                                          (types/subtype? (types/strip-null actual) expected-type)))))
                         (data-domain? expected-type))
                    (and (= :checked (:status proof))
                         (or (and (= :any actual) (types/refine-type? expected-type) (= :int (types/refine-base expected-type)))

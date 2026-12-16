@@ -194,7 +194,7 @@
    assertion read. Do not traverse sequences to establish element types."
   [graph expressions scopes [root path] expected]
   (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
-             (types/record-type? expected) (seq expected) (shallow-value? expected)
+             (types/record-type? expected) (seq expected)
              (domain/native? graph scopes root assertion assertion-args 'a #{}))
     (let [node (get-in graph [:scopes []])
           address [root actual-path]
@@ -204,6 +204,10 @@
           bound (get-in node [:bindings other])
           child (invoked-scope graph root actual-path)]
       (when (and child (= child (domain/value-scope graph expressions address))
+                 (or (shallow-value? expected)
+                     (and (domain/native? graph scopes child (ids/fn-id "app.registry" :parse-graph-edn)
+                                          {:string :text} :any #{})
+                          (every? #(or (shallow-value? %) (= [:list :keyword] %)) (vals expected))))
                  (= :any (get-in actual [:reference :actual-type]) (get-in graph [:scopes (second child) :signature :return]))
                  (= expected (:expected-type actual) (get-in expressions [address :type])
                     (:type literal) (get-in bound [:reference :actual-type]))
@@ -267,13 +271,31 @@
             (when (every? some? checked) (zipmap (map :value fixed-keys) checked))))))))
 
 
+(defn- literal-list-check
+  [graph scopes child expected narrow]
+  (let [elem (types/list-elem expected)
+        actual (get-in graph [:scopes (second child) :signature :return])]
+    (when (and (= expected narrow)
+               (or (= :never elem) (shallow-value? elem))
+               (or (and (= :any actual)
+                        (domain/native? graph scopes child (ids/fn-id "core.collections" :get)
+                                        '{:coll [:union :null [:list :any] [:map a :any] [:set :any]]
+                                          :key :any :default :any} :any #{}))
+                   (and (= [:list :any] actual)
+                        (or (domain/native? graph scopes child (ids/fn-id "core.collections" :vec)
+                                            '{:coll [:list a]} '[:list a] #{})
+                            (domain/native? graph scopes child (ids/fn-id "core.collections" :conj)
+                                            '{:coll [:union :null [:list :any] [:map a :any]] :item :any} :any #{})))))
+      (mapped/->ComputedElements elem))))
+
+
 (defn collection-read
   "An assertion that compares a checked collection with a narrower constant
    retains the producer's contract. Validate computed items as equality asks
    for them, leaving unrequested tails alone."
   [graph expressions scopes [root path :as address] expected]
   (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
-             (open-collection? expected)
+             (or (types/list-type? expected) (open-collection? expected))
              (domain/native? graph scopes root assertion assertion-args 'a #{}))
     (let [other [root actual-path]
           child (domain/value-scope graph expressions other)
@@ -282,12 +304,17 @@
           narrow (get-in bound [:reference :actual-type])
           collection (types/strip-null expected)]
       (when (and child (= child (invoked-scope graph root actual-path))
-                 (= expected (get-in graph [:scopes [] :bindings other :reference :actual-type])
-                    (get-in graph [:scopes (second child) :signature :return]) (get-in expressions [address :type]))
+                 (= (get-in graph [:scopes [] :bindings other :reference :actual-type])
+                    (get-in graph [:scopes (second child) :signature :return]))
+                 (= expected (get-in expressions [address :type]))
                  (= :literal (:op literal) (get-in bound [:reference :mode]))
                  (= {:kind :value :value (:value literal)} (:expression bound))
                  narrow (types/subtype? narrow expected))
         (cond
+          (not= expected (get-in graph [:scopes (second child) :signature :return]))
+          (when (and (types/list-type? expected) (vector? (:value literal)))
+            (literal-list-check graph scopes child expected narrow))
+          (not (open-collection? expected)) nil
           (types/map-type? expected) expected
           (and (types/list-type? collection)
                (or (= expected collection) (= expected [:union :null collection])))

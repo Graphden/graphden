@@ -204,3 +204,23 @@
       (is (= [:map :text :text]
              (asserted node binding [:union branch [:map [:union :text 'x] [:union :text 'y]]])))
       (is (nil? (asserted node binding [:union branch [:map :int :text]]))))))
+
+
+(deftest pinned-optional-record-remains-checked-on-demand
+  (let [[owner field pin id] (repeatedly 4 random-uuid)
+        address [[owner []] [field]]
+        expected [:map :keyword :any]
+        binding {:binding-id id :address address :expression {:kind :ref}
+                 :reference {:mode :value} :expected-type expected}
+        proof {:status :deferred :reason :runtime-type-obligation :address address :binding-id id
+               :type-policy :accepted :asserted-type expected :type-override-fn-id pin}
+        node {:configured-contract {:fields [{:id field :type expected :type-id pin}]}
+              :metadata-proofs {id proof}}
+        asserted #(metadata/asserted-read-type %1 binding %2)]
+    (is (= expected (asserted node [:union :null {:name :text}])))
+    (is (= expected (asserted node :null)))
+    (is (nil? (asserted node [:union :text :null])))
+    (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-policy] :rejected) :null)))
+    (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-override-fn-id] (random-uuid)) :null)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 ((graphden.types.validator/build (asserted node :null)) nil)))))

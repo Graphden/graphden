@@ -1128,12 +1128,56 @@
       (mapped-records/->ComputedElements (types/list-elem domain)))))
 
 
+(defn- typed-filter-input
+  "Keep a filter's concrete item check when a supplied sequence or a
+   polymorphic sort loses the element type before the consuming read."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [filter-id (ids/fn-id "core.hof" :filter)
+        binding (get-in analysis [:scopes (second scope) :bindings address])
+        actual (get-in binding [:reference :actual-type])
+        cell (expressions address)
+        port [scope [(ids/slot-id filter-id :coll)]]
+        alias (expressions port)]
+    (when (and (or (= address port)
+                   (and (= :read (:op alias)) (= address (:source alias)) (= expected (:type alias))
+                        (= {:kind :projection :scope scope :path path}
+                           (get-in analysis [:scopes (second scope) :bindings port :expression]))))
+               (= expected (:type cell) (:expected-type binding))
+               (list-domain/native? analysis scopes scope filter-id
+                                    '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                    '[:list a] #{}))
+      (case (:op cell)
+        :read
+        (when (and (= expected [:list [:map :keyword :any]]) (= actual [:list :any]))
+          (let [source (checked-projection-source analysis expressions address expected #{} true)
+                origin (expressions source)]
+            (when (and (= :sequence (:type origin))
+                       (or (= :supplied (:op origin))
+                           (and (= :literal (:op origin)) (vector? (:value origin)))))
+              (mapped-records/->ComputedElements (types/list-elem expected)))))
+        :invoke
+        (when-let [producer (list-domain/value-scope analysis expressions address)]
+          (when (and (= expected [:union :null [:list :text]]) (types/list-type? actual)
+                     (types/type-var? (types/list-elem actual))
+                     (= actual (get-in analysis [:scopes (second producer) :signature :return]))
+                     (list-domain/native? analysis scopes producer (ids/fn-id "core.collections" :sort)
+                                          '{:coll [:union [:list a] [:set a]]} '[:list a] #{}))
+            (assoc (mapped-records/->ComputedElements :text) :nullable? true)))
+        nil))))
+
+
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
     (when (= :read (get-in expressions [address :op]))
       (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
-        (or (when (= :invoke (get-in expressions [source :op]))
+        (or (when (and (= expected hiccup-list)
+                       (= :literal (get-in expressions [source :op]))
+                       (= expected (get-in expressions [source :type]))
+                       (vector? (get-in expressions [source :value]))
+                       (native-argument? analysis address "core.collections" :conj :coll))
+              expected)
+            (when (= :invoke (get-in expressions [source :op]))
               (projected-sequence-result analysis expressions address source domain))
             ;; A declared root list remains an ordinary stored reference even
             ;; when an intermediate native alias erases its element type.
@@ -1656,7 +1700,8 @@
                       (when (empty? additional-types)
                         (selected-keyword-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (or (projected-stored-list-read analysis expressions scopes address expected-type)
+                        (or (typed-filter-input analysis expressions scopes address expected-type)
+                            (projected-stored-list-read analysis expressions scopes address expected-type)
                             (projected-vector-read analysis expressions scopes address expected-type)
                             (projected-call-list analysis expressions scopes closures address expected-type)))
                       (when (empty? additional-types)

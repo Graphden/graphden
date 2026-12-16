@@ -820,16 +820,7 @@
    :parent :empty?
    :args {:coll :_partial-fnv-execs-rows}}
 
-  ;; Per-row HOF cells.
-  {:name :_partial-fnv-exec-status
-   :parent :get
-   :args {:coll {:as :item} :key {:value :status} :default {:value "?"}}}
-
-  ;; `:started-at` is a `java.sql.Timestamp` off the decoded row — must
-  ;; stringify before `:subs`, or `count`-on-Timestamp 500s the handler.
-  ;; Mirror of `:_exec-row-started-at-text`.
-  ;; Status colour class is `fn-versions-execs-status-<status>` —
-  ;; same shape the legacy JS produced (CSS keys on it).
+  ;; Match the text and CSS class to the same status shown in execution history.
   {:name :_partial-fnv-exec-status-class
    :parent :str-join
    :args {:coll [{:value "fn-versions-execs-status fn-versions-execs-status-"}

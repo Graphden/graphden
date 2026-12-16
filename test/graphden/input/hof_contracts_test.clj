@@ -178,3 +178,28 @@
     (is (not (accepts? (assoc-in graph [:scopes [] :bindings address :reference :capture-resolved?] false))))
     (is (not (accepts? (assoc-in graph [:closures address :callable-type] narrow))))
     (is (not (accepts? (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}))))))
+
+
+(deftest host-invoke-checks-the-complete-literal-record
+  (let [id (ids/fn-id "core.system" :invoke)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :arg])
+        scope [(random-uuid) []]
+        address [scope (:func paths)]
+        argument [scope (:arg paths)]
+        signature {:base-fn-id id :argument-paths paths
+                   :root-entry {:fn-id id :namespace "core.system" :name :invoke :effects #{}
+                                :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        request {:uri :text :body :text}
+        narrow [:fn {:arg request} :int :any :unknown]
+        broad (assoc-in narrow [1 :arg :body] :any)
+        bound {:expected-type narrow :reference {:mode :callable-producer :actual-type broad}}
+        bindings {address bound argument {:expected-type request :reference {:mode :literal :actual-type request}}}
+        graph {:scopes {[] {:signature-source signature :bindings bindings}}}
+        accepts? #(@#'obligations/literal-invocation? % address narrow broad)
+        change #(assoc-in graph [:scopes [] :bindings %1 :reference %2] %3)]
+    (is (accepts? graph))
+    (is (not (accepts? (change argument :actual-type {:uri :text}))))
+    (is (not (accepts? (change argument :mode :projection))))
+    (is (not (accepts? (change address :actual-type (assoc broad 2 :text)))))
+    (is (not (accepts? (change address :mode :graph-callable))))
+    (is (not (accepts? (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}))))))

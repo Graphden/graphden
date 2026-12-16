@@ -593,7 +593,10 @@
    :description "A `:r404` router with no routes answers 404 `text/plain` \"Not Found\"."
    :parent :assert-eq
    :args {:actual {:parent :_wt-resp-sig
-                   :args {:resp {:parent :invoke :args {:func :_wt-r404-router :arg {:value {:uri "/nope" :request-method :get :headers {}}}}}}}
+                   :args {:resp {:parent :invoke
+                                 :args {:func :_wt-r404-router
+                                        :arg {:value {:uri "/nope" :request-method :get :headers {}
+                                                      :query-string nil :body "" :async-channel nil}}}}}}
           :expected {:value [404 "text/plain" nil "Not Found"]}}}
 
   ;; =========================================================================

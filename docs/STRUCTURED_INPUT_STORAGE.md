@@ -131,6 +131,24 @@ skips both package publication steps. The dev package list includes
 or extra base function override fails startup. With both settings absent,
 startup uses the ordinary package bootstrap.
 
+## Transferring a graph between pinned installations
+
+Whole-graph export keeps user definitions editable. It represents the installed
+packages as dependencies. Each portable package name carries its function UUID
+and the digest of the complete installed graph, including private helpers.
+
+```clojure
+{:namespace "app.example" :name :example :input-format 2
+ :installed {:id #uuid "00000000-0000-0000-0000-000000000001" :graph "<graph digest>"}}
+```
+
+Install matching packages on the destination before importing. Both sides
+verify the resolved rows against their own installation receipt, including
+the archived bindings retained for restore. The graph digest excludes the
+local branch UUID. Import checks the complete set of supplied package
+references before skipping those functions. A changed body, duplicate
+reference or incompatible installation fails verification before writes.
+
 ## Explicitly unsupported conversions
 
 Any exception blocks the entire artifact. The inventory remains readable and

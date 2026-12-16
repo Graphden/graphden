@@ -98,6 +98,30 @@
                 (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id) bindings))))
 
 
+(defn installation-batches
+  "Keep catalog digests aligned with bounded physical verification reads."
+  [owners]
+  (partition-all 128 (sort owners)))
+
+
+(defn visit-installed-rows!
+  "Visit physical rows for a complete installer-supplied owner set inside
+   one caller-owned snapshot. This is a streaming comparison, never a
+   compilation context. Check the viewer before loading any relations."
+  [storage installed authorize! visit!]
+  (doseq [batch (installation-batches installed)]
+    (let [ids (set batch)
+          rows (exact-rows storage :fn ids)
+          {:keys [owners]} (authorized-source storage authorize! rows)
+          [members remaining] (owned-rows storage :fn-slot owners max-relations)
+          [bindings remaining] (owned-rows storage :input-binding owners remaining)
+          fields (exact-rows storage :slot (into #{} (map :slot-id) members))]
+      (when (or (neg? remaining)
+                (not-every? installed (dependencies (vals rows) (vals fields) bindings)))
+        (context/reject! :incomplete-installed-graph {}))
+      (visit! rows members fields bindings))))
+
+
 (defn- executable-dependencies
   [{:keys [parent-ids base-fn-id] :as row} bindings]
   (concat parent-ids [base-fn-id] (callback-map/references row)

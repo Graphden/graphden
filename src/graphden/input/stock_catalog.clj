@@ -3,6 +3,7 @@
   (:require
     [graphden.executor.browser-contracts :as contracts]
     [graphden.input.migration :as migration]
+    [graphden.input.read-view :as view]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.remote.core :as remote]
     [graphden.tenancy.context :as tenancy]
@@ -36,6 +37,37 @@
     fns))
 
 
+(defn- archive-digest
+  [bindings items]
+  (when (seq bindings)
+    (when-not (and (public-rows? bindings) (public-rows? items))
+      (reject! :stock-relationship-mismatch))
+    (migration/fingerprint {:binding bindings :binding-list-item items})))
+
+
+(defn archived-bindings
+  "Check one bounded batch of pre-conversion rows retained for restore."
+  [storage owners]
+  (let [bindings (sp/query-bounded-entities storage :binding {:fn-id (vec owners)} 8192)]
+    (when (seq bindings)
+      (archive-digest bindings (sp/query-bounded-entities storage :binding-list-item
+                                                         {:binding-id (mapv :id bindings)} 8192)))))
+
+
+(defn- archive-index
+  "The installer already owns the complete verified snapshot. Resolve each
+   history table once and retain only digests of the matching rows."
+  [snapshot owners]
+  (let [rows (group-by :fn-id (sp/query-entities snapshot :binding {:fn-id (vec owners)}))
+        items (group-by :binding-id (sp/query-entities snapshot :binding-list-item {}))]
+    (into {}
+          (keep (fn [batch]
+                  (let [bindings (mapcat rows batch)]
+                    (when-let [digest (archive-digest bindings (mapcat (comp items :id) bindings))]
+                      [(first batch) digest]))))
+          (view/installation-batches owners))))
+
+
 (defn from-checked-artifact
   "Resolve the exact public main branch of a clean migration artifact in memory.
    Installer evidence supplies the approved source fingerprint, package names,
@@ -65,6 +97,7 @@
                      (= slot-ids (set (keys slots))))
         (reject! :stock-relationship-mismatch))
       {:branch branch-id
+       :archive (archive-index snapshot owner-ids)
        :fn (vec (sort-by :id fns))
        :slot (vec (sort-by :id (vals slots)))
        :fn-slot (vec (sort-by :id members))
@@ -93,4 +126,7 @@
                  (uuid? branch) (= branch (:branch catalog))
                  (string? expected-digest) (= expected-digest (installation-digest receipt)))
     (reject! :stock-installation-mismatch))
-  catalog)
+  ;; The graph fingerprint excludes the installation-specific branch UUID.
+  ;; Carry it only on the in-process result of deployment pin verification.
+  (with-meta catalog {::graph-fingerprint (migration/fingerprint
+                                           (select-keys catalog [:fn :slot :fn-slot :input-binding]))}))

@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.input.stock-catalog :as stock-catalog]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -48,8 +49,11 @@
   (when-not (and (uuid? branch) (seq (:fn catalog))
                  (every? #(catalog-rows? (get catalog %)) [:fn :slot :fn-slot :input-binding]))
     (reject!))
-  (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
-                 (group-by :fn-id (:fn-slot catalog)) (group-by :fn-id (:input-binding catalog))))
+  (cond-> (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
+                         (group-by :fn-id (:fn-slot catalog)) (group-by :fn-id (:input-binding catalog)))
+    (::stock-catalog/graph-fingerprint (meta catalog))
+    (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))
+           :archive (:archive catalog))))
 
 
 (defn- public-rows?
@@ -123,6 +127,29 @@
     (verify! :fn-slot (keys fns) (mapcat val members))
     (verify! :slot (keys fields) (vals fields))
     (verify! :input-binding (keys fns) (vals bindings))))
+
+
+(defn verify-installation!
+  "Compare the entire pinned graph in the viewer’s read snapshot. No
+   installed value is returned. Branch-local declarations are compared
+   as data only and never grant execution or Ring source access."
+  [catalog storage authorize! check-ref!]
+  (when-not (instance? StockSource catalog) (reject!))
+  (let [verify! (::view/verify-rows! (meta (policy catalog)))
+        installed (set (keys (:fns catalog)))]
+    (view/visit-installed-rows!
+      storage installed authorize!
+      (fn [rows members fields bindings]
+        (when-not (and (every? #(tenancy/platform-tier? (:org-id %)) (vals rows))
+                       (migration/same-edn? (select-keys (:fns catalog) (keys rows)) (by-id :fn (vals rows)))
+                       (= (get-in catalog [:archive (first (sort (keys rows)))])
+                          (stock-catalog/archived-bindings storage (keys rows))))
+          (reject!))
+        (verify! :fn-slot (keys rows) members)
+        (verify! :input-binding (keys rows) bindings)
+        (verify! :slot (keys fields) (vals fields))
+        (when check-ref!
+          (doseq [id (distinct (keep :ref-fn-id bindings))] (check-ref! id)))))))
 
 
 (defn with-snapshot

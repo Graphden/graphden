@@ -3,13 +3,16 @@
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing]]
     [graphden.auth.provider :as auth]
+    [graphden.executor.browser-source :as browser-source]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.context :as context]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as lists]
     [graphden.input.migration :as migration]
+    [graphden.input.stock-catalog :as stock-catalog]
     [graphden.input.stock-source :as stock]
     [graphden.packages.export :as export]
+    [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.wire :as wire]
     [graphden.packages.structured-bundle :as structured]
@@ -336,3 +339,35 @@
           (is (= :unsupported-export-list
                  (try (codec/checked-body hidden paths source)
                       (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))))
+
+
+(deftest pinned-installations-verify-the-complete-graph-before-skipping
+  (let [data (-> (graph)
+                 (assoc :ns [{:id module-id :name module-path}])
+                 (update :fn conj {:id (ids/primitive-fn-id :text) :name "text" :parent-ids []}))
+        branch (random-uuid)
+        receipt {:format :graphden/stock-installation-v1 :package-names ["demo"]
+                 :catalog (assoc (dissoc data :ns) :branch branch)}
+        catalog (stock-catalog/installed-catalog receipt (stock-catalog/installation-digest receipt) ["demo"] branch)
+        storage (remote/from-bundle data)
+        token (str (random-uuid))
+        ctx {:storage storage :stock-source (stock/bind-catalog storage catalog)
+             :auth-provider (auth/single-token-provider token)}
+        request {:headers {"authorization" (str "Bearer " token)}}
+        export! #(export/export-graph storage identity (partial structured/export-whole-definitions ctx))
+        verify #(structured/verify-skipped-definitions! ctx %1 %2)]
+    (with-redefs [owned/owned-fn-id? #{root source consumer}
+                  browser-source/with-read-snapshot (fn [db f] (f db))]
+      (is (thrown? clojure.lang.ExceptionInfo (export!)))
+      (principal/with-standalone-request
+        ctx request
+        (fn []
+          (let [definitions (round-trip (export!))
+                changed (remote/from-bundle (assoc-in data [:input-binding 0 :value] "Other"))]
+            (is (= #{root source consumer} (set (map #(get-in % [:installed :id]) definitions))))
+            (is (nil? (verify storage definitions)))
+            (is (thrown? clojure.lang.ExceptionInfo (verify changed definitions)))
+            (doseq [mutation [(pop definitions) (conj definitions (first definitions))
+                              (assoc-in definitions [0 :installed :graph] "other")
+                              (assoc-in definitions [0 :bind] {})]]
+              (is (thrown? clojure.lang.ExceptionInfo (verify storage mutation))))))))))

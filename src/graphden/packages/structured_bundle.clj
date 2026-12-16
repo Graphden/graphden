@@ -21,6 +21,7 @@
     [graphden.input.module :as module]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.input.stock-source :as stock]
     [graphden.input.storage :as input-storage]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
@@ -637,7 +638,7 @@
       (eduction (distinct) (partition-all 128) (mapcat read-batch) owners))))
 
 
-(defn verify-skipped-definitions!
+(defn- verify-skipped-bodies!
   "On the target branch, verify the supplied installed compositions and
    their full dependency closure before adoption, sync or pruning. The
    ordinary ownership predicate stays pure and applies to legacy defs too."
@@ -657,6 +658,61 @@
         (fn [snapshot]
           (let [views (installed-views (assoc ctx :storage snapshot) (mapv first claimed) nil nil)]
             (codec/verify-stock! catalog views (mapv second claimed))))))))
+
+
+(defn- installed-references
+  "Package owners are immutable dependencies on both installations. Pin the
+   complete physical graph, including private helpers without portable names.
+   Never use incoming identities or digests to decide which rows are owned."
+  [{:keys [storage execute-guard] :as ctx} catalog paths]
+  (assert-authenticated!)
+  (stock/verify-installation! catalog storage (tenancy/browser-source-policy storage)
+                              (when execute-guard (memoize (partial execute-guard ctx))))
+  (let [rows (vals (:fns catalog))
+        paths (or paths (ns-path/path-map (sp/query-entities storage :ns {})))]
+    (reduce (fn [refs {:keys [id namespace-id name]}]
+              (if (and name namespace-id)
+                (let [path (paths namespace-id)
+                      key [path name]]
+                  (when (or (not (seq path)) (contains? refs key))
+                    (reject! :ambiguous-export-owner))
+                  (assoc refs key
+                         (when (= id (ids/fn-id path (keyword name)))
+                           (when-not (owned/owned-fn-id? id) (reject! :unverified-stock-body))
+                           {:namespace path :name (keyword name) :input-format 2
+                            :installed {:id id :graph (:graph-fingerprint catalog)}})))
+                refs))
+            {} rows)))
+
+
+(defn verify-skipped-definitions!
+  "Verify package dependencies against a fresh target snapshot before writing."
+  [ctx storage definitions]
+  (let [catalog (installed-source ctx)]
+    (if (:graph-fingerprint catalog)
+      (let [claims (filterv #(or (contains? % :installed)
+                                 (owned/owned-fn-id? (ids/fn-id (:namespace %) (:name %))))
+                            definitions)]
+        (when (nil? definitions) (reject! :missing-stock-source-definitions))
+        (when (seq claims)
+          (browser-source/with-read-snapshot
+            storage
+            (fn [snapshot]
+              (let [refs (installed-references (assoc ctx :storage snapshot) catalog nil)
+                    expected (set (keep val refs))]
+                (when-not (and (= (count claims) (count expected)) (= expected (set claims)))
+                  (reject! :stock-body-mismatch)))))))
+      (verify-skipped-bodies! ctx storage definitions))))
+
+
+(defn- export-installed
+  [ctx catalog definitions fn-rows paths]
+  (let [visible (set (map :id fn-rows))]
+    (when-not (every? visible (keys (:fns catalog))) (reject! :incomplete-export-graph))
+    (let [refs (installed-references ctx catalog paths)
+          names (frequencies (map definition-key definitions))]
+      (when-not (every? #(= 1 (names %)) (keys refs)) (reject! :ambiguous-export-owner))
+      (into [] (keep #(get refs (definition-key %) %)) definitions))))
 
 
 (defn export-stock-definitions
@@ -693,7 +749,10 @@
   "Encode authorable structured children in an already authorized graph snapshot.
    The caller supplies the same visible rows used to build the legacy envelope."
   [ctx definitions fn-rows paths]
-  (let [definitions (export-stock-definitions ctx definitions fn-rows paths)
+  (let [catalog (installed-source ctx)
+        definitions (if (:graph-fingerprint catalog)
+                      (export-installed ctx catalog definitions fn-rows paths)
+                      (export-stock-definitions ctx definitions fn-rows paths))
         primitive-types (::owned/primitive-input-types (meta (:base-fns ctx)))
         authorable (filterv (fn [{:keys [id parent-ids input-type-fn-id]}]
                               (and input-type-fn-id (= 1 (count parent-ids))
@@ -701,7 +760,6 @@
                                    (not (owned/owned-fn-id? id))))
                             fn-rows)
         graph-owners (into #{} (map :id) authorable)
-        catalog (installed-source ctx)
         _ (doseq [{:keys [id] :as row} fn-rows
                   :when (composition? row)]
             (when-not (or (graph-owners id)

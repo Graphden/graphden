@@ -189,3 +189,28 @@
             (is (= (repeat threads :done) results))))
         (finally
           (alter-var-root max-size-var (constantly orig-max)))))))
+
+
+(deftest saturated-checked-cache-evicts-only-the-previous-pure-key
+  (let [scans (atom 0)
+        cache (java.util.HashMap.)
+        ctx {cache-key cache}
+        scan @evict-preserving-effectful!
+        target (random-uuid)
+        call (fn [effects n result]
+               (ce/invoke-compiled {:target-id target :input-key [n] :effects effects}
+                                   (constantly result) ctx))]
+    (with-redefs-fn {max-size-var 4
+                     evict-preserving-effectful! (fn [m f] (swap! scans inc) (scan m f))}
+      (fn []
+        (dotimes [i 100] (is (= i (call #{:db} i i))))
+        (is (= 1 @scans))
+        (is (nil? (call #{} 1 nil)))
+        (is (nil? (call #{} 1 :hit)))
+        (is (false? (call #{} 2 false)))
+        (is (= :new (call #{} 1 :new)))
+        (is (= 1 @scans))
+        (is (= :legacy (call-with-cache (random-uuid) #{} (constantly :legacy) {} ctx)))
+        (is (= :again (call #{} 1 :again)))
+        (is (= 2 @scans))
+        (dotimes [i 100] (is (= i (call #{:db} i :repeated))))))))

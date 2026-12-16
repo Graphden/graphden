@@ -366,10 +366,33 @@
    exceed the cap to keep their effects single-fire within the execute."
   [^java.util.HashMap cache effectful?]
   (let [it (java.util.Set/.iterator (java.util.HashMap/.keySet cache))]
-    (while (java.util.Iterator/.hasNext it)
-      (let [[ref-id _ single-fire?] (java.util.Iterator/.next it)]
-        (when-not (if (nil? single-fire?) (effectful? ref-id) single-fire?)
-          (java.util.Iterator/.remove it))))))
+    (loop [fixed 0]
+      (if (java.util.Iterator/.hasNext it)
+        (let [[ref-id _ single-fire?] (java.util.Iterator/.next it)]
+          (when-not (if (nil? single-fire?) (effectful? ref-id) single-fire?)
+            (java.util.Iterator/.remove it))
+          (recur (if single-fire? (inc fixed) fixed)))
+        fixed))))
+
+
+(def ^:private saturated-key [::saturated {} true])
+
+
+(defn- reclaim!
+  "Once checked single-fire entries fill the entire cache, each miss can
+   evict only the preceding pure key. Remember that key instead of walking
+   thousands of immutable effect decisions again. An unclassified insertion
+   restores the registry-based scan on the next miss."
+  [^java.util.HashMap cache key]
+  (let [previous (java.util.HashMap/.remove cache saturated-key)
+        fixed? (if previous
+                 (do (when-not (true? previous) (java.util.HashMap/.remove cache previous))
+                     true)
+                 (let [fixed (evict-preserving-effectful! cache effectful-ref?)]
+                   (and (>= fixed call-cache-max-size) (= fixed (java.util.HashMap/.size cache)))))
+        single-fire? (nth key 2 nil)]
+    (when (and fixed? (some? single-fire?))
+      (java.util.HashMap/.put cache saturated-key (or single-fire? key)))))
 
 
 ;; =============================================================================
@@ -770,7 +793,7 @@
                (when-not (identical? cached ::nil) cached))
            (let [v (traced-call ref-id ref-name #(child fa ctx))]
              (when (>= (java.util.HashMap/.size cache) call-cache-max-size)
-               (evict-preserving-effectful! cache effectful-ref?))
+               (reclaim! cache k))
              (java.util.HashMap/.put cache k (if (nil? v) ::nil v))
              v)))))))
 

@@ -109,3 +109,30 @@
     (is (= narrow (solve (assoc graph :dependencies []))))
     (is (= narrow (solve (assoc-in graph [:scopes [] :metadata-proofs] {:actual {}}))))
     (is (= narrow (solve (assoc-in graph [:scopes [edge] :signature :return] :int))))))
+
+
+(deftest a-dynamic-record-is-checked-at-the-assertion-operand
+  (let [[owner target edge] (repeatedly 3 random-uuid)
+        root [owner []]
+        source (native "core.logic" :assert-eq '{:actual a :expected a} 'a)
+        {:keys [actual expected]} (:argument-paths source)
+        address [root actual]
+        literal [root expected]
+        value {:outer {:inner 1}}
+        type {:outer {:inner :int}}
+        graph (-> {:root-scope root :scopes {[] {:signature-source source}}}
+                  (bind-use root actual edge owner target)
+                  (assoc-in [:scopes [edge] :signature :return] :any)
+                  (assoc-in [:scopes [] :bindings address :reference :actual-type] :any)
+                  (assoc-in [:scopes [] :bindings address :expected-type] type)
+                  (assoc-in [:scopes [] :bindings literal]
+                            {:expression {:kind :value :value value} :reference {:mode :literal :actual-type type}}))
+        cells {address {:op :invoke :scope [owner [edge]] :target-id target :binding-id edge :type type}
+               literal {:op :literal :value value :type type}}
+        check #(asserted/dynamic-record-read %1 %2 {root source} address type)]
+    (is (= type (check graph cells)))
+    (is (= type (asserted/dynamic-record-read graph cells {root source} literal type)))
+    (is (nil? (check graph (assoc-in cells [address :target-id] (random-uuid)))))
+    (is (nil? (check graph (assoc-in cells [literal :value] {:outer nil}))))
+    (is (nil? (check (assoc graph :dependencies []) cells)))
+    (is (nil? (check (assoc-in graph [:scopes [edge] :signature :return] :text) cells)))))

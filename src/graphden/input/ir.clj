@@ -1527,7 +1527,8 @@
                         expected-type)
                       recursive
                       (when (and (#{:invoke :literal} op) (empty? additional-types) (types/record-type? expected-type))
-                        (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type))
+                        (or (asserted-dictionary/record-read-type analysis expressions scopes closures address expected-type)
+                            (asserted-dictionary/dynamic-record-read analysis expressions scopes address expected-type)))
                       (when (and (= :literal op) (empty? additional-types))
                         (or (asserted-dictionary/literal-read-type analysis expressions scopes address expected-type)
                             (stored-record-operand-type analysis expressions scopes address expected-type)))

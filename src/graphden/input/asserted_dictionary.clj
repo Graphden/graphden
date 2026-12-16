@@ -148,6 +148,36 @@
         [:map :keyword (types/map-val checked)]))))
 
 
+(defn- shallow-value?
+  [t]
+  (or (contains? #{:keyword :text :bool :int :float :numeric :uuid :null [:list :any]} t)
+      (and (types/record-type? t) (every? shallow-value? (vals t)))))
+
+
+(defn dynamic-record-read
+  "Check a dynamic result against the literal's concrete record at the
+   assertion read. Do not traverse sequences to establish element types."
+  [graph expressions scopes [root path] expected]
+  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
+             (types/record-type? expected) (seq expected) (shallow-value? expected)
+             (domain/native? graph scopes root assertion assertion-args 'a #{}))
+    (let [node (get-in graph [:scopes []])
+          address [root actual-path]
+          actual (get-in node [:bindings address])
+          other [root expected-path]
+          literal (expressions other)
+          bound (get-in node [:bindings other])
+          child (invoked-scope graph root actual-path)]
+      (when (and child (= child (domain/value-scope graph expressions address))
+                 (= :any (get-in actual [:reference :actual-type]) (get-in graph [:scopes (second child) :signature :return]))
+                 (= expected (:expected-type actual) (get-in expressions [address :type])
+                    (:type literal) (get-in bound [:reference :actual-type]))
+                 (= :literal (:op literal) (get-in bound [:reference :mode]))
+                 (= {:kind :value :value (:value literal)} (:expression bound))
+                 (map? (:value literal)) (= (set (keys expected)) (set (keys (:value literal)))))
+        expected))))
+
+
 (defn record-read-type
   [graph expressions scopes closures [root path :as address] expected]
   (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)

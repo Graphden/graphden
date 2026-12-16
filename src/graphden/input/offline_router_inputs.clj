@@ -3,6 +3,8 @@
   (:require
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
+    [graphden.input.list-builder :as lists]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.migration :as migration]
     [graphden.input.offline-forwarded-inputs :as forwarded]
     [graphden.input.offline-input-changes :as changes]
@@ -91,6 +93,25 @@
                  (= [[application []] [(first fields)]] (get-in public [:routes [:routes] :address]))))))
 
 
+(def ^:private fixture-routes (lists/origin fixture (first fields)))
+
+
+(defn- empty-routes?
+  [graph index]
+  (let [{:keys [binding-id target-id builder-id]} fixture-routes
+        archived (get-in graph [:binding-by-fn-slot [fixture target-id]])
+        row (get-in index [:by-id binding-id])
+        expected (receipt/receipt (assoc fixture-routes :tail :append-only :items [] :resolved-identity? true)
+                                  (ids/primitive-fn-id :any) (ids/primitive-fn-id :sequence) [:list :any])]
+    (and archived row
+         (= [binding-id true nil false nil]
+            (mapv archived [:id :list-append :list-closed :value-present :ref-fn-id]))
+         (= [fixture [] [target-id] "ref" builder-id]
+            (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
+         (= expected (get-in index [:fns builder-id :constraint]))
+         (empty? (get-in index [:bindings builder-id])))))
+
+
 (defn- restore
   [source plan {:keys [births latest graph cuts]} original trusted]
   (let [birth (one (set (map births family)))
@@ -102,10 +123,13 @@
         candidate (changes/install source (remove-duplicates plan index rows) index edits family :router-member-version)
         at (revisions/structured-target-at source candidate)]
     (prove! (and (contains? cuts birth) (= (peek fields) (:slot-id alias))))
+    (prove! (not-any? #(= (:binding-id fixture-routes) (:binding-id %))
+                      (concat (:binding-list-item source) (:binding-list-item-version source))))
     (doseq [cut (subseq cuts >= birth)]
       (let [g (graph cut)
             current (ordinary/index-target (at cut) {})
             storage (assoc current :bindings (:by-id current))]
+        (prove! (empty-routes? g current))
         (prove! (= rows (original #(proposal g))))
         (prove! (= [combined] (get-in g [:fn-map application :parent-ids])))
         (prove! (= {:names [] :accepted #{}} (original #(surface/surface-names application g))))
@@ -130,7 +154,11 @@
         pending? #(and (= :rename-projection-required (:code %)) (owners (:id %)))]
     (if (and (:graph history) (= owners (into #{} (keep #(when (pending? %) (:id %))) (:exceptions plan))))
       (try
-        (update (restore source plan history original trusted) :exceptions #(filterv (complement pending?) %))
+        (update (restore source plan history original trusted) :exceptions
+                #(filterv (fn [issue]
+                            (not (or (pending? issue)
+                                     (= [:cross-reference-input (:binding-id fixture-routes)]
+                                        ((juxt :code :id) issue))))) %))
         (catch clojure.lang.ExceptionInfo error
           (let [type (:type (ex-data error))]
             (if (or (= ::paths/unsupported type)

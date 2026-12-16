@@ -1,9 +1,11 @@
 (ns graphden.input.offline-router-inputs-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.migration :as migration]
     [graphden.input.offline-input-changes :as changes]
-    [graphden.input.offline-router-inputs :as router]))
+    [graphden.input.offline-router-inputs :as router]
+    [graphden.packages.records.ids :as ids]))
 
 
 (deftest router-memberships-retain-identity-across-reordering
@@ -40,3 +42,19 @@
     (is (empty? (get-in (remove-copies rows) [:additions :input-binding-version])))
     (is (thrown? clojure.lang.ExceptionInfo (remove-copies (assoc-in rows [0 :projection-path] [(random-uuid)]))))
     (is (thrown? clojure.lang.ExceptionInfo (remove-copies (assoc-in rows [1 :required] true))))))
+
+
+(deftest empty-router-requires-the-archived-list-and-exact-generated-builder
+  (let [{:keys [binding-id target-id builder-id owner-id]} @#'router/fixture-routes
+        archived {:id binding-id :list-append true :value-present false}
+        graph {:binding-by-fn-slot {[owner-id target-id] archived}}
+        current {:fn-id owner-id :scope-path [] :target-path [target-id] :expression-kind "ref" :ref-fn-id builder-id}
+        constraint (receipt/receipt (assoc @#'router/fixture-routes :tail :append-only :resolved-identity? true :items [])
+                                    (ids/primitive-fn-id :any) (ids/primitive-fn-id :sequence) [:list :any])
+        index {:by-id {binding-id current} :fns {builder-id {:constraint constraint}}}
+        verified? #'router/empty-routes?]
+    (is (verified? graph index))
+    (is (not (verified? {} index)))
+    (is (not (verified? graph (assoc-in index [:bindings builder-id] [{:id (random-uuid)}]))))
+    (is (not (verified? graph (assoc-in index [:by-id binding-id :ref-fn-id] (random-uuid)))))
+    (is (not (verified? graph (assoc-in index [:fns builder-id :constraint] nil))))))

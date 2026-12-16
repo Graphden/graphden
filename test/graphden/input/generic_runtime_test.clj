@@ -24,6 +24,12 @@
                :projections [{:source root :from alias} {:source alias :from native}]}
         check (fn [g] (generic/projected-domain g {scope (get-in g [:scopes [edge] :signature-source])} root expected))]
     (is (= [:union :null [:map :any :any]] (check graph)))
+    (let [site {:target root :parameter :request :value-path []}
+          callback (assoc (dissoc graph :public-input) :closures {alias {:parameters [:request] :call-sites [site]}})]
+      (is (= [:union :null [:map :any :any]] (check callback)))
+      (is (nil? (check (assoc-in callback [:closures alias :parameters] [:other]))))
+      (is (nil? (check (assoc-in callback [:closures alias :call-sites 0 :value-path] [:body]))))
+      (is (nil? (check (update-in callback [:closures alias :call-sites] conj site)))))
     (is (nil? (check (assoc-in graph [:scopes [edge] :signature-source :root-entry :return] 'k))))
     (is (nil? (check (assoc-in graph [:scopes [edge] :bindings native :reference :source] root))))
     (is (nil? (check (update graph :projections conj {:source root :from native}))))

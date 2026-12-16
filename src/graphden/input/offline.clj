@@ -26,6 +26,7 @@
     [graphden.input.offline-execution-items :as execution-items]
     [graphden.input.offline-execution-results :as execution-results]
     [graphden.input.offline-export-list-inputs :as export-list-inputs]
+    [graphden.input.offline-feedback :as feedback]
     [graphden.input.offline-filter-predicates :as filter-predicates]
     [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-captures :as form-captures]
@@ -528,8 +529,9 @@
                          render (form-render/replay source filtered-ns original with-schema trusted)
                          http (http-inputs/replay source render original with-schema trusted)
                          previews (inheritance-command/verify-previews source http original with-schema trusted)
-                         retried (retry/replay source previews original with-schema trusted)]
-                     (view-save/replay source retried original with-schema trusted)))
+                         retried (retry/replay source previews original with-schema trusted)
+                         saved (view-save/replay source retried original with-schema trusted)]
+                     (feedback/replay source saved original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

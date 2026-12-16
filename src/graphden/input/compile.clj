@@ -174,7 +174,7 @@
 
 
 (def ^:private form-owners
-  (conj (set (map #(ids/fn-id "app.forms" %) [:build-form :build-value-form :_value-form-control :value-form-handler]))
+  (conj (set (map #(ids/fn-id "app.forms" %) [:build-form :build-value-form :_value-form-control :value-form :value-form-handler]))
         (ids/fn-id "app.routes" :api-value-form)))
 
 

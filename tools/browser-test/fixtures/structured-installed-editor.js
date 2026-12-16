@@ -1,0 +1,230 @@
+'use strict';
+const assert = require('node:assert/strict');
+
+// Run only on a disposable installed graph with the lessons package.
+// Import people.records/ada as a child of lessons.structured-input/lesson-profile
+// with profile.id, profile.name and profile.email bound individually.
+// Pass the loopback origin and imported function UUID as positional arguments.
+const {chromium} = require('playwright');
+const [origin, owner] = process.argv.slice(2);
+const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
+assert.equal(new URL(origin).hostname, '127.0.0.1');
+assert.equal(new URL(origin).origin, origin);
+assert.equal(owner, '2b1cfe62-0271-5a29-9312-e1394ea7cc3c');
+assert.ok(token);
+const expected = {id: '1', name: 'Second browser edit', email: 'second@example.org'};
+const alias = {'display-name': 'Ada', 'contact-email': 'a@example.org', id: '1'};
+
+function fieldsFromDraft(text) {
+  const [type, pairs] = JSON.parse(text);
+  assert.equal(type, 'map');
+  return Object.fromEntries(pairs.map(([key, value]) => {
+    assert.equal(key[0], 'keyword');
+    assert.equal(value[0], 'string');
+    return [key[2], value[1]];
+  }));
+}
+
+function replaceDraftValue(text, keyName, value) {
+  const draft = JSON.parse(text);
+  const target = draft[1].find(([key]) => key[2] === keyName);
+  assert.ok(target, keyName);
+  target[1] = ['string', value];
+  return JSON.stringify(draft, null, 2);
+}
+
+async function change(page, dialog, button) {
+  const postTo = path => item => new URL(item.url()).pathname === path && item.request().method() === 'POST';
+  const applied = page.waitForResponse(postTo('/api/structured-input/apply')).catch(error => error);
+  const [preview] = await Promise.all([
+    page.waitForResponse(postTo('/api/structured-input/preview')),
+    dialog.getByRole('button', {name: button, exact: true}).click(),
+  ]);
+  const previewResult = await preview.json();
+  assert.ok(preview.ok() && previewResult.ok, JSON.stringify(previewResult));
+  const response = await applied;
+  if (response instanceof Error) throw response;
+  const result = await response.json();
+  assert.equal(response.status(), 200, JSON.stringify(result));
+  assert.equal(result.committed, true, JSON.stringify(result));
+  await dialog.waitFor({state: 'hidden'});
+  return result;
+}
+
+async function selectOwner(page) {
+  for (const namespace of ['people', 'people.records']) {
+    const header = page.locator(`#entity-list .ns-header[data-ns-path="${namespace}"]`);
+    await header.waitFor();
+    if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click();
+  }
+  await page.locator(`#entity-list .entity-item[data-fn-id="${owner}"]:visible`).first().click();
+  await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available', owner);
+}
+
+async function revealInputs(page, name) {
+  const disclosure = page.getByRole('button', {name, exact: true});
+  if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.press('Enter');
+}
+
+async function main() {
+  const browser = await chromium.launch({executablePath: process.env.GD_LESSON_CHROMIUM || undefined, args: ['--no-sandbox']});
+  const page = await browser.newPage({viewport: {width: 1440, height: 1000}});
+  const problems = [];
+  const successful = new Set();
+  const pageErrors = [];
+  const consoleErrors = [];
+  page.on('console', message => {
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) consoleErrors.push(message.text());
+  });
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('response', r => {
+    const url = new URL(r.url());
+    if (process.env.GD_BROWSER_TRACE) console.log(new Date().toISOString(), r.status(), url.pathname);
+    if (r.status() >= 400) problems.push([url.pathname, r.status()]);
+    if (r.ok()) successful.add(url.pathname + (url.searchParams.has('scope') ? '/' + url.searchParams.get('scope') : ''));
+  });
+  page.setDefaultTimeout(180000);
+  try {
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await page.addInitScript(({origin, token}) => {
+      if (location.origin === origin) localStorage.setItem('graphden.auth.password', token);
+    }, {origin, token});
+    const bookmark = origin + '/#fn:' + owner;
+    assert.equal((await page.goto(origin, {waitUntil: 'domcontentloaded'})).status(), 200);
+    await selectOwner(page);
+    await revealInputs(page, 'Structured inputs');
+    const binding = () => page.evaluate(id =>
+      window.gdStructuredInputFor(id)?.occupied?.find(field => field.path.join('.') === 'profile'), owner);
+    const edit = async (before, replacements, bindingId) => {
+      await revealInputs(page, 'Structured inputs');
+      await page.getByRole('button', {name: 'Edit profile', exact: true}).press('Enter');
+      const dialog = page.getByRole('dialog', {name: 'Edit profile', exact: true});
+      const textarea = dialog.getByRole('textbox', {name: 'New value for profile'});
+      const prefilled = await textarea.inputValue();
+      assert.deepEqual(fieldsFromDraft(prefilled), before);
+      const draft = Object.entries(replacements).reduce((text, [key, value]) => replaceDraftValue(text, key, value), prefilled);
+      await textarea.fill(draft);
+      const saved = await change(page, dialog, 'Save');
+      assert.equal(saved['binding-id'], bindingId);
+    };
+    for (const leaf of ['id', 'name', 'email']) {
+      await revealInputs(page, 'Structured inputs');
+      const field = 'profile.' + leaf;
+      await page.getByRole('button', {name: 'Remove ' + field, exact: true}).press('Enter');
+      await change(page, page.getByRole('dialog', {name: 'Remove ' + field, exact: true}), 'Remove');
+      await page.waitForFunction(({id, field}) => window.gdStructuredInputFor(id)?.occupied?.every(row => row.path.join('.') !== field),
+        {id: owner, field});
+    }
+    const showRecord = async () => {
+      await revealInputs(page, 'Remaining inputs');
+      const record = page.getByRole('button', {name: /^profile.* — Type:/});
+      await record.waitFor();
+      if ((await record.getAttribute('aria-expanded')) !== 'true') await record.press('Enter');
+    };
+    for (const [from, to] of [['name', 'display-name'], ['email', 'contact-email']]) {
+      await showRecord();
+      const path = 'profile.' + from;
+      await page.getByRole('button', {name: 'Rename ' + path, exact: true}).press('Enter');
+      const rename = page.getByRole('dialog', {name: 'Rename ' + path, exact: true});
+      await rename.getByRole('textbox', {name: 'New name for ' + path}).fill(to);
+      await change(page, rename, 'Rename');
+      await page.waitForFunction(({id, name}) => window.gdStructuredInputFor(id)?.fields.find(field => field.name === 'profile')
+        ?.fields.some(field => field.name === name), {id: owner, name: to});
+    }
+    await showRecord();
+    await page.getByRole('button', {name: 'Bind profile', exact: true}).press('Enter');
+    const bind = page.getByRole('dialog', {name: 'Bind profile', exact: true});
+    await bind.getByRole('textbox', {name: 'Value for profile'}).fill(JSON.stringify(alias));
+    const boundId = (await change(page, bind, 'Bind'))['binding-id'];
+    assert.ok(boundId);
+    await page.waitForFunction(id => window.gdStructuredInputFor(id)?.occupied?.some(field => field.path.join('.') === 'profile'), owner);
+    const before = await binding();
+    await edit(alias, {'display-name': 'First browser edit'}, boundId);
+    await page.waitForFunction(({id, version}) => window.gdStructuredInputFor(id)?.occupied?.some(field =>
+      field.path.join('.') === 'profile' && field['version-id'] !== version), {id: owner, version: before['version-id']});
+    const first = await binding();
+    await page.evaluate(url => history.replaceState(null, '', url), bookmark);
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available', owner);
+    assert.equal(page.url(), bookmark);
+    assert.equal((await binding())['version-id'], first['version-id']);
+    await edit({...alias, 'display-name': 'First browser edit'},
+      {'display-name': expected.name, 'contact-email': expected.email}, boundId);
+    await page.waitForFunction(({id, version}) => window.gdStructuredInputFor(id)?.occupied?.some(field =>
+      field.path.join('.') === 'profile' && field['version-id'] !== version), {id: owner, version: first['version-id']});
+    const after = await binding();
+    assert.equal(after['binding-id'], boundId);
+    assert.notEqual(after['version-id'], before['version-id']);
+    console.log(JSON.stringify({aliases: Object.keys(alias), binding: boundId,
+      versions: [before['version-id'], first['version-id'], after['version-id']]}));
+    assert.equal((await page.evaluate(id => window.gdStructuredInputFor(id), owner))['run-available'], true);
+    const selector = `.node-overlay[data-original-fn-id="${owner}"] .ancestor-line[data-level="0"] .fn-run-trigger`;
+    const [popover] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === '/partials/execute-popover'),
+      page.locator(selector).click(),
+    ]);
+    assert.equal(popover.status(), 200, await popover.text());
+    const run = page.getByRole('form', {name: 'Run function'});
+    const inlineResponse = page.waitForResponse(item => new URL(item.url()).pathname === '/partials/execute-result-inline');
+    const [response] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === '/api/execute' && item.request().method() === 'POST'),
+      run.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
+    ]);
+    const result = await response.json();
+    assert.equal(response.status(), 200, JSON.stringify(result));
+    assert.deepEqual(result.result, expected);
+    assert.deepEqual(response.request().postDataJSON().args, {});
+    assert.equal(response.request().postDataJSON()['persist?'], false);
+    const partial = await inlineResponse;
+    assert.equal(partial.status(), 200, await partial.text());
+    await page.waitForFunction(value => document.querySelector('.execute-result-host .execute-result-pane')
+      ?.textContent.includes(value), expected.name);
+    await page.waitForFunction(value => document.querySelector('.execute-result-host .execute-result-pane')
+      ?.textContent.includes(value), expected.email);
+    console.log(JSON.stringify({editedBinding: after['binding-id'], reopenedVersion: after['version-id'], inlineResult: result.result}));
+    await run.getByText('Run options', {exact: true}).click();
+    await run.getByLabel('Save to history').check();
+    const [persistedRun] = await Promise.all([
+      page.waitForResponse(item => new URL(item.url()).pathname === '/api/execute' && item.request().method() === 'POST'),
+      run.getByRole('button', {name: 'Run', exact: true}).press('Enter'),
+    ]);
+    const persisted = await persistedRun.json();
+    assert.equal(persistedRun.status(), 200, JSON.stringify(persisted));
+    assert.deepEqual(persistedRun.request().postDataJSON().args, {});
+    assert.deepEqual(persisted.result, expected);
+    assert.equal(persistedRun.request().postDataJSON()['persist?'], true);
+    assert.match(persisted['execution-id'], /^[0-9a-f-]{36}$/);
+    await page.waitForFunction(value => document.querySelector('.execute-result-host .execute-result-pane')
+      ?.textContent.includes(value), expected.email);
+    const savedResult = new URL('/partials/execute-result', origin);
+    savedResult.searchParams.set('id', persisted['execution-id']);
+    const savedHtml = await page.request.get(savedResult.href, {headers: {'Authorization': 'Bearer ' + token}});
+    assert.equal(savedHtml.status(), 200, await savedHtml.text());
+    assert.match(await savedHtml.text(), /Second browser edit/);
+    const historyRow = page.locator('.execute-history-host-wrap .execute-history-row[data-execution-id="' + persisted['execution-id'] + '"]');
+    await historyRow.waitFor({state: 'visible', timeout: 20000});
+    assert(successful.has('/partials/execute-history'), JSON.stringify({problems}));
+    console.log(JSON.stringify({historyPanelExecution: persisted['execution-id']}));
+    console.log(JSON.stringify({persistedExecution: persisted['execution-id'], binding: after['binding-id'], version: after['version-id']}));
+    for (const route of [
+      '/assets/editor.js', '/api/types', '/api/ui/root/plan', '/api/ui/configuration/plan',
+      '/api/graph/entities/subtree', '/partials/execute-popover', '/api/execute',
+      '/partials/execute-result-inline', '/partials/execute-result',
+    ]) {
+      assert(successful.has(route), JSON.stringify({route, problems}));
+    }
+    assert.deepEqual(pageErrors, []);
+    assert.deepEqual(problems.filter(([,status]) => status >= 500), []);
+    console.log(JSON.stringify({verifiedOwner: owner, reloadedValue: expected, executedValue: result.result, unexpectedResponses: problems}));
+  } catch (error) {
+    const selection = await page.evaluate(id => ({
+      hash: location.hash, api: window.API?.api_graph_layout, selected: typeof selectedFnId === 'undefined' ? null : selectedFnId,
+      input: window.gdStructuredInputFor?.(id)?.status, occupied: window.gdStructuredInputFor?.(id)?.occupied?.length,
+      overlays: document.querySelectorAll('.node-overlay').length,
+    }), owner);
+    console.error(JSON.stringify({successful: [...successful], problems, pageErrors, consoleErrors, selection}));
+    throw error;
+  } finally { await browser.close(); }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

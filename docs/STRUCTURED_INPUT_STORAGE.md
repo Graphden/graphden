@@ -268,3 +268,33 @@ scopes, current-version edits, history-preserving artifact apply/restore, and
 stale snapshot rejection. Pure tests cover schema mirrors, offline admission,
 origin stability, safe EDN, unsupported reports and fingerprint fidelity. The
 developer tour links directly to these implementation boundaries.
+
+### Checking the installed editor in Chromium
+
+Use a disposable local installation with the lessons package and an empty
+`people.records` namespace. The scenario changes bindings and writes execution
+history. Import this graph into main using `POST /api/import/graph?target=main`
+with content type `application/edn`.
+
+```clojure
+{:fns [{:namespace "people.records" :name :ada
+        :parent :lessons.structured-input/lesson-profile
+        :bind {:profile {:id [:value "1"] :name [:value "Ada"]
+                         :email [:value "a@example.org"]}}}]}
+```
+
+Install Playwright in `tools/browser-test` and provide the instance token in
+`GD_BROWSER_FIXTURE_TOKEN`. Set `GD_LESSON_CHROMIUM` to an existing Chromium
+executable if needed. From the repository root, pass the loopback origin
+and the function UUID returned by the import.
+
+```sh
+node tools/browser-test/fixtures/structured-installed-editor.js \
+  http://127.0.0.1:8080 2b1cfe62-0271-5a29-9312-e1394ea7cc3c
+```
+
+The test opens the real editor, removes the three nested bindings, renames
+two fields, binds the whole record and edits it twice across a reload.
+It checks binding identity, version changes, the inline result and persisted
+execution history. The printed binding and execution UUIDs allow independent
+storage checks. Set `GD_BROWSER_TRACE=1` for HTTP status and path logging.

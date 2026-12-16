@@ -100,6 +100,7 @@
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
+    [graphden.input.offline-uninstall :as uninstall]
     [graphden.input.offline-usage-optionality :as usage-optionality]
     [graphden.input.offline-usage-rollups :as usage-rollups]
     [graphden.input.offline-verified-aliases :as verified-aliases]
@@ -458,8 +459,9 @@
                          routers (router-inputs/replay source mounted original with-schema trusted)
                          components (component-inputs/replay source routers original with-schema trusted)
                          styles (stylesheet/replay source components original with-schema trusted)
-                         reviews (marketplace/replay source styles original with-schema trusted)]
-                     (marketplace-cards/replay source reviews original with-schema trusted)))
+                         reviews (marketplace/replay source styles original with-schema trusted)
+                         cards (marketplace-cards/replay source reviews original with-schema trusted)]
+                     (uninstall/replay source cards original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

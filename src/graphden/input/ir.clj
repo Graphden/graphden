@@ -3423,6 +3423,37 @@
          (some #(= field-path (get argument-paths %)) (:operands generated-list)))))
 
 
+(defn- captured-member-defaults
+  "An external record belongs to the caller. A literal sibling can supply
+   its missing member before the callback has a frame of its own."
+  [expressions closures]
+  (into #{}
+        (keep (fn [[scope path :as address]]
+                (let [{:keys [op type default-source]} (expressions address)
+                      literal (expressions default-source)]
+                  (when (and (#{:supplied :record} op) (< 1 (count path)) (= scope (first default-source))
+                             (= :literal (:op literal)) (contains? literal :value)
+                             type (= type (:type literal)))
+                    default-source))))
+        (mapcat :external-addresses (remove :detachable? (vals closures)))))
+
+
+(defn- independent-external-reads
+  [expressions {:keys [external-addresses detachable?]}]
+  ;; The public input enumerates every leaf of a captured record. These
+  ;; routes supply the parent, but do not independently consume its leaves.
+  (if detachable?
+    external-addresses
+    (let [members (into #{}
+                        (mapcat (fn [address]
+                                  (let [{:keys [op fields default-source]} (expressions address)]
+                                    (when (and (= :record op) default-source
+                                               (every? (comp external-addresses second) fields))
+                                      (map second fields)))))
+                        external-addresses)]
+      (remove members external-addresses))))
+
+
 (defn- frame-layouts
   [root scopes expressions closures program required resolver-plan]
   (let [callbacks (into {} (map (juxt :scope identity)) (vals closures))
@@ -3463,8 +3494,10 @@
                                                       (and source (computed-type-default? expressions address)
                                                            (ancestor-scope? source frame) (not (:detachable? callback))))))))
                              external)
+        literal-defaults (captured-member-defaults expressions closures)
         address-owner (fn [address]
                         (condp contains? address
+                          literal-defaults root
                           enclosing-inputs (enclosing-inputs address)
                           local-defaults (owner (first address))
                           external root
@@ -3673,7 +3706,7 @@
                        (or (some (fn [[scope n]] (some #(default-members [scope %]) (vals (:argument-paths n)))) scopes)
                            (some (fn [[_ c]]
                                    (some default-members
-                                         (concat (:external-addresses c) (keys (:capture-sources c))
+                                         (concat (independent-external-reads expressions c) (keys (:capture-sources c))
                                                  (vals (:capture-sources c)) (map :address (:call-sites c))))) closures)))
               (reject! :independent-default-member {}))
           filter-checks (callback-input/filter-primary-checks analysis expressions scopes closures)

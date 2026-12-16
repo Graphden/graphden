@@ -2714,3 +2714,23 @@
                      (assoc-in expressions [hop :source] target)
                      (assoc-in expressions [source :type] [:union left :null])]]
       (is (not (#'ir/projected-union-arm? invalid target left))))))
+
+
+(deftest captured-record-defaults-stay-with-the-whole-external-record
+  (let [scope [:owner [:callback]]
+        field [scope [:inputs :resume]]
+        member [scope [:inputs :resume :step]]
+        fallback [scope [:fallback]]
+        type {:step :int}
+        expressions {field {:op :record :fields [[:step member]] :default-source fallback :type type}
+                     fallback {:op :literal :value {:step 0} :type type}}
+        closure {:external-addresses #{field member}}
+        defaults (fn [cells plan] (@#'ir/captured-member-defaults cells {:creator plan}))
+        independent (fn [plan] (set (@#'ir/independent-external-reads expressions plan)))]
+    (is (= #{fallback} (defaults expressions closure)))
+    (is (= #{field} (independent closure)))
+    (is (= #{member} (independent {:external-addresses #{member}})))
+    (is (= #{field member} (independent (assoc closure :detachable? true))))
+    (is (empty? (defaults expressions (assoc closure :detachable? true))))
+    (is (empty? (defaults (assoc-in expressions [fallback :op] :invoke) closure)))
+    (is (empty? (defaults (assoc-in expressions [fallback :type] :any) closure)))))

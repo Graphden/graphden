@@ -136,3 +136,16 @@
     (is (nil? (check graph (assoc-in cells [literal :value] {:outer nil}))))
     (is (nil? (check (assoc graph :dependencies []) cells)))
     (is (nil? (check (assoc-in graph [:scopes [edge] :signature :return] :text) cells)))))
+
+
+(deftest selected-assertion-fields-retain-count-refinements
+  (let [source (native "core.collections" :select-keys
+                       '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any])
+        domain {:count [:refine :int [:>= 0]] :items [:list :any]}
+        literal {:count 1 :items ["ok"]}
+        matches? @#'asserted/selected-record?]
+    (is (matches? source domain literal))
+    (is (not (matches? source domain (assoc literal :count -1))))
+    (is (not (matches? source domain (assoc literal :other true))))
+    (is (not (matches? source (assoc domain :items [:list :text]) literal)))
+    (is (not (matches? (assoc source :base-fn-id (random-uuid)) domain literal)))))

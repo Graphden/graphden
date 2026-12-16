@@ -7,7 +7,8 @@
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (def ^:private assertion (ids/fn-id "core.logic" :assert-eq))
@@ -94,6 +95,24 @@
       solution)))
 
 
+(defn- selected-record?
+  "Check the fixed expected value against the selected fields, including
+   refinements such as nonnegative counts. Keep collection members lazy."
+  [source broad literal]
+  (and (map? literal) (types/record-type? broad) (seq broad)
+       (= (set (keys broad)) (set (keys literal)))
+       (every? #(or (= :any %) (validator/shallow-type? %) (types/refine-type? %)) (vals broad))
+       (or (domain/native-source? source (ids/fn-id "core.collections" :select-keys)
+                                  '{:m [:union :null [:map a :any]] :ks [:list :keyword]} [:map :keyword :any] #{})
+           (domain/native-source? source zipper '{:keys [:list k] :vals [:list v]} '[:map k v] #{}))
+       (try (validator/validate! broad literal)
+            true
+            (catch clojure.lang.ExceptionInfo error
+              (if (contains? #{:types/unsupported-validator :execution-error/type-mismatch} (:type (ex-data error)))
+                false
+                (throw error))))))
+
+
 (defn- literal-domain
   "A literal expected result can bind a before the actual operand is known.
    Keep the checked producer type if it already admits the literal."
@@ -111,16 +130,19 @@
                (= :literal (get-in expected [:reference :mode]))
                (= narrow (get-in expected [:reference :actual-type]))
                (= variable (get-in node [:configured-contract :type :actual]) (get-in node [:configured-contract :type :expected]))
-               (= broad (get-in graph [:scopes (second child) :signature :return]) (get-in node [:signature :return]))
-               (or (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
-                   ;; The heterogeneous list constructor owns its element
-                   ;; checks. Equality must not force nested lazy sequences.
-                   (and (= [:list :any] broad) (types/list-type? narrow)
-                        (vector? (get-in expected [:expression :value]))
-                        (domain/native-source? (get-in graph [:scopes (second child) :signature-source])
-                                               (ids/fn-id "core.collections" :list)
-                                               {:items [:list :any]} [:list :any] #{})))
-               (types/subtype? narrow broad))
+               (= broad (get-in graph [:scopes (second child) :signature :return]))
+               (or (selected-record? (get-in graph [:scopes (second child) :signature-source])
+                                     broad (get-in expected [:expression :value]))
+                   (and (= broad (get-in node [:signature :return]))
+                        (or (not (types/type-any? #(or (= :any %) (types/type-var? %)) broad))
+                            ;; The heterogeneous list constructor owns its element
+                            ;; checks. Equality must not force nested lazy sequences.
+                            (and (= [:list :any] broad) (types/list-type? narrow)
+                                 (vector? (get-in expected [:expression :value]))
+                                 (domain/native-source? (get-in graph [:scopes (second child) :signature-source])
+                                                        (ids/fn-id "core.collections" :list)
+                                                        {:items [:list :any]} [:list :any] #{})))
+                        (types/subtype? narrow broad))))
       (assoc solution variable broad))))
 
 
@@ -175,6 +197,24 @@
                  (= :literal (:op literal) (get-in bound [:reference :mode]))
                  (= {:kind :value :value (:value literal)} (:expression bound))
                  (map? (:value literal)) (= (set (keys expected)) (set (keys (:value literal)))))
+        expected))))
+
+
+(defn selected-record-read
+  [graph expressions scopes [root path :as address] expected]
+  (when (and (= root (:root-scope graph)) (#{actual-path expected-path} path)
+             (domain/native? graph scopes root assertion assertion-args 'a #{}))
+    (let [other [root actual-path]
+          child (domain/value-scope graph expressions other)
+          node (get-in graph [:scopes (second child)])
+          literal (expressions [root expected-path])
+          bound (get-in graph [:scopes [] :bindings [root expected-path]])]
+      (when (and child (= child (invoked-scope graph root actual-path))
+                 (= expected (get-in graph [:scopes [] :bindings other :reference :actual-type])
+                    (get-in node [:signature :return]) (get-in expressions [address :type]))
+                 (= :literal (:op literal) (get-in bound [:reference :mode]))
+                 (= {:kind :value :value (:value literal)} (:expression bound))
+                 (selected-record? (:signature-source node) expected (:value literal)))
         expected))))
 
 

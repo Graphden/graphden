@@ -87,3 +87,18 @@
              ["the map projection has no physical source route" (assoc graph :projections [])]]]
       (testing label (is (nil? (unchecked changed)))))
     (is (nil? (:guarded-read-type (entry graph (assoc-in implementations [contains-id :root-entry :return] :any)))))))
+
+
+(deftest a-null-guard-needs-an-explicit-null-and-the-original-default
+  (let [{:keys [graph implementations path source default]} (fixture)
+        child (second (first default))
+        literal [:scopes [] :bindings source :expression :value]
+        explicit (assoc-in graph literal {:field nil})
+        check #(absent-lookup/same-null-entry? % implementations path child child)]
+    (is (check explicit))
+    (is (not (check graph)))
+    (is (not (check (assoc-in graph literal {:field false}))))
+    (is (not (check (assoc-in explicit [:scopes child :bindings default :expression :value] "fallback"))))
+    (is (not (check (assoc-in explicit [:scopes child :signature :return] :any))))
+    (is (not (check (update explicit :projections conj {:from source :source default}))))
+    (is (not (absent-lookup/same-null-entry? explicit implementations path child path)))))

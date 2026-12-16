@@ -114,3 +114,26 @@
                  (assoc-in result [:scopes path :bindings address :guarded-read-type] :never)
                  result))
              graph (get-in graph [:scopes path :bindings])))
+
+
+(defn- null-entry
+  [graph implementations path]
+  (when-let [fields (native-fields graph implementations path :get)]
+    (let [[origin literal] (literal-map graph (:coll fields))
+          key (reads/binding-at graph (:key fields))
+          fallback (reads/binding-at graph (:default fields))
+          field (get-in key [:expression :value])]
+      (when (and origin (keyword? field) (contains? literal field) (nil? (get literal field))
+                 (= {:kind :value :value field} (:expression key))
+                 (= {:kind :value :value nil} (:expression fallback))
+                 (= :literal (get-in key [:reference :mode]) (get-in fallback [:reference :mode])))
+        [origin field]))))
+
+
+(defn same-null-entry?
+  "Both native reads must select the same explicit nil in a single literal map."
+  [graph implementations path guarded tested]
+  (when-let [entry (null-entry graph implementations guarded)]
+    (and (= entry (null-entry graph implementations tested))
+         (= :null (get-in graph [:scopes guarded :signature :return]))
+         (confined-use? graph path path))))

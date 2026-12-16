@@ -438,8 +438,9 @@
                          results (test-results/replay source picker original trusted)
                          updated (record-updates/replay source results original trusted)
                          branches (branch-popover/replay source updated original with-schema trusted)
-                         selectors (inherited-selectors/replay source branches original with-schema trusted)]
-                     (nested-aliases/replay source selectors original with-schema trusted)))
+                         selectors (inherited-selectors/replay source branches original with-schema trusted)
+                         nested (nested-aliases/replay source selectors original with-schema trusted)]
+                     (ordinary-captures/replay-closed source nested original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -173,12 +173,12 @@
 
 
 (defn- operand-pair
-  [graph path operation field]
-  (when-let [node (selector-node graph nil path operation)]
+  [graph path operation field & [implementations]]
+  (when-let [node (selector-node graph implementations path operation)]
     (let [values (selector-binding graph node path operation field)]
       (when-let [child (selector-child graph path values)]
         (let [builder (get-in graph [:scopes child])
-              impl (:signature-source builder)
+              impl (or (get implementations (:fn-id builder)) (:signature-source builder))
               {:keys [owner-id operands]} (:generated-list impl)
               {:keys [builder-id tail-id]} (lists/origin (:fn-id node) (first (second (:address values))) (:binding-id values))
               edge #(get-in builder [:bindings [[(:fn-id graph) child] (get-in impl [:argument-paths %])]])]
@@ -186,6 +186,22 @@
                      (= [:item-0 :item-1] operands) (= [tail-id] (get-in impl [:argument-paths :tail]))
                      (literal-equals? (edge :tail) []))
             [child (edge :item-0) (edge :item-1)]))))))
+
+
+(defn- unreachable-text-read?
+  [graph implementations path test {:keys [reference expected-type] :as binding}]
+  (when (and (= :text expected-type) (= :value (:mode reference)) (= :null (:actual-type reference)))
+    (let [parent (pop path)
+          branch (selector-node graph implementations parent :if)
+          [pair first-operand] (operand-pair graph test :and :values implementations)
+          guard (selector-child graph pair first-operand)
+          predicate (selector-node graph implementations guard :some?)]
+      (and predicate branch
+           (= path (selector-child graph parent (selector-binding graph branch parent :if :then)))
+           (= test (selector-child graph parent (selector-binding graph branch parent :if :test)))
+           (absent-lookup/same-null-entry?
+             graph implementations path (selector-child graph path binding)
+             (selector-child graph guard (selector-binding graph predicate guard :some? :value)))))))
 
 
 (defn guarded-refinement
@@ -536,7 +552,9 @@
                                (update-in [:scopes path :configured-contract]
                                           descriptor/update-node (second address) #(assoc % :type type)))
                            g))
-                       (if-let [type (when test (guarded-type evidence path node test binding))]
+                       (if-let [type (when test
+                                         (or (guarded-type evidence path node test binding)
+                                             (when (unreachable-text-read? evidence implementations path test binding) :never)))]
                          (assoc-in g [:scopes path :bindings address :guarded-read-type] type)
                          g)))
                    graph (:bindings node)))

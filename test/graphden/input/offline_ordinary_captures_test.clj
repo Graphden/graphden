@@ -23,3 +23,18 @@
     (is (not (check (assoc-in analysis [:scopes [] :metadata-proofs writer :type-policy] :rejected))))
     (is (not (check (update-in analysis [:scopes [] :metadata-proofs] dissoc writer))))
     (is (#'ordinary/same-capture? (update analysis :scopes dissoc []) (dissoc claim :override)))))
+
+
+(deftest closed-input-needs-the-complete-projection-set
+  (let [[edge child a b other slot port writer] (repeatedly 8 random-uuid)
+        rows (mapv (fn [id] {:scope-path [id] :target-path [slot] :expression-kind "projection"
+                             :projection-scope-path [] :projection-path [port]}) [a b])
+        claim {:writer writer :reads (mapv #(assoc % :scope-path [edge %2]) rows [a b])}
+        collapse #(#'ordinary/closed-port {:by-id {edge {:ref-fn-id child}} :bindings {child %}} claim)
+        moved (:reads (collapse rows))]
+    (is (= 1 (count moved)))
+    (is (= [[edge] [port]] ((juxt :scope-path :target-path) (first moved))))
+    (is (= claim (collapse (pop rows))))
+    (is (= claim (collapse (conj rows (assoc (first rows) :scope-path [other])))))
+    (is (= claim (collapse (assoc-in rows [0 :projection-scope-path] [other]))))
+    (is (= claim (collapse (assoc-in rows [1 :target-path] [other]))))))

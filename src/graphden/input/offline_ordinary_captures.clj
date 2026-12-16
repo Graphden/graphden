@@ -1179,3 +1179,80 @@
                   candidate)))
             plan))
       plan)))
+
+
+(defn- closed-port
+  "A reader set may already be wired to a single input of an inner function.
+   Only move the projection if that input serves exactly the same occurrences."
+  [{:keys [by-id bindings]} {:keys [writer reads] :as claim}]
+  (let [addresses (set (map (juxt :scope-path :target-path) reads))
+        path (:scope-path (first reads))]
+    (or
+      (some (fn [n]
+              (let [prefix (subvec path 0 n)
+                    child (:ref-fn-id (by-id (peek prefix)))
+                    sources (group-by :projection-path
+                                      (filter #(and (= "projection" (:expression-kind %))
+                                                    (= [] (:projection-scope-path %))) (bindings child)))
+                    matches (for [[field rows] sources
+                                  :when (and (= 1 (count field)) (= (count rows) (count reads))
+                                             (= addresses (set (map #(vector (into prefix (:scope-path %)) (:target-path %)) rows))))]
+                              field)]
+                (when (= 1 (count matches))
+                  (let [field (first matches)]
+                    (assoc claim :reads [(assoc (first reads) :scope-path prefix :target-path field
+                                                :id (migration/derived-id :archived-ordinary-lexical-reader writer prefix field))])))))
+            (range 1 (count path)))
+      claim)))
+
+
+(defn replay-closed
+  "Check closed lexical writers after the inner declarations have acquired their projections."
+  [source plan {:keys [graph latest cuts] :as history} with-original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        current (when (and graph (seq pending)) (graph latest))
+        writers (when current
+                  (with-original
+                    #(filterv (fn [{:keys [id fn-id value-present ref-fn-id]}]
+                                (and (pending id) (or value-present ref-fn-id)
+                                     (empty? (:accepted (surface/surface-names fn-id current)))))
+                              (:binding source))))]
+    (if (seq writers)
+      (let [base (index-target source plan)
+            trace (memoize (partial readers (constantly true)))
+            found (with-original #(inherited-capture-claims source base history trace writers))
+            candidates (filterv #(and % (empty? (:heirs %)) (empty? (:inputs %))) found)
+            claims (mapv (partial closed-port base) candidates)
+            callers (group-by :ref-fn-id (vals (:by-id base)))
+            valid? (fn [prior target group]
+                     (let [owner (:owner (first group))]
+                       (and (preserves-inputs? compile/compile-stored target trusted [owner group])
+                            (verifies-inherited-values? prior group trusted target)
+                            (every? (fn [{:keys [fn-id]}]
+                                      (try
+                                        (= :checked (get-in (compile/compile-stored (view/collect-frozen fn-id target) fn-id trusted)
+                                                            [:analysis :status]))
+                                        (catch clojure.lang.ExceptionInfo error
+                                          (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+                                            false (throw error)))))
+                                    (callers owner)))))
+            trial (install-group source plan claims (constantly true))]
+        (or (when trial
+              (let [index (index-target source trial)
+                    accepted (into [] cat (filter (partial valid? base index) (vals (group-by :owner claims))))
+                    result (install-group source plan accepted (constantly true))
+                    original (into {} (map (juxt :writer identity)) candidates)]
+                (when result
+                  (let [before (revisions/structured-target-at source plan)
+                        after (revisions/structured-target-at source result)]
+                    (when (every? (fn [cut]
+                                    (let [active (filter #(<= (get-in % [:stamp :change-revision]) cut) accepted)]
+                                      (or (empty? active)
+                                          (let [idx (index-target (after cut) {})
+                                                prior (index-target (before cut) {})]
+                                            (and (every? #(= % (closed-port prior (original (:writer %)))) active)
+                                                 (every? (partial valid? prior idx) (vals (group-by :owner active))))))))
+                                  cuts)
+                      result)))))
+            plan))
+      plan)))

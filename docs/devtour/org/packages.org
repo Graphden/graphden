@@ -215,13 +215,13 @@ Creates the stored namespace hierarchy, such as ~core~ and ~core.arithmetic~, an
 :PROPERTIES:
 :CUSTOM_ID: packages/sync-fn-entities-from-packages!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 1149
+:LINE: 1247
 :MINS: 10.5
 :END:
 
 Synchronizes packaged definitions into storage, repairs moved identities, removes unused retired definitions, and checks types in [[file:glossary.org::#term/topological-order][dependency order]]. Packages on disk describe the desired state. Test bootstraps may skip the full type sweep; production boot and ~bb type-sweep~ run it explicitly.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn sync-fn-entities-from-packages!][src/graphden/packages/sync.clj:1149]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn sync-fn-entities-from-packages!][src/graphden/packages/sync.clj:1247]]
 - see also :: [[file:types.org::#types/check-all-defs!][check-all-defs!]], [[file:versioning.org::#versioning/repoint-refs!][repoint-refs!]]
 - same file :: [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 - referenced from :: [[file:boot.org::#boot/packages][packages]]
@@ -280,39 +280,39 @@ Composes the dependency list for an exported namespace from one scoped native fa
 :PROPERTIES:
 :CUSTOM_ID: packages/graph-fn-defs
 :FILE: resources/packages/registry/registry/impls.clj
-:LINE: 41
-:MINS: 1.2
+:LINE: 43
+:MINS: 1.7
 :END:
 
 Acquires viewer-concealed function definitions through the safe export codec. The ~:secret-path-args~ and ~:strip-secret-paths~ compositions in [[file:../../../resources/packages/registry/registry/fns.edn][registry/fns.edn]] build the manifest and remove vault paths, leaving exhausted arguments free. The installer sees which values need local definitions without receiving the exporter's secret locations.
 
-- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defbase graph-fn-defs][resources/packages/registry/registry/impls.clj:41]]
+- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defbase graph-fn-defs][resources/packages/registry/registry/impls.clj:43]]
 - same file :: [[file:packages.org::#packages/publish-package-apply][publish-package-apply]], [[file:packages.org::#packages/upsert-pin!][upsert-pin!]]
 
 * 22. publish-package-apply
 :PROPERTIES:
 :CUSTOM_ID: packages/publish-package-apply
 :FILE: resources/packages/registry/registry/impls.clj
-:LINE: 129
+:LINE: 146
 :MINS: 2.0
 :END:
 
 Stores a published bundle as an immutable ~:package-version~ row identified by version and content hash. Installation materializes definitions in a version-qualified namespace and records a [[file:glossary.org::#term/semver][pin]]. Updating or rolling back changes references to the selected package version.
 
-- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defbase publish-package-apply][resources/packages/registry/registry/impls.clj:129]]
+- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defbase publish-package-apply][resources/packages/registry/registry/impls.clj:146]]
 - same file :: [[file:packages.org::#packages/graph-fn-defs][graph-fn-defs]], [[file:packages.org::#packages/upsert-pin!][upsert-pin!]]
 
 * 23. upsert-pin!
 :PROPERTIES:
 :CUSTOM_ID: packages/upsert-pin!
 :FILE: resources/packages/registry/registry/impls.clj
-:LINE: 306
+:LINE: 319
 :MINS: 2.2
 :END:
 
 Creates or updates an [[file:glossary.org::#term/semver][installation pin]]. Only a new installation increments the global package statistic, using an atomic database upsert; moving an existing [[file:glossary.org::#term/semver][pin]] to another version does not. See [[file:../../../docs/MARKETPLACE.md][marketplace]].
 
-- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defn- upsert-pin!][resources/packages/registry/registry/impls.clj:306]]
+- source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defn- upsert-pin!][resources/packages/registry/registry/impls.clj:319]]
 - same file :: [[file:packages.org::#packages/graph-fn-defs][graph-fn-defs]], [[file:packages.org::#packages/publish-package-apply][publish-package-apply]]
 
 * 24. moderate-package-version!
@@ -356,26 +356,26 @@ Seeds starter themes, keymaps, and examples from ~starter-catalogue.edn~ at boot
 :PROPERTIES:
 :CUSTOM_ID: packages/adopt-bundle-identities!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 626
+:LINE: 721
 :MINS: 3.2
 :END:
 
 During bundle import, aligns editor-created same-name identities with deterministic IDs and redirects their references. The surrounding graph pipeline chooses the target branch, excludes package-owned definitions, synchronizes the bundle, and optionally removes missing definitions. This identity-level repair is specific to import, not ordinary [[file:glossary.org::#term/mcp][MCP]] upsert.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn adopt-bundle-identities!][src/graphden/packages/sync.clj:626]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn adopt-bundle-identities!][src/graphden/packages/sync.clj:721]]
 - same file :: [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 
 * 28. reconcile-bundle-scope!
 :PROPERTIES:
 :CUSTOM_ID: packages/reconcile-bundle-scope!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 669
-:MINS: 4.4
+:LINE: 764
+:MINS: 4.6
 :END:
 
 Implements ~?prune=true~ within the bundle's namespaces. Definitions absent from the snapshot receive branch-specific [[file:glossary.org::#term/tombstone][tombstones]], including inherited definitions. It does not physically purge shared identities; referenced removals are retained and reported.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn reconcile-bundle-scope!][src/graphden/packages/sync.clj:669]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn reconcile-bundle-scope!][src/graphden/packages/sync.clj:764]]
 - same file :: [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]]
 
 * 29. bundle->files

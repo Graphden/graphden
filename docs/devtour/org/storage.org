@@ -7,7 +7,7 @@ Protocols, rows, traversal, and change notifications.
 
 after: executor
 
-[[file:index.org][index]] · ~82 min
+[[file:index.org][index]] · ~83 min
 
 * 1. extend-builder
 :PROPERTIES:
@@ -17,25 +17,38 @@ after: executor
 :MINS: 0.8
 :END:
 
-Adds the inactive structured-input storage: stable UUID field paths and a separate input-binding entity. Functions point to existing record-type descriptors through a versioned input-type field. Production continues using v1; generic public access to these entities remains denied. See the [[file:../../../docs/STRUCTURED_INPUT_STORAGE.md][offline storage contract]].
+Stores input bindings at stable UUID field paths. Each function points to a versioned record descriptor. The editor reads and edits these bindings through checked commands. Generic public CRUD cannot access the backing entities. See the [[file:../../../docs/STRUCTURED_INPUT_STORAGE.md][storage contract]].
 
 - source :: [[file:../../../src/graphden/schema/input/schema.clj::(defn extend-builder][src/graphden/schema/input/schema.clj:75]]
 
-* 2. apply!
+* 2. prepare-installation
+:PROPERTIES:
+:CUSTOM_ID: storage/prepare-installation
+:FILE: src/graphden/input/stock_catalog.clj
+:LINE: 126
+:MINS: 1.4
+:END:
+
+Checks the approved source fingerprint and builds the migration plan and installation receipt together. A receipt pins the resolved public main branch, including generated helpers. The installer supplies the expected package names and owner IDs independently. An existing artifact must pass a fresh comparison before it can receive a receipt.
+
+- source :: [[file:../../../src/graphden/input/stock_catalog.clj::(defn prepare-installation][src/graphden/input/stock_catalog.clj:126]]
+- see also :: [[file:storage.org::#storage/apply!][apply!]]
+
+* 3. apply!
 :PROPERTIES:
 :CUSTOM_ID: storage/apply!
 :FILE: src/graphden/input/offline.clj
-:LINE: 426
+:LINE: 662
 :MINS: 2.3
 :END:
 
-Rehearses an additive migration on a stopped database copy. The artifact preserves raw history, shared binding origins and exact timestamps. Apply verifies its plan and source fingerprint under the graph writer lock, checks every branch, and commits atomically. Nested callbacks certify the original parameter readers at each invocation path, including the history of the physical types and bindings. When a full reader trace exceeds its limit, the literal writer can use a bounded transfer graph that reconstructs every original reference path. Unsupported semantic forms block the complete artifact; this does not enable a new production writer. Restore refuses to erase changes made after the rehearsal.
+Rehearses an additive migration on a stopped database copy. The artifact preserves raw history, shared binding origins and exact timestamps. Apply verifies its plan and source fingerprint under the graph writer lock, checks every branch, and commits atomically. Nested callbacks certify the original parameter readers at each invocation path, including the history of the physical types and bindings. When a full reader trace exceeds its limit, the literal writer can use a bounded transfer graph that reconstructs every original reference path. Unsupported semantic forms block the complete artifact. Restore refuses to erase changes made after the rehearsal.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:426]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:662]]
 - see also :: [[file:storage.org::#storage/validate-view!][validate-view!]]
-- referenced from :: [[file:storage.org::#storage/evidence][evidence]]
+- referenced from :: [[file:storage.org::#storage/prepare-installation][prepare-installation]], [[file:storage.org::#storage/evidence][evidence]]
 
-* 3. evidence
+* 4. evidence
 :PROPERTIES:
 :CUSTOM_ID: storage/evidence
 :FILE: src/graphden/input/migration_renames.clj
@@ -48,7 +61,7 @@ Matches an expression-free rename to its native field, alias membership and orig
 - source :: [[file:../../../src/graphden/input/migration_renames.clj::(defn evidence][src/graphden/input/migration_renames.clj:214]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]]
 
-* 4. validate-view!
+* 5. validate-view!
 :PROPERTIES:
 :CUSTOM_ID: storage/validate-view!
 :FILE: src/graphden/versioning/storage/input.clj
@@ -62,7 +75,7 @@ Checks scoped field paths, occupied prefixes and public name collisions, includi
 - see also :: [[file:types.org::#types/remaining-input][remaining-input]]
 - referenced from :: [[file:storage.org::#storage/apply!][apply!]]
 
-* 5. Storage
+* 6. Storage
 :PROPERTIES:
 :CUSTOM_ID: storage/Storage
 :FILE: src/graphden/storage/protocol/core.clj
@@ -75,7 +88,7 @@ Defines the storage lifecycle [[file:glossary.org::#term/protocol][protocol]]: i
 - source :: [[file:../../../src/graphden/storage/protocol/core.clj::(defprotocol Storage][src/graphden/storage/protocol/core.clj:80]]
 - same file :: [[file:storage.org::#storage/StorageCRUD][StorageCRUD]], [[file:storage.org::#storage/ExecutionGraph][ExecutionGraph]]
 
-* 6. StorageCRUD
+* 7. StorageCRUD
 :PROPERTIES:
 :CUSTOM_ID: storage/StorageCRUD
 :FILE: src/graphden/storage/protocol/core.clj
@@ -89,7 +102,7 @@ Defines row operations such as ~read-entity~, ~query-entities~, and ~create-enti
 - same file :: [[file:storage.org::#storage/Storage][Storage]], [[file:storage.org::#storage/ExecutionGraph][ExecutionGraph]]
 - referenced from :: [[file:storage.org::#storage/resolve-execution-graph][resolve-execution-graph]], [[file:platform.org::#platform/RemoteStorage][RemoteStorage]]
 
-* 7. ExecutionGraph
+* 8. ExecutionGraph
 :PROPERTIES:
 :CUSTOM_ID: storage/ExecutionGraph
 :FILE: src/graphden/storage/protocol/core.clj
@@ -103,7 +116,7 @@ Defines ~resolve-execution-graph~: given a root function ID, return the [[file:g
 - see also :: [[file:executor.org::#executor/rebuild!][rebuild!]]
 - same file :: [[file:storage.org::#storage/Storage][Storage]], [[file:storage.org::#storage/StorageCRUD][StorageCRUD]]
 
-* 8. DataSchema
+* 9. DataSchema
 :PROPERTIES:
 :CUSTOM_ID: storage/DataSchema
 :FILE: src/graphden/schema/protocol/protocol.clj
@@ -115,7 +128,7 @@ Defines how consumers inspect entity declarations, fields, and field types such 
 
 - source :: [[file:../../../src/graphden/schema/protocol/protocol.clj::(defprotocol DataSchema][src/graphden/schema/protocol/protocol.clj:28]]
 
-* 9. MalliDataSchema
+* 10. MalliDataSchema
 :PROPERTIES:
 :CUSTOM_ID: storage/MalliDataSchema
 :FILE: src/graphden/schema/malli/core.clj
@@ -128,7 +141,7 @@ Implements ~DataSchema~ with immutable maps of entities, enums, entity UUIDs, an
 - source :: [[file:../../../src/graphden/schema/malli/core.clj::(defrecord MalliDataSchema][src/graphden/schema/malli/core.clj:12]]
 - see also :: [[file:boot.org::#boot/postgres][postgres]]
 
-* 10. extend-builder
+* 11. extend-builder
 :PROPERTIES:
 :CUSTOM_ID: storage/extend-builder~2
 :FILE: src/graphden/schema/graph/schema.clj
@@ -140,7 +153,7 @@ Declares the graph entities, their fields, reference edges, and uniqueness const
 
 - source :: [[file:../../../src/graphden/schema/graph/schema.clj::(defn extend-builder][src/graphden/schema/graph/schema.clj:645]]
 
-* 11. valid-type?
+* 12. valid-type?
 :PROPERTIES:
 :CUSTOM_ID: storage/valid-type?
 :FILE: src/graphden/schema/fields/types.clj
@@ -152,7 +165,7 @@ Checks actual field values against declared storage types. Known types have pred
 
 - source :: [[file:../../../src/graphden/schema/fields/types.clj::(defn valid-type?][src/graphden/schema/fields/types.clj:160]]
 
-* 12. ExecutionGraphResult
+* 13. ExecutionGraphResult
 :PROPERTIES:
 :CUSTOM_ID: storage/ExecutionGraphResult
 :FILE: src/graphden/storage/protocol/graph.clj
@@ -165,7 +178,7 @@ Defines the resolved execution-graph result: entity collections together with in
 - source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defrecord ExecutionGraphResult][src/graphden/storage/protocol/graph.clj:86]]
 - same file :: [[file:storage.org::#storage/->execution-graph][->execution-graph]], [[file:storage.org::#storage/process-fn-node][process-fn-node]], [[file:storage.org::#storage/resolve-execution-graph-bfs][resolve-execution-graph-bfs]]
 
-* 13. ->execution-graph
+* 14. ->execution-graph
 :PROPERTIES:
 :CUSTOM_ID: storage/->execution-graph
 :FILE: src/graphden/storage/protocol/graph.clj
@@ -179,7 +192,7 @@ Assembles an execution-graph result and its lookup indexes from loaded entity co
 - same file :: [[file:storage.org::#storage/ExecutionGraphResult][ExecutionGraphResult]], [[file:storage.org::#storage/process-fn-node][process-fn-node]], [[file:storage.org::#storage/resolve-execution-graph-bfs][resolve-execution-graph-bfs]]
 - referenced from :: [[file:storage.org::#storage/resolve-execution-graph~2][resolve-execution-graph]]
 
-* 14. process-fn-node
+* 15. process-fn-node
 :PROPERTIES:
 :CUSTOM_ID: storage/process-fn-node
 :FILE: src/graphden/storage/protocol/graph.clj
@@ -193,7 +206,7 @@ Collects the outgoing references of one function: parents, type references, and 
 - same file :: [[file:storage.org::#storage/ExecutionGraphResult][ExecutionGraphResult]], [[file:storage.org::#storage/->execution-graph][->execution-graph]], [[file:storage.org::#storage/resolve-execution-graph-bfs][resolve-execution-graph-bfs]]
 - referenced from :: [[file:storage.org::#storage/reachable-fns-sql][reachable-fns-sql]]
 
-* 15. resolve-execution-graph-bfs
+* 16. resolve-execution-graph-bfs
 :PROPERTIES:
 :CUSTOM_ID: storage/resolve-execution-graph-bfs
 :FILE: src/graphden/storage/protocol/graph.clj
@@ -206,7 +219,7 @@ Traverses the [[file:glossary.org::#term/reachable-graph][reachable graph]] [[fi
 - source :: [[file:../../../src/graphden/storage/protocol/graph.clj::(defn resolve-execution-graph-bfs][src/graphden/storage/protocol/graph.clj:176]]
 - same file :: [[file:storage.org::#storage/ExecutionGraphResult][ExecutionGraphResult]], [[file:storage.org::#storage/->execution-graph][->execution-graph]], [[file:storage.org::#storage/process-fn-node][process-fn-node]]
 
-* 16. resolve-execution-graph
+* 17. resolve-execution-graph
 :PROPERTIES:
 :CUSTOM_ID: storage/resolve-execution-graph
 :FILE: src/graphden/storage/protocol/generic_graph.clj
@@ -219,7 +232,7 @@ Implements reachable-graph resolution using generic row loaders and [[file:gloss
 - source :: [[file:../../../src/graphden/storage/protocol/generic_graph.clj::(defn resolve-execution-graph][src/graphden/storage/protocol/generic_graph.clj:36]]
 - see also :: [[file:storage.org::#storage/StorageCRUD][StorageCRUD]]
 
-* 17. ensure-marker!
+* 18. ensure-marker!
 :PROPERTIES:
 :CUSTOM_ID: storage/ensure-marker!
 :FILE: src/graphden/storage/postgres/source_session.clj
@@ -231,7 +244,7 @@ Prepares bounded session-incarnation evidence before owning a repeatable-read tr
 
 - source :: [[file:../../../src/graphden/storage/postgres/source_session.clj::(defn ensure-marker!][src/graphden/storage/postgres/source_session.clj:163]]
 
-* 18. PostgresStorage
+* 19. PostgresStorage
 :PROPERTIES:
 :CUSTOM_ID: storage/PostgresStorage
 :FILE: src/graphden/storage/postgres/core.clj
@@ -243,7 +256,7 @@ Implements the storage [[file:glossary.org::#term/protocol][protocols]] for Post
 
 - source :: [[file:../../../src/graphden/storage/postgres/core.clj::(defrecord PostgresStorage][src/graphden/storage/postgres/core.clj:159]]
 
-* 19. do-initialize
+* 20. do-initialize
 :PROPERTIES:
 :CUSTOM_ID: storage/do-initialize
 :FILE: src/graphden/storage/postgres/migration.clj
@@ -255,7 +268,7 @@ Compares the declared schema with stored metadata and applies the required datab
 
 - source :: [[file:../../../src/graphden/storage/postgres/migration.clj::(defn do-initialize][src/graphden/storage/postgres/migration.clj:286]]
 
-* 20. reachable-fns-sql
+* 21. reachable-fns-sql
 :PROPERTIES:
 :CUSTOM_ID: storage/reachable-fns-sql
 :FILE: src/graphden/storage/postgres/graph.clj
@@ -269,7 +282,7 @@ Builds a [[file:glossary.org::#term/cte][recursive SQL]] [[file:glossary.org::#t
 - see also :: [[file:storage.org::#storage/process-fn-node][process-fn-node]]
 - same file :: [[file:storage.org::#storage/resolve-execution-graph~2][resolve-execution-graph]]
 
-* 21. resolve-execution-graph
+* 22. resolve-execution-graph
 :PROPERTIES:
 :CUSTOM_ID: storage/resolve-execution-graph~2
 :FILE: src/graphden/storage/postgres/graph.clj
@@ -283,7 +296,7 @@ Runs the [[file:glossary.org::#term/cte][recursive query]] for reachable functio
 - see also :: [[file:storage.org::#storage/->execution-graph][->execution-graph]]
 - same file :: [[file:storage.org::#storage/reachable-fns-sql][reachable-fns-sql]]
 
-* 22. candidate-ids
+* 23. candidate-ids
 :PROPERTIES:
 :CUSTOM_ID: storage/candidate-ids
 :FILE: src/graphden/storage/bounded_query.clj
@@ -295,7 +308,7 @@ Loads a limited set of identity IDs before reading their values. The optional ~S
 
 - source :: [[file:../../../src/graphden/storage/bounded_query.clj::(defn candidate-ids][src/graphden/storage/bounded_query.clj:37]]
 
-* 23. make-emitter
+* 24. make-emitter
 :PROPERTIES:
 :CUSTOM_ID: storage/make-emitter
 :FILE: src/graphden/storage/postgres/notify.clj
@@ -309,7 +322,7 @@ Creates the write-notification sender. After a write, it sends ~pg_notify~ throu
 - see also :: [[file:crud.org::#crud/notify-after-write!][notify-after-write!]]
 - same file :: [[file:storage.org::#storage/create-listener][create-listener]]
 
-* 24. create-listener
+* 25. create-listener
 :PROPERTIES:
 :CUSTOM_ID: storage/create-listener
 :FILE: src/graphden/storage/postgres/notify.clj

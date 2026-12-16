@@ -1,9 +1,10 @@
-# Offline structured input analysis
+# Structured input analysis
 
-These APIs operate on a frozen graph snapshot. They do not activate the v2
-package loader, public writers, execution, or signature publication. Production
-continues to use the existing path. See [storage](STRUCTURED_INPUT_STORAGE.md)
-and [source normalization](STRUCTURED_INPUT_SOURCE.md) for the adjacent layers.
+The editor, checked compiler and migration tools analyze a frozen graph
+snapshot. Analysis describes the remaining inputs and records the checks
+that must run when a field is read. It never executes a reference or
+writes the graph. See [storage](STRUCTURED_INPUT_STORAGE.md) and
+[source normalization](STRUCTURED_INPUT_SOURCE.md) for the adjacent layers.
 
 `graphden.input.context/build-context` accepts ID-keyed functions, fields,
 memberships, authored bindings, rich type bodies and signatures. The caller
@@ -41,8 +42,7 @@ Changing implementation/type-rule evidence requires a new context snapshot.
 
 `:coverage :signatures` reports whether this inference adapter ran. Without
 it, the API still consumes caller-supplied frozen signatures and reports that
-signature inference was not performed. Source loading and production signature
-publication remain inactive.
+signature inference was not performed. The caller controls source loading and publication.
 
 `descriptor/resolve-contract` resolves the function's authored `input-type-fn-id`
 using existing type expansion and shape primitives. Field IDs come from declared

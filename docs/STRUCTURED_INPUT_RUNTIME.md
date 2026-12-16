@@ -1,10 +1,11 @@
-# Structured input runtime foundation
+# Structured input runtime
 
-`graphden.input.runtime` is an isolated JVM foundation. The production
-compiler still builds legacy arguments. The isolated checked-plan fixture
-compiler below uses these views without activating a package format. Native
-tests are required: Babashka cannot create the
-`APersistentMap`/`AMapEntry` proxy subclasses used here.
+The JVM compiler uses the record views in `graphden.input.runtime` for
+checked named invocations. `graphden.input.compile/compile-boot-stored`
+prepares installed functions from an authorized snapshot and trusted native
+signatures. The fixture compiler below exercises record views independently.
+Run these tests on the JVM because Babashka cannot create the
+`APersistentMap` and `AMapEntry` proxy subclasses used here.
 
 ## Cells and record lookup
 
@@ -193,11 +194,10 @@ the eager-data admission budget instead of silently replacing equality with a
 fresh identity and repeating effects. Supporting additional external value
 domains requires an explicit key representation.
 
-This is preparation for a shared canonical compiler, not completed runtime
-migration. The production legacy compiler is still the oracle. Future work must
-normalize its slot/ref/sequence/HOF inputs into the same IR, finish deferred
-closure lifetimes and consumption obligations, and remove the parallel lowering
-paths before runtime migration can be considered complete.
+For a pinned installation, the route compiler uses the checked IR and
+the implementation signatures present at boot. Archived bindings remain
+available for restore. Both full and incremental eager compilation exclude
+functions with a structured input descriptor in that installation.
 
 ## Fixture lesson
 
@@ -237,7 +237,7 @@ field uses the same value-read boundary. Unsupported types and container
 obligations fail during export. A checked callback with zero or one leaf
 parameter gets fresh local cells and reads captured cells through the
 enclosing frame. It stops accepting calls and unforced local reads when the
-enclosing browser execution returns. The production exporter uses format 1.
+enclosing browser execution returns. Closed structured graphs use browser format 2.
 
 ## Verification
 

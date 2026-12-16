@@ -50,13 +50,13 @@ Resolves the requested branch by UUID or name before writing. The resulting bran
 :PROPERTIES:
 :CUSTOM_ID: crud/read-input
 :FILE: src/graphden/crud/structured_input.clj
-:LINE: 261
+:LINE: 292
 :MINS: 3.2
 :END:
 
 Reads the selected v2 declaration and its reachable owners under one decorated branch snapshot and source policy. Bounded owner batches feed the existing analyzer. The graph subtree attaches only a viewer-safe projection to its root row.
 
-- source :: [[file:../../../src/graphden/crud/structured_input.clj::(defn read-input][src/graphden/crud/structured_input.clj:261]]
+- source :: [[file:../../../src/graphden/crud/structured_input.clj::(defn read-input][src/graphden/crud/structured_input.clj:292]]
 - see also :: [[file:types.org::#types/analyze-effective-input][analyze-effective-input]], [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
 - referenced from :: [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
 
@@ -79,7 +79,7 @@ Preview and bind use the same decorated branch writer. It locks structured bindi
 :CUSTOM_ID: crud/proposal
 :FILE: src/graphden/crud/structured_input_rename.clj
 :LINE: 40
-:MINS: 2.4
+:MINS: 2.8
 :END:
 
 Resolves the visible input path to its stable address and verifies the new name resolves to that same address. A separate versioned row carries the public name. Restoring the declared or inherited name removes the local override.
@@ -92,13 +92,13 @@ Resolves the visible input path to its stable address and verifies the new name 
 :PROPERTIES:
 :CUSTOM_ID: crud/with-current-binding!
 :FILE: src/graphden/input/storage.clj
-:LINE: 88
+:LINE: 89
 :MINS: 1.2
 :END:
 
 Opens the semantic graph writer transaction before acquiring the structured binding lock. Resolves the winner for this branch with fresh memos and checks the expected version. A failure rolls back the entire callback and leaves that basis reusable.
 
-- source :: [[file:../../../src/graphden/input/storage.clj::(defn with-current-binding!][src/graphden/input/storage.clj:88]]
+- source :: [[file:../../../src/graphden/input/storage.clj::(defn with-current-binding!][src/graphden/input/storage.clj:89]]
 - see also :: [[file:crud.org::#crud/with-plan][with-plan]]
 - referenced from :: [[file:crud.org::#crud/dispatch][dispatch]]
 
@@ -329,13 +329,13 @@ Runs the next matching HTTP request with tracing when a one-shot debugger interc
 :PROPERTIES:
 :CUSTOM_ID: crud/create-secret-facts!
 :FILE: src/graphden/crud/secrets.clj
-:LINE: 225
-:MINS: 4.3
+:LINE: 247
+:MINS: 4.0
 :END:
 
 Claims the secret path and creates its graph rows in one guarded SQL transaction. After commit, stores the value and metadata in OpenBao without holding the graph writer. The value never enters graph rows. SQL failures roll back and clear their journal entries; later Vault failures use compensation for the already committed rows. Request parsing and safe receipt construction remain composed in ~app/secrets/fns.edn~. See [[file:../../../docs/SECRETS.md][secrets]].
 
-- source :: [[file:../../../src/graphden/crud/secrets.clj::(defn create-secret-facts!][src/graphden/crud/secrets.clj:225]]
+- source :: [[file:../../../src/graphden/crud/secrets.clj::(defn create-secret-facts!][src/graphden/crud/secrets.clj:247]]
 - see also :: [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
 * 26. run-selected-tests!
@@ -366,25 +366,25 @@ Finds tests affected by a write through reverse dependencies. It selects tests w
 :PROPERTIES:
 :CUSTOM_ID: crud/graph-list-env
 :FILE: src/graphden/crud/entities/list.clj
-:LINE: 464
+:LINE: 492
 :MINS: 3.3
 :END:
 
 Builds a shared lazy read environment over the graph cache. Separate projections produce namespace trees, function lists, searches, subtrees, or a full graph listing. Server-assigned roles distinguish types from functions. This is the shared data source behind editor list refreshes.
 
-- source :: [[file:../../../src/graphden/crud/entities/list.clj::(defn- graph-list-env][src/graphden/crud/entities/list.clj:464]]
+- source :: [[file:../../../src/graphden/crud/entities/list.clj::(defn- graph-list-env][src/graphden/crud/entities/list.clj:492]]
 
 * 29. view-members
 :PROPERTIES:
 :CUSTOM_ID: crud/view-members
 :FILE: src/graphden/crud/entities/views.clj
-:LINE: 507
+:LINE: 496
 :MINS: 2.6
 :END:
 
 Evaluates graph filters for the Explorer and saved graph views. Filter dimensions are combined with AND; ~:uses~ follows reverse dependencies by function ID, and ~:views~ intersects other views with a cycle check. Ad-hoc filtering and the saved ~:explorer-view~ function use this same evaluator. Problems come from current-branch diagnostics, failures and lint; apps use the installed org-scoped route reader. Intersections run before the final result limit, so a nested view never loses later matches.
 
-- source :: [[file:../../../src/graphden/crud/entities/views.clj::(defn view-members][src/graphden/crud/entities/views.clj:507]]
+- source :: [[file:../../../src/graphden/crud/entities/views.clj::(defn view-members][src/graphden/crud/entities/views.clj:496]]
 
 * 30. save!
 :PROPERTIES:

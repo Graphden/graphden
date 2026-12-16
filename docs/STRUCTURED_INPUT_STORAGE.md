@@ -1,12 +1,14 @@
-# Structured input storage: offline rehearsal
+# Structured input storage and installation
 
-This is the additive storage stage of the structured input transition. The
-production loader, checker, executor and editor still use v1 slots and bindings.
-There is no dual writer and no automatic live-data conversion. New input binding
-entities are excluded from generic public reads and writes. Activating a function's
-input contract requires the internal offline capability; no request parameter
-grants that capability. The tenancy adapter must also deny these entities before
-this schema reaches a tenant-facing deployment.
+A migrated function uses a versioned input descriptor and checked input
+bindings. The editor submits a preview before changing a binding. Generic
+public CRUD cannot read or write these entities. Migration runs explicitly
+on a stopped installation. Starting a server does not convert live data.
+
+The pinned installation keeps the original bindings for exact restore.
+The eager compiler excludes migrated owners from both full and incremental
+rebuilds. The server prepares executable routes from the checked input graph.
+An installation without a receipt still uses the original package bootstrap.
 
 ## Identity and history
 

@@ -82,13 +82,13 @@ Opens the PostgreSQL connection pool and initializes the declared schema. An opt
 :PROPERTIES:
 :CUSTOM_ID: boot/packages
 :FILE: src/graphden/system/init/packages.clj
-:LINE: 18
+:LINE: 23
 :MINS: 1.4
 :END:
 
 Loads core, web, app, [[file:glossary.org::#term/integrant][addon]] packages, and external packages from the operator manifest. The following [[file:glossary.org::#term/base-function][base-function]] and function-entity components register implementations and synchronize graph definitions into storage.
 
-- source :: [[file:../../../src/graphden/system/init/packages.clj::(defmethod ig/init-key :app/packages ][src/graphden/system/init/packages.clj:18]]
+- source :: [[file:../../../src/graphden/system/init/packages.clj::(defmethod ig/init-key :app/packages ][src/graphden/system/init/packages.clj:23]]
 - see also :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]]
 - referenced from :: [[file:constellation.org::#constellation/read-manifest][read-manifest]]
 
@@ -96,13 +96,13 @@ Loads core, web, app, [[file:glossary.org::#term/integrant][addon]] packages, an
 :PROPERTIES:
 :CUSTOM_ID: boot/context
 :FILE: src/graphden/system/init/exec.clj
-:LINE: 143
-:MINS: 7.6
+:LINE: 149
+:MINS: 7.7
 :END:
 
 Builds the base [[file:glossary.org::#term/context][execution context]], including [[file:glossary.org::#term/auth][authentication]], request scoping, execution checks, vault access, notifications, and [[file:glossary.org::#term/fleet][fleet]] forwarding. Branch-specific contexts are derived later. ~:compile-storage~ may provide a privileged structural graph view; it must not be confused with organisation-scoped application data reads.
 
-- source :: [[file:../../../src/graphden/system/init/exec.clj::(defmethod ig/init-key :exec/context][src/graphden/system/init/exec.clj:143]]
+- source :: [[file:../../../src/graphden/system/init/exec.clj::(defmethod ig/init-key :exec/context][src/graphden/system/init/exec.clj:149]]
 - see also :: [[file:executor.org::#executor/create-context][create-context]]
 - same file :: [[file:boot.org::#boot/compiled-registry][compiled-registry]]
 - referenced from :: [[file:constellation.org::#constellation/merge-addon][merge-addon]]
@@ -111,13 +111,13 @@ Builds the base [[file:glossary.org::#term/context][execution context]], includi
 :PROPERTIES:
 :CUSTOM_ID: boot/compiled-registry
 :FILE: src/graphden/system/init/exec.clj
-:LINE: 266
+:LINE: 273
 :MINS: 0.9
 :END:
 
 Compiles the graph before serving the first request so the base context starts with a populated [[file:glossary.org::#term/compiled-registry][compiled registry]]. Subsequent graph changes can still invalidate or update it; this startup compilation does not make the registry permanent.
 
-- source :: [[file:../../../src/graphden/system/init/exec.clj::(defmethod ig/init-key :exec/compiled-registry ][src/graphden/system/init/exec.clj:266]]
+- source :: [[file:../../../src/graphden/system/init/exec.clj::(defmethod ig/init-key :exec/compiled-registry ][src/graphden/system/init/exec.clj:273]]
 - see also :: [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:executor.org::#executor/registry][registry]]
 - same file :: [[file:boot.org::#boot/context][context]]
 

@@ -249,20 +249,20 @@ Acquires the augmented, scoped [[file:glossary.org::#term/rich-types][rich-types
 :PROPERTIES:
 :CUSTOM_ID: web/fn-type-args-fn
 :FILE: resources/packages/web/crud-types/impls.clj
-:LINE: 83
+:LINE: 84
 :MINS: 1.0
 :END:
 
 Reads a callable type's argument map through the canonical type accessor; non-callable types return nil. The ~candidate-fit~ composition in [[file:../../../resources/packages/web/crud-types/fns.edn][crud-types/fns.edn]] counts these arguments and ranks already-admissible candidates: ~:exact~ matches the supplied count, ~:captures~ needs additional [[file:glossary.org::#term/capture][captured input]], and ~:ignores~ consumes fewer parameters. Value [[file:glossary.org::#term/slot][slots]] compare with zero; identity slots are exact. Ranking changes display order, not whether the type checker admits a candidate.
 
-- source :: [[file:../../../resources/packages/web/crud-types/impls.clj::(defbase fn-type-args-fn][resources/packages/web/crud-types/impls.clj:83]]
+- source :: [[file:../../../resources/packages/web/crud-types/impls.clj::(defbase fn-type-args-fn][resources/packages/web/crud-types/impls.clj:84]]
 
 * 20. sync-fn-defs-branch!
 :PROPERTIES:
 :CUSTOM_ID: web/sync-fn-defs-branch!
 :FILE: resources/packages/storage/branches/impls.clj
 :LINE: 58
-:MINS: 2.7
+:MINS: 2.6
 :END:
 
 Synchronizes function definitions into a specified branch for [[file:glossary.org::#term/mcp][MCP]] and bundle-import callers. It uses the same synchronization checks as packaged definitions and invalidates the target branch's [[file:glossary.org::#term/compiled-registry][compiled registry]]. The target may differ from the branch carrying the HTTP request.

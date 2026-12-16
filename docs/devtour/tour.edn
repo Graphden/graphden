@@ -474,10 +474,16 @@
    :after [:executor]
    :steps
    [{:ns graphden.schema.input.schema :defn extend-builder
-     :say "Adds the inactive structured-input storage: stable UUID field paths and a separate
-           input-binding entity. Functions point to existing record-type descriptors through a
-           versioned input-type field. Production continues using v1; generic public access to
-           these entities remains denied. See the [offline storage contract](../../docs/STRUCTURED_INPUT_STORAGE.md)."}
+     :say "Stores input bindings at stable UUID field paths. Each function points to a
+           versioned record descriptor. The editor reads and edits these bindings through
+           checked commands. Generic public CRUD cannot access the backing entities.
+           See the [storage contract](../../docs/STRUCTURED_INPUT_STORAGE.md)."}
+    {:ns graphden.input.stock-catalog :defn prepare-installation
+     :say "Checks the approved source fingerprint and builds the migration plan and installation
+           receipt together. A receipt pins the resolved public main branch, including generated
+           helpers. The installer supplies the expected package names and owner IDs independently.
+           An existing artifact must pass a fresh comparison before it can receive a receipt."
+     :see [[:storage "apply!"]]}
     {:ns graphden.input.offline :defn apply!
      :say "Rehearses an additive migration on a stopped database copy. The artifact preserves raw
            history, shared binding origins and exact timestamps. Apply verifies its plan and source
@@ -486,8 +492,7 @@
            including the history of the physical types and bindings.
            When a full reader trace exceeds its limit, the literal writer can use a
            bounded transfer graph that reconstructs every original reference path.
-           Unsupported semantic forms block the complete artifact; this does not enable a new
-           production writer. Restore refuses to erase changes made after the rehearsal."
+           Unsupported semantic forms block the complete artifact. Restore refuses to erase changes made after the rehearsal."
      :see [[:storage "validate-view!"]]}
     {:ns graphden.input.migration-renames :defn evidence
      :say "Matches an expression-free rename to its native field, alias membership and original
@@ -751,8 +756,8 @@
    :after [:executor]
    :steps
    [{:ns graphden.input.core :defn bind-input
-     :say "The structured-input transition begins with a pure binding algebra, not yet used by
-           production execution. A partial record binds declared child fields; a whole value or
+     :say "Checks a proposed binding against the input descriptor. A partial record binds
+           declared child fields. A whole value or
            reference occupies its subtree. Stable field paths reject overlapping bindings without
            executing references. Expected types remain available for later value/HOF classification."
      :see [[:types "remaining-input"]]}
@@ -846,13 +851,13 @@
            survive, and ambiguous union roots are rejected. This descriptor never stores generated
            reference dependencies or the remaining input back into the declaration."}
     {:ns graphden.input.analysis :defn analyze-effective-input
-     :say "Builds an offline graph of evaluated reference uses. Each use has a binding-ID scope;
-           scoped overlays must fit its target's unoccupied fields. Identity refs do not import
+     :say "Builds a graph of evaluated reference uses. Each use has a binding-ID scope.
+           Scoped overlays must fit its target's unoccupied fields. Identity refs do not import
            target inputs, and callable producers expose constructor inputs. Required addresses and
            typed projections expose their source inputs. Metadata narrows contracts; value cycles
            reject. Callable plans separate invocation parameters and captures by origin. Deferred
            field/container obligations remain explicit. Stored-value resolvers consume their own
-           literal argument without capturing ambient caller fields; execution remains inactive."}
+           literal argument without capturing ambient caller fields."}
     {:ns graphden.input.browser :defn export-closed
      :say "Lowers the checked input IR to browser format 2 for closed pure graphs. A field
            address keeps one lazy result per invocation, shared by every projection. A checked
@@ -886,6 +891,12 @@
            validate exact nullable records from materialized native results. A native map can validate the typed prefix
            returned by native take after the prefix has been realized."
      :see [[:types "resolve-closure"] [:types "analyze-effective-input"]]}
+    {:ns graphden.input.compile :defn compile-boot-stored
+     :say "Compiles one authorized root with the native signatures registered at boot.
+           Repeated catalog reads can share a checked program. Each selected call still
+           runs against its own execution context. A private field escaping into the
+           public surface forces compilation of the original graph."
+     :see [[:types "compile-stored"]]}
     {:ns graphden.types.core.shapes :defn primitives
      :say "Lists primitive value types and the special types `:any` and `:never`. `:any` accepts every
            type; `:never` has no values. Compound types such as lists, records, and functions build on

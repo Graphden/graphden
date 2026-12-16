@@ -61,6 +61,7 @@
     [graphden.input.offline-positional :as positional]
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-preview-cards :as preview-cards]
+    [graphden.input.offline-parsed-writes :as parsed-writes]
     [graphden.input.offline-preview-route :as preview-route]
     [graphden.input.offline-public-aliases :as public-aliases]
     [graphden.input.offline-query :as query]
@@ -472,8 +473,9 @@
                                                        (get-in packages [:base-fn-defs :_callback-envelope-value]))
                          public (public-aliases/replay source preview original with-schema trusted)
                          requests (request-aliases/replay source public original with-schema trusted)
-                         shared (shared-readers/replay source requests original with-schema trusted)]
-                     (verified-aliases/replay-order source shared original with-schema trusted)))
+                         shared (shared-readers/replay source requests original with-schema trusted)
+                         ordered (verified-aliases/replay-order source shared original with-schema trusted)]
+                     (parsed-writes/replay source ordered original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

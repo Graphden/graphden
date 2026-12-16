@@ -62,6 +62,7 @@
     [graphden.input.offline-positional-callbacks :as positional-callbacks]
     [graphden.input.offline-preview-cards :as preview-cards]
     [graphden.input.offline-preview-route :as preview-route]
+    [graphden.input.offline-public-aliases :as public-aliases]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-queue :as queue]
@@ -464,9 +465,10 @@
                          reviews (marketplace/replay source styles original with-schema trusted)
                          cards (marketplace-cards/replay source reviews original with-schema trusted)
                          filtered (marketplace-filters/replay source cards original with-schema trusted)
-                         uninstalled (uninstall/replay source filtered original with-schema trusted)]
-                     (preview-route/replay source uninstalled original with-schema trusted
-                                           (get-in packages [:base-fn-defs :_callback-envelope-value]))))
+                         uninstalled (uninstall/replay source filtered original with-schema trusted)
+                         preview (preview-route/replay source uninstalled original with-schema trusted
+                                                       (get-in packages [:base-fn-defs :_callback-envelope-value]))]
+                     (public-aliases/replay source preview original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

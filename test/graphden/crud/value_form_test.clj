@@ -8,7 +8,8 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
-    [graphden.storage.protocol.core :as sp]))
+    [graphden.storage.protocol.core :as sp]
+    [graphden.types.core :as types]))
 
 
 (use-fixtures :once
@@ -227,11 +228,11 @@
               b    (sp/create-entity storage :binding
                                      {:fn-id (:id fr) :slot-id (:id slot)
                                       :list-append true})]
-          (is (= :hiccup-node (vf/resolve-slot-effective-type
-                                storage {:binding-id (:id b)
-                                         :item-id (random-uuid)}))
-              "declared [:list :hiccup-node] beats the :any fallback
-               (the alias resolves at form-classification time)")))
+          (binding [types/*type-aliases-override* (atom {})]
+            (let [resolve-item #(vf/resolve-slot-effective-type storage {:binding-id (:id b) :item-id (random-uuid)})]
+              (is (= :hiccup-node (resolve-item)) "Preserve an unregistered element alias")
+              (types/register-type-alias! :hiccup-node [:union :text [:list :any]])
+              (is (= [:union :text [:list :any]] (resolve-item)) "Resolve a registered element alias")))))
       (finally (sp/close storage)))))
 
 

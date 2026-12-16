@@ -15,8 +15,8 @@
   {:name :_query-lower :parent :str-lower :args {:string {:parent :str-trim :args {:string :_query}}}}
   {:name :_choices :parent :get :args {:coll :_inputs :key {:value :namespaces} :default {:value []}}}
   {:name :_active-key :parent :get :args {:coll :_inputs :key {:value :active-key} :default ""}}
-  {:name :_choice-key :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :key}}}
-  {:name :_choice-path :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :path}}}
+  {:name :_choice-key :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :key} :default {:value nil}}}
+  {:name :_choice-path :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :path} :default {:value nil}}}
   {:name :_choice-lower :parent :str-lower :args {:string :_choice-path}}
   {:name :_choice-matches :parent :str-contains? :lambda-params [:choice]
    :args {:string :_choice-lower :substring :_query-lower}}
@@ -74,9 +74,9 @@
    :args {:tag "label" :attrs {:value {:class "type-create-field"}}
           :children [{:parent :hiccup :args {:tag "span" :attrs {:value {:class "type-create-field-label"}} :children ["name"]}}
                      :_type-name-input]}}
-  {:name :_type-tab-kind :parent :get :args {:coll {:as :tab} :key {:value :kind}}}
-  {:name :_type-tab-label :parent :get :args {:coll {:as :tab} :key {:value :label}}}
-  {:name :_type-tab-hint :parent :get :args {:coll {:as :tab} :key {:value :hint}}}
+  {:name :_type-tab-kind :parent :get :args {:coll {:as :tab} :key {:value :kind} :default {:value nil}}}
+  {:name :_type-tab-label :parent :get :args {:coll {:as :tab} :key {:value :label} :default {:value nil}}}
+  {:name :_type-tab-hint :parent :get :args {:coll {:as :tab} :key {:value :hint} :default {:value nil}}}
   {:name :_type-tab-active? :parent :equal? :args {:a :_type-tab-kind :b :_type-kind}}
   {:name :_type-tab-class :parent :if
    :args {:test :_type-tab-active? :then "type-create-tab type-create-tab-active" :else "type-create-tab"}}
@@ -147,8 +147,8 @@
   {:name :_menu-tree :parent :hiccup
    :args {:tag "div" :attrs {:value {:class "create-menu" :role "menu"}} :children [:_menu-ns :_menu-fn :_menu-type]}}
   {:name :_chooser? :parent :equal? :args {:a :_surface :b "namespace-chooser"}}
-  {:name :_chooser-opt-value :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :key}}}
-  {:name :_chooser-opt-label :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :path}}}
+  {:name :_chooser-opt-value :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :key} :default {:value nil}}}
+  {:name :_chooser-opt-label :parent :get :args {:coll {:as :choice :type :_namespace-choice} :key {:value :path} :default {:value nil}}}
   {:name :_chooser-option :parent :hiccup :lambda-params [:choice]
    :args {:tag "option" :attrs {:parent :zipmap :args {:keys [{:value :value}] :vals [:_chooser-opt-value]}}
           :children [:_chooser-opt-label]}}

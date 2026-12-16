@@ -81,6 +81,7 @@
     [graphden.input.offline-root-readers :as root-readers]
     [graphden.input.offline-route-assembly :as route-assembly]
     [graphden.input.offline-run-effects :as run-effects]
+    [graphden.input.offline-routed-writers :as routed-writers]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-service-indexes :as service-indexes]
@@ -439,8 +440,9 @@
                          updated (record-updates/replay source results original trusted)
                          branches (branch-popover/replay source updated original with-schema trusted)
                          selectors (inherited-selectors/replay source branches original with-schema trusted)
-                         nested (nested-aliases/replay source selectors original with-schema trusted)]
-                     (ordinary-captures/replay-closed source nested original with-schema trusted)))
+                         nested (nested-aliases/replay source selectors original with-schema trusted)
+                         closed (ordinary-captures/replay-closed source nested original with-schema trusted)]
+                     (routed-writers/replay source closed original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

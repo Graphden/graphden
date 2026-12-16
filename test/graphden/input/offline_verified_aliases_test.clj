@@ -31,3 +31,16 @@
                :fn-slots-by-fn {common [member]} :slot-map {slot {:source-slot-id (random-uuid)}}}]
     (is (= #{member} (#'aliases/aliases graph owner)))
     (is (nil? (#'aliases/aliases (update graph :fn-map dissoc right) owner)))))
+
+
+(deftest restore-only-the-positions-of-distinct-public-fields
+  (let [[owner input a b c] (repeatedly 5 random-uuid)
+        rows (mapv (fn [id position] {:id (random-uuid) :slot-id id :position position}) [a b c] [0 1 4])
+        index {:fns {owner {:input-type-fn-id input}} :members {input rows}
+               :fields {a {:name "days"} b {:name "hidden"} c {:name "limit"}}}
+        order #(#'aliases/positions % owner [:limit :days])]
+    (is (= {(:id (rows 0)) [(rows 0) 4] (:id (rows 2)) [(rows 2) 0]} (order index)))
+    (is (nil? (order (assoc-in index [:members input 2 :position] 0))))
+    (is (nil? (order (assoc-in index [:fields b :name] "limit"))))
+    (is (nil? (order (update index :fields dissoc a))))
+    (is (nil? (#'aliases/positions index owner [:days :limit])))))

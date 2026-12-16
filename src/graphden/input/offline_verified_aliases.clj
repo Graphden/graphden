@@ -4,6 +4,7 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.offline-forwarded-defaults :as defaults]
+    [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-public-readers :as public]
     [graphden.input.offline-reader-paths :as paths]
@@ -65,6 +66,34 @@
                                (some-> error ex-data :type namespace)))
         (throw error))
       false)))
+
+
+(defn- positions
+  "Permute only the existing positions of the named public inputs. Bound
+   fields, lexical captures and fields from other owners keep their positions."
+  [idx owner names]
+  (let [input (get-in idx [:fns owner :input-type-fn-id])
+        members (get-in idx [:members input])
+        grouped (group-by #(keyword (get-in idx [:fields (:slot-id %) :name])) members)
+        selected (mapv #(first (grouped %)) names)
+        places (mapv :position selected)]
+    (when (and (every? #(= 1 (count (grouped %))) names)
+               (every? nat-int? places) (= (count names) (count (set places)))
+               (not= places (sort places)))
+      (into {} (map (fn [m pos] [(:id m) [m pos]]) selected (sort places))))))
+
+
+(defn- check-order
+  [idx graph uses owner members original trusted]
+  (when (every? #(= owner (:fn-id %)) members)
+    (let [names (original #(get (surface/surface-names owner graph) :names))
+          moves (positions idx owner names)]
+      (when moves
+        (let [ordered (update-in idx [:members (get-in idx [:fns owner :input-type-fn-id])]
+                                 (fn [rows]
+                                   (mapv #(if-let [[_ pos] (moves (:id %))] (assoc % :position pos) %) rows)))]
+          (when (verified? ordered graph uses owner members #{} original trusted)
+            moves))))))
 
 
 (defn replay
@@ -215,4 +244,43 @@
                            claims))
                        candidates (rseq cuts))]
         (reduce (partial install-family source idx) plan verified))
+      plan)))
+
+
+(defn replay-order
+  "Restore public field order only when the same permutation and all
+   original reader addresses are verified in every revision."
+  [source plan {:keys [births latest cuts graph]} original trusted]
+  (let [pending (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan))]
+    (if (and (seq pending) graph (= 1 (count (:branch source))))
+      (let [g (graph latest)
+            idx (ordinary/index-target source plan)
+            uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                   (get-in source [:branch 0 :id]))
+            target (revisions/structured-target-at source plan)
+            candidates (into {} (for [id pending
+                                      :let [ms (aliases g id)]
+                                      :when (and (seq ms) (births id) (contains? cuts (births id)))
+                                      :let [moves (check-order idx g uses id ms original trusted)]
+                                      :when moves]
+                                  [id [ms moves]]))
+            signature (fn [moves] (update-vals moves (fn [[m pos]] [(:slot-id m) (:position m) pos])))
+            verified (reduce
+                       (fn [claims cut]
+                         (if (some #(<= (births %) cut) (keys claims))
+                           (let [current (ordinary/index-target (target cut) {})]
+                             (into {} (filter (fn [[id [ms moves]]]
+                                                (or (< cut (births id))
+                                                    (= (signature moves)
+                                                       (signature (check-order current (graph cut) uses id ms original trusted))))))
+                                   claims))
+                           claims))
+                       candidates (disj cuts latest))
+            edits (for [[_ [_ moves]] verified move moves] {:move move})]
+        (if (seq edits)
+          (-> (changes/install source plan idx edits [] :ordered-field-version)
+              (update-in [:mapping :proved-rename-memberships] (fnil into #{}) (map :id (mapcat first (vals verified))))
+              (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                              (not (and (= code :rename-projection-required) (contains? verified id)))) %)))
+          plan))
       plan)))

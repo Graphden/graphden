@@ -471,8 +471,9 @@
                          preview (preview-route/replay source uninstalled original with-schema trusted
                                                        (get-in packages [:base-fn-defs :_callback-envelope-value]))
                          public (public-aliases/replay source preview original with-schema trusted)
-                         requests (request-aliases/replay source public original with-schema trusted)]
-                     (shared-readers/replay source requests original with-schema trusted)))
+                         requests (request-aliases/replay source public original with-schema trusted)
+                         shared (shared-readers/replay source requests original with-schema trusted)]
+                     (verified-aliases/replay-order source shared original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

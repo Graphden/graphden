@@ -471,6 +471,23 @@
       (independent-dictionary-domain node variable expected (first path) (first path)))))
 
 
+(defn jsonb-reader-domain
+  "Close only the private map-key binder of a JSONB projection into native
+   get or count. The caller must retain both the JSON and collection checks."
+  [graph [[_ scope :as owner] path :as address]]
+  (let [node (get-in graph [:scopes scope])
+        {:keys [root-entry base-fn-id]} (:signature-source node)
+        {:keys [reference expression expected-type]} (get-in node [:bindings address])
+        implementation (variables/implementation-scope base-fn-id owner)]
+    (when (and (#{:get :count} (:name root-entry))
+               (= :projection (:mode reference) (:kind expression))
+               (= :jsonb (:actual-type reference) expected-type)
+               (= (:source reference) ((juxt :scope :path) expression))
+               (= path (get-in node [:signature-source :argument-paths :coll])))
+      (native-dictionary-check-domain graph address
+                                      (variables/type-in-scope implementation (get-in root-entry [:args :coll]))))))
+
+
 (defn collection-read-domain
   "Reify an independent native dictionary-key binder at its argument or its same-scope projected alias."
   [analysis [[_ scope :as owner] path :as address] expected op]

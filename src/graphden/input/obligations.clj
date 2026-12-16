@@ -180,11 +180,13 @@
 (defn- jsonb-collection-check
   "Combine checks that inspect the shape of the same JSON collection without
    forcing sequence items. Keep the JSON check for each execution target."
-  [left right]
+  [graph address left right]
   (when-let [domain (cond (= :jsonb left) right (= :jsonb right) left)]
     (let [arms (or (seq (types/union-members domain)) [domain])]
-      (when (every? #{:null [:list :any] [:map :any :any]} arms)
-        domain))))
+      (if (every? #{:null [:list :any] [:map :any :any]} arms)
+        domain
+        (when-let [closed (lookup-abi/native-dictionary-check-domain graph address domain)]
+          (when (= closed (lookup-abi/jsonb-reader-domain graph address)) closed))))))
 
 
 (defn- selected-host-source
@@ -228,7 +230,7 @@
   (if-let [{prior :expected-type :as existing} (get by-id id)]
     (let [field-read? (= :field-read (:trigger incoming))
           intersection (when field-read? (required-list-intersection prior expected-type))
-          jsonb-collection (when field-read? (jsonb-collection-check prior expected-type))
+          jsonb-collection (when field-read? (jsonb-collection-check graph (:address incoming) prior expected-type))
           encoded-type (when (and field-read? (empty? (:additional-types existing)))
                          (let [candidate (cond (= :jsonb prior) expected-type (= :jsonb expected-type) prior)]
                            (when (and candidate (type-expression/encoder-input? graph (:address incoming) candidate))

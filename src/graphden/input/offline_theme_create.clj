@@ -1,0 +1,161 @@
+(ns graphden.input.offline-theme-create
+  "Recover the theme template's shared destination, namespace path and JSON input."
+  (:require
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.packages.records.ids :as ids]
+    [graphden.versioning.storage.input :as inputs]))
+
+
+(defn- theme
+  [name]
+  (ids/fn-id "app.ui-theme" name))
+
+
+(def ^:private reserved (theme :_ui-theme-create-reserved))
+(def ^:private parent (theme :_ui-theme-create-parent-path))
+(def ^:private envelope (theme :_ui-theme-create-envelope))
+(def ^:private endpoint (theme :api-ui-theme-create-template))
+(def ^:private presence #uuid "618223f0-8b06-5ca4-8d2a-7b060a037821")
+(def ^:private destination #uuid "8538d049-5d56-5e87-9b00-0e7f0a013119")
+(def ^:private ns-id #uuid "477cd176-6b9d-55c6-a497-4b204001734b")
+(def ^:private coll-id #uuid "717ec418-b0e0-5f33-9564-4928643d9c46")
+
+
+(defn- caller
+  [t via target]
+  (one (for [r (get-in t [:bindings envelope])
+             :when (and (= target (:target-path r)) (= "projection" (:expression-kind r))
+                        (= [(paths/slot t envelope "input")] (:projection-path r))
+                        (empty? (:projection-scope-path r))
+                        (< (count via) (count (:scope-path r)))
+                        (= via (subvec (:scope-path r) (- (count (:scope-path r)) (count via)))))]
+         r)))
+
+
+(defn- recover-rows
+  [t uses graph]
+  (let [dest (paths/local-row t reserved destination)
+        path (paths/local-row t parent ns-id)
+        label (paths/local-row t presence coll-id)
+        input (paths/slot t presence "input")
+        ports (fn [readers]
+                (vec (sort (distinct (for [{:keys [slot-id] :as reader} readers]
+                                       (paths/alias-source t (scoped/replay-address uses [(:uses reader) [slot-id]])))))))
+        captures (ports (paths/original-reads graph dest))
+        [via target] (one (ports (paths/original-reads graph path)))
+        _ (prove! (= 2 (count via)))
+        inner (pop via)
+        outer (one (filter #(some #{(:id path)} (:scope-path %)) (vals (:by-id t))))
+        prefix (vec (take-while #(not= (:id path) %) (:scope-path outer)))
+        aliases (ports (:readers (routes/supplied-reader-ownership graph presence :input)))
+        [edge field :as port] (one (filter #(= 1 (count (first %))) aliases))
+        request (caller t edge field)]
+    (prove! (and (= 5 (count captures)) (= 2 (count aliases))
+                 (= outer (caller t (subvec (:scope-path outer) (count prefix))
+                                  [(paths/slot t (theme :_ui-theme-create-parent-raw) "input")]))
+                 (= (theme :_ui-theme-create-parent-id) (:ref-fn-id path))
+                 (= (theme :_ui-theme-create-destination) (:ref-fn-id dest))
+                 (= ns-id (paths/slot t (get-in t [:by-id (first via) :ref-fn-id]) "ns-id"))
+                 (= [coll-id] field) (= coll-id (get-in t [:fields input :source-slot-id]))
+                 (= (ids/primitive-fn-id :jsonb) (:type-override-fn-id label) (get-in t [:fields input :type-fn-id]))
+                 (nil? (:expression-kind label))
+                 (= presence (get-in t [:by-id (peek (pop (:scope-path request))) :ref-fn-id]))
+                 (= parent (get-in t [:by-id (peek prefix) :ref-fn-id]))))
+    {:moves [(assoc path :scope-path inner)
+             (assoc outer :scope-path (into (into prefix inner) (subvec (:scope-path outer) (count prefix))))
+             (assoc request :scope-path (pop (:scope-path request)) :target-path [input])
+             (merge label (dissoc (paths/project presence input port) :id))]
+     :added (conj (mapv #(paths/project reserved destination %) captures)
+                  (assoc (paths/project parent ns-id [via target]) :projection-scope-path inner))}))
+
+
+(defn- address
+  [r]
+  [[(:fn-id r) (:scope-path r)] (:target-path r)])
+
+
+(defn- install
+  [plan t born {:keys [moves added]}]
+  (let [stamps (group-by :fn-id (get-in plan [:changes :fn-version]))
+        stamp (fn [id]
+                (let [v (one (stamps id))]
+                  (prove! (and (= born (:change-revision v)) (nil? (:deleted-at v)))) v))
+        ports (get-in t [:members (get-in t [:fns reserved :input-type-fn-id])])
+        record (get-in t [:fns reserved :input-type-fn-id])
+        member {:id (ids/fn-slot-id record destination) :fn-id record :slot-id destination
+                :position (inc (reduce max -1 (keep :position ports)))}
+        v (stamp reserved)
+        version (merge (select-keys v [:author-id :author-label :change-id :change-revision :branch-id :created-at])
+                       member {:id (migration/derived-id :inherited-member (:id v) (:id member)) :fn-slot-id (:id member)})
+        old (mapv #(get-in t [:by-id (:id %)]) moves)
+        changes (into {} (map (juxt :id identity)) moves)
+        origins (into {} (map (juxt address :id)) (concat moves added))
+        versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
+        patch (fn [k row]
+                (merge row (select-keys (changes (k row))
+                                        [:scope-path :target-path :expression-kind :projection-path :projection-scope-path])))
+        solved #{(ids/binding-id reserved destination) (ids/binding-id parent ns-id) (ids/binding-id presence coll-id)}
+        fixed? #(and (= :cross-reference-input (:code %)) (solved (:id %)))]
+    (prove! (and record (not-any? #(= destination (:slot-id %)) ports)
+                 (= solved (set (map :id (filter fixed? (:exceptions plan)))))
+                 (= 10 (count origins) (count (set (vals origins))))
+                 (every? #(= born (:change-revision (one (versions (:id %))))) old)
+                 (not-any? #(contains? (get-in plan [:mapping :binding-origins]) %) (keys origins))))
+    (-> plan
+        (update-in [:additions :fn-slot] conj member)
+        (update-in [:additions :fn-slot-version] conj version)
+        (update-in [:additions :input-binding] #(into (mapv (partial patch :id) %) added))
+        (update-in [:additions :input-binding-version]
+                   #(into (mapv (partial patch :input-binding-id) %)
+                          (map (fn [r] (ordinary/projection-version (stamp (:fn-id r)) r))) added))
+        (update-in [:mapping :binding-origins] #(merge (apply dissoc % (map address old)) origins))
+        (update :exceptions #(into [] (remove fixed?) %)))))
+
+
+(defn- recover
+  [source plan {:keys [births latest cuts graph]} with-original trusted]
+  (let [born (births reserved)
+        before (revisions/structured-target-at source plan)
+        t (ordinary/index-target (before latest) {})
+        uses (scoped/list-uses source (:by-id t) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                               (:id (one (:branch source))))
+        at (fn [base cut] (with-original #(recover-rows base uses (graph cut))))
+        rows (at t latest)
+        candidate (install plan t born rows)
+        after (revisions/structured-target-at source candidate)]
+    (prove! (and (contains? cuts born) (every? #(= born (births %)) [endpoint envelope parent presence])))
+    (doseq [cut (subseq cuts >= born)]
+      (when-not (= latest cut)
+        (prove! (= rows (at (ordinary/index-target (before cut) {}) cut))))
+      (let [current (ordinary/index-target (after cut) {})
+            storage (assoc current :bindings (:by-id current))
+            a (:analysis (compile/compile-stored (view/collect-frozen endpoint current) endpoint trusted))]
+        (doseq [owner [envelope parent reserved presence] row (get-in current [:bindings owner])]
+          (inputs/validate-row! storage row))
+        (prove! (and (= :checked (:status a))
+                     (not-any? #(and (empty? (:fields %)) (:required-now? %))
+                               (tree-seq (comp seq :fields) :fields (get-in a [:public-input :root])))))))
+    candidate))
+
+
+(defn replay
+  "Install the route only if its closed request compiles at every historical cut."
+  [source plan history with-original trusted]
+  (if (and (get-in history [:births reserved])
+           (some #(and (= :cross-reference-input (:code %)) (= (ids/binding-id reserved destination) (:id %))) (:exceptions plan)))
+    (try
+      (recover source plan history with-original trusted)
+      (catch clojure.lang.ExceptionInfo e
+        (if (or (= ::paths/unsupported (:type (ex-data e)))
+                (contains? #{"input" "types" "compile" "graphden.input.source-env-routes"}
+                           (some-> e ex-data :type namespace)))
+          plan
+          (throw e))))
+    plan))

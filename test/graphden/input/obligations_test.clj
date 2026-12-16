@@ -274,3 +274,36 @@
       (is (= :conflicting-runtime-obligations
              (try (separate checks) nil
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest projected-jsonb-count-retains-both-checks-only-for-an-independent-key
+  (let [id (ids/fn-id "core.collections" :count)
+        coll (ids/slot-id id :coll)
+        scope [(random-uuid) []]
+        address [scope [coll]]
+        source [scope [(random-uuid)]]
+        a (variables/type-in-scope (variables/implementation-scope id scope) 'a)
+        domain [:union :null :text [:list :any] [:map a :any]]
+        closed [:union :null :text [:list :any] [:map :any :any]]
+        node {:configured-contract {:fields [{:id coll :type :jsonb}]}
+              :bindings {address {:reference {:mode :projection :actual-type :jsonb :source source}
+                                  :expression {:kind :projection :scope scope :path (second source)}
+                                  :expected-type :jsonb}}
+              :signature-source {:base-fn-id id :argument-paths {:coll [coll]}
+                                 :root-entry {:fn-id id :namespace "core.collections" :name :count
+                                              :effects #{} :return :non-negative-int
+                                              :args '{:coll [:union :null :text [:list :any] [:map a :any]]}}}}
+        checks (fn [n types]
+                 (:obligations
+                   (obligations/separate
+                     {:scopes {[] n} :substitution {}
+                      :diagnostics (mapv #(hash-map :code :runtime-type-obligation :address address :expected-type %) types)})))]
+    (doseq [types [[:jsonb domain] [domain :jsonb]]]
+      (is (= [[closed [:jsonb]]] (mapv (juxt :expected-type :additional-types) (checks node types))))
+      (doseq [bad [(assoc-in node [:signature :return] a)
+                   (assoc-in node [:bindings address :reference :actual-type] :any)
+                   (assoc-in node [:signature-source :root-entry :effects] #{:db})
+                   (assoc-in node [:bindings address :expression :path] [(random-uuid)])]]
+        (is (= :conflicting-runtime-obligations
+               (try (checks bad types) nil
+                    (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))))

@@ -1,7 +1,7 @@
 (ns graphden.input.offline-inheritance-command-test
   (:require
     [clojure.test :refer [deftest is]]
-    [graphden.input.offline-inheritance-command :as command]
+    [graphden.input.offline-reader-paths :as paths]
     [graphden.input.stored-inheritance-program :as program]
     [graphden.input.stored-route-scopes :as partitions]
     [graphden.packages.owned :as owned]
@@ -14,7 +14,7 @@
              :projection-scope-path [] :projection-path [source]}
         target {:by-id {parent {:ref-fn-id child}} :bindings {child [row]}}
         at [[parent edge] [slot]]
-        follow #'command/alias-source]
+        follow paths/alias-source]
     (is (= [[parent] [source]] (follow target at)))
     (is (= [[edge] [slot]] (follow target [[edge] [slot]])))
     (is (thrown? clojure.lang.ExceptionInfo (follow (assoc-in target [:bindings child 0 :expression-kind] "value") at)))

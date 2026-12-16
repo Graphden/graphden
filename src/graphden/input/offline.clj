@@ -78,6 +78,7 @@
     [graphden.input.offline-service-indexes :as service-indexes]
     [graphden.input.offline-service-popover :as service-popover]
     [graphden.input.offline-test-selection :as test-selection]
+    [graphden.input.offline-theme-create :as theme-create]
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-try-captures :as try-captures]
     [graphden.input.offline-types :as types]
@@ -400,8 +401,9 @@
                          lint-routes (inspector-lint-routes/replay source optional original trusted)
                          secrets (inline-secret/replay source lint-routes original with-schema trusted)
                          lists (list-reprs/replay source secrets original with-schema trusted)
-                         rendered (rendered-values/replay source lists original with-schema trusted)]
-                     (inheritance-command/replay source rendered original with-schema trusted)))
+                         rendered (rendered-values/replay source lists original with-schema trusted)
+                         commands (inheritance-command/replay source rendered original with-schema trusted)]
+                     (theme-create/replay source commands original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -115,6 +115,18 @@
                   (keep #(get-in idx [:by-id % :ref-fn-id]))) (vals (:by-id idx))))
 
 
+(defn- innermost-relays
+  "Restore the innermost request first. Its new public port replaces the
+   leaf addresses observed by an enclosing writer. That writer must then
+   prove forwarding against the new port in its own migration step."
+  [idx claims]
+  (let [owners (set (map :owner claims))]
+    (filterv (fn [{:keys [reads]}]
+               (not-any? #(owners (get-in idx [:by-id % :ref-fn-id]))
+                         (mapcat :scope-path reads)))
+             claims)))
+
+
 (defn replay
   "Require the same physical readers at each archived cut. Do not move
    caller-owned overrides or clear a parent or sibling's diagnostic."
@@ -134,6 +146,7 @@
                                                      (contains? cuts (births id)) (not (occupied id)))
                                             (relay idx g uses id original trusted stamp)))))
                              (sort pending))
+            candidates (innermost-relays idx candidates)
             install (fn [claims]
                       (ordinary/install-group source (update-in plan [:additions :slot] into (map :slot claims))
                                               claims (constantly true)))]

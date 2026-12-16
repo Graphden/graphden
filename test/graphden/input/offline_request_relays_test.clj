@@ -40,3 +40,13 @@
     (is (= #{owner} (blocked {:scope-path [use-id]})))
     (is (= #{owner} (blocked {:projection-scope-path [(random-uuid) use-id]})))
     (is (empty? (blocked {:scope-path []})))))
+
+
+(deftest a-new-child-port-invalidates-the-outer-leaf-address
+  (let [[parent child peer edge inner other] (repeatedly 6 random-uuid)
+        index {:by-id {edge {:ref-fn-id child}}}
+        outer {:owner parent :reads [{:scope-path [other edge inner]}]}
+        nested {:owner child :reads [{:scope-path [inner]}]}
+        separate {:owner peer :reads [{:scope-path [other]}]}]
+    (is (= [nested separate] (#'relays/innermost-relays index [outer nested separate])))
+    (is (= [outer separate] (#'relays/innermost-relays index [outer separate])))))

@@ -175,3 +175,42 @@
           plan
           (throw e))))
     plan))
+
+
+(defn- uuid-inputs?
+  [idx graph analysis]
+  (let [parent (parser :_inheritance-wire-required-uuid)
+        output (slot idx item "value")
+        input (slot idx item "item")
+        old (get-in graph [:binding-by-fn-slot [parent output]])
+        row (local-row idx parent output)
+        binding (get-in analysis [:scopes [] :bindings [[item []] [output]]])]
+    (and (= :checked (:status analysis))
+         (= parent (:origin-fn-id binding))
+         (= (:id old) (:id row) (:binding-id binding))
+         (= (parser :_inheritance-wire-uuid) (:ref-fn-id old) (:ref-fn-id row))
+         (= :value (get-in binding [:reference :mode]))
+         (= [[:item [[item []] [input]]] [:wire-field [[item []] [field]]]]
+            (mapv (juxt :name :address) (get-in analysis [:public-input :root :fields]))))))
+
+
+(defn verify-item
+  "The coalesce value is inherited from the UUID parser. Only the element
+   and the diagnostic field are supplied by the list caller."
+  [source plan {:keys [births graph cuts]} _ trusted]
+  (let [issue {:code :rename-projection-required :entity :fn :id item}
+        birth (get births item)]
+    (if (and birth graph (contains? cuts birth) (some #{issue} (:exceptions plan)))
+      (try
+        (let [at (revisions/structured-target-at source plan)]
+          (doseq [cut (subseq cuts >= birth)]
+            (let [idx (ordinary/index-target (at cut) {})
+                  analysis (:analysis (compile/compile-stored (view/collect-frozen item idx) item trusted))]
+              (prove! (uuid-inputs? idx (graph cut) analysis))))
+          (update plan :exceptions #(filterv (complement #{issue}) %)))
+        (catch clojure.lang.ExceptionInfo e
+          (if (or (= ::paths/unsupported (:type (ex-data e)))
+                  (contains? #{"input" "types" "compile"} (some-> e ex-data :type namespace)))
+            plan
+            (throw e))))
+      plan)))

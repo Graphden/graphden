@@ -26,6 +26,7 @@
     [graphden.input.offline-execution-results :as execution-results]
     [graphden.input.offline-export-list-inputs :as export-list-inputs]
     [graphden.input.offline-filter-predicates :as filter-predicates]
+    [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-captures :as form-captures]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-formatted-writes :as formatted-writes]
@@ -512,8 +513,10 @@
                          traces (mcp-trace/replay source failures original with-schema trusted field-domains)
                          descriptors (descriptor-state/replay source traces original with-schema trusted)
                          resolved (registry-remote/replay source descriptors original with-schema trusted)
-                         forms (theme-create/replay-presence source resolved original with-schema trusted)]
-                     (execution-results/replay source forms original with-schema trusted)))
+                         forms (theme-create/replay-presence source resolved original with-schema trusted)
+                         results (execution-results/replay source forms original with-schema trusted)
+                         branches (form-branch/replay source results original with-schema trusted)]
+                     (inheritance-command/verify-item source branches original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

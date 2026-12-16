@@ -1,6 +1,7 @@
 (ns graphden.input.offline-inheritance-command-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.offline-inheritance-command :as command]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.stored-inheritance-program :as program]
     [graphden.input.stored-route-scopes :as partitions]
@@ -55,3 +56,26 @@
         (is (not (independent? (assoc-in ctx [:bindings (last edges) path] [(str (first edges))])))))
       (is (not (independent? (assoc-in ctx [:fns model :parent-ids] [command]))))
       (is (not (independent? (assoc-in ctx [:fns preview :org-id] "other")))))))
+
+
+(deftest uuid-item-inherits-the-parser-and-keeps-the-field-for-errors
+  (let [[record value argument writer] (repeatedly 4 random-uuid)
+        parent (ids/fn-id "app.inheritance" :_inheritance-wire-required-uuid)
+        owner (ids/fn-id "app.inheritance" :_inheritance-wire-uuid-item)
+        row {:id writer :ref-fn-id (ids/fn-id "app.inheritance" :_inheritance-wire-uuid)
+             :scope-path [] :target-path [value]}
+        idx {:fns {owner {:input-type-fn-id record}}
+             :fields {value {:name "value"} argument {:name "item"}}
+             :members {record [{:slot-id value} {:slot-id argument}]}
+             :bindings {parent [row]}}
+        graph {:binding-by-fn-slot {[parent value] row}}
+        address [[owner []] [value]]
+        a {:status :checked
+           :scopes {[] {:bindings {address {:origin-fn-id parent :binding-id writer :reference {:mode :value}}}}}
+           :public-input {:root {:fields [{:name :item :address [[owner []] [argument]]}
+                                          {:name :wire-field :address [[owner []] [@#'command/field]]}]}}}
+        valid? #(#'command/uuid-inputs? idx graph %)]
+    (is (valid? a))
+    (is (not (valid? (assoc-in a [:scopes [] :bindings address :binding-id] (random-uuid)))))
+    (is (not (valid? (assoc-in a [:public-input :root :fields 0 :address] address))))
+    (is (not (valid? (update-in a [:public-input :root :fields] pop))))))

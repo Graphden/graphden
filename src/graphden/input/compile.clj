@@ -41,6 +41,16 @@
     value))
 
 
+(defn- identity-field?
+  "A public function identity carries the referenced UUID. This runtime
+   check never admits a callable or changes how a binding is dispatched."
+  [analysis address type]
+  (and (= :fn-ref type)
+       (some #(= [:input-field address :fn-ref :fn-ref]
+                 (mapv % [:kind :address :type :completion-type]))
+             (vals (get-in analysis [:public-input :routes])))))
+
+
 (defn- field-validator
   [analysis scopes address types]
   (let [checks (mapv #(or (mapped-records/build-check %)
@@ -48,7 +58,8 @@
                           (text-record/build-check %)
                           (type-expression/build-check %)
                           (host/build-check %)
-                          (validator/build (or (callback-input/every-read-type scopes address %)
+                          (validator/build (or (when (identity-field? analysis address %) :uuid)
+                                               (callback-input/every-read-type scopes address %)
                                                (mcp-guard/definition-map-type analysis scopes address %)
                                                (generic/read-type analysis scopes address %)
                                                (generic/projected-domain analysis scopes address %) %))) (distinct types))]

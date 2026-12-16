@@ -28,6 +28,11 @@
 (def ^:private coll-id #uuid "717ec418-b0e0-5f33-9564-4928643d9c46")
 
 
+(def parent-writer
+  "The namespace reader moves with the parent path and its caller."
+  (ids/binding-id parent ns-id))
+
+
 (defn- caller
   [t via target]
   (one (for [r (get-in t [:bindings envelope])
@@ -101,7 +106,7 @@
         patch (fn [k row]
                 (merge row (select-keys (changes (k row))
                                         [:scope-path :target-path :expression-kind :projection-path :projection-scope-path])))
-        solved #{(ids/binding-id reserved destination) (ids/binding-id parent ns-id) (ids/binding-id presence coll-id)}
+        solved #{(ids/binding-id reserved destination) parent-writer (ids/binding-id presence coll-id)}
         fixed? #(and (= :cross-reference-input (:code %)) (solved (:id %)))]
     (prove! (and record (not-any? #(= destination (:slot-id %)) ports)
                  (= solved (set (map :id (filter fixed? (:exceptions plan)))))

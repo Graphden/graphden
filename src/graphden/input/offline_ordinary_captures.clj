@@ -93,7 +93,8 @@
         exposed? (and (string? name) (contains? (:accepted legacy) (keyword name)))
         type-port? (and (false? value-present) (nil? ref-fn-id) (uuid? type-override-fn-id))
         row (by-id id)]
-    (when (and (uuid? input) (contains? fns input) (string? name)
+    (when (and (not (contains? (::reserved-writers history) id))
+               (uuid? input) (contains? fns input) (string? name)
                (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal :list-append :list-closed]))
                effective
                (not-any? #(= name (:name (fields (:slot-id %)))) present)

@@ -54,6 +54,11 @@
                      :description [:union :null :text] :custom-metadata :jsonb}}))
 
 
+(def guarded-writers
+  "Local receipt writers that must be installed with their guarded parser inputs."
+  #{(:writer inline) (:writer named)})
+
+
 (def ^:private stamps [:branch-id :change-id :change-revision :created-at :author-id :author-label])
 
 
@@ -263,7 +268,7 @@
 
 
 (defn- list-reads
-  "Follow physical readers, keeping the three Item aliases separate from
+  "Follow physical readers, keeping the Item aliases separate from
    the four optional Fn-row reads with the same archived field name."
   [graph list-uses]
   (let [source (get-in graph [:binding-by-fn-slot [predicate leaf]])
@@ -277,9 +282,13 @@
                       [owner read field])))
         sites (concat (capture shape {:item item :fn-row row-field :storage-query backend})
                       (capture predicate {:item pred-row})
-                      (map #(vector predicate % leaf) refs))]
+                      (map #(vector predicate % leaf) refs))
+        items (filter #(= item (last %)) sites)]
     (prove! (and (= leaf-writer (:id source)) (:complete? trace)
-                 (= {item 3 row-field 4 backend 1 pred-row 1 leaf 1} (frequencies (map last sites)))))
+                 (#{3 4} (count items))
+                 (every? (fn [[owner {:keys [fn-id slot-id]}]]
+                           (and (= shape owner) (= (secret :_shape-secret-fn-id) fn-id) (= alias-field slot-id))) items)
+                 (= {item (count items) row-field 4 backend 1 pred-row 1 leaf 1} (frequencies (map last sites)))))
     (mapv (fn [[owner {:keys [uses slot-id]} field]]
             (let [[scope path] (scoped/replay-address list-uses [uses [slot-id]])]
               (projection owner scope path field)))

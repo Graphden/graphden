@@ -171,6 +171,15 @@
       plan)))
 
 
+(defn- reserve-grouped-writers
+  "A local proof cannot establish the enclosing route's argument types.
+   Leave grouped writers pending until their callers are checked too."
+  [history]
+  (when history
+    (assoc history ::ordinary-captures/reserved-writers
+           (conj inline-secret/guarded-writers theme-create/parent-writer))))
+
+
 (defn- package-plan
   [source packages field-domains with-schema reader-history reserved-writers]
   (let [structural-aliases (when field-domains (types/structural-aliases field-domains source))
@@ -220,7 +229,7 @@
         typed (callback-maps/replay-shared-execute-validation source typed)
         formatted (formatted-writes/replay source typed packages with-schema)
         typed (callback-maps/replay-lexical-forwarding source typed formatted)
-        original @reader-history
+        original (reserve-grouped-writers @reader-history)
         typed (branch-chain/replay source typed packages with-schema original)
         typed (if (and packages original)
                 (with-schema
@@ -350,7 +359,7 @@
                     (callback-maps/compact-selectors source))
           plan (if field-domains
                  ((scoped/original-schema packages)
-                  #(let [original @reader-history
+                  #(let [original (reserve-grouped-writers @reader-history)
                          trusted (native-links/stored-native-roots packages)
                          versions (registry-semver/replay source plan original field-domains)
                          operands (operand-domains/replay source versions field-domains trusted)

@@ -102,7 +102,8 @@
   (and (seq fields)
        (every? whole-parameter-field? fields)
        (if (some #(contains? % :fields) fields)
-         (and (every? #(contains? % :fields) fields) (apply = (map :type fields)))
+         (or (and (every? #(contains? % :fields) fields) (apply = (map :type fields)))
+             (some? (variables/shared-whole-record (map :type fields))))
          (some? (variables/shared-value-domain (map :type fields))))))
 
 

@@ -107,3 +107,13 @@
     (is (= {a (variables/type-in-scope right 'a)} renaming))
     (is (= [:= 'literal-symbol]
            (types/refine-constraint after)))))
+
+
+(deftest positional-record-must-satisfy-the-strict-reader
+  (let [record {:id :uuid :payload :any}
+        nullable [:union :null record]]
+    (is (= record (variables/shared-value-domain [record nullable])))
+    (is (= record (variables/shared-value-domain [nullable record :any])))
+    (is (nil? (variables/shared-whole-record [record [:union :null {:id :uuid}]])))
+    (is (nil? (variables/shared-whole-record [record [:union :null :text record]])))
+    (is (nil? (variables/shared-whole-record [{:id 'a} [:union :null {:id 'a}]])))))

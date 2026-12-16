@@ -1004,6 +1004,30 @@
 (declare ^:private checked-projection-source)
 
 
+(defn- projected-call-list
+  "Keep the element validator when a native call passes its one list
+   argument through a callback with an erased sequence field."
+  [analysis expressions scopes closures address expected]
+  (when (and (types/list-type? expected) (= expected (get-in expressions [address :type]))
+             (validatable-type? expected))
+    (when-let [[[root path] :as source] (checked-projection-source analysis expressions address expected #{} true)]
+      (when (and (seq path) (= [:supplied :sequence] (mapv (expressions source) [:op :type])))
+        (let [id (ids/fn-id "core.system" :call)
+              scope [root (pop path)]
+              argument [scope [(ids/slot-id id :arg)]]
+              callable [scope [(ids/slot-id id :func)]]
+              closure (closures callable)
+              reference (get-in analysis [:scopes (pop path) :bindings argument :reference])]
+          (when (and (list-domain/native? analysis scopes scope id
+                                          '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})
+                     (= :closure (get-in expressions [callable :op]))
+                     (= (peek path) (get-in expressions [callable :binding-id]))
+                     (= [source] (mapv :address (:call-sites closure)))
+                     (= :invoke (get-in expressions [argument :op]))
+                     (= :value (:mode reference)) (= expected (:actual-type reference)))
+            (mapped-records/->ComputedElements (types/list-elem expected))))))))
+
+
 (defn- projected-stored-list-read
   [analysis expressions scopes address expected]
   (when-let [domain (if (types/list-type? expected) expected (nullable-list-domain expected))]
@@ -1290,7 +1314,8 @@
   [analysis expressions address expected]
   (when (and (= expected (get-in expressions [address :type])) (validatable-record? expected))
     (when-let [source (checked-projection-source analysis expressions address expected #{} true)]
-      (when (= [:supplied :any] (mapv (expressions source) [:op :type]))
+      (when (or (= [:supplied :any] (mapv (expressions source) [:op :type]))
+                (supplied-read-type (expressions source) expected))
         expected))))
 
 
@@ -1472,7 +1497,8 @@
                       (when (empty? additional-types)
                         (selected-keyword-list-read analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (projected-stored-list-read analysis expressions scopes address expected-type))
+                        (or (projected-stored-list-read analysis expressions scopes address expected-type)
+                            (projected-call-list analysis expressions scopes closures address expected-type)))
                       (when (empty? additional-types)
                         (projected-row-list analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
@@ -2519,7 +2545,9 @@
   [type readers]
   (and (types/record-type? type)
        (some :fields readers)
-       (every? #(= (if (:fields %) type :any) (:type %)) readers)))
+       (every? #(= type (:type %)) (filter :fields readers))
+       (or (every? #(= (if (:fields %) type :any) (:type %)) readers)
+           (= type (variables/shared-whole-record (map :type readers))))))
 
 
 (defn- nested-parameter-nodes!
@@ -2690,7 +2718,7 @@
 
 (defn- synchronous-callback-argument?
   "These native calls consume their callbacks before returning. The eager
-   map consumes its sequence inside the caller's effect and frame scope."
+   map and filter consume their sequences inside the caller's frame."
   [analysis [scope path]]
   (let [native (get-in analysis [:scopes (second scope) :signature-source])]
     (case (get-in native [:root-entry :name])
@@ -2704,6 +2732,14 @@
                   (list-domain/native-source? native id
                                               '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
                                               '[:list b] #{})))
+      :filter (let [id (ids/fn-id "core.hof" :filter)]
+                (and (= [(ids/slot-id id :pred)] path)
+                     (list-domain/native-source? native id
+                                                 '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                                                 '[:list a] #{})))
+      :call (let [id (ids/fn-id "core.system" :call)]
+              (and (= [(ids/slot-id id :func)] path)
+                   (list-domain/native-source? native id '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b #{})))
       false)))
 
 

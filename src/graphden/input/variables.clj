@@ -99,6 +99,16 @@
     type))
 
 
+(defn shared-whole-record
+  "A reader that requires a concrete record determines the domain when
+   every other reader accepts exactly that record or its nullable form."
+  [readers]
+  (when-let [domain (some #(when (types/record-type? %) %) readers)]
+    (when (and (not (types/type-any? (some-fn types/fn-type? types/type-var?) domain))
+               (every? #(= domain (nullable-arm %)) readers))
+      domain)))
+
+
 (defn- shared-record-domain
   [readers]
   (let [[record-domain & other-records] (distinct (filter #(types/record-type? (nullable-arm %)) readers))]
@@ -126,6 +136,7 @@
         (if (or (apply = specific) (apply = (map canonical-value-binders specific)))
           domain
           (or (shared-list-domain specific)
+              (shared-whole-record specific)
               (shared-record-domain specific)
               (let [concrete (remove types/type-var? specific)
                     scalar (first concrete)

@@ -126,7 +126,9 @@
     (doseq [[namespace native arm args returned]
             [["core.system" :try :body '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} '[:union a b]]
              ["core.system" :try :on-throw '{:body [:fn {} a :any :unknown] :on-throw [:fn {:exception :any} b :any :unknown]} '[:union a b]]
-             ["core.hof" :map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]]]
+             ["core.hof" :map :func '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b]]
+             ["core.hof" :filter :pred '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a]]
+             ["core.system" :call :func '{:func [:fn {:arg a} b :any :unknown] :arg a} 'b]]]
       (let [id (ids/fn-id namespace native)
             argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))
             signature {:base-fn-id id :argument-paths argument-paths
@@ -2395,3 +2397,32 @@
     (is (not (check model parent)))
     (is (not (check (assoc-in model [:scopes [] :bindings source :origin-fn-id] owner) owner)))
     (is (not (check (assoc-in model [:scopes [] :bindings source :reference :mode] :value) owner)))))
+
+
+(deftest projected-call-argument-requires-the-actual-typed-producer
+  (let [[owner binding field target] (repeatedly 4 random-uuid)
+        call (ids/fn-id "core.system" :call)
+        parent [owner []]
+        child [owner [binding]]
+        source [child [field]]
+        consumer [child [target]]
+        paths {:arg [(ids/slot-id call :arg)] :func [(ids/slot-id call :func)]}
+        func [parent (:func paths)]
+        arg [parent (:arg paths)]
+        domain [:list {:names [:list :text]}]
+        native {:base-fn-id call :argument-paths paths
+                :root-entry {:fn-id call :name :call :namespace "core.system" :effects #{}
+                             :args '{:func [:fn {:arg a} b :any :unknown] :arg a} :return 'b}}
+        model {:scopes {[] {:signature-source native :bindings {arg {:reference {:mode :value :actual-type domain}}}}
+                        [binding] {:bindings {consumer {:reference {:mode :projection :source source}
+                                                        :expression {:kind :projection :scope child :path [field]}}}}}}
+        expressions {consumer {:op :read :source source :type domain}
+                     source {:op :supplied :type :sequence}
+                     func {:op :closure :binding-id binding} arg {:op :invoke}}
+        closure {func {:call-sites [{:address source}]}}
+        check #(#'ir/projected-call-list %1 %2 {parent native} %3 consumer domain)]
+    (is (= (second domain) (:type (check model expressions closure))))
+    (is (nil? (check model expressions (assoc-in closure [func :call-sites 0 :address] consumer))))
+    (is (nil? (check model (assoc-in expressions [func :binding-id] (random-uuid)) closure)))
+    (is (nil? (check (assoc-in model [:scopes [] :bindings arg :reference :actual-type] [:list :any])
+                     expressions closure)))))

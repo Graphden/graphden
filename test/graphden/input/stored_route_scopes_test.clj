@@ -64,6 +64,7 @@
         ctx {:fields {field {:name "value"}}}
         path #(#'scopes/call-path ctx {owner [%1]} %2 owner [["value" {:target target}]])]
     (is (= [(:id row)] (path row #{target})))
+    (is (= [(:id row)] (path (assoc row :target-path [(str field)]) #{target})))
     (is (nil? (path row #{other})))
     (is (nil? (path (assoc row :ref-fn-id other) #{other target})))
     (is (nil? (path (assoc row :id (random-uuid)) #{target})))))

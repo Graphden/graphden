@@ -71,7 +71,7 @@
                           (filter (fn [{:keys [target-path]}]
                                     (and (= 1 (count target-path))
                                          (= field (get-in fields [(first target-path) :name]))))
-                                  (by-owner from))
+                                  (map #(update % :target-path input-rows/uuid-path) (by-owner from)))
                           to (:ref-fn-id row)
                           slot (first (:target-path row))
                           ;; The archive retains the writer ID when its inherited field moves.

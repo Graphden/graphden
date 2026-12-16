@@ -4,7 +4,6 @@
     [clojure.string :as str]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.fn-execution.errors :as execution-errors]
-    [graphden.crud.graph-refs :as refs]
     [graphden.crud.inspector-lint-values :as lint-values]
     [graphden.crud.secret-shape :as secret-shape]
     [graphden.crud.types-api :as types-api]
@@ -28,21 +27,20 @@
               (update index target-id (fnil conj []) fn-id)
               index))
           {}
-          (refs/edges graph)))
+          (types-api/usage-edges graph)))
 
 
 (defn- transitive-user-ids
   "Every fn-id that transitively USES `target-id` (children, callers,
    callers-of-callers …). Cycle-guarded BFS over `reverse-ref-adjacency`."
-  [base target-id]
-  (let [adj (reverse-ref-adjacency base)]
-    (loop [seen #{} queue (vec (get adj target-id))]
-      (if-let [id (first queue)]
-        (if (seen id)
-          (recur seen (subvec queue 1))
-          (recur (conj seen id)
-                 (into (subvec queue 1) (get adj id))))
-        seen))))
+  [adj target-id]
+  (loop [seen #{} queue (vec (get adj target-id))]
+    (if-let [id (first queue)]
+      (if (seen id)
+        (recur seen (subvec queue 1))
+        (recur (conj seen id)
+               (into (subvec queue 1) (get adj id))))
+      seen)))
 
 
 (def ^:private view-result-cap
@@ -152,7 +150,7 @@
       name (conj (let [needle (str/lower-case name)]
                    (fn [f] (str/includes? (str/lower-case (qualified f)) needle))))
       (seq uses) (into (map (fn [target]
-                              (let [users (transitive-user-ids base target)]
+                              (let [users (transitive-user-ids @adj target)]
                                 (fn [f] (contains? users (:id f)))))
                             uses))
       (seq effects) (into (map (fn [kind]
@@ -451,11 +449,12 @@
         problem-ids (into {} (keep (fn [kind]
                                      (when-let [members (get memberships kind)]
                                        [kind @members]))) problems)
-        users (into {} (map (fn [target] [target (transitive-user-ids base target)])) uses)
+        adj (delay (reverse-ref-adjacency base))
+        users (into {} (map (fn [target] [target (transitive-user-ids @adj target)])) uses)
         paths (when (some #(or (:name %) (seq (:namespaces %)) (seq (:exclude %))) filters)
                 (ns-path/path-map @(:namespaces env)))
         effects? (boolean (some (comp seq :effects) filters))
-        adj (when (some :unused filters) (reverse-ref-adjacency base))
+        unused? (some :unused filters)
         facts (assoc (dissoc expanded :referenced-views)
                      :missing-views (vec (:missing-views expanded))
                      :unsupported-views (vec (:unsupported-views expanded))
@@ -477,7 +476,7 @@
                                     :used-targets (into {} (keep (fn [[target members]]
                                                                    (when (contains? members (:id row))
                                                                      [target true]))) users)
-                                    :unused? (when adj (empty? (get adj (:id row))))}) rows))
+                                    :unused? (when unused? (empty? (get @adj (:id row))))}) rows))
         rev @(:rev-index env)
         result (select-facts facts)
         selected (:ids result)]

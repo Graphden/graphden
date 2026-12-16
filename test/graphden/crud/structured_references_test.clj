@@ -1,0 +1,56 @@
+(ns graphden.crud.structured-references-test
+  (:require
+    [clojure.test :refer [deftest is]]
+    [graphden.crud.entities.list :as listing]
+    [graphden.crud.types-api :as types]
+    [graphden.input.read-view :as view]
+    [graphden.packages.pin-usage :as pin]
+    [graphden.storage.protocol.core :as sp]))
+
+
+(deftest structured-references-respect-visibility-and-protect-package-pins
+  (let [visible (random-uuid)
+        hidden (random-uuid)
+        contract (random-uuid)
+        target (random-uuid)
+        field (random-uuid)
+        fns [{:id visible :input-type-fn-id contract}
+             {:id hidden :input-type-fn-id contract}
+             {:id contract}
+             {:id target}]
+        slots [{:id field :name "callback"}]
+        snapshot {:fns fns :slots slots :bindings []}
+        reads (atom [])
+        storage (reify
+                  sp/StorageCRUD
+                  (query-entities [_ entity _] (case entity :fn fns :slot slots []))
+                  sp/StorageBoundedQuery
+                  (query-bounded-entities [_ entity where _]
+                    (is (= :input-binding entity))
+                    (swap! reads conj (set (:fn-id where)))
+                    (for [id (:fn-id where)
+                          link [{:ref-fn-id target}
+                                {:resolver-fn-id target :value "private"}
+                                {:type-override-fn-id target}]]
+                      (assoc link :fn-id id :target-path [(str (random-uuid)) (str field)]))))
+        cache (atom snapshot)
+        acquire #(types/types-usages-facts {:root-id visible :target-id %}
+                                            {:storage storage :graph-cache cache}
+                                            (fn [graph] (listing/strip-impl-of graph #{hidden})))
+        graph (types/usage-graph {:storage storage} identity snapshot)]
+    (is (empty? @reads) "filters without a dependency axis need no physical inputs")
+    (is (seq (types/usage-edges graph)))
+    (is (seq (types/usage-edges graph)))
+    (is (= [#{visible hidden}] @reads))
+    (reset! reads [])
+    (let [facts (acquire target)]
+      (is (= [#{visible}] @reads))
+      (is (= #{[:ref-of visible "callback"] [:resolver-of visible "callback"]
+               [:binding-of visible "callback"]}
+             (set (map (juxt :kind :fn-id :slot-name) (:links facts)))))
+      (is (= :reachable (get-in facts [:reachability :state]))))
+    (is (= #{:input-of} (set (map :kind (:links (acquire contract))))))
+    (is (identical? snapshot @cache))
+    (is (not-any? #(contains? % :value) (view/reference-bindings storage #{visible})))
+    (is (true? (pin/in-use? storage #{target})))
+    (is (= #{visible hidden} (last @reads)))))

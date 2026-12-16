@@ -45,6 +45,29 @@
       [rows (- remaining used)])))
 
 
+(defn reference-bindings
+  "Project only graph links for the caller's already visible owners. Keep the
+   branch and tenant operation of an ordinary source read. A whole-graph
+   consumer may span many independent closures, so bound each owner batch."
+  [storage owners]
+  (into []
+        (mapcat
+          (fn [batch]
+            (let [ids (set batch)
+                  [bindings] (owned-rows storage :input-binding ids (* max-relations (count ids)))]
+              (into []
+                    (keep (fn [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id] :as row}]
+                            (when-not (contains? ids fn-id)
+                              (context/reject! :invalid-owner {}))
+                            (let [type-id (or type-override-fn-id (type-values/reference-id row))]
+                              (when (or ref-fn-id resolver-fn-id type-id)
+                                {:fn-id fn-id :slot-id (peek (rows/uuid-path target-path))
+                                 :ref-fn-id ref-fn-id :resolver-fn-id resolver-fn-id
+                                 :type-override-fn-id type-id}))))
+                    bindings))))
+        (partition-all 1024 owners)))
+
+
 (def ^:dynamic ^:private *dependency-capture* nil)
 
 

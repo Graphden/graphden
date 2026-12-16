@@ -108,6 +108,12 @@ function fixture() {
   }
   {
     const f = fixture();
+    await f.reply({usages: [row('typed', 'profile', {kind: 'input-of'})]});
+    assert.match(f.host.querySelector('.gd-insp-usage-glabel').textContent, /Input type of/);
+    assert.equal(f.rows()[0].dataset.usageId, 'typed');
+  }
+  {
+    const f = fixture();
     const kinds = ['parent-of', 'ref-of', 'resolver-of', 'slot-of', 'binding-of', 'base-of', 'element-of', 'return-of', 'union-branch', 'variant-branch', 'fn-type-arg-or-return', 'other'];
     const usages = Array.from({length: 400}, (_, i) => row('id-' + i, 'caller-' + i, {kind: kinds[i % kinds.length]}));
     await f.reply({usages, count: 1000, 'truncated?': true});

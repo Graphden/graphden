@@ -18,6 +18,7 @@
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as exec-ctx]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.read-view :as input-view]
     [graphden.packages.records.types :as record-types]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tctx]
@@ -694,18 +695,44 @@
      :origin origin}))
 
 
+(defn usage-graph
+  "Probe visibility in the same concealment pass as legacy bindings. Only
+   read structured links for owners whose implementation survived. Neither
+   the probes nor the links enter the shared graph cache. Explorer filters
+   only force this request-local projection for uses and unused queries."
+  [ctx conceal snapshot]
+  (let [probes (for [{:keys [id input-type-fn-id]} (:fns snapshot)
+                     :when input-type-fn-id]
+                 {:fn-id id ::probe true})
+        graph (conceal (cond-> snapshot (seq probes) (update :bindings into probes)))]
+    (if (seq probes)
+      (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:bindings graph))
+            links (delay (input-view/reference-bindings (request/require-storage ctx) owners))]
+        (assoc graph :bindings (filterv (complement ::probe) (:bindings graph))
+                     ::input-links links))
+      graph)))
+
+
+(defn usage-edges
+  "Resolve the request-local input links only for an actual dependency walk."
+  [graph]
+  (refs/edges (if-let [links (::input-links graph)]
+                (update graph :bindings into @links)
+                graph)))
+
+
 (defn types-usages-facts
   "One concealed snapshot for graph-side incoming-link selection and summaries.
    Shared edge/constraint walks and shortest-path computation stay native.
    Only inert data crosses the boundary; namespace lookup happens once."
   [parsed ctx conceal]
   (let [snapshot (cached-or-load-graph ctx)
-        graph (conceal (assoc snapshot :namespaces (usage-namespaces ctx)))
+        graph (usage-graph ctx conceal (assoc snapshot :namespaces (usage-namespaces ctx)))
         fn-by-id (into {} (map (juxt :id identity)) (:fns graph))
         target-id (:target-id parsed)
         target-name (:name (get fn-by-id target-id))
         paths (ns-path/path-map (:namespaces graph))
-        links (refs/edges graph)
+        links (usage-edges graph)
         roots (reachability-roots parsed ctx fn-by-id)
         reachability (reachability-facts parsed graph links roots)
         visible? (contains? fn-by-id target-id)

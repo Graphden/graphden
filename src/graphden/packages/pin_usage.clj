@@ -3,6 +3,7 @@
    uninstall caller holds the graph writer while checking and deleting."
   (:require
     [graphden.crud.graph-refs :as refs]
+    [graphden.input.read-view :as input-view]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
@@ -16,10 +17,13 @@
   ;; A single branch-local read per entity family preserves the same edge
   ;; vocabulary as Used-by. In particular, a personal root may inherit from
   ;; or bind a package function without selecting that function directly.
-  (let [graph {:fns (sp/query-entities storage :fn {})
+  (let [fns (sp/query-entities storage :fn {})
+        owners (into #{} (comp (filter :input-type-fn-id) (map :id) (remove package-ids)) fns)
+        graph {:fns fns
                :slots (sp/query-entities storage :slot {})
                :fn-slots (sp/query-entities storage :fn-slot {})
-               :bindings (sp/query-entities storage :binding {})
+               :bindings (concat (sp/query-entities storage :binding {})
+                                 (input-view/reference-bindings storage owners))
                :list-items (sp/query-entities storage :binding-list-item {})}]
     (boolean (some (fn [{:keys [fn-id target-id]}]
                      (and (contains? package-ids target-id)

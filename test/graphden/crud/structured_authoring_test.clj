@@ -495,6 +495,13 @@
             result (json/parse-string (:body response) true)]
         (is (true? (:committed bound)) (pr-str bound))
         (is (= ["item"] (mapv :name (get-in view [:fields 0 :fields]))))
+        (let [usage (request origin token :post "/api/fns/usages"
+                             {:content-type "application/json"
+                              :body (json/generate-string {:fn-id uppercase :root-id owner})})
+              body (json/parse-string (:body usage) true)]
+          (is (= 200 (:status usage)))
+          (is (some #(= [(str owner) "ref-of" "callback"] ((juxt :fn-id :kind :slot-name) %))
+                    (:usages body)) (pr-str body)))
         (is (= "ADA" (:result result)) (pr-str result))))))
 
 

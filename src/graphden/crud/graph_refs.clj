@@ -40,6 +40,9 @@
           (keep (fn [{:keys [id element-fn-id]}]
                   (edge id element-fn-id :element-of nil))
                 fns)
+          (keep (fn [{:keys [id input-type-fn-id]}]
+                  (edge id input-type-fn-id :input-of nil))
+                fns)
           (keep (fn [{:keys [id return-type-fn-id]}]
                   (edge id return-type-fn-id :return-of nil))
                 fns)

@@ -204,13 +204,14 @@ function appendTypeUsagesSection(host, typeName) {
     // then binding-of, refinements, list-elements, return-types,
     // union/variant branches.
     const KIND_ORDER = ['slot-of', 'binding-of', 'base-of', 'element-of',
-                        'return-of', 'union-branch', 'variant-branch',
+                        'input-of', 'return-of', 'union-branch', 'variant-branch',
                         'parent-of', 'ref-of', 'resolver-of'];
     const KIND_LABEL = {
       'slot-of':         'slot',
       'binding-of':      'binding',
       'base-of':         'narrows',
       'element-of':      'element of list',
+      'input-of':        'input',
       'return-of':       'returns',
       'union-branch':    'union branch',
       'variant-branch': 'variant branch',

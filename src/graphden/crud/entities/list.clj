@@ -634,9 +634,9 @@
    ship the concealed `:parent-ids`. Roles stay those of the full rows
    (a hidden composed fn still reads `:composed`, as in every other light
    scope). The same env when nothing is hidden."
-  [env]
+  [ctx env]
   (let [base (:base env)
-        seen (apply-view-impl-filter base)]
+        seen (types-api/usage-graph ctx apply-view-impl-filter base)]
     (if (identical? seen base)
       env
       (let [parents-of (into {} (map (juxt :id :parent-ids)) (:fns seen))
@@ -650,7 +650,7 @@
 (defn filter-env
   "Shared graph projections over the current viewer's visible composition."
   [ctx]
-  (concealed-list-env (graph-list-env ctx (:storage ctx))))
+  (concealed-list-env ctx (graph-list-env ctx (:storage ctx))))
 
 
 (defn- list-scope-subtree

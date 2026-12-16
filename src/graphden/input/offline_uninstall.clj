@@ -3,6 +3,7 @@
   (:require
     [graphden.input.compile :as compile]
     [graphden.input.offline-input-changes :as changes]
+    [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-revisions :as revisions]
@@ -112,3 +113,74 @@
                plan
                (throw error))))
       plan)))
+
+
+(def ^:private removal (registry :remove-package-pin-from-row))
+(def ^:private action (registry :_uninstall-do))
+(def ^:private lookup (registry :remove-package-pin))
+
+
+(defn- lift-pin
+  [pin supplied inner outer]
+  (let [via (:scope-path outer)
+        prefix (when (seq via) (pop via))]
+    (prove! (and (seq prefix)
+                 (= ["projection" [] [pin] [pin] false]
+                    (mapv inner [:expression-kind :projection-scope-path :projection-path :target-path :value-present]))
+                 (= ["projection" [] [supplied] [pin] false]
+                    (mapv outer [:expression-kind :projection-scope-path :projection-path :target-path :value-present]))
+                 (= [(peek via)] (:scope-path inner))))
+    {:drop [inner] :moves [{:move [outer (assoc outer :scope-path prefix)]}]}))
+
+
+(defn- row-inputs
+  [idx graph uses archived trusted]
+  (let [pin (paths/slot idx lookup "pin-row")
+        request (paths/slot idx (ids/fn-id "web.ring-adapter" :ring-request) "request")
+        supplied (paths/slot idx handler "pin-row")
+        writer (fn [id field]
+                 (dissoc (one (filter #(and (= [field] (:projection-path %))
+                                           (or (= id lookup)
+                                               (some (fn [edge] (= action (get-in idx [:by-id edge :ref-fn-id])))
+                                                     (:scope-path %)))) (get-in idx [:bindings id])))
+                         :author-id :author-label))
+        inner (writer lookup pin)
+        outer (writer handler supplied)
+        addresses (fn [id]
+                    (let [a (:analysis (compile/compile-stored (view/collect-frozen id idx) id trusted))
+                          links (into {} (map (juxt :from :source)) (:projections a))]
+                      (prove! (= :checked (:status a)))
+                      (fn [label]
+                        (let [reads (archived #(:readers (routes/supplied-reader-ownership graph id label)))
+                              [[owner via] target] (one (set (map #(paths/terminal links uses id %) reads)))]
+                          (prove! (= id owner))
+                          [via target]))))
+        act (addresses action)
+        [via target :as req] (act :request)
+        member (fn [id field position rows]
+                 (let [input (get-in idx [:fns id :input-type-fn-id])]
+                   {:member {:fn-id input :slot-id field :position position :id (ids/fn-slot-id input field)}
+                    :rows rows}))]
+    (prove! (and (= [removal] (get-in idx [:fns action :parent-ids]))
+                 (= [removal] (get-in idx [:fns lookup :parent-ids]))
+                 (= action (get-in idx [:by-id (last (butlast (:scope-path outer))) :ref-fn-id]))
+                 (= (registry :_unpin-id) (get-in idx [:by-id (one (:scope-path inner)) :ref-fn-id]))
+                 (= ((addresses removal) :pin-row) (act :pin-row) [(:scope-path inner) [pin]])
+                 (= (registry :_uninstall-pkg-name) (get-in idx [:by-id (first via) :ref-fn-id]))
+                 (= ["request" (ids/fn-id "web.ring-adapter" :ring-request-shape)]
+                    (mapv (get-in idx [:fields request]) [:name :type-fn-id])
+                    (mapv (get-in idx [:fields (one target)]) [:name :type-fn-id]))))
+    [(assoc (lift-pin pin supplied inner outer)
+            :callers [lookup handler (registry :api-packages-uninstall)]
+            :changes [(member removal pin 3 [(paths/project removal pin [(:scope-path inner) [pin]])])
+                      (member action pin 3 [])
+                      (member action request 4 [(paths/project action request req)])])]))
+
+
+(defn replay-row
+  "Share the exact pin with the inherited removal and forward the handler's selected row."
+  [source plan history original trusted]
+  (mounted/replay source plan history original trusted
+                  {:operations {removal true action true}
+                   :labels {removal [:pkg-name :pin-row] action [:pin-row :request]}
+                   :version-kind :uninstall-row-version :observe-at row-inputs}))

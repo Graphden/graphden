@@ -1623,6 +1623,19 @@
     (is (= :lazy-sequence-abi-required (rejection-code #(runtimes base (ids/fn-id "core.concurrency" :do)))))))
 
 
+(deftest sealed-steps-check-the-keys-of-a-dynamic-map
+  (let [source (vec (concat (declarations "packages/core/concurrency/fns.edn" #{:do})
+                            (declarations "packages/core/collections/fns.edn" #{:pairs->map})
+                            [{:namespace "fixture" :name :finish-map :parent :do
+                              :return-type [:map :keyword :any]
+                              :args {:steps {:append [:pairs->map] :closed true}}}]))
+        root (ids/fn-id "fixture" :finish-map)
+        invoke (:canonical (runtimes source root))]
+    (is (= {:k 5} (invoke {:steps {:item-0 {:entries [[:k 5]]}}})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match"
+                          (invoke {:steps {:item-0 {:entries [["k" 5]]}}})))))
+
+
 (deftest ordinary-numeric-list-remains-open-at-invocation
   (let [prefix {:namespace "fixture" :name :difference-prefix :parent :sub :args {:nums [20 3]}}
         suffix {:namespace "fixture" :name :difference-complete :parent :difference-prefix

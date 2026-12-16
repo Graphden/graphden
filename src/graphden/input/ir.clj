@@ -2274,8 +2274,15 @@
     (if (seq consumers)
       (let [reads (into #{} (keep :source) (vals expressions))]
         (reduce (fn [selected scope]
-                  (let [chain (or (when-let [child (lazy-list/delayed-producer analysis expressions scopes scope reads)]
-                                    [[child false]])
+                  (let [child (lazy-list/delayed-producer analysis expressions scopes scope reads)
+                        checked (when-not child (lazy-list/checked-map-steps analysis expressions scopes scope reads))
+                        selected (if checked
+                                   (let [validate (validator/build [:map :keyword :any])
+                                         impl (get-in selected [scope :impl])]
+                                     (assoc-in selected [scope :impl] (fn [args ctx] (validate (impl args ctx)))))
+                                   selected)
+                        chain (or (when-let [producer (or child checked)]
+                                    [[producer false]])
                                   (lazy-list/delayed-cond-continuations analysis expressions scopes scope reads)
                                   (reject! :lazy-sequence-abi-required {:scope scope}))]
                     (reduce (fn [current [child delayed-tail?]]

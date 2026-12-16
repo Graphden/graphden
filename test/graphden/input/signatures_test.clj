@@ -314,3 +314,28 @@
            (visible (dissoc completed ::signatures/inference-view))))
     (is (= updated (get-in (#'signatures/frozen-view ctx completed root-use native-entry)
                            [:by-id root-use])))))
+
+
+(deftest optional-writer-index-reads-current-modes-and-forwarded-addresses
+  (let [[owner arg other] (repeatedly 3 random-uuid)
+        root [owner []]
+        binding-id (ids/binding-id owner arg)
+        field [arg]
+        child [owner [binding-id]]
+        sibling [owner [other]]
+        from [root [other]]
+        graph {:root-scope root
+               :graphden.input.surface/dependency-indices {from 0}
+               :dependencies [{:binding-id binding-id :from from :to child :mode :unresolved}]
+               :scopes {[] {:fn-id owner}
+                        [binding-id] {:bindings {[child field] {:reference {:mode :projection :source [root field]}}}}
+                        [other] {:bindings {[sibling field] {:reference {:mode :projection :source from}}}}}}
+        initial (signatures/with-inference-view {} graph)
+        resolved (assoc-in initial [:dependencies 0 :mode] :value)
+        check #'signatures/optional-writer-scope?]
+    (doseq [scope [child sibling]]
+      (is (not (check initial scope field)))
+      (is (check resolved scope field))
+      (is (= (check resolved scope field) (check (dissoc resolved ::signatures/inference-view) scope field))))
+    (is (not (check resolved root field)))
+    (is (not (check (assoc-in resolved [:dependencies 0 :binding-id] other) sibling field)))))

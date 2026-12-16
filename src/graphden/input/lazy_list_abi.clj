@@ -89,10 +89,10 @@
              (and closed? last-type (not= :any last-type) (types/subtype? last-type return-type))))))
 
 
-(defn delayed-producer
+(defn- producer
   "Return the checked producer scope only if delayed elements are private
    to this native consumer. Its optional or literal tail carries ordinary values."
-  [analysis expressions scopes consumer reads]
+  [analysis expressions scopes consumer reads check-map?]
   (let [native (get scopes consumer)
         {:keys [field name]} (list-consumer native)
         address [consumer [field]]
@@ -106,10 +106,30 @@
                (not (contains? reads address)) (not (contains? reads [consumer []]))
                (fn? (:compile-delayed-list producer)) (checked-scope? analysis child producer)
                (generated-operands? field producer edge tail)
-               (if (= :do name)
-                 (steps-covered? analysis child producer tail return-type)
-                 (results-covered? expressions edge producer tail return-type)))
+               (cond
+                 check-map?
+                 (let [last-step (peek (get-in producer [:generated-list :operands]))]
+                   (and (= :do name)
+                        (= [:map :keyword :any] return-type)
+                        (= [:map :any :any]
+                           (get-in analysis [:scopes (second child) :signature :resolved-bindings last-step :type]))
+                        (= {:op :literal :value []} (select-keys tail [:op :value]))
+                        (steps-covered? analysis child producer tail :any)))
+                 (= :do name) (steps-covered? analysis child producer tail return-type)
+                 :else (results-covered? expressions edge producer tail return-type)))
       child)))
+
+
+(defn delayed-producer
+  "Check the consumer and the delayed sequence including its return type."
+  [analysis expressions scopes consumer reads]
+  (producer analysis expressions scopes consumer reads false))
+
+
+(defn checked-map-steps
+  "A sealed do whose final map still requires a keyword key check on return."
+  [analysis expressions scopes consumer reads]
+  (producer analysis expressions scopes consumer reads true))
 
 
 (defn delayed-cond-continuations

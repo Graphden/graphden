@@ -315,7 +315,9 @@
                                 [(use-id [owner path]) signature])))
                    (:scopes graph))]
     (assoc graph ::inference-view {:view (update view :by-id into uses)
-                                   :use-ids (set (keys uses))})))
+                                   :use-ids (set (keys uses))
+                                   :incoming (reduce-kv (fn [m i edge] (assoc m (:to edge) i))
+                                                        {} (:dependencies graph))})))
 
 
 (defn install-inferred-signature
@@ -491,16 +493,23 @@
 (defn- optional-writer-scope?
   [graph scope field]
   (let [[root use-path] scope
-        forwarded (get-in graph [:scopes use-path :bindings [scope field] :reference :source])]
+        forwarded (get-in graph [:scopes use-path :bindings [scope field] :reference :source])
+        incoming (get-in graph [::inference-view :incoming])
+        outgoing (::surface/dependency-indices graph)
+        ;; Each reference use has a distinct path. Modes change during
+        ;; inference, so read the current edge at the indexed offset.
+        candidates (if (and incoming outgoing)
+                     (keep #(get (:dependencies graph) %) [(incoming scope) (outgoing forwarded)])
+                     (:dependencies graph))]
     (some (fn [{:keys [from to mode binding-id]}]
-            (let [[_ path] to
-                  owner (get-in graph [:scopes (pop path) :fn-id])
-                  reads (get-in graph [:scopes path :bindings [to field]])]
-              (and (= :value mode) (= binding-id (ids/binding-id owner (first field)))
-                   (= :projection (get-in reads [:reference :mode]))
-                   (= [root (pop path)] (first (get-in reads [:reference :source])))
-                   (or (= scope to) (= forwarded from)))))
-          (:dependencies graph))))
+            (when (and (= :value mode) (or (= scope to) (= forwarded from)))
+              (let [[_ path] to
+                    owner (get-in graph [:scopes (pop path) :fn-id])
+                    reads (get-in graph [:scopes path :bindings [to field]])]
+                (and (= binding-id (ids/binding-id owner (first field)))
+                     (= :projection (get-in reads [:reference :mode]))
+                     (= [root (pop path)] (first (get-in reads [:reference :source])))))))
+          candidates)))
 
 
 (defn- optional-identity-input

@@ -124,11 +124,23 @@ building the artifact. Keep the receipt private.
 (stock/installation-digest receipt)
 ```
 
-When starting from a fresh approved source snapshot, use
-`(stock/prepare-installation source admission)` to produce both `:artifact`
-and `:receipt` in one pass. This entry point computes the complete plan
-itself. For an existing artifact, `installation-receipt` still recomputes
-the plan and compares it before issuing the receipt.
+For a fresh approved source snapshot, use
+`(stock/prepare-installation source admission)` to compute the artifact and
+receipt without writing. To apply the migration in the same pass, keep the
+source snapshot and backup, then run the following against stopped storage.
+
+```clojure
+(def installation (offline/install-stock! raw-storage source admission))
+(select-keys installation [:status :digest])
+(spit "/private/graphden-stock.edn" (offline/encode (:receipt installation)) :encoding "UTF-8")
+```
+
+Save `:artifact` privately for recovery. The installer builds its own plan,
+checks the database fingerprint under the writer lock and validates the
+result before committing. Repeating the call with the original snapshot
+and admission returns `:already-applied` if the database still matches the
+target. When supplied an existing artifact, `offline/apply!` and
+`stock/installation-receipt` each independently regenerate and compare the plan.
 
 Set `GRAPHDEN_STOCK_RECEIPT` to that local file path and pin the returned
 digest independently in `GRAPHDEN_STOCK_DIGEST`. Both dev and prod check

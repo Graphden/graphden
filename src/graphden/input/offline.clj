@@ -142,6 +142,7 @@
     [graphden.input.offline-view-save :as view-save]
     [graphden.input.offline-version-resolution :as version-resolution]
     [graphden.input.offline-whole-export :as whole-export]
+    [graphden.input.stock-catalog :as stock]
     [graphden.packages.loader :as loader]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
@@ -659,11 +660,8 @@
                     {:type :input/stale-snapshot}))))
 
 
-(defn apply!
-  "Apply one checked artifact atomically. Exact target retries are no-ops.
-   All preconditions run under the ordinary global semantic writer lock."
+(defn- apply-generated!
   [storage {:keys [plan target-fingerprint] :as migration-artifact}]
-  (check-artifact! migration-artifact)
   (binding [access/*offline?* true]
     (writer/with-write [storage :fn]
                        (let [current (migration/fingerprint (snapshot storage))]
@@ -678,6 +676,24 @@
                                    (input-storage/validate-view! (input-storage/read-view storage (:id branch))))))
                              (assert-fingerprint! target-fingerprint (migration/fingerprint (snapshot storage)))
                              {:status :applied}))))))
+
+
+(defn apply!
+  "Apply one checked artifact atomically. Exact target retries are no-ops.
+   The writer rechecks the storage fingerprint under its global lock."
+  [storage migration-artifact]
+  (check-artifact! migration-artifact)
+  (apply-generated! storage migration-artifact))
+
+
+(defn install-stock!
+  "Build and install an approved snapshot in one pass. Only the internally
+   generated plan reaches the writer. Keep the returned artifact for recovery
+   and the receipt and its independent digest for subsequent boots."
+  [storage source admission]
+  (let [{:keys [artifact receipt] :as installation} (stock/prepare-installation source admission)
+        digest (stock/installation-digest receipt)]
+    (assoc installation :digest digest :status (:status (apply-generated! storage artifact)))))
 
 
 (defn restore!

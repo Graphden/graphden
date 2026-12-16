@@ -116,7 +116,10 @@
                     (is (= :stock-main-branch-mismatch
                            (try (stock-catalog/from-checked-artifact artifact (assoc admission :branch-id (random-uuid)))
                                 (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
-                    (is (= {:status :applied} (offline/apply! base artifact)))
+                    (is (= {:artifact artifact :receipt receipt
+                            :digest (:expected-digest boot) :status :applied}
+                           (offline/install-stock! base original admission)))
+                    (is (= {:status :already-applied} (offline/apply! base artifact)))
                     (is (= alias (:slot-id (sp/read-entity storage :fn-slot member))))
                     (let [reopened (vs/->VersionedStorage base branch)
                           config (assoc boot :storage reopened)

@@ -5,6 +5,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-types :as offline-types]
     [graphden.input.persisted-type :as persisted]
@@ -191,5 +192,36 @@
               (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                 plan
                 (throw error))))
+          plan))
+      plan)))
+
+
+(defn- verified-input?
+  [idx graph original trusted]
+  (let [rows (original #(public-rows graph idx))
+        field (get-in idx [:fields dependencies])]
+    (and (= 9 (count rows))
+         (= (set (get-in graph [:children-by-fn owner]))
+            (set (map #(ids/fn-id "app.registry" %) [:_inst-i-missing :_pkgv-missing])))
+         (= "dependencies" (:name field))
+         (every? #(= % (select-keys (get-in idx [:by-id (:id %)]) (keys %))) rows)
+         (let [a (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted))]
+           (and (= :checked (:status a)) (not-any? (comp seq :external-captures val) (:closures a))
+                (= [[:dependencies [[owner []] [dependencies]]]]
+                   (mapv (juxt :name :address) (get-in a [:public-input :root :fields]))))))))
+
+
+(defn verify-input
+  "Confirm the archived dependency argument after both inheriting operations have been restored."
+  [source plan {:keys [births graph cuts]} original trusted]
+  (let [pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))
+        birth (get births owner)]
+    (if (and graph birth (contains? cuts birth) (= 1 (count (:branch source))) (pending owner)
+             (not-any? pending (get-in (graph birth) [:children-by-fn owner])))
+      (let [at (revisions/structured-target-at source plan)]
+        (if (every? #(verified-input? (ordinary/index-target (at %) {}) (graph %) original trusted)
+                    (subseq cuts >= birth))
+          (update plan :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn owner]
+                                                            ((juxt :code :entity :id) e))) %))
           plan))
       plan)))

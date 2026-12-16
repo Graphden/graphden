@@ -5,6 +5,10 @@
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-input-changes :as changes]
+    [graphden.input.offline-public-aliases :as public]
+    [graphden.input.offline-reader-paths :refer [one prove!]]
+    [graphden.input.offline-shared-readers :as shared]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-positional-callbacks :as positional]
     [graphden.input.offline-revisions :as revisions]
@@ -263,7 +267,7 @@
 
 
 (defn- restore-panel-request
-  [{:keys [source trusted history with-original]} plan cuts target-at]
+  [{:keys [source trusted history with-original request-type]} plan cuts target-at]
   (let [index (ordinary/index-target (target-at (last cuts)) {})
         analysis (analyze index panel-bundle trusted)
         input (get-in index [:fns panel-bundle :input-type-fn-id])
@@ -278,7 +282,7 @@
                (with-original #(every? (fn [cut]
                                          (= leaves (panel-request-sites (graphs cut) index lists)))
                                        cuts)))
-      (let [field {:id panel-request :name "request" :type-fn-id (ids/primitive-fn-id :any) :required false}
+      (let [field {:id panel-request :name "request" :type-fn-id (or request-type (ids/primitive-fn-id :any)) :required false}
             rows (mapv (fn [[[_ scope] [slot]]]
                          (projection :archived-panel-export-request-reader panel-bundle scope slot [] panel-request))
                        (sort leaves))]
@@ -365,3 +369,75 @@
             plan
             (throw error)))))
     plan))
+
+
+(def ^:private handler (ids/fn-id "app.registry" :_pkg-publish-panel-handler))
+(def ^:private route (ids/fn-id "app.registry" :api-packages-panel-publish))
+(def ^:private request (ids/slot-id handler :request))
+(def ^:private ring (ids/fn-id "web.ring-adapter" :ring-request-shape))
+
+
+(defn- handler-rows
+  [idx graph lists]
+  (let [rows (for [r (get-in idx [:bindings handler])
+                   [n edge] (map-indexed vector (:scope-path r))
+                   :when (= panel-bundle (get-in idx [:by-id edge :ref-fn-id]))]
+               [(subvec (:scope-path r) 0 (inc n)) (dissoc r :author-id :author-label)])
+        via (one (set (map first rows)))
+        copies (sort-by :id (map second rows))
+        targets (set (map #(vector [panel-bundle (subvec (:scope-path %) (count via))] (:target-path %)) copies))]
+    (prove! (and (= 3 (count copies) (count targets))
+                 (= targets (panel-request-sites graph idx lists))
+                 (= ["request"] (get-in idx [:fns handler :lambda-params]))
+                 (= "ring-request-shape" (get-in idx [:fns ring :name]))
+                 (= [(get-in idx [:fns handler :input-type-fn-id])]
+                    (for [[input members] (:members idx) m members :when (= request (:slot-id m))] input))
+                 (every? #(= ["projection" [] [request] false]
+                             (mapv % [:expression-kind :projection-scope-path :projection-path :value-present])) copies)))
+    [via copies]))
+
+
+(defn- complete-panel
+  [source plan {:keys [births graph latest cuts] :as history} original trusted]
+  (let [birth (one (set (map births [handler route export panel-bundle])))
+        active (subseq cuts >= birth)
+        prior (revisions/structured-target-at source plan)
+        idx (ordinary/index-target source plan)
+        lists (list-uses source idx)
+        [via [first-row & others :as copies] :as edits] (original #(handler-rows idx (graph latest) lists))
+        ids (set (map :id copies))
+        shape (fn [slot]
+                (prove! (= ["request" (ids/primitive-fn-id :any) false] (mapv slot [:name :type-fn-id :required])))
+                (assoc slot :type-fn-id ring))
+        moved (-> plan
+                  (shared/prune others)
+                  (public/relocate [first-row (assoc first-row :scope-path via :target-path [panel-request])])
+                  (update-in [:additions :slot] changes/revise :id request shape))
+        context {:source source :trusted trusted :history history :with-original original :request-type ring}
+        complete (preserve-export-alias context moved active prior)]
+    (prove! (and (contains? cuts birth) complete (not-any? (comp ids :id) (:binding source))
+                 (not-any? #(some ids (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
+    (let [after (revisions/structured-target-at source complete)]
+      (doseq [cut active]
+        (let [current (ordinary/index-target (after cut) {})
+              before (ordinary/index-target (prior cut) {})]
+          (prove! (= edits (original #(handler-rows before (graph cut) lists))))
+          (doseq [[id labels] [[handler [:body :request]] [route []]]]
+            (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
+              (prove! (and (= :checked (:status a)) (= labels (mapv :name (get-in a [:public-input :root :fields]))))))))))
+    (update complete :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn panel-bundle]
+                                                          ((juxt :code :entity :id) e))) %))))
+
+
+(defn replay-panel
+  "Complete export after the panel handler has acquired its original request projections."
+  [source plan history original trusted]
+  (let [pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))]
+    (if (and (:graph history) (= 1 (count (:branch source))) (every? pending [export panel-bundle]))
+      (try (complete-panel source plan history original trusted)
+           (catch clojure.lang.ExceptionInfo error
+             (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
+                              "input" "types" "compile"} (some-> error ex-data :type namespace))
+               plan
+               (throw error))))
+      plan)))

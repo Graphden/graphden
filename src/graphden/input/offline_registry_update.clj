@@ -2,10 +2,15 @@
   "Replay the original materialization, pin and receipt readers of Registry updates."
   (:require
     [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-html-page :as projections]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-types :as domains]
+    [graphden.input.offline-verified-aliases :as aliases]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]))
 
@@ -210,4 +215,52 @@
         (if (every? some? receipts)
           (install-projection-groups base (target base) receipts)
           base))
+      plan)))
+
+
+(def ^:private materialized (registry :package-version-materialized?))
+(def ^:private definitions (ids/slot-id materialized :fns))
+(def ^:private inheritors #{(registry :_inst-i-materialized?) (registry :_upd-materialized?)})
+
+
+(defn- list-policy
+  [plan fields]
+  (let [{:keys [canonical? type membership row]} (fields definitions)
+        physical (ids/primitive-fn-id :sequence)
+        owners (for [{:keys [fn-id slot-id]} (get-in plan [:additions :fn-slot]) :when (= definitions slot-id)]
+                 (get-in plan [:mapping :input-types fn-id]))]
+    (when (and canonical? (= type [:list :jsonb]) (= physical (:type-fn-id row))
+               (= materialized (:fn-id membership)) (= definitions (:id row) (:slot-id membership))
+               (= 3 (count owners)) (= (conj inheritors materialized) (set owners)))
+      {definitions {:type type :physical physical :declared-input? true}})))
+
+
+(defn verify-materialization
+  "Keep the declared list type on all three memberships, retaining the two writers' own annotations."
+  [source plan {:keys [births cuts graph latest]} original trusted fields]
+  (let [birth (get births materialized)
+        pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))
+        policy (when (and graph birth (contains? cuts birth) (= 1 (count (:branch source)))
+                          (pending materialized) (not-any? pending inheritors))
+                 (list-policy plan fields))]
+    (if policy
+      (let [candidate (domains/attach-aliases plan policy {:fields-only? true :merge-receipts? true})
+            target (revisions/structured-target-at source candidate)
+            members (aliases/aliases (graph latest) materialized)
+            lists (scoped/list-uses source (:by-id (ordinary/index-target source plan))
+                                    (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                    (get-in source [:branch 0 :id]))
+            valid? (fn [cut]
+                     (let [g (graph cut)
+                           idx (ordinary/index-target (target cut) {})]
+                       (and (= inheritors (set (get-in g [:children-by-fn materialized])))
+                            (= 3 (count members))
+                            (aliases/verified? idx g lists materialized members #{} original trusted)
+                            (every? (fn [id]
+                                      (= :checked (get-in (compile/compile-stored (view/collect-frozen id idx) id trusted)
+                                                          [:analysis :status]))) inheritors))))]
+        (if (every? valid? (subseq cuts >= birth))
+          (update candidate :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn materialized]
+                                                                 ((juxt :code :entity :id) e))) %))
+          plan))
       plan)))

@@ -14,6 +14,7 @@
     [graphden.packages.loaded :as loaded]
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
+    [graphden.packages.owned :as owned]
     [graphden.packages.sync :as sync]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig]))
@@ -46,8 +47,12 @@
                     {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
   (let [receipt (artifact-edn/read-one (io/reader (io/file path) :encoding "UTF-8"))
         catalog (stock-catalog/installed-catalog receipt digest (mapv :name (:packages packages))
-                                                 (vs/current-branch-id storage))]
-    (assoc (sync/prepare-base-fns-from-packages! packages) :stock-catalog catalog)))
+                                                 (vs/current-branch-id storage))
+        prepared (sync/prepare-base-fns-from-packages! packages)]
+    ;; Anonymous functions and generated descriptors have no package name
+    ;; entry. Their identities come from the verified installer receipt.
+    (owned/record-owned-ids! (map :id (:fn catalog)))
+    (assoc prepared :stock-catalog catalog)))
 
 
 (defmethod ig/init-key :exec/base-fns

@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.input.stock-catalog :as stock]
+    [graphden.packages.owned :as owned]
     [graphden.packages.sync :as sync]
     [graphden.system.init.exec]
     [graphden.system.init.packages]
@@ -20,10 +21,12 @@
         config {:storage (vs/->VersionedStorage nil branch) :packages {:packages [{:name "core"}]}
                 :stock-receipt (.getPath file) :stock-digest (stock/installation-digest receipt)}
         calls (atom [])
+        owners (atom #{})
         unexpected (fn [& _] (throw (AssertionError. "Unexpected graph write")))]
     (try
       (spit file (pr-str receipt))
-      (with-redefs [sync/register-base-fns-from-packages! unexpected
+      (with-redefs [owned/record-owned-ids! #(swap! owners into %)
+                    sync/register-base-fns-from-packages! unexpected
                     sync/sync-fn-entities-from-packages! unexpected
                     sync/prepare-base-fns-from-packages! (fn [packages]
                                                           (swap! calls conj packages)
@@ -36,10 +39,12 @@
                          (assoc-in config [:packages :packages 0 :name] "other")]]
           (is (thrown? clojure.lang.ExceptionInfo (ig/init-key :exec/base-fns invalid))))
         (is (empty? @calls))
+        (is (empty? @owners))
         (let [prepared (ig/init-key :exec/base-fns config)
               opts (assoc config :base-fns prepared)]
           (is (= (:fn catalog) (ig/init-key :exec/fn-entities opts)))
           (is (= [(:packages config)] @calls))
+          (is (= #{(get-in catalog [:fn 0 :id])} @owners))
           (let [ctx (ig/init-key :exec/context opts)]
             (try
               (is (some? (:stock-source ctx)))

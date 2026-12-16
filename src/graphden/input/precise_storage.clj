@@ -127,6 +127,30 @@
                                                      (rename/nil-default-supported? context type))}]))))) rows))))
 
 
+(defn- inherited-aliases
+  "A pure rename inherits its source domain even when the physical FK erased it."
+  [{:keys [definition-by-id records-of]} owner declared]
+  (let [definition (get definition-by-id owner)
+        aliases (filter (fn [[field spec]]
+                          (and (simple-keyword? field) (map? spec) (= #{:as} (set (keys spec)))
+                               (simple-keyword? (:as spec)) (not= field (:as spec))))
+                        (:args definition))]
+    (when (seq aliases)
+      (let [rows (group-by :id (records-of definition))]
+        (keep (fn [[field {:keys [as]}]]
+                (let [id (ids/slot-id owner as)
+                      [row & more] (rows id)
+                      [member & others] (rows (ids/fn-slot-id owner id))
+                      {:keys [original-row type module-name]} (get declared (:source-slot-id row))]
+                  (when (and original-row (empty? more) (empty? others)
+                             (= [:slot (name as)] ((juxt :kind :name) row))
+                             (= [:fn-slot owner id] ((juxt :kind :fn-id :slot-id) member))
+                             (= (name field) (:name original-row))
+                             (= (:type-fn-id original-row) (:type-fn-id row)))
+                    [id {:source-owner owner :module-name module-name :type type
+                         :original-row row :original-membership member}]))) aliases)))))
+
+
 (defn adapt
   "Only the generated input-type Fn's versioned constraint changes. The
    original slot and membership rows, IDs, FKs and hashes remain unchanged."
@@ -138,7 +162,8 @@
                                             (into [] (comp (filter #(= (:id owner) (:fn-id %)))
                                                            (map (juxt :id identity))) (:fn-slot records))))) ordered)
         declared (into {} (mapcat #(original-fields environment (get-in % [:owner :id]))) ordered)
-        originals (merge declared (into {} (mapcat #(historical-fields environment (get-in % [:owner :id]))) ordered))
+        originals (merge declared (into {} (inherited-aliases environment (:fn-id declaration) declared))
+                         (into {} (mapcat #(historical-fields environment (get-in % [:owner :id]))) ordered))
         plans (into {} (keep (fn [{:keys [id type type-id]}]
                                (when-let [{old-type :type :keys [original-row module-name] :as proof} (get originals id)]
                                  (when-not (and (= (:type-fn-id original-row) type-id)

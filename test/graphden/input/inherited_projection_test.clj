@@ -75,7 +75,11 @@
                                                                    (assoc :expression-kind "value" :value-present true :value false)))]
                                  [:inherited-terminal (assoc-in view [:bindings (:id left) :terminal] true)]
                                  [:incompatible-source (assoc-in view [:fields item :type-fn-id] text-type)]]]
-            (is (= (if (= k :inherited-terminal) :terminal-seal :occupied) (:code (bad candidate))) (name k))))
+            (is (= (case k
+                     :inherited-terminal :terminal-seal
+                     :incompatible-source :field-type-receipt-mismatch
+                     :occupied)
+                   (:code (bad candidate))) (name k))))
         (doseq [[args expected] [[{} [nil nil]] [{:item true} [true true]]
                                  [{:item true :data nil} [true nil]] [{:item true :data false} [true false]]
                                  [{:item false :data true} [false true]] [{:data true} [nil true]]]]

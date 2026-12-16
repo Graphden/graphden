@@ -7,8 +7,9 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-input-changes :as changes]
     [graphden.input.offline-public-aliases :as public]
-    [graphden.input.offline-reader-paths :refer [one prove!]]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-shared-readers :as shared]
+    [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-positional-callbacks :as positional]
     [graphden.input.offline-revisions :as revisions]
@@ -440,4 +441,82 @@
                               "input" "types" "compile"} (some-> error ex-data :type namespace))
                plan
                (throw error))))
+      plan)))
+
+
+(def ^:private filters (set (map #(ids/fn-id "app.registry" %) [:_xn-secrets :_xn-stripped])))
+
+
+(defn- filter-inputs
+  "The apparent fn-defs input is a bound reference. Only its nested root reads remain open."
+  [idx graph uses original trusted owner]
+  (let [a (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted))
+        alias (one (aliases/aliases graph owner))
+        field (get-in graph [:slot-map (:slot-id alias)])
+        row (paths/local-row idx owner (paths/slot idx owner "fn-defs"))
+        target (one (:target-path row))
+        trace (original #(one (paths/original-reads graph (assoc row :target-path [(:slot-id alias)]))))
+        [via address] (scoped/replay-address uses [(:uses trace) [(:slot-id trace)]])
+        relay (one (filter #(= [[owner []] [target]] (:source %)) (:projections a)))
+        [[id path] _] (:from relay)
+        link (get-in idx [:by-id (peek path)])
+        reads (open-addresses a)]
+    (prove! (and (= :checked (:status a)) (= owner id)
+                 (empty? (original #(:accepted (surface/surface-names owner graph))))
+                 (= (ids/fn-id "app.registry" :_xn-export-defs) (:ref-fn-id row))
+                 (= via (butlast path) (:scope-path link))
+                 (= address (:target-path link) [(:source-slot-id field)]
+                    [(get-in idx [:fields target :source-slot-id])])
+                 (seq reads) (every? (fn [[[i edges] _]] (and (= i owner) (= (:id row) (first edges)))) reads)))
+    {:member (:id alias) :reads (set (map (fn [[[_ edges] slots]] [edges slots]) reads))}))
+
+
+(defn- covered-sites?
+  [expected sites paths]
+  (and (seq sites)
+       (every? (fn [prefix]
+                 (let [n (count prefix)
+                       local (for [[via slots] paths :when (and (<= n (count via)) (= prefix (subvec via 0 n)))]
+                               [(subvec via n) slots])]
+                   (and (= (count local) (count expected)) (= expected (set local)))))
+               sites)))
+
+
+(defn- filter-members
+  [idx graph uses original trusted]
+  (let [a (:analysis (compile/compile-stored (view/collect-frozen export idx) export trusted))
+        links (into {} (map (juxt :from :source)) (:projections a))
+        readers (original #(:readers (routes/supplied-reader-ownership graph export :root)))
+        paths (map #(scoped/replay-address uses [(:uses %) [(:slot-id %)]]) readers)]
+    (prove! (and (= :checked (:status a))
+                 (= [:root] (mapv :name (get-in a [:public-input :root :fields])))
+                 (every? #(= [[export []] [root-field]] (paths/terminal links uses export %)) readers)))
+    (set (for [owner filters
+               :let [{:keys [member reads]} (filter-inputs idx graph uses original trusted owner)
+                     sites (for [[via scope] (:scopes a) :when (= owner (:fn-id scope))] via)]]
+           (do (prove! (covered-sites? reads sites paths))
+               member)))))
+
+
+(defn verify-filters
+  "Verify each inherited definition source and every namespace selector reached by export."
+  [source plan {:keys [graph cuts births]} original trusted]
+  (let [pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))]
+    (if (and graph (= 1 (count (:branch source))) (every? pending filters) (not (pending export)))
+      (try
+        (let [birth (one (set (map births (conj filters export))))
+              target (revisions/structured-target-at source plan)
+              uses (list-uses source (ordinary/index-target source plan))]
+          (prove! (contains? cuts birth))
+          (let [members (one (set (for [cut (subseq cuts >= birth)]
+                                    (filter-members (ordinary/index-target (target cut) {}) (graph cut) uses original trusted))))]
+            (-> plan
+                (update-in [:mapping :proved-rename-memberships] into members)
+                (update :exceptions #(filterv (fn [e] (not (and (= :rename-projection-required (:code e))
+                                                                (filters (:id e))))) %)))))
+        (catch clojure.lang.ExceptionInfo error
+          (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
+                           "input" "types" "compile"} (some-> error ex-data :type namespace))
+            plan
+            (throw error))))
       plan)))

@@ -95,7 +95,8 @@
     (assoc edits :names names :rows rows :members (set (map :id members)))))
 
 
-(defn- prune
+(defn prune
+  "Remove verified redundant projections, including their versions and origins."
   [plan rows]
   (let [ids (set (map :id rows))
         origins (get-in plan [:mapping :binding-origins])

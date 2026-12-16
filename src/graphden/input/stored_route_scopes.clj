@@ -150,16 +150,16 @@
 (def ^:private command-roots
   (into #{(ids/fn-id "app.editor" :_inheritance-intent-command)}
         (concat (map #(ids/fn-id "app.routes" %) [:api-inheritance-preview :api-inheritance-apply])
-                (map #(ids/fn-id "app.inheritance" %) [:parse-inheritance-command :_inheritance-command
+                (map #(ids/fn-id "app.inheritance" %) [:parse-inheritance-command :_inheritance-command :_inheritance-apply
                                                        :_inheritance-preview-handler :_inheritance-apply-handler]))))
 
 
-(defn- command-partitions
+(defn command-partitions
   "The single-command parser occurs once directly and six times as the
    batch mapper. Preserve the normal bound for each occurrence and for
    the containing command. A changed graph cannot add more partitions."
   [{:keys [fns bindings]} owner]
-  (when (and (command-roots owner) (owned/owned-fn-id? owner) (owned/owned-fn-id? single-command)
+  (when (and (command-roots owner)
              (= ["body"] (get-in fns [single-command :lambda-params])))
     (let [rows (group-by :fn-id (filter #(= "ref" (:expression-kind %)) (vals bindings)))
           budget (volatile! 4096)
@@ -274,5 +274,8 @@
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types"} (some-> error ex-data :type namespace))
           (throw error))))
-    (or (crud-partitions ctx owner) (command-partitions ctx owner) (owned-cleanup-partitions ctx owner)
+    (or (crud-partitions ctx owner)
+        (when (and (command-roots owner) (owned/owned-fn-id? owner) (owned/owned-fn-id? single-command))
+          (command-partitions ctx owner))
+        (owned-cleanup-partitions ctx owner)
         (owned-filter-partitions ctx owner))))

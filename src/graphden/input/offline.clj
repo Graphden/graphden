@@ -17,6 +17,7 @@
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-stylesheet :as stylesheet]
+    [graphden.input.offline-command-inputs :as command-inputs]
     [graphden.input.offline-component-inputs :as component-inputs]
     [graphden.input.offline-cdn-script :as cdn-script]
     [graphden.input.offline-delete-guards :as delete-guards]
@@ -476,10 +477,11 @@
                          ordered (verified-aliases/replay-order source shared original with-schema trusted)
                          writes (parsed-writes/replay source ordered original with-schema trusted)
                          pages (public-aliases/replay-pages source writes original with-schema trusted)
-                         search (positional-callbacks/verify-search source pages original with-schema trusted)]
+                         search (positional-callbacks/verify-search source pages original with-schema trusted)
+                         commands (command-inputs/replay source search original with-schema trusted)]
                      ;; Sort keys can read materialized service rows. Check them after
                      ;; the staged native result and list domains are installed.
-                     (with-schema (fn [] (ordinary-captures/replay-sort-captures source search original trusted)))))
+                     (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

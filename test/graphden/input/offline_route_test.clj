@@ -35,6 +35,24 @@
     [path (set (keys methods)) (mapv (fn [request] @(future (handler request))) [nil false {:unrelated false}])]))
 
 
+(deftest generated-owners-require-an-exact-public-source
+  (let [[branch owner generated] (repeatedly 3 random-uuid)
+        artifact {:source {:branch [{:id branch}] :fn [{:id owner}]}
+                  :plan {:additions {:fn [{:id generated}]}}}
+        admission {:branch-id branch :owner-ids #{owner} :include-generated-owners? true}
+        owners #'stock-catalog/installation-owners]
+    (is (= #{owner generated} (owners artifact admission)))
+    (is (= #{owner} (owners artifact (dissoc admission :include-generated-owners?))))
+    (doseq [changed [(update-in artifact [:source :branch] conj {:id (random-uuid)})
+                     (assoc-in artifact [:source :fn 0 :org-id] (random-uuid))
+                     (assoc-in artifact [:plan :additions :fn 0 :org-id] (random-uuid))
+                     (assoc-in artifact [:plan :additions :fn 0 :id] owner)
+                     (assoc-in artifact [:plan :additions :fn 0 :id] nil)]]
+      (is (= :stock-installation-mismatch
+             (try (owners changed admission)
+                  (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
 (deftest original-get-route-migrates-its-stored-handler
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             registry/*per-org-rich-override* (atom {})
@@ -99,6 +117,8 @@
                         owners (into #{} (map :id) (concat (:fn original) (get-in plan [:additions :fn])))
                         admission {:source-fingerprint (migration/fingerprint original)
                                    :package-names ["core" "app-base"] :branch-id branch :owner-ids owners}
+                        fresh (assoc admission :include-generated-owners? true
+                                               :owner-ids (into #{} (map :id) (:fn original)))
                         receipt (stock-catalog/installation-receipt (offline/decode (offline/encode artifact)) admission)
                         boot {:receipt (offline/decode (offline/encode receipt))
                               :expected-digest (stock-catalog/installation-digest receipt)
@@ -106,6 +126,11 @@
                         catalog (:catalog receipt)]
                     (is (= {:artifact artifact :receipt receipt}
                            (stock-catalog/prepare-installation original admission)))
+                    (is (= {:artifact artifact :receipt receipt}
+                           (stock-catalog/prepare-installation original fresh)))
+                    (is (= :stock-installation-mismatch
+                           (try (stock-catalog/prepare-installation original (update fresh :owner-ids disj root))
+                                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))
                     (is (= :stock-installation-mismatch
                            (try (stock-catalog/prepare-installation original (assoc admission :source-fingerprint "changed"))
                                 (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))

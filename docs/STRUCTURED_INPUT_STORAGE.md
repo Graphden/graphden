@@ -124,6 +124,25 @@ building the artifact. Keep the receipt private.
 (stock/installation-digest receipt)
 ```
 
+For a clean, single-branch package installation, the installer may approve
+all source function UUIDs and the declarations generated from that exact
+snapshot in one pass. Use this only when every function in the approved
+source belongs to the installation. Keep the approved UUIDs and fingerprint
+independent of the database being checked.
+
+```clojure
+(def admission {:source-fingerprint approved-fingerprint
+                :package-names ordered-package-names
+                :branch-id approved-main-branch
+                :owner-ids approved-source-ids
+                :include-generated-owners? true})
+```
+
+This mode rejects missing or extra source owners, private functions, multiple
+branches and ID collisions. For a database that also contains user functions,
+omit the flag and provide the exact approved target package UUIDs, including
+generated declarations.
+
 For a fresh approved source snapshot, use
 `(stock/prepare-installation source admission)` to compute the artifact and
 receipt without writing. To apply the migration in the same pass, keep the

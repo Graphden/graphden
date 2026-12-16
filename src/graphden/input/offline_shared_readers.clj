@@ -1,0 +1,179 @@
+(ns graphden.input.offline-shared-readers
+  "Lift direct aliases to their common declaration, preserving mounted overrides."
+  (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.callback-map :as callback]
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
+    [graphden.input.offline-input-changes :as changes]
+    [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.offline-public-aliases :as public]
+    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-request-aliases :as request]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-verified-aliases :as aliases]
+    [graphden.input.read-view :as view]
+    [graphden.input.source-env-routes :as routes]
+    [graphden.versioning.storage.input :as inputs]))
+
+
+(def ^:private address (juxt (juxt :fn-id :scope-path) :target-path))
+
+
+(defn- direct
+  [idx graph owner {:keys [slot-id fn-id]}]
+  (let [{:keys [name source-slot-id]} (get-in idx [:fields slot-id])
+        {:keys [uses callbacks item-id] :as site}
+        (one (:readers (routes/supplied-reader-ownership graph owner (keyword name))))]
+    (prove! (and (= owner fn-id) (= slot-id (paths/slot idx owner name))
+                 (= source-slot-id (:slot-id site)) (uuid? source-slot-id)
+                 (empty? callbacks) (nil? item-id) (= 1 (count uses))
+                 (get-in idx [:by-id (first uses) :ref-fn-id])))
+    (assoc (paths/project owner slot-id [uses [source-slot-id]])
+           :id (migration/derived-id :forwarded-field owner uses source-slot-id))))
+
+
+(defn- matches-at
+  [idx owner via path]
+  (filter #(= [[owner via] path] (address %)) (get-in idx [:bindings owner])))
+
+
+(defn- claim
+  [idx {:keys [fn-id scope-path target-path id ref-fn-id]} via port]
+  (let [decl (get-in idx [:fns fn-id])
+        [_ _ _ locals prior] (one (callback/entries decl))
+        [_ preferred secondary fallback] (one (filter #(= (str id) (first %)) (get-in decl [:constraint 2])))
+        [offset field] fallback
+        writer (one (matches-at idx (get-in idx [:by-id (first via) :ref-fn-id])
+                                (subvec via 1) (:projection-path port)))]
+    (prove! (and (callback/packed? decl) (locals id) (= (:id port) (get prior id (:id port)))
+                 (= callback/selector-id ref-fn-id)
+                 (= id (migration/derived-id :callback-envelope-lookup fn-id scope-path target-path))
+                 (= ["uuid" (str (one target-path))] preferred) (nil? secondary)
+                 (= 1 offset) (= 2 (count fallback)) (uuid? (parse-uuid field))
+                 (callback/exact-projection-fallback? [] [(parse-uuid field)] writer)))
+    [:claim [fn-id id (:id port)]]))
+
+
+(defn- override
+  [idx {:keys [fn-id projection-path projection-scope-path] :as row} via port]
+  (if (:ref-fn-id row)
+    (claim idx row via port)
+    (let [prior (matches-at idx fn-id via (:projection-path port))]
+      (prove! (and (< (count projection-scope-path) (count via))
+                   (= projection-scope-path (subvec via 0 (count projection-scope-path)))
+                   (callback/exact-projection-fallback? projection-scope-path projection-path row)))
+      (if (seq prior)
+        (do (prove! (callback/exact-projection-fallback? projection-scope-path projection-path (one prior)))
+            [:drop (dissoc row :author-id :author-label)])
+        [:move [row (assoc row :scope-path via :target-path (:projection-path port))]]))))
+
+
+(defn- proposal
+  [idx graph family owner]
+  (let [members (aliases/aliases graph owner)
+        rows (mapv #(direct idx graph owner %) (sort-by :id members))
+        ports (into {} (map (juxt (juxt :scope-path :target-path) identity)) rows)
+        names (into {} (map #(vector % (:names (surface/surface-names % graph)))) family)
+        duplicates (for [child (disj family owner)
+                         row (get-in idx [:bindings child])
+                         :let [port (ports [(:scope-path row) (:target-path row)])]
+                         :when port]
+                     (do (prove! (callback/exact-projection-fallback? [] (:projection-path port) row))
+                         [:drop (dissoc row :author-id :author-label)]))
+        mounted (for [row (vals (:by-id idx))
+                      :let [scope (:scope-path row) n (- (count scope) 2)]
+                      :when (and (<= 0 n) (family (get-in idx [:by-id (nth scope n) :ref-fn-id])))
+                      :let [via (subvec scope 0 (inc n))
+                            port (ports [(subvec scope (inc n)) (:target-path row)])]
+                      :when port]
+                  (override idx (dissoc row :author-id :author-label) via port))
+        edits (reduce (fn [m [k v]] (update m k (fnil conj #{}) v)) {} (concat duplicates mounted))]
+    (prove! (and (= (count rows) (count ports))
+                 (= (set (names owner)) (set (map #(keyword (get-in idx [:fields (:slot-id %) :name])) members)))
+                 (every? #(every? (aliases/aliases graph %) members) family)))
+    (assoc edits :names names :rows rows :members (set (map :id members)))))
+
+
+(defn- prune
+  [plan rows]
+  (let [ids (set (map :id rows))
+        origins (get-in plan [:mapping :binding-origins])
+        remove-rows (fn [key copies]
+                      (let [found (filter #(ids (key %)) copies)]
+                        (prove! (and (= (count ids) (count found)) (= ids (set (map key found)))
+                                     (every? #(nil? (:deleted-at %)) found)))
+                        (filterv #(not (ids (key %))) copies)))]
+    (prove! (every? #(= (:id %) (origins (address %))) rows))
+    (-> plan
+        (update-in [:additions :input-binding] (partial remove-rows :id))
+        (update-in [:additions :input-binding-version] (partial remove-rows :input-binding-id))
+        (update-in [:mapping :binding-origins] #(reduce dissoc % (map address rows))))))
+
+
+(defn- install
+  [source plan idx owner {:keys [drop move claim rows]}]
+  (let [edited (set (concat (map :id drop) (map (comp :id first) move)))]
+    (prove! (and (= (count edited) (+ (count drop) (count move)))
+                 (not-any? (comp edited :id) (:binding source))
+                 (not-any? #(some edited (concat (:scope-path %) (:projection-scope-path %))) (vals (:by-id idx)))))
+    (reduce (fn [p [id reader dest]]
+              (let [attach (partial request/attach {reader dest})]
+                (-> p
+                    (update-in [:changes :fn] changes/revise :id id attach)
+                    (update-in [:changes :fn-version] changes/revise :fn-id id attach))))
+            (changes/install source (reduce public/relocate (prune plan drop) move) idx
+                             [{:rows rows}] [owner] :shared-reader-version)
+            claim)))
+
+
+(defn- restore
+  [source plan {:keys [births latest graph cuts]} original trusted family owner]
+  (let [idx (ordinary/index-target source plan)
+        observe (fn [index cut] (original #(proposal index (graph cut) family owner)))
+        {:keys [members names rows drop move claim] :as edits} (observe idx latest)
+        birth (one (set (map births (concat family (map :fn-id drop) (map (comp :fn-id first) move) (map first claim)))))
+        candidate (install source plan idx owner edits)
+        before (revisions/structured-target-at source plan)
+        after (revisions/structured-target-at source candidate)]
+    (prove! (contains? cuts birth))
+    (doseq [cut (subseq cuts >= birth)]
+      (let [current (ordinary/index-target (after cut) {})]
+        (prove! (= edits (observe (ordinary/index-target (before cut) {}) cut)))
+        (doseq [row (concat rows (map second move))]
+          (let [stored (get-in current [:by-id (:id row)])]
+            (prove! (= row (select-keys stored (keys row))))
+            (inputs/validate-row! (assoc current :bindings (:by-id current)) stored)))
+        (prove! (not-any? (comp (:by-id current) :id) drop))
+        (doseq [id family]
+          (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
+            (prove! (and (= :checked (:status a))
+                         (= (names id) (mapv :name (get-in a [:public-input :root :fields])))))))))
+    (-> candidate
+        (update-in [:mapping :proved-rename-memberships] (fnil into #{}) members)
+        (update :exceptions #(filterv (fn [{:keys [code id]}]
+                                        (not (and (= :rename-projection-required code) (family id)))) %)))))
+
+
+(defn replay
+  [source plan {:keys [graph latest] :as history} original trusted]
+  (if (and graph (= 1 (count (:branch source))))
+    (let [g (graph latest)
+          children (:children-by-fn g)
+          pending (set (keep #(when (= :rename-projection-required (:code %)) (:id %)) (:exceptions plan)))]
+      (reduce (fn [p owner]
+                (let [family (conj (set (children owner)) owner)
+                      members (aliases/aliases g owner)]
+                  (if (and (seq (children owner)) (every? pending family)
+                           (< 1 (count members)) (every? #(= owner (:fn-id %)) members)
+                           (every? #(and (empty? (children %)) (= [owner] (get-in g [:fn-map % :parent-ids])))
+                                   (children owner)))
+                    (try (restore source p history original trusted family owner)
+                         (catch clojure.lang.ExceptionInfo error
+                           (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
+                                            "input" "types" "compile"} (some-> error ex-data :type namespace))
+                             p
+                             (throw error))))
+                    p)))
+              plan (sort pending)))
+    plan))

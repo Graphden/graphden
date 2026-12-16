@@ -95,6 +95,7 @@
     [graphden.input.offline-server-handlers :as server-handlers]
     [graphden.input.offline-service-indexes :as service-indexes]
     [graphden.input.offline-service-popover :as service-popover]
+    [graphden.input.offline-shared-readers :as shared-readers]
     [graphden.input.offline-test-selection :as test-selection]
     [graphden.input.offline-test-results :as test-results]
     [graphden.input.offline-theme-create :as theme-create]
@@ -469,8 +470,9 @@
                          uninstalled (uninstall/replay source filtered original with-schema trusted)
                          preview (preview-route/replay source uninstalled original with-schema trusted
                                                        (get-in packages [:base-fn-defs :_callback-envelope-value]))
-                         public (public-aliases/replay source preview original with-schema trusted)]
-                     (request-aliases/replay source public original with-schema trusted)))
+                         public (public-aliases/replay source preview original with-schema trusted)
+                         requests (request-aliases/replay source public original with-schema trusted)]
+                     (shared-readers/replay source requests original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

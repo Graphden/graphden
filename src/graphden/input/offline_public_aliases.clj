@@ -114,7 +114,8 @@
           {} (vals (:by-id idx))))
 
 
-(defn- relocate
+(defn relocate
+  "Move a binding and its version together, retaining the archived origin."
   [plan [prior moved]]
   (let [id (:id prior)
         address (juxt (juxt :fn-id :scope-path) :target-path)

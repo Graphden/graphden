@@ -66,7 +66,8 @@
               [owner mapped])))))
 
 
-(defn- attach
+(defn attach
+  "Add exact callback claims and verify that the declaration retained them."
   [claims row]
   (let [result (callback/with-forwarding-claims row claims)
         [_ _ _ _ forwarding] (one (callback/entries result))]

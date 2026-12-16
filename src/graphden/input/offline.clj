@@ -418,8 +418,9 @@
                          themes (theme-create/replay source commands original with-schema trusted)
                          aliases (verified-aliases/replay source themes original with-schema trusted)
                          requests (request-relays/replay source aliases original with-schema trusted)
-                         direct (ordinary-captures/replay-direct-captures source requests original with-schema trusted)]
-                     (queue/replay source direct original with-schema trusted)))
+                         direct (ordinary-captures/replay-direct-captures source requests original with-schema trusted)
+                         queues (queue/replay source direct original with-schema trusted)]
+                     (reference-owners/replay-inherited-targets source queues original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

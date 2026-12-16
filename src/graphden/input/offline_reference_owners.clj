@@ -7,7 +7,10 @@
    [graphden.input.migration :as migration]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-ordinary-captures :as ordinary]
-   [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-reader-paths :as paths]
+    [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
+    [graphden.input.offline-verified-aliases :as verified]
    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
@@ -300,3 +303,74 @@
                 (when (every? (partial checked-target? (ordinary/index-target source typed) trusted) index-owners)
                   typed))))))
       plan))
+
+
+(defn- inherited-target
+  [{:keys [index original stamps history list-uses]} owner]
+  (let [[parent & more] (get-in original [:fn-map owner :parent-ids])
+        [alias & others] (seq (verified/aliases original owner))
+        field (:slot-id alias)
+        source (get-in index [:fields field :source-slot-id])
+        row (get-in original [:binding-by-fn-slot [owner source]])
+        emitted (get-in index [:by-id (:id row)])
+        stamp (when row (ordinary/archived-writer-stamp stamps row))]
+    (when (and (index-owners parent) (empty? more) (empty? others) (= owner (:fn-id alias))
+               (empty? (get-in original [:children-by-fn owner])) stamp
+               (= "target-fn-id" (get-in index [:fields source :name]))
+               (= "fn-id" (get-in index [:fields field :name]))
+               (= (:type-override-fn-id row) (get-in index [:fields field :type-fn-id]) (:type-override-fn-id emitted))
+               (= [owner [] [source] false nil nil]
+                  (mapv emitted [:fn-id :scope-path :target-path :value-present :ref-fn-id :expression-kind])))
+      (let [observed (stable-readers history stamp
+                                     (fn [g]
+                                       (let [sites (target-readers g owner)]
+                                         (when (and (= sites (target-readers g parent))
+                                                    (= #{alias} (verified/aliases g owner))
+                                                    (= [parent] (get-in g [:fn-map owner :parent-ids])))
+                                           sites))))
+            installed (into #{} (for [r (get-in index [:bindings parent])
+                                      :when (and (= "projection" (:expression-kind r)) (= [] (:projection-scope-path r))
+                                                 (= [source] (:projection-path r)))]
+                                  [(:scope-path r) (:target-path r)]))]
+        (when (and (seq observed)
+                   (= installed (into #{} (map #(paths/alias-source index (read-address list-uses %))) observed)))
+          {:owner owner :writer (:id row) :stamp stamp :membership (:id alias)
+           :projection (query-projection :archived-query-alias owner source [[] [field]])})))))
+
+
+(defn replay-inherited-targets
+  "An inherited reverse query can retain its original public target name
+   even when a child declares another local name for that same input."
+  [source plan {:keys [cuts] :as history} with-original trusted]
+  (let [pending (group-by :code (:exceptions plan))
+        owners (into #{} (map :id) (:rename-projection-required pending))
+        writers (into #{} (map :id) (:cross-reference-input pending))
+        ids (sort (into #{} (keep #(when (and (writers (:id %)) (owners (:fn-id %))) (:fn-id %))) (:binding source)))]
+    (or
+      (when (seq ids)
+        (try
+          (when-let [{:keys [index] :as data} (query-source source plan history)]
+            (let [claims (with-original #(into [] (keep (partial inherited-target data)) ids))
+                  candidate (reduce (fn [p {:keys [stamp projection]}]
+                                      (ordinary/append-archived-projection p index stamp projection)) plan claims)]
+              (when (seq claims)
+                (let [after (revisions/structured-target-at source candidate)
+                      solved (into #{} (mapcat (fn [{:keys [owner writer]}]
+                                                 [[:rename-projection-required owner] [:cross-reference-input writer]])) claims)]
+                  (when (and (every? #(contains? cuts (get-in % [:stamp :change-revision])) claims)
+                             (every? (fn [cut]
+                                       (let [active (filter #(<= (get-in % [:stamp :change-revision]) cut) claims)]
+                                         (or (empty? active)
+                                             (let [idx (ordinary/index-target (after cut) {})]
+                                               (every? (fn [{:keys [owner projection]}]
+                                                         (and (= projection (dissoc (get-in idx [:by-id (:id projection)]) :author-id :author-label))
+                                                              (checked-target? idx trusted owner))) active)))))
+                                     cuts))
+                    (-> candidate
+                        (update-in [:mapping :proved-rename-memberships] (fnil into #{}) (map :membership claims))
+                        (update :exceptions #(filterv (fn [e] (not (solved ((juxt :code :id) e)))) %))))))))
+          (catch clojure.lang.ExceptionInfo error
+            (when-not (or (= ::paths/unsupported (:type (ex-data error)))
+                          (= "graphden.input.source-env-routes" (some-> error ex-data :type namespace)))
+              (throw error)))))
+      plan)))

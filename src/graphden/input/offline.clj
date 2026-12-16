@@ -105,6 +105,7 @@
     [graphden.input.offline-transport :as transport]
     [graphden.input.offline-try-captures :as try-captures]
     [graphden.input.offline-type-picker :as type-picker]
+    [graphden.input.offline-typed-aliases :as typed-aliases]
     [graphden.input.offline-types :as types]
     [graphden.input.offline-ui-operation-inputs :as ui-operation-inputs]
     [graphden.input.offline-ui-operation-results :as ui-operation-results]
@@ -482,8 +483,9 @@
                          commands (command-inputs/replay source search original with-schema trusted)
                          ;; Sort keys can read materialized service rows. Check them after
                          ;; the staged native result and list domains are installed.
-                         sorted (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))]
-                     (service-calls/replay source sorted original with-schema trusted)))
+                         sorted (with-schema (fn [] (ordinary-captures/replay-sort-captures source commands original trusted)))
+                         services (service-calls/replay source sorted original with-schema trusted)]
+                     (typed-aliases/replay source services original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

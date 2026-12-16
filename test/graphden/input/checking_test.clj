@@ -4,6 +4,7 @@
     [graphden.input.checking :as checking]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
+    [graphden.types.check :as check]
     [graphden.types.core :as types]))
 
 
@@ -231,3 +232,17 @@
                      (assoc-in node [:bindings [scope alias]] {:expression {:kind :value}})
                      (assoc-in node [:signature-source :root-entry :effects] #{:process})]]
       (is (= changed (prepare [] changed))))))
+
+
+(deftest projected-record-arm-needs-validation-at-the-selected-reader
+  (let [left {:open :bool}
+        right {:query :text}
+        request {:expression {:kind :projection} :expected left :actual [:union left right]
+                 :substitution {'unchanged :text}}]
+    (is (= {:status :deferred :reason :runtime-type-obligation :substitution {'unchanged :text}}
+           (check/check-input-binding request)))
+    (doseq [bad [(assoc request :expression {:kind :ref})
+                 (assoc request :actual [:union :null left])
+                 (assoc request :actual [:union left {:items [:list :text]}])
+                 (assoc request :expected {:other :int})]]
+      (is (thrown? clojure.lang.ExceptionInfo (check/check-input-binding bad))))))

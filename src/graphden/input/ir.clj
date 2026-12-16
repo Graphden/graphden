@@ -2213,6 +2213,20 @@
         scopes))
 
 
+(defn- projected-union-arm?
+  "Only follow transparent reads back to a supplied whole value. Keep the
+   arm validator at the selected consumer, without forcing a sibling branch."
+  [expressions address expected]
+  (when (types/record-type? expected)
+    (loop [at address seen #{}]
+      (let [{:keys [op type source]} (expressions at)]
+        (case op
+          :read (when (and (= expected type) (not (seen at)))
+                  (recur source (conj seen at)))
+          :supplied (validator/record-union-arm? expected type)
+          false)))))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
@@ -2242,6 +2256,11 @@
                         (contains? (:container-obligations plan) address))
                 (reject! :conflicting-runtime-obligations {:address address}))
               (cond
+                (and (or (= [:value-type :field-read] [kind trigger])
+                         (= [:container-type :container-materialization] [kind trigger]))
+                     (empty? additional-types) (projected-union-arm? expressions address expected-type))
+                (assoc-in plan [:value-obligations address] [expected-type])
+
                 (and (= [:value-type :field-read] [kind trigger]) (contains? unconsumed address))
                 plan
 

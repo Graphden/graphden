@@ -59,6 +59,17 @@
       (and (types/union-type? t) (seq (types/union-members t)) (every? shallow-type? (types/union-members t)))))
 
 
+(defn record-union-arm?
+  "A reader may demand a specific shallow record from a supplied union.
+   Its read still needs a validator, even for an exact member."
+  [expected actual]
+  (and (types/record-type? expected) (types/union-type? actual)
+       (let [arms (types/union-members actual)]
+         (and (< 1 (count arms)) (some #(= expected %) arms)
+              (every? #(and (types/record-type? %) (seq %)
+                            (every? #{:keyword :text :bool :int :float :numeric :uuid} (vals %))) arms)))))
+
+
 (defn- compile-elements
   [t path seen]
   (let [element (second t)

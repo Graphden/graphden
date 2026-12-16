@@ -671,8 +671,11 @@
    Gradual acceptance and unproved refinements remain explicit deferred
    evidence. Error data omits literal payloads."
   [{:keys [address expected actual expression substitution outer-parameter-binder]}]
-  (if (nil? actual)
-    {:status :deferred :reason :missing-actual-type :substitution substitution}
+  (cond
+    (nil? actual) {:status :deferred :reason :missing-actual-type :substitution substitution}
+    (and (= :projection (:kind expression)) (validator/record-union-arm? expected actual))
+    {:status :deferred :reason :runtime-type-obligation :substitution (or substitution {})}
+    :else
     (let [expected (or (jsonb-binding-target expected actual) (map-binding-target expected actual))
           b-form (when (= :value (:kind expression)) {:value (:value expression)})]
       (try

@@ -2693,3 +2693,24 @@
       (is (nil? (check {:name "A" :items ["invalid"]} declared)))
       (is (nil? (check {:name "A" :items []} (assoc declared :name :int))))
       (is (nil? (check {:name "A" :items []} (assoc declared :items :text)))))))
+
+
+(deftest projected-union-checks-the-consumer-and-refuses-other-origins
+  (let [left {:open :bool}
+        right {:query :text}
+        scope [(random-uuid) []]
+        [source hop target] (repeatedly 3 #(vector scope [(random-uuid)]))
+        expressions {source {:op :supplied :type [:union left right]}
+                     hop {:op :read :type left :source source}
+                     target {:op :read :type left :source hop}}
+        obligation {:kind :container-type :trigger :container-materialization
+                    :expected-type left :address target}
+        plan (#'ir/read-obligations {:obligations [obligation]} expressions {} {})]
+    (is (= {target [left]} (:value-obligations plan)))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (validator/validate! (get-in plan [:value-obligations target 0]) {:query "q"})))
+    (doseq [invalid [(assoc-in expressions [source :op] :invoke)
+                     (assoc-in expressions [hop :type] right)
+                     (assoc-in expressions [hop :source] target)
+                     (assoc-in expressions [source :type] [:union left :null])]]
+      (is (not (#'ir/projected-union-arm? invalid target left))))))

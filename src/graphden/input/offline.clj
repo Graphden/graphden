@@ -29,6 +29,7 @@
     [graphden.input.offline-filter-predicates :as filter-predicates]
     [graphden.input.offline-form-branch :as form-branch]
     [graphden.input.offline-form-captures :as form-captures]
+    [graphden.input.offline-form-render :as form-render]
     [graphden.input.offline-form-resolver-replay :as form-resolver]
     [graphden.input.offline-formatted-writes :as formatted-writes]
     [graphden.input.offline-forward :as forward]
@@ -519,8 +520,9 @@
                          results (execution-results/replay source forms original with-schema trusted)
                          branches (form-branch/replay source results original with-schema trusted)
                          items (inheritance-command/verify-item source branches original with-schema trusted)
-                         approvals (approval-report/replay source items original with-schema trusted)]
-                     (namespace-filter/replay source approvals original with-schema trusted)))
+                         approvals (approval-report/replay source items original with-schema trusted)
+                         filtered-ns (namespace-filter/replay source approvals original with-schema trusted)]
+                     (form-render/replay source filtered-ns original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

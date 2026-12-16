@@ -171,18 +171,28 @@
   (compile-stored-frame ctx owner trusted nil))
 
 
+(def ^:private form-owners
+  (conj (set (map #(ids/fn-id "app.forms" %) [:build-form :build-value-form :_value-form-control :value-form-handler]))
+        (ids/fn-id "app.routes" :api-value-form)))
+
+
+(defn prepare-form
+  "Share the checked bounds calculation for direct renderers and the mounted editor."
+  [frozen owner trusted]
+  (when (form-owners owner)
+    (value-program/prepare frozen owner trusted
+                           {:target (ids/fn-id "app.forms" :_control-bounds)
+                            :argument :type-expr
+                            :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
+                           compile-stored)))
+
+
 (defn compile-boot-stored
   "Compile a frozen graph with the native ABIs owned by this executor's boot."
   [base-implementations frozen owner]
   (let [trusted (stored/boot-native-roots base-implementations frozen)
         partitions (route-scopes/partitions frozen owner)
-        reused (when (contains? #{(ids/fn-id "app.routes" :api-value-form)
-                                  (ids/fn-id "app.forms" :value-form-handler)} owner)
-                 (value-program/prepare frozen owner trusted
-                                        {:target (ids/fn-id "app.forms" :_control-bounds)
-                                         :argument :type-expr
-                                         :returned (ids/fn-id "core.refinements" :nullable-keyword-map)}
-                                        compile-stored))
+        reused (prepare-form frozen owner trusted)
         prepared (or reused (inheritance-program/prepare frozen owner trusted compile-stored)
                      (request-program/prepare frozen owner trusted compile-stored-frame)
                      {:context frozen :trusted trusted})

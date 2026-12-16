@@ -42,6 +42,13 @@
         select (fn [context scope rows] (alias-reads/with-precedence context [owner scope] rows))
         unrelated (assoc (first local) :id (random-uuid))]
     (is (= [(second local)] (select ctx path local)))
+    (let [stored (fn [row]
+                   (reduce #(update %1 %2 (partial mapv str)) row
+                           [:scope-path :target-path :projection-scope-path :projection-path]))
+          sql (update ctx :bindings #(update-vals % stored))]
+      (is (= [(second local)] (select sql path local)))
+      (is (= local (select (assoc-in sql [:bindings (:id original) :target-path] [(str (random-uuid))])
+                           path local))))
     (is (= local (select ctx [leaf] local)))
     (is (= local (select (assoc-in ctx [:fns owner :constraint]
                                    (alias-reads/declaration {(:id replacement) (:id unrelated)}))

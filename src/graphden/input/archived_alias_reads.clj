@@ -26,7 +26,7 @@
 
 (defn- archived-projection?
   [{:keys [bindings]} path {:keys [id origin-fn-id origin-use-path target-path] :as actual}]
-  (let [{:keys [scope-path projection-path] :as original} (bindings id)]
+  (let [{:keys [scope-path projection-path] :as original} (some-> (bindings id) rows/normalize)]
     (and (uuid? id) (uuid? origin-fn-id) (vector? origin-use-path) (vector? scope-path)
          (= path (into origin-use-path scope-path))
          (= [id origin-fn-id "projection" false target-path]

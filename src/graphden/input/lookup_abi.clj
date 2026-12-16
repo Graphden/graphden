@@ -583,6 +583,28 @@
          (= :any (types/map-val dictionary)))))
 
 
+(defn extra-record-key
+  "A typed get-in can explicitly read an undeclared key of a wider record.
+   Recognize only the closed, single keyword path in its checked native ABI."
+  [analysis expressions scopes scope]
+  (let [{:keys [base-fn-id root-entry argument-paths]} (scopes scope)
+        operand [scope (:map argument-paths)]
+        record (:type (expressions operand))]
+    (when (and (= base-fn-id (ids/fn-id "core.collections" :get-in))
+               (= :map (:argument (collection-argument root-entry 'a)))
+               (domain/native? analysis scopes scope base-fn-id (:args root-entry) :any #{})
+               (types/record-type? record) (= :read (:op (expressions operand))))
+      (when-let [path (domain/value-scope analysis expressions [scope (:path argument-paths)])]
+        (let [{:keys [generated-list argument-paths]} (scopes path)
+              [item & others] (:operands generated-list)
+              key (expressions [path (get argument-paths item)])
+              tail (expressions [path (get argument-paths :tail)])]
+          (when (and (:append-only? generated-list) item (empty? others)
+                     (= :literal (:op key) (:op tail)) (= [] (:value tail))
+                     (simple-keyword? (:value key)) (not (contains? record (:value key))))
+            operand))))))
+
+
 (defn record-lookup-projection
   "Find the whole-record input projected through a local alias into a native lookup."
   [graph [scope path :as address]]

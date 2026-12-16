@@ -2131,6 +2131,21 @@
               (materialized-record/proof analysis expressions scopes (assoc obligation :address source))))))))
 
 
+(defn- projected-lookup-inputs
+  "A fully typed map projection can discharge every type obligation before
+   lowering. Preserve its wider supplied record for explicit get-in reads."
+  [analysis expressions scopes whole]
+  (into {}
+        (keep (fn [[scope {:keys [root-entry]}]]
+                (when (= :get-in (:name root-entry))
+                  (when-let [operand (lookup-abi/extra-record-key analysis expressions scopes scope)]
+                    (let [record (:type (expressions operand))
+                          source (exact-record-projection-origin analysis expressions operand record)]
+                      (when (and (whole source) (supplied-record? expressions source record))
+                        [source :keyword]))))))
+        scopes))
+
+
 (defn- read-obligations
   [analysis expressions scopes closures]
   (let [obligations (distinct (concat (:obligations analysis) (mapcat :obligations (vals (:scopes analysis)))))
@@ -2259,7 +2274,8 @@
                     (contains? whole source) (update-in [:whole-record-inputs source] #(or % :any))))))
             ;; Native callbacks supply computed record values. Preserve additional keys
             ;; under width subtyping while the declared leaves keep their own checks.
-            {:value-obligations {} :container-obligations {} :whole-record-inputs (zipmap callback-records (repeat :any))
+            {:value-obligations {} :container-obligations {} :whole-record-inputs (into (projected-lookup-inputs analysis expressions scopes whole)
+                                         (zipmap callback-records (repeat :any)))
              ::raw-ring/dictionary-carriers dictionary-carriers
              ::raw-ring/dictionary-selections dictionary-selections
              :host-input-domains (update-vals host-inputs :domain)}

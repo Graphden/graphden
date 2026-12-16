@@ -505,3 +505,33 @@
                      (assoc-in expressions [fallback :value] "other")
                      (dissoc expressions fallback)]]
       (is (nil? (check changed scopes marked))))))
+
+
+(deftest wider-record-requires-a-checked-path-to-an-extra-key
+  (let [[owner edge builder field tail] (repeatedly 5 random-uuid)
+        scope [owner []]
+        child [owner [edge]]
+        id (ids/fn-id "core.collections" :get-in)
+        signature {:namespace "core.collections" :name :get-in :fn-id id :effects #{} :return :any
+                   :args '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any}}
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys (:args signature)))
+        native {:root-entry signature :base-fn-id id :argument-paths paths}
+        path [scope (:path paths)]
+        operand [scope (:map paths)]
+        scopes {scope native child {:generated-list {:append-only? true :operands [:item-0]}
+                                    :argument-paths {:item-0 [field] :tail [tail]}}}
+        graph {:scopes {[] {:signature-source native
+                            :bindings {path {:expression {:kind :ref :fn-id builder} :binding-id edge
+                                             :reference {:mode :value}}}}
+                        [edge] {:fn-id builder}}}
+        expressions {operand {:op :read :type {:uri :text}}
+                     path {:op :invoke :target-id builder :binding-id edge :scope child}
+                     [child [field]] {:op :literal :value :path-params}
+                     [child [tail]] {:op :literal :value []}}
+        lookup #(lookup/extra-record-key graph % scopes scope)]
+    (is (= operand (lookup expressions)))
+    (is (nil? (lookup (assoc-in expressions [[child [field]] :value] :uri))))
+    (is (nil? (lookup (assoc-in expressions [[child [field]] :op] :supplied))))
+    (is (nil? (lookup (assoc-in expressions [[child [tail]] :value] [:id]))))
+    (is (nil? (lookup (assoc-in expressions [path :target-id] (random-uuid)))))
+    (is (nil? (lookup (assoc-in expressions [operand :op] :literal))))))

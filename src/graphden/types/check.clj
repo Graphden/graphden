@@ -2557,8 +2557,16 @@
     recorded))
 
 
+(defn- native-equality-variable
+  [{:keys [fn-id args return effects]}]
+  (when (and (= fn-id (ids/fn-id "core.logic" :equal?))
+             (= :bool return) (= #{} effects)
+             (types/type-var? (:a args)) (= (:a args) (:b args)))
+    (:a args)))
+
+
 (defn- equality-argument-order
-  [{:keys [fn-id args return effects]} bindings]
+  [variable bindings]
   (let [a (:a bindings)
         b (:b bindings)
         nullable-peer? (fn [wider narrower]
@@ -2567,9 +2575,7 @@
                                 (= #{:null primitive} (set (types/union-members (:type wider)))))))]
     ;; Bind the shared equality variable from the nullable operand before
     ;; checking its narrower peer. Different primitive domains still fail.
-    (if (and (= fn-id (ids/fn-id "core.logic" :equal?))
-             (= :bool return) (= #{} effects)
-             (types/type-var? (:a args)) (= (:a args) (:b args)))
+    (if variable
       (cond
         (nullable-peer? a b) (array-map :a a :b b)
         (nullable-peer? b a) (array-map :b b :a a)
@@ -2582,20 +2588,29 @@
   (when-not (= (set (keys (:args root-entry))) (set (keys bindings-info)))
     (throw (ex-info "Structured signature requires every implementation argument"
                     {:type :input/unresolved-contract :code :signature-argument-mismatch})))
-  (reduce-kv
-    (fn [{:keys [substitution] :as result} argument info]
-      (let [proof (check-input-binding
-                    {:address (:address info) :expected (get-in root-entry [:args argument])
-                     :actual (:type info) :substitution substitution
-                     :outer-parameter-binder (:outer-parameter-binder info)
-                     :expression (if (:value-present info)
-                                   {:kind :value :value (:value info)}
-                                   {:kind :type-fact})})]
-        (-> result (assoc :substitution (:substitution proof))
-            (assoc-in [:proofs argument]
-                      (assoc proof :address (:address info)
-                             :expected-type (types/resolve (:substitution proof) (get-in root-entry [:args argument])))))))
-    {:substitution {} :proofs {}} (equality-argument-order root-entry bindings-info)))
+  (let [variable (native-equality-variable root-entry)
+        ;; A lookup of a missing key can already have collapsed to :null.
+        ;; Check both actual facts against the same nullable literal domain.
+        nullable (when variable
+                   (some (fn [[a b]]
+                           (when (and (= :null (:type a)) (:ref a) (:value-present b)
+                                      (types/primitive? (:type b)) (not (#{:any :null} (:type b))))
+                             [:union :null (:type b)]))
+                         [(mapv bindings-info [:a :b]) (mapv bindings-info [:b :a])]))]
+    (reduce-kv
+      (fn [{:keys [substitution] :as result} argument info]
+        (let [proof (check-input-binding
+                      {:address (:address info) :expected (get-in root-entry [:args argument])
+                       :actual (:type info) :substitution substitution
+                       :outer-parameter-binder (:outer-parameter-binder info)
+                       :expression (if (:value-present info)
+                                     {:kind :value :value (:value info)}
+                                     {:kind :type-fact})})]
+          (-> result (assoc :substitution (:substitution proof))
+              (assoc-in [:proofs argument]
+                        (assoc proof :address (:address info)
+                               :expected-type (types/resolve (:substitution proof) (get-in root-entry [:args argument])))))))
+      {:substitution (if nullable {variable nullable} {}) :proofs {}} (equality-argument-order variable bindings-info))))
 
 
 (defn infer-input-signature

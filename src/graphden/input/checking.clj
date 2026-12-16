@@ -165,6 +165,12 @@
                  (not (types/type-any? #{variable} broad)))
         (cond
           (some #{narrow} (types/union-members broad)) [variable broad]
+          (and (= :null broad) (types/primitive? narrow) (not= :null narrow)
+               (= :ref (get-in by-mode [:value :expression :kind]))
+               (= :value (get-in by-mode [:literal :expression :kind]))
+               (native-equality? (get-in graph [:scopes (second scope)]))
+               (= variable (variables/type-in-scope scope 'a)))
+          [variable [:union :null narrow]]
           (and (= :numeric broad) (#{:int :float} narrow)
                (native-equality? (get-in graph [:scopes (second scope)]))
                (= variable (variables/type-in-scope scope 'a)))

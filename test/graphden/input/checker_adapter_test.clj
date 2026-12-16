@@ -381,3 +381,20 @@
                                     (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))
     (is (= :types/check-failed (try (check {:actual :int})
                                     (catch clojure.lang.ExceptionInfo error (:type (ex-data error))))))))
+
+
+(deftest native-equality-compares-a-missing-value-with-a-literal
+  (let [root (ids/fn-id "core.logic" :equal?)
+        lookup {:ref (random-uuid) :type :null}
+        flag {:value-present true :type :bool :value false}
+        infer (fn [id a b]
+                (check/infer-input-signature
+                  {:fn-id id
+                   :root-entry {:fn-id id :args '{:a shared :b shared} :return :bool :effects #{}}
+                   :bindings-info (array-map :a a :b b)
+                   :argument-effects {} :free-arguments []
+                   :signature-view {:by-id {} :by-name {}}}))]
+    (doseq [[a b] [[lookup flag] [flag lookup]]]
+      (is (= {'shared [:union :null :bool]} (:substitution (infer root a b)))))
+    (is (thrown? clojure.lang.ExceptionInfo (infer (random-uuid) lookup flag)))
+    (is (thrown? clojure.lang.ExceptionInfo (infer root (assoc lookup :type :text) flag)))))

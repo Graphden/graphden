@@ -134,3 +134,22 @@
                      (assoc-in node [:signature-source :root-entry :effects] #{:db})
                      (assoc-in node [:bindings other :reference :source] source)]]
       (is (= [:keyword :keyword :keyword] (run changed))))))
+
+
+(deftest null-reference-and-literal-share-a-nullable-domain-only-at-native-equality
+  (let [scope [(random-uuid) []]
+        id (ids/fn-id "core.logic" :equal?)
+        variable (variables/type-in-scope scope 'a)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:a :b])
+        abi {:base-fn-id id :argument-paths paths
+             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :args '{:a a :b a} :return :bool :effects #{}}}
+        graph {:scopes {[] {:signature-source abi :signature {:return :bool}}}}
+        literal {:address [scope (paths :a)] :expected-type variable :reference {:mode :literal :actual-type :bool}
+                 :expression {:kind :value :value false}}
+        lookup {:address [scope (paths :b)] :expected-type variable :reference {:mode :value :actual-type :null}
+                :expression {:kind :ref}}
+        solve #(#'checking/equality-union {variable :bool} %1 %2)]
+    (is (= [variable [:union :null :bool]] (solve [literal lookup] graph)))
+    (is (= [variable [:union :null :bool]] (solve [lookup literal] graph)))
+    (is (nil? (solve [literal lookup] (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)))))
+    (is (nil? (solve [literal (assoc-in lookup [:reference :actual-type] :text)] graph)))))

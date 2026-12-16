@@ -88,3 +88,34 @@
     (is (nil? (entry (assoc-in cells [opaque :type] :text))))
     (is (nil? (entry (assoc-in cells [typed :optional-native-read?] true))))
     (is (nil? (entry (assoc cells :alias {:op :read :source collection}))))))
+
+
+(deftest boolean-zipmap-column-needs-an-exact-unique-key-and-producer
+  (let [[owner writer item builder target] (repeatedly 5 random-uuid)
+        zip (ids/fn-id "core.collections" :zipmap)
+        root [owner []]
+        list-scope [owner [writer]]
+        keys-path [(ids/slot-id zip :keys)]
+        vals-path [(ids/slot-id zip :vals)]
+        key [root keys-path]
+        vals-address [root vals-path]
+        operand [list-scope [:item-0]]
+        reference (fn [id fn-id type] {:binding-id id :expression {:kind :ref :fn-id fn-id}
+                                 :reference {:mode :value :actual-type type}})
+        native {:base-fn-id zip :argument-paths {:keys keys-path :vals vals-path}
+                :root-entry {:fn-id zip :namespace "core.collections" :name :zipmap
+                             :args '{:keys [:list k] :vals [:list v]} :return '[:map k v] :effects #{}}}
+        scopes {root native list-scope {:argument-paths {:item-0 [:item-0]}
+                                        :generated-list {:operands [:item-0] :append-only? true :infer-return? true}}}
+        graph {:scopes {[] {:signature-source native :bindings {vals-address (reference writer builder [:list :bool])}}
+                        [writer] {:fn-id builder :bindings {operand (reference item target :bool)}}
+                        [writer item] {:fn-id target :signature {:return :bool}}}}
+        expressions {key {:op :literal :value [:flag]}
+                     vals-address {:op :invoke :binding-id writer :target-id builder :scope list-scope}
+                     operand {:op :invoke :binding-id item :target-id target :scope [owner [writer item]] :type :bool}}
+        proof #(#'hof/boolean-field? %1 %2 scopes root :flag)]
+    (is (proof graph expressions))
+    (is (not (proof graph (assoc-in expressions [key :value] [:other]))))
+    (is (not (proof graph (assoc-in expressions [key :value] [:flag :flag]))))
+    (is (not (proof graph (assoc-in expressions [operand :type] :any))))
+    (is (not (proof (assoc-in graph [:scopes [writer item] :signature :return] :any) expressions)))))

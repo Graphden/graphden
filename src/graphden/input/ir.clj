@@ -3143,7 +3143,8 @@
                                   (every? keyword? parameters) (= (count parameters) (count (set parameters))))
                      (reject! :unsupported-closure-scope {:address address}))
                    (when-not (and (= callable-type (:callable-type reference))
-                                  (reference/checked-closure-subtype? callable-type (or (types/set-predicate-signature type) type) positional-unary?))
+                                  (or (reference/checked-closure-subtype? callable-type (or (types/set-predicate-signature type) type) positional-unary?)
+                                      (hof/boolean-lookup? analysis expressions scopes address callable-type type)))
                      (reject! :unproved-closure-contract {:address address}))
                    (doseq [{:keys [from source role via] :as capture} captures]
                      (when-not (and (= :capture role) (= binding-id via)

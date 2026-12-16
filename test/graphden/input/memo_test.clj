@@ -422,3 +422,18 @@
     (is (not= (input-keys left-a)
               (get (memo/scope-keys (assoc-in model [:ir :value-obligations [right-a [:x]]] [:text])) right-a)))
     (is (not-any? realized? (vals (:cells model))))))
+
+
+(deftest inspector-detail-shares-only-whole-request-cells
+  (let [method (ids/fn-id "app.editor" :_partial-inspector-detail-handler)
+        handler [:method :handler]
+        plan {:expressions {handler {:target-id method}}
+              :closures {handler {:returned-route-method? true :parameters [:request]
+                                  :call-sites [{:address :uri :name :uri}
+                                               {:address :a :name :request}
+                                               {:address :b :name :request}
+                                               {:address :c :name :request :value-path [:body]}]}}}
+        anchors #(#'memo/method-request-anchors % method)]
+    (is (= {:a :a :b :a} (anchors plan)))
+    (is (empty? (anchors (assoc-in plan [:closures handler :parameters] [:arg]))))
+    (is (empty? (anchors (assoc-in plan [:closures handler :returned-route-method?] false))))))

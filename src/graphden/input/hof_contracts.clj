@@ -119,3 +119,55 @@
                                              [expected (assoc-in expected [1 :item] :sequence)]))]
                          (when-let [proof (when contracts (apply specialization analysis address contracts))]
                            [address proof]))))) (:closures analysis))))
+
+
+(defn- boolean-field?
+  [graph expressions scopes zipper key]
+  (let [id (ids/fn-id "core.collections" :zipmap)
+        literal (expressions [zipper [(ids/slot-id id :keys)]])
+        fields (:value literal)
+        values (domain/value-scope graph expressions [zipper [(ids/slot-id id :vals)]])
+        {:keys [argument-paths generated-list]} (scopes values)
+        operands (:operands generated-list)]
+    (when (and values (:infer-return? generated-list) (:append-only? generated-list)
+               (domain/native? graph scopes zipper id '{:keys [:list k] :vals [:list v]} '[:map k v] #{})
+               (= :literal (:op literal)) (vector? fields) (every? keyword? fields)
+               (= (count fields) (count operands) (count (set fields)))
+               (some #{key} fields))
+      (let [operand [values (argument-paths ((zipmap fields operands) key))]
+            producer (domain/value-scope graph expressions operand)]
+        (and producer
+             (= :bool (:type (expressions operand))
+                (get-in graph [:scopes (second values) :bindings operand :reference :actual-type])
+                (get-in graph [:scopes (second producer) :signature :return])))))))
+
+
+(defn boolean-lookup?
+  "Recover the result of a pure get predicate over vec(map(zipmap ...)).
+   Homogeneous dictionary inference loses the type of the selected column."
+  [graph expressions scopes [scope path :as address] actual expected]
+  (when (and (= [:fn {:item :any} :bool #{} :unknown] expected) (types/fn-type? actual)
+             (= :any (types/fn-ret actual))
+             (types/subtype? (assoc actual 2 :bool) expected)
+             (= [(ids/slot-id (ids/fn-id "core.hof" :filter) :pred)] path)
+             (domain/native? graph scopes scope (ids/fn-id "core.hof" :filter)
+                             '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]} '[:list a] #{}))
+    (let [predicate (:scope (expressions address))
+          argument (fn [s k] [s (get-in scopes [s :argument-paths k])])
+          reader (expressions (argument predicate :coll))
+          key (expressions (argument predicate :key))
+          fallback (expressions (argument predicate :default))
+          [site & extra] (get-in graph [:closures address :call-sites])
+          vector-scope (domain/value-scope graph expressions (argument scope :coll))
+          mapper (when vector-scope (domain/value-scope graph expressions (argument vector-scope :coll)))
+          callback (expressions (argument mapper :func))]
+      (and (domain/native? graph scopes predicate (ids/fn-id "core.collections" :get)
+                           '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+           (= :literal (:op key) (:op fallback)) (keyword? (:value key)) (boolean? (:value fallback))
+           (= :read (:op reader)) (empty? extra) (= [:item [] (:source reader)] ((juxt :parameter :value-path :target) site))
+           (= :supplied (:op (expressions (:source reader))))
+           (domain/native? graph scopes vector-scope (ids/fn-id "core.collections" :vec) '{:coll [:list a]} '[:list a] #{})
+           (domain/native? graph scopes mapper (ids/fn-id "core.hof" :map)
+                           '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]} '[:list b] #{})
+           (= :closure (:op callback))
+           (boolean-field? graph expressions scopes (:scope callback) (:value key))))))

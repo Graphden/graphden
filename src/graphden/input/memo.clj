@@ -101,6 +101,12 @@
 
 (def ^:private entity-read (ids/fn-id "web.crud" :get-entity))
 (def ^:private execution-read (ids/fn-id "app.execution" :_execution-read-facts))
+(def ^:private detail-method (ids/fn-id "app.editor" :_partial-inspector-detail-handler))
+(def ^:private free-arg-facts (ids/fn-id "web.crud" :_free-arg-facts))
+(def ^:private free-arg-result
+  {:entries [:list {:ext-name :keyword :slot-id :uuid :optional? :bool
+                    :captured? [:union :bool :null] :via [:union :null :uuid]}]
+   :via-names [:map :uuid [:union :null :text]]})
 (def ^:private overview-method (ids/fn-id "app.editor" :_partial-inspector-overview-handler))
 (def ^:private execution-method (ids/fn-id "app.editor" :_partial-execute-result-handler))
 (def ^:private history-method (ids/fn-id "app.editor" :_partial-execute-history-handler))
@@ -152,8 +158,12 @@
         (mapcat (fn [[address {:keys [call-sites parameters returned-route-method?]}]]
                   (when (and returned-route-method? (= [:request] parameters)
                              (= method (:target-id (expressions address)))
-                             (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites))
-                    (let [readers (sort (map :address call-sites))]
+                             (or (= method detail-method)
+                                 (every? #(and (= :request (:name %)) (empty? (:value-path %))) call-sites)))
+                    ;; The detail method also has individual Ring record leaves.
+                    ;; Only whole-request cells represent the same invocation.
+                    (let [readers (sort (keep #(when (and (= :request (:name %)) (empty? (:value-path %)))
+                                                 (:address %)) call-sites))]
                       (when-let [anchor (first readers)]
                         (map #(vector % anchor) readers))))))
         closures))
@@ -306,7 +316,9 @@
 (defn with-query-read-keys
   "Keep checked queries in the invocation that supplies their input."
   [{:keys [closures expressions scopes] :as plan} analysis]
-  (let [entity-anchors (merge (request-anchors closures)
+  (let [detail-anchors (when (= (ids/fn-id "app.routes" :partial-inspector-detail) (:fn-id analysis))
+                         (method-request-anchors plan detail-method))
+        entity-anchors (merge (request-anchors closures) detail-anchors
                               (when (= (ids/fn-id "app.routes" :partial-inspector-overview) (:fn-id analysis))
                                 (method-request-anchors plan overview-method)))
         execution-anchors (execution-request-anchors plan)
@@ -346,9 +358,14 @@
                                                                       {:fn-id [:union :null :uuid] :days :int}
                                                                       {:runs :int :failed :int :cancelled :int :duration-ms-sum :int}
                                                                       #{:db}))
-                                     id [scope (if stats? (:fn-id argument-paths) (:id argument-paths))]
+                                     facts? (and (seq detail-anchors)
+                                                 (list-domain/native? analysis scopes scope free-arg-facts
+                                                                      {:fn-id [:union :null :uuid]} free-arg-result #{:db}))
+                                     id [scope (if (or stats? facts?) (:fn-id argument-paths) (:id argument-paths))]
                                      days [scope (:days argument-paths)]
                                      anchors (cond
+                                               facts? detail-anchors
+
                                                (and stats? (= #{} (query-input-anchors plan history-anchors days)))
                                                history-anchors
 

@@ -18,6 +18,7 @@
     [graphden.input.offline-callback-frames :as frames]
     [graphden.input.offline-callback-maps :as callback-maps]
     [graphden.input.offline-candidate-effects :as candidate-effects]
+    [graphden.input.offline-catalog-rows :as catalog-rows]
     [graphden.input.offline-stylesheet :as stylesheet]
     [graphden.input.offline-command-inputs :as command-inputs]
     [graphden.input.offline-component-inputs :as component-inputs]
@@ -545,8 +546,9 @@
                          members (view-members/replay source csv original with-schema trusted)
                          explorer (view-members/replay-explorer source members original with-schema trusted)
                          auth-page (login/replay source explorer original with-schema trusted)
-                         editor (editor-page/replay source auth-page original with-schema trusted)]
-                     (preview-pages/replay source editor original with-schema trusted)))
+                         editor (editor-page/replay source auth-page original with-schema trusted)
+                         preview (preview-pages/replay source editor original with-schema trusted)]
+                     (catalog-rows/replay source preview original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

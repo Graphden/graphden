@@ -61,12 +61,17 @@
         declared (get-in @registry/*rich-types-override* [:by-id type-id :name])
         type (when declared (types/resolve-alias declared))
         native-type (get-in graph [:slot-map native :type-fn-id])]
-    (when (and (types/refine-type? type) (keyword? (types/refine-base type))
-               (= native-type (:base-fn-id type-row) (ids/primitive-fn-id (types/refine-base type)))
-               (= (:constraint type-row) (types/refine-constraint type))
-               (<= (last-birth type-id Long/MAX_VALUE) (birth owner)))
+    (when (or (and (= native-type (ids/primitive-fn-id :any))
+                   (= type-id (ids/primitive-fn-id :keyword))
+                   (= "keyword" (:name type-row)) (nil? (:base-fn-id type-row))
+                   (empty? (:parent-ids type-row)) (nil? (:constraint type-row))
+                   (keyword? value))
+              (and (types/refine-type? type) (keyword? (types/refine-base type))
+                   (= native-type (:base-fn-id type-row) (ids/primitive-fn-id (types/refine-base type)))
+                   (= (:constraint type-row) (types/refine-constraint type))
+                   (<= (last-birth type-id Long/MAX_VALUE) (birth owner))))
       (try
-        (validator/validate! type value)
+        (validator/validate! (if (= type-id (ids/primitive-fn-id :keyword)) :keyword type) value)
         true
         (catch clojure.lang.ExceptionInfo error
           (when-not (#{:execution-error/type-mismatch :types/unsupported-validator} (:type (ex-data error)))

@@ -13,7 +13,6 @@
     [graphden.packages.records.ids :as ids]))
 
 
-(def ^:private router-walk (ids/fn-id "web.reitit" :_router-coerced-routes))
 (def ^:private postwalk (ids/fn-id "core.collections" :postwalk))
 (def ^:private update-keys-id (ids/fn-id "core.collections" :update-keys))
 (def ^:private conditional (ids/fn-id "core.logic" :cond))
@@ -48,7 +47,7 @@
 
 
 (defn- allocations
-  [graph]
+  [graph router-walk]
   (when-let [{callback :ref-fn-id :as outer} (allocation graph router-walk postwalk)]
     (when (= conditional (:id (lookups/root-fn callback (:fn-map graph) graph)))
       (let [field (ids/slot-id conditional :clauses)
@@ -89,12 +88,22 @@
           additions)))))
 
 
+(defn- walk-allocations
+  [graph source]
+  (let [field (ids/slot-id postwalk :f)]
+    (->> (:binding source)
+         (filter #(= field (:slot-id %)))
+         (sort-by :id)
+         (mapcat #(allocations graph (:fn-id %)))
+         distinct)))
+
+
 (defn replay
   "Install the nested key conversion and outer route walk using their
    independently frozen, archived positional capture proofs."
   [source plan history trusted]
   (if-let [graph (when (:graph history) ((:graph history) (:latest history)))]
-    (if-let [specs (seq (allocations graph))]
+    (if-let [specs (seq (walk-allocations graph source))]
       (let [target (migration/target-snapshot source plan)
             emitted (into {} (map (juxt :id identity)) (:input-binding target))
             lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
@@ -109,9 +118,9 @@
                                 (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                                   (throw error)))))
                   updated (if (seq rows) (positional/install-projections current target rows [(:stamp proof)]) current)]
-              (if (= current updated)
-                current
-                (recur updated (update-in indexed [:bindings (:fn-id spec)] into rows) rest)))
+              (recur updated
+                     (if (= current updated) indexed (update-in indexed [:bindings (:fn-id spec)] into rows))
+                     rest))
             current)))
       plan)
     plan))

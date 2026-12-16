@@ -550,8 +550,10 @@
                          editor (editor-page/replay source auth-page original with-schema trusted)
                          preview (preview-pages/replay source editor original with-schema trusted)
                          catalog (catalog-rows/replay source preview original with-schema trusted)]
-                     (let [usage (usage-targets/replay source catalog original with-schema trusted)]
-                       (marketplace-cards/replay-item source (shared-readers/replay-listing source usage original with-schema trusted)))))
+                     (let [usage (usage-targets/replay source catalog original with-schema trusted)
+                           listing (shared-readers/replay-listing source usage original with-schema trusted)
+                           cards (marketplace-cards/replay-item source listing)]
+                       (public-aliases/replay-closed-children source cards original with-schema trusted))))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

@@ -358,3 +358,62 @@
         (update plan :exceptions #(filterv (fn [{:keys [code id]}]
                                               (not (and (= :rename-projection-required code) (contains? verified id)))) %)))
       plan)))
+
+
+(defn- closed-child-moves
+  [idx graph uses original trusted owner]
+  (let [parent (one (get-in graph [:fn-map owner :parent-ids]))
+        parent-view (view/collect-frozen parent idx)
+        checked (:analysis (compile/analyze-stored parent-view parent trusted))
+        links (into {} (map (juxt :from :source)) (:projections checked))
+        leaves (keep #(when (= :input-field (:kind %)) (:address %))
+                     (vals (get-in checked [:public-input :routes])))
+        rows (get-in idx [:bindings owner])]
+    (prove! (and (= :checked (:status checked)) (empty? (get-in graph [:children-by-fn owner]))
+                 (= (count leaves) (count rows) (count (set leaves)))
+                 (empty? (original #(:accepted (surface/surface-names owner graph))))))
+    (mapv (fn [{:keys [scope-path target-path expression-kind] :as row}]
+            (prove! (and (= [] scope-path) (#{"value" "ref"} expression-kind)))
+            (let [reader (one (original #(paths/original-reads graph row)))
+                  [[root via] target :as address] (paths/terminal links uses parent reader)]
+              (prove! (and (= root parent) (seq via) (= target target-path)
+                           (seq (:callbacks reader)) (some #{address} leaves)))
+              [row (assoc row :scope-path via)]))
+          rows)))
+
+
+(defn replay-closed-children
+  "Place complete bindings of a newly introduced leaf inside inherited callbacks.
+   Each archived writer must have one reader matching a distinct checked field.
+   Older revisions or descendants need independent evidence."
+  [source plan {:keys [births graph latest]} original trusted]
+  (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))
+        groups (group-by :fn-id (filter #(pending (:id %)) (:binding source)))]
+    (if (and graph (seq groups) (= 1 (count (:branch source))))
+      (let [idx (ordinary/index-target source plan)
+            versions (group-by :binding-id (:binding-version source))
+            uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                   (get-in source [:branch 0 :id]))]
+        (reduce
+          (fn [prior [owner writers]]
+            (or (attempt
+                  (fn []
+                    (let [ids (set (map :id writers))]
+                      (prove! (and (= latest (births owner))
+                                   (= ids (set (map :id (get-in idx [:bindings owner]))))
+                                   (every? (fn [id]
+                                             (let [v (one (versions id))]
+                                               (and (= latest (:change-revision v)) (nil? (:deleted-at v))))) ids)))
+                      (let [moves (closed-child-moves idx (graph latest) uses original trusted owner)
+                            candidate (reduce relocate prior moves)
+                            current (ordinary/index-target source candidate)
+                            a (:analysis (compile/compile-stored (view/collect-frozen owner current) owner trusted))]
+                        (prove! (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields]))))
+                        (doseq [[_ row] moves]
+                          (prove! (= row (get-in current [:by-id (:id row)])))
+                          (inputs/validate-row! (assoc current :bindings (:by-id current)) row))
+                        (update candidate :exceptions
+                                #(filterv (fn [{:keys [code id]}] (not (and (= :cross-reference-input code) (ids id)))) %))))))
+                prior))
+          plan (sort-by key groups)))
+      plan)))

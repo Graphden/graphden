@@ -27,7 +27,12 @@
                   (when complete?
                     (into #{} (comp (filter #(= (:id writer) (:binding-id (key %)))) (mapcat val)) readers-by-origin))))
         sites (trace {})]
-    (when (and (= (if (= owner (:fn-id writer)) #{:value} #{}) (set (keys markers))) (seq profiles) (seq sites)
+    (when (and (= (if (or (= owner (:fn-id writer))
+                           (and (= [(:fn-id writer)] (get-in graph [:fn-map owner :parent-ids]))
+                                (empty? (get-in idx [:bindings owner]))))
+                     #{:value} #{})
+                   (set (keys markers)))
+               (seq profiles) (seq sites)
                (every? #(= sites (trace (second %))) profiles)
                (every? #(and (seq (:uses %)) (empty? (:callbacks %))
                              (if (:item-id %) (ordinary/exact-list-reader? idx graph %)
@@ -54,14 +59,14 @@
 
 
 (defn- verify!
-  [idx trusted owner]
+  [idx trusted owner result]
   (let [a (:analysis (compile/compile-stored (view/collect-frozen owner idx) owner trusted))
         fields (get-in a [:public-input :root :fields])
         storage (assoc idx :bindings (:by-id idx))]
     (doseq [row (get-in idx [:bindings owner])] (inputs/validate-row! storage row))
     (paths/prove! (and (= :checked (:status a))
                        (= [[:value false :any]] (mapv (juxt :name :required :type) fields))
-                       (= (results owner) (get-in a [:scopes [] :signature :return]))))))
+                       (= result (get-in a [:scopes [] :signature :return]))))))
 
 
 (defn- recover
@@ -84,10 +89,17 @@
                 :let [current (ordinary/index-target (at cut) {})]
                 owner (keys results) :when (<= (births owner) cut)]
           (paths/prove! (= [template] (get-in (graph cut) [:fn-map owner :parent-ids])))
-          (verify! current trusted owner)
+          (verify! current trusted owner (results owner))
           (doseq [id (:heirs (first (groups owner))) :when (<= (births id) cut)]
-            (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
-              (paths/prove! (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields]))))))))
+            (if (and (= [owner] (get-in (graph cut) [:fn-map id :parent-ids]))
+                     (empty? (get-in current [:bindings id])))
+              (do
+                ;; An unbound child forwards the guarded input without declaring
+                ;; its own return refinement. The validator still runs in the parent.
+                (paths/prove! (nil? (get-in current [:fns id :return-type-fn-id])))
+                (verify! current trusted id :any))
+              (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
+                (paths/prove! (and (= :checked (:status a)) (empty? (get-in a [:public-input :root :fields])))))))))
       candidate)))
 
 

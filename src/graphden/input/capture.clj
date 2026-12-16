@@ -13,7 +13,8 @@
       PersistentList
       PersistentTreeMap
       PersistentTreeSet
-      PersistentVector)))
+      PersistentVector
+      Repeat)))
 
 
 (def ^:private eager-collection-classes
@@ -22,7 +23,7 @@
         (class '()) (class (subvec [0 1] 1))]))
 
 
-(def ^:private sequence-classes #{LazySeq Cons ChunkedCons})
+(def ^:private sequence-classes #{LazySeq Cons ChunkedCons Repeat})
 (def ^:private empty-list-class (class '()))
 
 
@@ -35,7 +36,7 @@
           (or (nil? cursor) (= empty-list-class kind)) true
           ;; Realization of a LazySeq head says nothing about its tail.
           (= LazySeq kind) (when (realized? cursor) (recur (seq cursor)))
-          (or (= Cons kind) (= PersistentList kind))
+          (or (= Cons kind) (= PersistentList kind) (= Repeat kind))
           (when (admit-element? (first cursor))
             ;; rest exposes the tail for these classes. next would realize it.
             (recur (rest cursor)))

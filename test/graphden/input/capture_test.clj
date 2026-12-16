@@ -76,3 +76,15 @@
 (deftest diagnostic-shape-work-is-bounded
   (is (false? (capture/safe-value? (vec (range 10001)))))
   (is (false? (capture/safe-value? (doall (map inc (range 10001)))))))
+
+
+(deftest finite-repeat-respects-the-same-node-budget-without-forcing-elements
+  (let [touched (atom false)
+        deferred (lazy-seq (reset! touched true) (list :late))
+        bounded? #(capture/bounded-value? % (constantly false))]
+    (is (bounded? {:parent-ids (repeat 65 (random-uuid))}))
+    (is (bounded? {:commands (repeat 17 {:action "reparent"})}))
+    (is (not (bounded? (repeat :forever))))
+    (is (not (bounded? (repeat 10001 :too-many))))
+    (is (not (bounded? (repeat 1 deferred))))
+    (is (false? @touched))))

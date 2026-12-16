@@ -1,7 +1,7 @@
 {:name "examples"
  :version "1.0.0"
  :description "Pedagogical fn-def examples — one feature per submodule. No new base-fns; pure composition over `core`. Load only in dev/test, never in prod."
- :dependencies ["core"]
+ :dependencies ["core" "web"]
  :modules ["basics"
            "inheritance"
            "multi-inheritance"

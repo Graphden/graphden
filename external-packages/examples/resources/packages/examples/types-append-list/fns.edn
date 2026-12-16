@@ -8,7 +8,7 @@
 ;; effective chain. Locked: descendants cannot remove or reorder the
 ;; parent's items, only add at the tail.
 ;;
-;; A descendant can ADDITIONALLY mark `:closed? true` to seal the chain.
+;; A descendant can ADDITIONALLY mark `:closed true` to seal the chain.
 ;; Any further descendant that tries `:append` against a closed anchor
 ;; is rejected at sync time.
 ;;
@@ -22,7 +22,7 @@
 
 
 {:namespace "examples.types-append-list"
- :description "`{:append [...]}` extends a parent's sequence-arg chain (vs. replacing it). `{:closed? true}` seals further extension."
+ :description "`{:append [...]}` extends a parent's sequence-arg chain (vs. replacing it). `{:closed true}` seals further extension."
  :fns
  [;; Base composition: produces ["a" "b" "c"].
   {:name :ex-base-list
@@ -46,4 +46,4 @@
   {:name :ex-sealed-list
    :description "Appends `:x` and seals the chain — any descendant trying `{:append ...}` fails sync."
    :parent :ex-extended-list
-   :args {:items {:append ["x"] :closed? true}}}]}
+   :args {:items {:append ["x"] :closed true}}}]}

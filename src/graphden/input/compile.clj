@@ -50,7 +50,8 @@
                           (host/build-check %)
                           (validator/build (or (callback-input/every-read-type scopes address %)
                                                (mcp-guard/definition-map-type analysis scopes address %)
-                                               (generic/read-type analysis scopes address %) %))) (distinct types))]
+                                               (generic/read-type analysis scopes address %)
+                                               (generic/projected-domain analysis scopes address %) %))) (distinct types))]
     (fn [value]
       (reduce (fn [checked check] (check checked)) value checks))))
 

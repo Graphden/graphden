@@ -66,3 +66,32 @@
                (= expected (types/resolve (:substitution analysis) expected))
                (set/subset? variables (unresolved-binders analysis scope (get scopes scope))))
       (checked-domain variables expected))))
+
+
+(defn projected-domain
+  "A supplied field may carry a fresh instance of an independent native
+   argument. Follow one alias within its only consumer and retain both
+   field-read checks. Shared binders and concrete substitutions stay intact."
+  [analysis scopes [[owner via] path :as address] expected]
+  (when (and (empty? via) (seq (value-variables expected))
+             (= expected (types/resolve (:substitution analysis) expected)))
+    (let [readers (fn [source] (keep #(when (= source (:source %)) (:from %)) (:projections analysis)))
+          [[scope alias-path :as alias] & more] (readers address)
+          [[native-scope native-path :as native] & others] (readers alias)
+          {:keys [root-entry argument-paths]} (get scopes scope)
+          [argument & extra] (keep (fn [[k p]] (when (= p native-path) k)) argument-paths)
+          bindings (get-in analysis [:scopes (second scope) :bindings])
+          declared (get-in bindings [native :expected-type])]
+      (when (and alias native (= scope native-scope) (= owner (first scope)) (seq (second scope))
+                 (= alias-path path) (empty? more) (empty? others) argument (empty? extra)
+                 (= alias (get-in bindings [native :reference :source]))
+                 (= address (get-in bindings [alias :reference :source]))
+                 (= declared (get-in bindings [alias :expected-type]))
+                 (= (variables/canonical-value-binders expected)
+                    (variables/canonical-value-binders declared))
+                 (some #(and (= address (:address %)) (= :input-field (:kind %))
+                             (= expected (:completion-type %))) (vals (get-in analysis [:public-input :routes]))))
+        (when-let [domain (independent-argument-domain root-entry argument)]
+          (when (= domain (read-type analysis scopes native declared) (read-type analysis scopes alias declared)
+                   (checked-domain (value-variables expected) expected))
+            domain))))))

@@ -160,10 +160,18 @@
           narrow (actual :literal)
           broad (actual :value)
           scope (first (:address (first pair)))]
-      (when (and (keyword? narrow) (not= :any narrow)
+      (when (and (or (and (keyword? narrow) (not= :any narrow))
+                     (and (= [:list :never] narrow) (types/list-type? broad)
+                          (= :value (get-in by-mode [:literal :expression :kind]))
+                          (= [] (get-in by-mode [:literal :expression :value]))
+                          (= :ref (get-in by-mode [:value :expression :kind]))
+                          (native-equality? (get-in graph [:scopes (second scope)]))
+                          (= variable (variables/type-in-scope scope 'a))))
                  (or (nil? (get solution variable)) (= narrow (get solution variable)))
                  (not (types/type-any? #{variable} broad)))
         (cond
+          ;; An empty literal contributes no element evidence.
+          (= [:list :never] narrow) [variable broad]
           (some #{narrow} (types/union-members broad)) [variable broad]
           (and (= :null broad) (types/primitive? narrow) (not= :null narrow)
                (= :ref (get-in by-mode [:value :expression :kind]))

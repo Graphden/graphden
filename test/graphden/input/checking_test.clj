@@ -41,6 +41,28 @@
     (is (= :keyword (solve [literal (assoc-in (reference union) [:address 1] [(random-uuid)])])))))
 
 
+(deftest empty-list-comparison-keeps-the-referenced-element-type
+  (let [root (random-uuid)
+        scope [root []]
+        id (ids/fn-id "core.logic" :equal?)
+        variable (variables/type-in-scope scope 'a)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:a :b])
+        abi {:base-fn-id id :argument-paths paths
+             :root-entry {:fn-id id :namespace "core.logic" :name :equal? :args '{:a a :b a} :return :bool :effects #{}}}
+        graph {:scopes {[] {:signature-source abi :signature {:return :bool}}}}
+        domain [:list {:id :text}]
+        literal {:address [scope (paths :a)] :expected-type variable :reference {:mode :literal :actual-type [:list :never]}
+                 :expression {:kind :value :value []}}
+        items {:address [scope (paths :b)] :expected-type variable :expression {:kind :ref :fn-id (random-uuid)}
+               :reference {:mode :value :actual-type domain}}
+        solve #(#'checking/equality-union {variable [:list :never]} %1 %2)]
+    (is (= [variable domain] (solve [literal items] graph)))
+    (is (= [variable domain] (solve [items literal] graph)))
+    (is (nil? (solve [literal items] (assoc-in graph [:scopes [] :signature-source :base-fn-id] (random-uuid)))))
+    (is (nil? (solve [(assoc-in literal [:expression :value] [1]) items] graph)))
+    (is (nil? (solve [literal (assoc-in items [:reference :actual-type] :text)] graph)))))
+
+
 (deftest native-numeric-comparison-keeps-the-domain-of-the-sum
   (let [root (random-uuid)
         scope [root []]

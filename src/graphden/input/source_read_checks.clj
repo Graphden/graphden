@@ -4,7 +4,7 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.lookup-abi :as lookup-abi]
-    [graphden.input.source-public-routes :as public-routes]
+    [graphden.input.migration :as migration]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
@@ -142,11 +142,28 @@
          (catch clojure.lang.ExceptionInfo _ false))))
 
 
+(defn terminal-row?
+  "Verify the literal tail against its generated list implementation and original use."
+  [graph {:keys [address row list-terminal]}]
+  (let [[[_ path] fields] address
+        {:keys [binding-id builder-id tail-id]} list-terminal
+        implementation (get-in graph [:scopes path :signature-source])]
+    (and list-terminal (uuid? builder-id) (uuid? binding-id) (uuid? tail-id)
+         (= builder-id (get-in graph [:scopes path :fn-id]) (:base-fn-id implementation) (get-in implementation [:root-entry :fn-id]))
+         (uuid? (get-in implementation [:generated-list :owner-id]))
+         (= [tail-id] (get-in implementation [:argument-paths :tail])) (= tail-id (ids/slot-id builder-id :tail))
+         (= binding-id (peek path))
+         (= [tail-id] fields (:target-path row))
+         (= address [[(:fn-id row) (:scope-path row)] (:target-path row)])
+         (= (:id row) (migration/derived-id :scoped-literal-read (:fn-id row) path tail-id))
+         (= "value" (:expression-kind row)) (true? (:value-present row)) (= [] (:value row)))))
+
+
 (defn discharged-terminal?
   "An authenticated empty terminal satisfies every plain list element domain."
   [after {:keys [address] :as certificate} check]
   (and (plain-read? check) (= address (:address check)) (types/list-type? (:expected-type check))
-       (public-routes/terminal-row? after certificate) (installed-literal? after certificate)
+       (terminal-row? after certificate) (installed-literal? after certificate)
        (= :checked (get-in after [:proofs address :status]))
        (= [:list :never] (get-in (binding-at after address) [:reference :actual-type]))))
 

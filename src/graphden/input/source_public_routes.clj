@@ -175,19 +175,3 @@
               (merge proof {:snapshot-id (:snapshot-id snapshot) :owner-parents (get-in snapshot [:fns owner :parent-ids])
                             :public-path names :address (:address checked) :row row
                             :list-terminal (select-keys (last fragments) [:binding-id :builder-id :tail-id])}))))))))
-
-
-(defn terminal-row?
-  [graph {:keys [address row list-terminal]}]
-  (let [[[_ path] fields] address
-        {:keys [binding-id builder-id tail-id]} list-terminal
-        implementation (get-in graph [:scopes path :signature-source])]
-    (and list-terminal (uuid? builder-id) (uuid? binding-id) (uuid? tail-id)
-         (= builder-id (get-in graph [:scopes path :fn-id]) (:base-fn-id implementation) (get-in implementation [:root-entry :fn-id]))
-         (uuid? (get-in implementation [:generated-list :owner-id]))
-         (= [tail-id] (get-in implementation [:argument-paths :tail])) (= tail-id (ids/slot-id builder-id :tail))
-         (= binding-id (peek path))
-         (= [tail-id] fields (:target-path row))
-         (= address [[(:fn-id row) (:scope-path row)] (:target-path row)])
-         (= (:id row) (migration/derived-id :scoped-literal-read (:fn-id row) path tail-id))
-         (= "value" (:expression-kind row)) (true? (:value-present row)) (= [] (:value row)))))

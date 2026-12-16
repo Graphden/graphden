@@ -910,7 +910,8 @@
                                                :projection-path [id] :expression-kind "projection"}}))
                                     [:test :then :else])]
                     (-> result
-                        (update :records into [{:kind :slot :id id :name (name field) :type-fn-id (ids/fn-id module type) :required false :description nil}
+                        (update :records into [{:kind :slot :id id :name (name field) :type-fn-id (ids/fn-id module type)
+                                                :source-slot-id prior :required false :description nil}
                                                {:kind :fn-slot :id (ids/fn-slot-id owner id) :fn-id owner :slot-id id :position position}])
                         (update :arguments conj {:kind :declaration :source-path [:args field] :spec {:type type :required false}
                                                  :source-slot-id prior :forwarded-certificates reads}))))
@@ -926,6 +927,8 @@
     (is (= (dissoc target :namespace) (first (:fns (edn/read-string (:target-text patch))))))
     (is (str/includes? (:target-text patch) "; preserve field comment\r\n"))
     (is (= :already-applied (:status (cst/apply-text patch (:target-text patch)))))
+    (is (= :planner-ledger-mismatch
+           (reason #(cst/plan-verified-module text [(update-in entry [:implicit-legacy :records 1] dissoc :source-slot-id)] verify))))
     (is (= :planner-ledger-mismatch
            (reason #(cst/plan-verified-module text [(update-in entry [:implicit-legacy :records] pop)] verify))))))
 

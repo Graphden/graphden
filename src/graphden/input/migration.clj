@@ -15,7 +15,6 @@
     (java.nio.charset
       StandardCharsets)
     (java.security
-      DigestOutputStream
       MessageDigest)
     (java.sql
       Timestamp)
@@ -84,11 +83,16 @@
 (defn canonical-sha256
   "Hash canonical EDN without building its complete UTF-8 representation."
   [value]
-  (let [digest (MessageDigest/getInstance "SHA-256")]
+  (let [digest (MessageDigest/getInstance "SHA-256")
+        ;; Babashka exposes OutputStream but not java.security.DigestOutputStream.
+        sink (proxy [OutputStream] []
+               (write
+                 ([value] (if (bytes? value)
+                            (.update digest ^bytes value)
+                            (.update digest (unchecked-byte value))))
+                 ([buffer offset length] (.update digest ^bytes buffer (int offset) (int length)))))]
     (with-open [writer (BufferedWriter.
-                         (OutputStreamWriter.
-                           (DigestOutputStream. (OutputStream/nullOutputStream) digest)
-                           StandardCharsets/UTF_8))]
+                         (OutputStreamWriter. sink StandardCharsets/UTF_8))]
       (binding [*out* writer]
         (with-stable-printing #(pr (canonical value)))))
     (str/join (map #(format "%02x" (bit-and 255 %)) (MessageDigest/.digest digest)))))

@@ -7,7 +7,7 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
-    [graphden.input.source-public-routes :as public-routes]
+    [graphden.input.source-read-checks :as read-checks]
     [graphden.input.source-query-parameters :as query-parameters]
     [graphden.input.source-restored-input :as restored]
     [graphden.input.variables :as variables]
@@ -468,7 +468,7 @@
 
 (defn- source-capture-edges
   [before {:keys [address edges] :as certificate}]
-  (if (public-routes/terminal-row? before certificate)
+  (if (read-checks/terminal-row? before certificate)
     (map (fn [{:keys [from] :as edge}]
            (cond-> edge
              (some #(= address (:target %)) (get-in before [:closures from :external-captures]))

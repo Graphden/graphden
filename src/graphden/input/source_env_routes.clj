@@ -258,8 +258,11 @@
    (origin-index* graph owner supplied entry requested-path subtree? focus false))
   ([graph owner supplied entry requested-path subtree? focus forwarding?]
    (let [{:keys [callback-map-sample]} entry
+         ;; The offline cleanup pass separately verifies both reverse
+         ;; lookups and cleanup phases before sampling this larger closure.
+         state-limit (if (and callback-map-sample (::cleanup? entry)) 16384 8192)
          callback-probes (when callback-map-sample (volatile! 0))
-         {entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied (dissoc entry :callback-map-sample))
+         {entry :entry supplied :arguments sparse-entry? :sparse?} (entry-environment graph owner supplied (dissoc entry :callback-map-sample ::cleanup?))
          legacy-queries (into #{nil} (map #(vector owner (:slot-id %))) (bindings/collect-env-bindings owner graph))
          legacy-query (memoize (fn [query]
                                  (delay (try
@@ -294,7 +297,7 @@
                (into #{} (filter (fn [query]
                                    (let [{:keys [seen error]} (get @answers query)]
                                      (when (and (not error) (not (contains? seen state)))
-                                       (if (>= (count seen) 8192)
+                                       (if (>= (count seen) state-limit)
                                          (do (fail! #{query} (ex-info "Unproved original reader routing" {:type ::unsupported :reason :budget})) false)
                                          (do (vswap! answers update-in [query :seen] conj state) true)))))) active))
              (carries-writer?
@@ -547,7 +550,8 @@
     (when (and (uuid? (:id row))
                (= row (::bindings/origin (meta writer)))
                (< 1 (count (:parameters abi))))
-      (let [entry {:mode :named :callback-map-sample [edge (:parameters abi) (:positional abi) sample]}
+      (let [entry {:mode :named ::cleanup? (::cleanup? abi)
+                   :callback-map-sample [edge (:parameters abi) (:positional abi) sample]}
             trace (origin-index* graph owner {} entry)]
         (if (and (= 1 (:callback-map-probes trace))
                  (= :sparse-callback-presence (some-> trace :answers ::origins :error ex-data :reason)))

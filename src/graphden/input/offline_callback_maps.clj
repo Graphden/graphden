@@ -12,6 +12,7 @@
     [graphden.input.offline-query-key :as query-key]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.source-env-routes :as routes]
+    [graphden.input.stored-route-scopes :as scopes]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.util.ns-path :as ns-path]))
@@ -49,8 +50,12 @@
   [graph owner writer abi absent]
   (let [sample (memoize #(observed graph owner writer abi %))
         readers (set (keys absent))
-        named (into (set (:parameters abi)) (keep :name) readers)
-        physical (into (set (keys (:positional abi))) (map :slot-id) readers)
+        ;; The cleanup method is invoked through the declared application
+        ;; envelope. Include every physical alias of each declared name.
+        declared (set (:parameters abi))
+        exposed (if (::routes/cleanup? abi) (filter #(declared (:name %)) readers) readers)
+        named (into declared (keep :name) exposed)
+        physical (into (set (keys (:positional abi))) (map :slot-id) exposed)
         keys (into named physical)
         same-readers? #(and (map? %) (= readers (set (clojure.core/keys %))))]
     (when (and (seq readers) (every? #(same-readers? (sample %)) [keys named physical]))
@@ -867,6 +872,78 @@
     (routes/callable-writer graph caller entry)))
 
 
+(def ^:private cleanup-route (ids/fn-id "app.routes" :api-secret-delete))
+(def ^:private cleanup-handler (ids/fn-id "app.secrets" :delete-secret-handler))
+
+
+(defn- branch-state-keys?
+  [{:keys [bindings-by-fn slot-map items-by-binding fn-map]}]
+  (every? (fn [id]
+            (let [columns (group-by #(get-in slot-map [(:slot-id %) :name]) (bindings-by-fn id))
+                  items #(get items-by-binding (:id (first (columns %))))]
+              (and (= [(ids/fn-id "core.collections" :zipmap)] (:parent-ids (fn-map id)))
+                   (= {"keys" 1 "vals" 1} (update-vals columns count))
+                   (= [:chain :cur] (mapv :value (items "keys")))
+                   (= 2 (count (items "vals"))))))
+          (map (partial ids/fn-id "storage.branches") [:_branch-chain-initial-state :_branch-chain-next-state])))
+
+
+(defn- branch-state-default?
+  [{:keys [bindings-by-fn slot-map]} {:keys [reader fallback]}]
+  (let [branch (partial ids/fn-id "storage.branches")
+        expected {(branch :_branch-chain-cur-id) :cur (branch :_branch-chain-cur-chain) :chain
+                  (branch :_branch-chain-result) :chain}
+        id (:fn-id reader)
+        [key & others] (filter #(= "key" (get-in slot-map [(:slot-id %) :name])) (bindings-by-fn id))
+        [caller _ step] (peek (:callbacks reader))]
+    (and (= :default (:name reader)) (= :absent (:kind fallback))
+         (= [(branch :current-branch-chain) (branch :_branch-chain-step)] [caller step])
+         (expected id) (empty? others) (:value-present key) (= (expected id) (:value key)))))
+
+
+(defn- usage-selection
+  [{:keys [rows] :as context} writer owner envelope {:keys [reader keys fallback]}]
+  (let [physical (reader-address context writer owner reader)
+        {:keys [steps address] occupied :writer} (forwarding-path context owner physical)
+        [[scope path :as local] projection] (peek steps)
+        [prefix source] address
+        original (rows projection)]
+    ;; Both aliases share a lexical fallback, but the UUID wins on only
+    ;; one side. Select at the final forwarding edge before they converge.
+    (when (and (not occupied) projection (= path [(:slot-id reader)])
+               (= #{:target-fn-id (:slot-id reader)} (set keys))
+               (= (ids/fn-id "app.secrets" :_delete-secret-usages) (:fn-id fallback))
+               (callback-map/branch-reader? original)
+               (= source (callback-map/forwarding-source original))
+               (= scope (into prefix (:scope-path original))))
+      (when-let [value (read-fallback context writer owner fallback)]
+        (let [choice (ordered-lookup owner envelope local keys
+                                     {:expression-kind "projection" :value-present false
+                                      :projection-scope-path prefix :projection-path source})]
+          {:rows choice :forwarded {(:id (first choice)) projection}
+           :link (assoc value :id (migration/derived-id :callback-target-fallback owner prefix source)
+                        :fn-id owner :scope-path prefix :target-path source)})))))
+
+
+(defn- cleanup-projections
+  [{:keys [graph] :as context} writer owner envelope reads]
+  (let [groups (group-by (comp :name :reader) (filter :keys reads))
+        defaults (group-by (comp :fn-id :reader) (:default groups))
+        uri (ids/fn-id "web.ring-adapter" :ring-uri)
+        direct (concat (:request groups) (defaults uri))
+        selections (distinct (map #(usage-selection context writer owner envelope %) (:target-fn-id groups)))]
+    (when (and (= #{:request :default :target-fn-id} (set (keys groups)))
+               (seq (defaults uri)) (every? some? selections)
+               ;; The step always receives both keys, including nil values.
+               (branch-state-keys? graph)
+               (every? #(branch-state-default? graph %) (mapcat val (dissoc defaults uri))))
+      (when-let [ring (forwarded-dictionary-projections context writer owner envelope direct)]
+        (let [links (distinct (map :link selections))]
+          (-> ring
+              (update :rows into (concat links (mapcat :rows selections)))
+              (update :forwarded (fnil into {}) (mapcat :forwarded selections))))))))
+
+
 (defn- candidate
   [{:keys [graph functions rows function-versions branch stable-targets] :as context}
    {writer :id caller :fn-id target :ref-fn-id :as source}]
@@ -881,7 +958,11 @@
                (= [writer caller [] [handler] "ref" target]
                   (mapv raw [:id :fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
       (let [entry (original-handler-entry graph caller source)
-            abi (when entry (routes/callable-writer graph caller entry))]
+            abi (when entry (routes/callable-writer graph caller entry))
+            cleanup? (and (:cleanup? context) (= [caller target] [cleanup-route cleanup-handler])
+                          (= [:request :default :target-fn-id] (:parameters abi))
+                          (scopes/cleanup-partitions {:bindings rows :fns functions} caller))
+            abi (cond-> abi cleanup? (assoc ::routes/cleanup? true))]
         (when (and (= source (:row abi)) (= (published-parameters target-row) (:parameters abi)))
           (let [scope-support (route-reference-scopes context caller)]
             (when (= 1 (count scope-support))
@@ -890,10 +971,12 @@
                   (let [observed (map-reads graph caller entry abi absent)
                         {:keys [field record additions]} (private-input target writer)
                         generated (when (seq observed)
-                                    (or (when-let [rows (dictionary-projections context writer target field observed)]
-                                          {:rows rows})
-                                        (forwarded-dictionary-projections context writer target field observed)))
-                        fixed (when generated (fixed-projections context writer target observed))]
+                                    (if cleanup?
+                                      (cleanup-projections context writer target field observed)
+                                      (or (when-let [rows (dictionary-projections context writer target field observed)]
+                                            {:rows rows})
+                                          (forwarded-dictionary-projections context writer target field observed))))
+                        fixed (when generated (if cleanup? [] (fixed-projections context writer target observed)))]
                     (when (some? fixed)
                       (when-let [claimed (installed-route context source (first scope-support) record generated fixed)]
                         (assoc claimed :source source :stamp version :additions additions
@@ -928,12 +1011,15 @@
   ([source plan with-schema selector-declaration]
    (replay source plan with-schema selector-declaration (constantly true)))
   ([source plan with-schema selector-declaration owners]
+   (replay source plan with-schema selector-declaration owners false))
+  ([source plan with-schema selector-declaration owners cleanup?]
    (let [branch (original-branch source)
          possible (filter (comp owners :fn-id) (unresolved-handlers source plan))]
      (if (and selector-declaration branch (seq possible))
        (let [by-target (group-by :ref-fn-id (:binding source))
              single (into #{} (keep (fn [[target rows]] (when (= 1 (count rows)) target))) by-target)
              base (assoc (route-context source plan branch)
+                         :cleanup? cleanup?
                          :selector-declaration selector-declaration
                          :stable-targets single)]
          (with-schema

@@ -108,6 +108,26 @@
                    ((get-in methods [:get :handler]) {:branch-row :untrusted :default :untrusted})))))))))
 
 
+(deftest secret-delete-derives-the-target-from-the-application-request
+  (let [owner (ids/fn-id "app.routes" :api-secret-delete)
+        target (ids/fn-id "app.secrets" :delete-secret-handler)
+        other (random-uuid)
+        parameters [:request :default :target-fn-id]
+        request {:uri (str "/api/secrets/" (random-uuid))}
+        handler (with-meta identity #:graphden.executor{:fn-id target :lambda-params parameters})]
+    (with-redefs [owned/owned-fn-id? #{owner target other}]
+      (is (nil? (#'mounts/method-handler-abis (checked-handler owner other parameters))))
+      (is (nil? (#'mounts/method-handler-abis (checked-handler other target parameters))))
+      (let [abis (#'mounts/method-handler-abis (checked-handler owner target parameters))
+            [_ methods] (#'mounts/attach-method-envelope owner abis nil ["/:id" {"delete" {"handler" handler}}])
+            run (get-in methods ["delete" "handler"])]
+        (is (= [[target parameters]] abis))
+        (is (thrown? clojure.lang.ExceptionInfo (run {})))
+        (with-bindings {#'mounts/*application-request* request}
+          (is (= {:request request}
+                 (run {:request {} :target-fn-id (random-uuid) :default :untrusted}))))))))
+
+
 (deftest each-authenticated-handler-in-a-merged-route-receives-its-own-envelope
   (let [[owner update delete] (repeatedly 3 random-uuid)
         put-parameters [:request :default]

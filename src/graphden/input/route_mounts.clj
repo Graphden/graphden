@@ -150,7 +150,10 @@
                                      (when (and (= :graph-callable (:mode reference)) (owned/owned-fn-id? target)
                                                 (or (method-envelope-parameters parameters)
                                                     (and (= #{:branch-row :request :default} parameters)
-                                                         (= target (branch-comparison-handlers owner)))))
+                                                         (= target (branch-comparison-handlers owner)))
+                                                    (and (= owner (ids/fn-id "app.routes" :api-secret-delete))
+                                                         (= target (ids/fn-id "app.secrets" :delete-secret-handler))
+                                                         (= [:request :default :target-fn-id] raw-envelope-parameters))))
                                        [target raw-envelope-parameters])))))
                          closures)]
       (when-not (= (count handlers) (count (set handlers))) (reject! fn-id))

@@ -443,8 +443,11 @@
                          nested (nested-aliases/replay source selectors original with-schema trusted)
                          closed (ordinary-captures/replay-closed source nested original with-schema trusted)
                          routed (routed-writers/replay source closed original with-schema trusted)
-                         cleanup (inline-secret/replay-cleanup source routed original with-schema trusted)]
-                     (inline-secret/replay-delete source cleanup original with-schema trusted)))
+                         cleanup (inline-secret/replay-cleanup source routed original with-schema trusted)
+                         deleted (inline-secret/replay-delete source cleanup original with-schema trusted)]
+                     (callback-maps/replay source deleted with-schema
+                                           (get-in packages [:base-fn-defs :_callback-envelope-value])
+                                           #{(ids/fn-id "app.routes" :api-secret-delete)} true)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

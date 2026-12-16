@@ -144,26 +144,56 @@
           (let [{:keys [op source] :as expression} (expressions current)
                 trail (conj trail current)]
             (if (= :read op)
-              (when (= [current] (read-sites source))
+              (when source
                 (recur source trail (dec remaining)))
               (let [node (get-in analysis [:scopes (second (first current))])
                     field (descriptor/find-node (:configured-contract node) (second current))]
                 (when (and (= request-field (second current)) (= request-shape (:type-id field))
                            (some #(selector? analysis expressions scopes % expression) carriers))
-                  trail)))))))))
+                  [current trail])))))))))
+
+
+(defn- unused-query-projection?
+  "After per-key selectors replace every query reader the original request
+   projection can remain on the coalesce scope, outside its native arguments."
+  [analysis scopes reads [scope path :as address]]
+  (let [query (ids/fn-id "web.crud" :query-param)
+        node (get-in analysis [:scopes (second scope)])]
+    (and (= path [(ids/slot-id query :request)])
+         (some #{query} (:declaration-order node))
+         (empty? (reads address))
+         (not-any? #{path} (vals (get-in scopes [scope :argument-paths])))
+         (native? analysis scopes scope (ids/fn-id "core.logic" :coalesce)))))
+
+
+(defn- closed-trails
+  "Share a selector only when every projection is consumed by a verified
+   Ring field lookup. An unrecognized sibling invalidates the entire group."
+  [reads trails unused?]
+  (into #{}
+        (mapcat (fn [[_ uses]]
+                  (let [addresses (into #{} (mapcat second) uses)]
+                    (when (every? (fn [address]
+                                    (every? #(or (addresses %) (unused? %)) (reads address)))
+                                  addresses)
+                      addresses))))
+        (group-by first trails)))
 
 
 (defn opaque-container-reads
-  "Preserve the original value at sole consumers from a verified request
-   selector through the Ring request holder and into a native field lookup."
+  "Preserve the original request when all consumers are native Ring lookups."
   [analysis expressions scopes carriers]
   (when (seq carriers)
     (let [reads (reduce-kv (fn [out at {:keys [op source]}]
                              (if (= :read op) (update out source (fnil conj []) at) out))
                            {} expressions)]
-      (into #{}
-            (mapcat (fn [[scope node]]
-                      (when-let [field-key (ring-reader-keys (:fn-id node))]
-                        (ring-reader-chain analysis expressions scopes reads carriers
-                                           [(:fn-id analysis) scope] field-key))))
-            (:scopes analysis)))))
+      (closed-trails
+        reads
+        (keep (fn [[scope {:keys [fn-id declaration-order]}]]
+                (when-let [field-key (or (ring-reader-keys fn-id)
+                                         (when (= fn-id (last declaration-order))
+                                           (ring-reader-keys (last (butlast declaration-order)))))]
+                  (ring-reader-chain analysis expressions scopes reads carriers
+                                     [(:fn-id analysis) scope] field-key)))
+              (:scopes analysis))
+        (partial unused-query-projection? analysis scopes reads)))))

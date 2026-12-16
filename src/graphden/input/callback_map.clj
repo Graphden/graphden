@@ -647,6 +647,48 @@
                                                :terminal :public-name :resolver-fn-id :ref-fn-id]))))))))))
 
 
+(defn- preview-fallback?
+  "The preview callback can override only an archived nil lookup default
+   or the page title alias. Both must keep their exact original fallback."
+  [ctx replacement old stored]
+  (let [handler (ids/fn-id "app.editor" :_pv-handler)
+        id (:id replacement)
+        prefix (:origin-use-path replacement)
+        site (:origin-use-path old)
+        row (some-> (get-in ctx [:bindings id]) rows/normalize)]
+    (when (and (= handler (:origin-fn-id replacement)) (selector? row)
+               (< (count prefix) (count site)) (= prefix (subvec site 0 (count prefix)))
+               (not-any? some? (map stored [:org-id :type-override-fn-id :required :description
+                                             :terminal :public-name :resolver-fn-id :ref-fn-id :value])))
+      (let [scope (:scope-path stored)
+            owner (:fn-id stored)
+            field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+            page (ids/fn-id "app.editor" :_pv-page-html)
+            title (ids/slot-id (ids/fn-id "web.html" :html-page) :title)
+            label (ids/slot-id page :pv-title)
+            operand (fn [port]
+                      (let [key (migration/derived-id :callback-envelope-operand id port)
+                            arg (some-> (get-in ctx [:bindings key]) rows/normalize)]
+                        (when (= [handler (conj (:scope-path row) id) [(ids/slot-id selector-id port)]]
+                                 ((juxt :fn-id :scope-path :target-path) arg)) arg)))
+            literal? (fn [port value]
+                       (= ["value" true value] ((juxt :expression-kind :value-present :value) (operand port))))]
+        (cond
+          (= owner (ids/fn-id "app.lookups" :fn-ns-path))
+          (and (= ["value" true [field] (migration/derived-id :archived-ns-path-default owner scope field)]
+                  (mapv stored [:expression-kind :value-present :target-path :id]))
+               (literal? :preferred field) (literal? :secondary :default) (literal? :fallback nil))
+
+          (= owner page)
+          (and (= [(ids/binding-id page title) [] [(migration/derived-id :public-html-field title)] [label]]
+                  (mapv stored [:id :scope-path :target-path :projection-path]))
+               (exact-projection-fallback? [] [label] stored)
+               (literal? :preferred (ids/slot-id (ids/fn-id "web.html" :_html-title-children) :title))
+               (literal? :secondary nil)
+               (when-let [fallback (operand :fallback)]
+                 (exact-projection-fallback? (subvec site (count prefix)) [label] fallback))))))))
+
+
 (defn with-forwarding
   "Use the certified callback read at its exact inherited forwarding address."
   [ctx [_ path] local]
@@ -662,7 +704,8 @@
                                       (let [[old & extra] (remove #(= id (:id %)) (by-field target-path))
                                             stored (when (= projection (:id old)) (covered-row ctx path old))
                                             lexical? (lexical-reader? ctx stored)
-                                            archived? (archived-fallback? ctx replacement old stored)]
+                                            archived? (or (archived-fallback? ctx replacement old stored)
+                                                          (and stored (preview-fallback? ctx replacement old stored)))]
                                         (when (and (= projection (:id old)) (empty? extra)
                                                    (vector? (:origin-use-path old))
                                                    (or lexical? (generated-forwarding? stored)

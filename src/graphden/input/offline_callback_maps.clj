@@ -334,7 +334,7 @@
 
 
 (defn- split-forwarded-selection
-  [{:keys [rows stored-fields query-label] :as context} owner envelope protected claims]
+  [{:keys [rows stored-fields query-label] :as context} owner envelope protected claims & [retained?]]
   (let [per-reader (group-by :physical claims)
         intermediates (into #{} (comp (mapcat #(rest (:steps %))) (map first)) claims)
         parameter #(when query-label (callback-map/query-reader stored-fields (rows %)))
@@ -358,7 +358,7 @@
     (when (every? some? parts)
       (let [result (apply merge-with into parts)
             requests (filter #(= :request (parameter (second (first (:steps %))))) claims)]
-        (if (seq requests)
+        (if (and (seq requests) (not retained?))
           (when (= (count claims) (count requests))
             (when-let [unused (query-key/unused-request context owner protected claims)]
               (update result :rows conj unused)))
@@ -366,7 +366,7 @@
 
 
 (defn- forwarded-dictionary-projections
-  [context writer owner envelope reads]
+  [context writer owner envelope reads & [group-handler]]
   (let [claims (mapv (fn [{:keys [reader keys fallback]}]
                        (when-let [physical (reader-address context writer owner reader)]
                          (if keys
@@ -388,7 +388,8 @@
                      (if (and (not-any? :writer group) (not (protected address))
                               (every? (partial matching-selection? claim) others))
                        {:rows (ordered-lookup owner envelope address (:keys claim) (:fallback claim))}
-                       (split-forwarded-selection context owner envelope protected group)))]
+                       (or (when group-handler (group-handler protected address group))
+                           (split-forwarded-selection context owner envelope protected group))))]
         (when (every? some? groups)
           (apply merge-with into groups))))))
 
@@ -1757,3 +1758,88 @@
                        #(into {} (map (fn [[[[owner _] path :as address] id]]
                                         [(if-let [scope (scope-of id)] [[owner scope] path] address) id])) %))))
       plan)))
+
+
+(defn- preview-selection
+  [owner envelope address keys fallback projection]
+  (let [rows (ordered-lookup owner envelope address keys fallback)]
+    {:rows rows :forwarded {(:id (first rows)) projection}}))
+
+
+(defn- preview-group
+  [context owner envelope protected address [claim & more :as group]]
+  (let [raw (ids/slot-id (ids/fn-id "web.ring-adapter" :ring-request) :request)
+        [[physical id]] (:steps claim)
+        projection (get-in context [:rows id])]
+    (cond
+      (= address [[] [raw]])
+      (let [same #(= [:request raw] (:keys %))
+            direct (filter same group)
+            queries (remove same group)
+            first-read (first direct)]
+        (when (and (= 2 (count direct)) (= 3 (count queries))
+                   (not (protected address)) (every? (partial matching-selection? first-read) direct)
+                   (every? #(= :request (callback-map/query-reader (:stored-fields context)
+                                                                 (get-in context [:rows (second (first (:steps %)))]))) queries))
+          (when-let [parts (split-forwarded-selection context owner envelope protected queries true)]
+            (update parts :rows into (ordered-lookup owner envelope address (:keys first-read) (:fallback first-read))))))
+
+      (and (empty? more) (= 1 (count (:steps claim))) (= physical (:physical claim))
+           (= (:keys claim) [(first (second physical)) :ns-id]) (not (protected physical))
+           (callback-map/ordinary-lexical-reader? (:rows context) projection)
+           (callback-map/exact-projection-fallback? (first address) (second address) (:fallback claim)))
+      (preview-selection owner envelope physical (:keys claim) (:fallback claim) id))))
+
+
+(defn- preview-default
+  [context writer owner envelope {:keys [reader fallback keys]}]
+  (let [address (reader-address context writer owner reader)
+        field (ids/slot-id (ids/fn-id "core.collections" :get) :default)
+        root (ids/fn-id "app.lookups" :fn-ns-path)
+        [[_ row] & extra] (when (= [field :default] keys) (local-writers context owner address))]
+    (when (and row (empty? extra) (= :absent (:kind fallback))
+               (= [root [field] "value" true nil] (mapv row [:fn-id :target-path :expression-kind :value-present :value]))
+               (= (:id row) (migration/derived-id :archived-ns-path-default root (:scope-path row) field)))
+      (preview-selection owner envelope address keys (read-fallback context writer owner fallback) (:id row)))))
+
+
+(defn replay-preview
+  "Use the staged query declarations and the checked HTML writer paths for
+   the preview handler's original two-key dictionary callback."
+  [source plan selector-declaration html]
+  (let [route (ids/fn-id "app.routes" :preview-page)
+        owner (ids/fn-id "app.editor" :_pv-handler)
+        [row & others] (filter #(= owner (:ref-fn-id %)) (:binding source))
+        writer (:id row)
+        branch (original-branch source)]
+    (when (and branch selector-declaration (= route (:fn-id row)) (empty? others)
+               (some #{row} (unresolved-handlers source plan)))
+      (let [base (assoc (route-context source plan branch) ::query-key/reuse? true
+                        :selector-declaration selector-declaration :stable-targets #{owner})
+            stamp (stable-binding base row)
+            graph (:graph base)
+            entry (original-handler-entry graph route row)
+            abi (original-handler-abi graph route row)
+            [scope & extra] (route-reference-scopes base route)
+            proof (query-key/prepare base plan stable-binding)]
+        (when (and proof stamp scope (empty? extra) (= row (:row abi))
+                   (= [:storage-query :request] (:parameters abi) (published-parameters (get-in base [:functions owner])))
+                   (nil? (get-in base [:functions owner :constraint])))
+          (let [absent (observed graph route entry abi #{})
+                reads (map-reads graph route entry abi absent)
+                prepared (html base writer reads)
+                context (query-view (update base :list-uses merge (:uses prepared)) proof)
+                {:keys [field record additions]} (private-input owner writer)
+                special (keep #(preview-default context writer owner field %) (:remaining prepared))
+                regular (remove #(preview-default context writer owner field %) (:remaining prepared))
+                titles (map #(preview-selection owner field (:address %) (:keys %) (:fallback %) (:projection %)) (:titles prepared))
+                dictionary (forwarded-dictionary-projections context writer owner field regular
+                                                            (partial preview-group context owner field))
+                fixed (fixed-projections context writer owner regular)]
+            (when (and (seq absent) (every? #(= 1 (count %)) (vals absent))
+                       (= (count absent) (count reads)) (every? (partial read-existed? context (:change-revision stamp)) reads)
+                       (= 24 (count special)) (= 3 (count titles)) dictionary (some? fixed))
+              (when-let [claimed (installed-route context row scope record
+                                                  (apply merge-with into dictionary (concat titles special)) fixed)]
+                (install plan context (assoc claimed :source row :stamp stamp :additions additions
+                                             :relocated {} :borrowed []))))))))))

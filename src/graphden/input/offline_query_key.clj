@@ -138,7 +138,8 @@
         via (port query choice :default)
         fallback (:ref-fn-id (rows via))
         alias (:ref-fn-id (rows item))]
-    (when (and (uuid? alias) (uuid? fallback) (not (functions nullable)) (not (functions params)))
+    (when (and (uuid? alias) (uuid? fallback)
+               (or (::reuse? context) (and (not (functions nullable)) (not (functions params)))))
       (let [edge (port fallback choice :value)
             label (ids/slot-id alias :param-name)
             string (ids/binding-id alias string-port)
@@ -174,7 +175,13 @@
                    (= req (rows (:id req))) (= key (rows (:id key)))
                    (original-path? context stamp)
                    (matching-versions? plan stamp (select-keys rows selected))
-                   (vacant? context additions [moved-req moved-key]))
+                   (if (::reuse? context)
+                     (and (every? (fn [[kind expected]]
+                                    (let [installed (group-by :id (get-in plan [:additions kind]))]
+                                      (every? #(= [%] (installed (:id %))) expected)))
+                                  additions)
+                          (vacant? context {} [moved-req moved-key]))
+                     (vacant? context additions [moved-req moved-key])))
           {:stamp stamp :additions additions :alias alias :label label
            :moves {edge (assoc (rows edge) :ref-fn-id nullable)
                    (:id req) moved-req (:id key) moved-key}})))))
@@ -243,7 +250,14 @@
         slot (stored-fields field)]
     (when (and query-users (not (protected address)) (= "request" (:name slot))
                (or (and (= field template) (= ring (:type-fn-id slot)))
-                   (and (= field (migration/derived-id :query-request-field root))
+                   (and (or (= field (migration/derived-id :query-request-field root))
+                            (and (= owner (ids/fn-id "app.editor" :_pv-handler))
+                                 (= field (migration/derived-id :query-request-field (ids/fn-id "app.lookups" :fn-id-param)))
+                                 (every? (fn [claim]
+                                           (let [relay (rows (second (last (:steps claim))))]
+                                             (and (= [field] (:target-path relay) (:projection-path relay))
+                                                  (= (ids/fn-id "app.lookups" :fn-id-param)
+                                                     (:ref-fn-id (rows (peek (:scope-path relay)))))))) claims)))
                         (= (migration/derived-id :query-request-type ring) (:type-fn-id slot))))
                (empty? others) (= {:value nil} (:input-default member))
                (every? #(and (= address (:address %)) (not (:writer %)) (seq (:steps %))

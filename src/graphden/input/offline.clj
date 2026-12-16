@@ -47,6 +47,7 @@
     [graphden.input.offline-lists :as lists]
     [graphden.input.offline-namespace-path :as namespace-path]
     [graphden.input.offline-native-links :as native-links]
+    [graphden.input.offline-nested-aliases :as nested-aliases]
     [graphden.input.offline-operand-domains :as operand-domains]
     [graphden.input.offline-ordinary-captures :as ordinary-captures]
     [graphden.input.offline-paired-lists :as paired-lists]
@@ -436,8 +437,9 @@
                          picker (type-picker/replay source revived original with-schema trusted)
                          results (test-results/replay source picker original trusted)
                          updated (record-updates/replay source results original trusted)
-                         branches (branch-popover/replay source updated original with-schema trusted)]
-                     (inherited-selectors/replay source branches original with-schema trusted)))
+                         branches (branch-popover/replay source updated original with-schema trusted)
+                         selectors (inherited-selectors/replay source branches original with-schema trusted)]
+                     (nested-aliases/replay source selectors original with-schema trusted)))
                  plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]

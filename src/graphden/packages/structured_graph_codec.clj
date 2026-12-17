@@ -1021,7 +1021,11 @@
                       (sort-by :position (get-in frozen [:members owner])))
         definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind (into {} (filter (comp :expression val)) routes) refs))
                      policy (assoc :reader-policy policy)
-                     (seq labels) (assoc :public-names (update-vals labels (comp keyword :public-name)))
+                     (seq labels) (assoc :public-names (update-vals labels
+                                                                    (fn [{:keys [public-name projection-scope-path projection-path]}]
+                                                                      (if public-name
+                                                                        (keyword public-name)
+                                                                        [:project (:public-path (occurrence ctx projection-scope-path projection-path))]))))
                      (seq sources) (assoc :alias-sources sources)
                      (next aliases) (assoc :alias-order aliases)
                      (next shared-order) (assoc :shared-order shared-order)

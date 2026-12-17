@@ -4,6 +4,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.auth.provider :as auth]
     [graphden.executor.browser-source :as browser-source]
+    [graphden.input.analysis :as analysis]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.binding-domains :as domains]
     [graphden.input.context :as context]
@@ -23,7 +24,8 @@
     [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-module :as installed-module]
     [graphden.packages.structured-shared :as shared]
-    [graphden.storage.remote.core :as remote]))
+    [graphden.storage.remote.core :as remote]
+    [graphden.versioning.storage.input :as inputs]))
 
 
 (def ^:private module-path "demo@v2")
@@ -1593,3 +1595,35 @@
                      (assoc body :public-names {:value :display})
                      (assoc body :public-names {[:other :value] :display})]]
       (is (thrown? clojure.lang.ExceptionInfo (read-body consumer changed))))))
+
+
+(deftest shared-public-readers-are-local-to-the-exposed-call
+  (let [other (ids/slot-id consumer :other)
+        input (migration/input-type-record {:id consumer})
+        ref-id (ids/binding-id consumer other)
+        label {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [field]
+               :public-name "display" :public-root true :value-present false}
+        reader {:id (random-uuid) :fn-id consumer :scope-path [ref-id] :target-path [field]
+                :expression-kind "projection" :projection-scope-path [link] :projection-path [field]
+                :public-root true :value-present false}
+        data (-> (graph)
+                 (assoc-in [:fn 2 :input-type-fn-id] (:id input))
+                 (assoc-in [:fn 1 :return-type-fn-id] (ids/primitive-fn-id :text))
+                 (update :fn conj input)
+                 (update :slot conj {:id other :name "other" :type-fn-id (ids/primitive-fn-id :text) :required true})
+                 (update :fn-slot conj (member (:id input) other 0))
+                 (update :input-binding #(conj (subvec % 1) label reader
+                                               (assoc (second %) :id ref-id :target-path [other]))))
+        snapshot (frozen data)
+        body (codec/checked-body snapshot paths consumer)
+        read-body (codec/installed-body-reader snapshot paths)
+        records (:records (read-body consumer body))]
+    (is (= {[:value :value] :display [:other :value] [:project [:value :value]]} (:public-names body)))
+    (is (= #{label reader} (set (map #(dissoc % :kind) (filter :public-root records)))))
+    (is (= snapshot (inputs/validate-view! snapshot)))
+    (is (thrown? clojure.lang.ExceptionInfo (inputs/validate-view! (update snapshot :bindings dissoc (:id label)))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (read-body consumer (assoc-in body [:public-names [:other :value]] [:project [:other :value]]))))
+    (let [analyze #(analysis/analyze-input snapshot consumer {:scope %})]
+      (is (= #{(:id reader) (:id label)} (set (map :id (:scoped-rows (analyze [consumer []]))))))
+      (is (empty? (:scoped-rows (analyze [(random-uuid) [(random-uuid)]])))))))

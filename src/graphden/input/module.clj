@@ -361,33 +361,50 @@
         (when (map? (:bind source)) (:bind source))))
 
 
+(defn- public-row
+  [{:keys [fn-id contract scope] ::keys [public-origins]} [label public]]
+  (let [{:keys [id public-name public-root scope-path target-path expression-kind] :as origin} (public-origins label)
+        row {:kind :input-binding :id id :fn-id fn-id :value-present false}
+        shared? (and public-root (= "projection" expression-kind))]
+    (when (and public-root (not (and (vector? label) (every? simple-keyword? label)
+                                     (seq scope-path) (= (inc (count scope-path)) (count label)))))
+      (reject! :invalid-public-labels))
+    (when-not (or shared? (and (simple-keyword? public) (= public-name (name public))))
+      (reject! :invalid-public-labels))
+    (rows/normalize
+      (cond
+        shared?
+        (let [[op source-path] (when (vector? public) public)
+              donor (public-origins source-path)]
+          (when-not (and (= :project op) (= 2 (count public))
+                         (:public-root donor) (:public-name donor)
+                         (= (:projection-scope-path origin) (:scope-path donor))
+                         (= (:projection-path origin) (:target-path donor)))
+            (reject! :invalid-public-labels))
+          (assoc row :target-path target-path :scope-path scope-path :public-root true
+                 :expression-kind "projection" :projection-path (:target-path donor)
+                 :projection-scope-path (:scope-path donor)))
+        public-root
+        (assoc row :target-path target-path :scope-path scope-path :public-name public-name :public-root true)
+        :else
+        (do
+          (when-not (simple-keyword? label) (reject! :invalid-public-labels))
+          (assoc row :target-path (:path (input/resolve-address contract scope [label]))
+                 :scope-path [] :public-name public-name))))))
+
+
 (defn- public-labels
-  "Renaming a port leaves occupancy unchanged. A label and its writer
-   may use the same address but must remain separate stored rows."
-  [{:keys [fn-id contract scope] :as ctx} source]
+  "Labels are metadata. A shared reader explicitly projects an exposed
+   field from another occurrence on this public call only."
+  [ctx source]
   (let [origins (::public-origins ctx)
         labels (:public-names source)]
     (when (or (seq origins) (contains? source :public-names))
       (when-not (and (map? labels) (seq labels) (= (set (keys labels)) (set (keys origins)))
-                     (= (count labels) (count (set (vals labels)))))
+                     (let [names (filter keyword? (vals labels))]
+                       (= (count names) (count (set names)))))
         (reject! :invalid-public-labels))
-      (mapv (fn [[label public]]
-              (let [{:keys [id public-name public-root scope-path target-path]} (origins label)]
-                (when-not (and (simple-keyword? public) (= public-name (name public)))
-                  (reject! :invalid-public-labels))
-                (if public-root
-                  (do
-                    (when-not (and (vector? label) (every? simple-keyword? label)
-                                   (seq scope-path) (= (inc (count scope-path)) (count label)))
-                      (reject! :invalid-public-labels))
-                    (rows/normalize {:kind :input-binding :id id :fn-id fn-id :target-path target-path
-                                     :scope-path scope-path :public-name public-name :public-root true :value-present false}))
-                  (do
-                    (when-not (simple-keyword? label) (reject! :invalid-public-labels))
-                    (rows/normalize {:kind :input-binding :id id :fn-id fn-id
-                                     :target-path (:path (input/resolve-address contract scope [label]))
-                                     :scope-path [] :public-name public-name :value-present false})))))
-            (sort-by (comp pr-str key) labels)))))
+      (mapv (partial public-row ctx) (sort-by (comp pr-str key) labels)))))
 
 
 (defn- parse-definition

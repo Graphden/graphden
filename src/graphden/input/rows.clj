@@ -46,7 +46,12 @@
                 (update :scope-path uuid-path)
                 (update :target-path uuid-path))]
     (when (and (some? (:public-root row))
-               (not (and (true? (:public-root row)) (some? (:public-name row))
+               (not (and (true? (:public-root row))
+                         (or (some? (:public-name row))
+                             (and (= "projection" kind)
+                                  (seq (:projection-scope-path row))
+                                  (= (:target-path row) (uuid-path (:projection-path row)))
+                                  (not-any? some? (map row [:description :required :terminal :type-override-fn-id]))))
                          (= 1 (count (:target-path row))))))
       (reject! :invalid-public-root))
     (when (some? (:public-name row))

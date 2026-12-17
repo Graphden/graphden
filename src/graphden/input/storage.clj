@@ -75,6 +75,7 @@
      :expression (cond-> (select-keys row [:expression-kind :value-present :value :ref-fn-id :scope-path :target-path])
                    (:resolver-fn-id row) (assoc :resolver-fn-id (:resolver-fn-id row))
                    (:public-root row) (assoc :public-root true)
+                   (= "projection" (:expression-kind row)) (merge (select-keys row [:projection-scope-path :projection-path]))
                    (:public-name row) (assoc :public-name (:public-name row)))}))
 
 

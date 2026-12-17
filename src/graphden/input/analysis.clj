@@ -148,10 +148,16 @@
                         (update contract :fields #(mapv (fn [field] (assoc field :required false)) %))
                         contract)
              declared contract
+             ;; Public forwarding belongs to the declaring call. A parent
+             ;; or nested use may bind the same physical readers independently.
+             visible (remove #(or (excluded (:id %))
+                                  (and (:public-root %)
+                                       (or (seq (second scope)) (not= fn-id (:origin-fn-id %)))))
+                             bindings)
              owned (mapv #(rows/normalize (assoc % :fn-id fn-id
                                                  :origin-fn-id (or (:origin-fn-id %) (:fn-id %))))
-                         (concat (map #(assoc % :origin-use-path (second scope)) (remove (comp excluded :id) bindings)) additional-rows
-                                 (get-in ctx [::use-bindings fn-id])))
+                         (concat (map #(assoc % :origin-use-path (second scope)) visible)
+                                 additional-rows (get-in ctx [::use-bindings fn-id])))
              owned (callback-map/with-query-readers ctx scope owned)
              implementation (get implementations fn-id)
              append-only-tail (lists/invocation-tail-default fn-id implementation)

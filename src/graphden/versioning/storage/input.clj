@@ -157,7 +157,7 @@
   [{:keys [fns fields members] :as view} owner name-rows]
   (when (seq name-rows)
     (let [order ((::order view) owner)
-          visible (mapcat name-rows order)]
+          visible (remove #(and (:public-root %) (not= owner (:fn-id %))) (mapcat name-rows order))]
       (doseq [[[scope parent] overlays] (group-by name-address visible)]
         (let [anchor {:fn-id owner :org-id (get-in fns [owner :org-id])}
               target (scoped-owner view anchor scope)
@@ -190,9 +190,15 @@
     (doseq [[_ names] (group-by (juxt :fn-id :scope-path :target-path) (mapcat val name-rows))]
       (when (next names)
         (reject! :competing-public-names)))
+    (let [ports (into #{} (comp (filter :public-root) (map (juxt :fn-id :scope-path :target-path))) (mapcat val name-rows))]
+      (doseq [{:keys [fn-id public-root expression-kind scope-path projection-scope-path projection-path]} normalized
+              :when (and public-root (= "projection" expression-kind))]
+        (when (or (= scope-path projection-scope-path)
+                  (not (ports [fn-id projection-scope-path projection-path])))
+          (reject! :invalid-public-root))))
     (doseq [fn-id (keys fns)]
       (let [parent-ids (disj ((::ancestors view) fn-id) fn-id)
-            inherited (mapcat by-owner parent-ids)
+            inherited (remove :public-root (mapcat by-owner parent-ids))
             own (get by-owner fn-id)]
         (when (or (contains? name-rows fn-id) (some name-rows parent-ids))
           (validate-public-names! view fn-id name-rows))

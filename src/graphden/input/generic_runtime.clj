@@ -3,6 +3,7 @@
    Static types and their common substitution remain unchanged."
   (:require
     [clojure.set :as set]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.variables :as variables]
     [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]
@@ -106,3 +107,32 @@
           (when (= domain (read-type analysis scopes native declared) (read-type analysis scopes input-alias declared)
                    (checked-domain (value-variables expected) expected))
             domain))))))
+
+
+(defn projected-instance
+  "A supplied alias of a polymorphic native argument may have acquired a
+   closed type from the shared substitution. Keep that exact validator on
+   the consuming read, including the nullable arm for absent fields."
+  [analysis expressions scopes [scope path :as address] expected]
+  (let [{:keys [source op type]} (expressions address)
+        [owner alias-path] source
+        {:keys [argument-paths root-entry base-fn-id]} (scopes scope)
+        node (get-in analysis [:scopes (second scope)])
+        {:keys [dispatch-type expected-type reference]} (get-in node [:bindings address])
+        [argument & others] (keep (fn [[arg ids]] (when (= path ids) arg)) argument-paths)
+        schema (get-in root-entry [:args argument])]
+    (when (and (= :read op) (= scope owner) (= 1 (count path) (count alias-path))
+               (= :supplied (get-in expressions [source :op]))
+               (= :projection (:mode reference)) (= source (:source reference))
+               argument (empty? others) schema (seq (value-variables schema))
+               (= [base-fn-id root-entry argument-paths]
+                  ((juxt :base-fn-id :root-entry :argument-paths) (:signature-source node)))
+               (= schema (:type (descriptor/find-node (:declared-contract node) path))
+                  (:type (descriptor/find-node (:declared-contract node) alias-path)))
+               (= dispatch-type (variables/type-in-scope scope schema))
+               (= expected type expected-type (:actual-type reference) (get-in expressions [source :type])
+                  (:type (descriptor/find-node (:configured-contract node) path))
+                  (:type (descriptor/find-node (:configured-contract node) alias-path))
+                  (types/resolve (:substitution analysis) dispatch-type))
+               (not (types/type-any? (some-fn types/fn-type? types/type-var?) expected)))
+      (checked-domain #{} expected))))

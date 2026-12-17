@@ -35,3 +35,31 @@
     (is (nil? (check (update graph :projections conj {:source root :from native}))))
     (is (nil? (check (assoc-in graph [:substitution (get-in expected [2 1])] :keyword))))
     (is (nil? (check (assoc-in graph [:substitution (get-in declaration [2 1])] :keyword))))))
+
+
+(deftest projected-instance-retains-the-shared-native-substitution
+  (let [[owner native-id field input] (repeatedly 4 random-uuid)
+        scope [owner []]
+        address [scope [field]]
+        alias-address [scope [input]]
+        schema '[:union :null [:list a]]
+        dispatch (variables/type-in-scope scope schema)
+        expected [:union :null [:list :text]]
+        abi {:base-fn-id native-id :root-entry {:args {:items schema}} :argument-paths {:items [field]}}
+        descriptor (fn [t] {:fields [{:id field :type t} {:id input :type t}]})
+        node {:declared-contract (descriptor schema) :configured-contract (descriptor expected)
+              :signature-source abi
+              :bindings {address {:dispatch-type dispatch :expected-type expected
+                                  :reference {:mode :projection :source alias-address :actual-type expected}}}}
+        analysis {:scopes {[] node} :substitution {(get-in dispatch [2 1]) :text}}
+        expressions {address {:op :read :type expected :source alias-address}
+                     alias-address {:op :supplied :type expected}}
+        check #(generic/projected-instance %1 %2 {scope abi} address expected)]
+    (is (= expected (check analysis expressions)))
+    (doseq [changed [(assoc analysis :substitution {})
+                     (assoc-in analysis [:scopes [] :configured-contract :fields 1 :type] :any)
+                     (assoc-in analysis [:scopes [] :declared-contract :fields 1 :type] :any)
+                     (assoc-in analysis [:scopes [] :signature-source :base-fn-id] (random-uuid))
+                     (assoc-in analysis [:scopes [] :bindings address :reference :actual-type] :any)]]
+      (is (nil? (check changed expressions))))
+    (is (nil? (check analysis (assoc-in expressions [alias-address :op] :invoke))))))

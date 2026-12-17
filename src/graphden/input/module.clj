@@ -112,8 +112,27 @@
     contract))
 
 
+(defn- per-name-table
+  "Reuse the last result for the identical immutable reference map within
+   one parse or emission. A distinct map must pass its own checks."
+  [compute]
+  (let [previous (volatile! nil)]
+    (fn [names]
+      (let [[prior result :as cached] @previous]
+        (if (and cached (identical? names prior))
+          result
+          (let [value (compute names)]
+            (vreset! previous [names value])
+            value))))))
+
+
+(defn- valid-names?
+  [names]
+  (and (map? names) (every? (fn [[ref id]] (and (keyword? ref) (uuid? id))) names)))
+
+
 (defn- context
-  [definition context-for]
+  [definition context-for valid?]
   (let [ctx (context-for definition)
         owner (ids/fn-id (:namespace definition) (:name definition))
         declarations (:declaration-records ctx)]
@@ -141,8 +160,7 @@
           (when-not (and (= [owner []] (:scope ctx))
                          (uuid? (:input-type-id ctx))
                          (= (:input-type-id ctx) (:input-type-fn-id own))
-                         (map? (:name->id ctx))
-                         (every? (fn [[ref id]] (and (keyword? ref) (uuid? id))) (:name->id ctx))
+                         (valid? (:name->id ctx))
                          (ifn? (:binding-id ctx)))
             (reject! :invalid-input-context))
           (assoc ctx :declaration-records declarations :contract (declared-contract (:contract ctx))))))))
@@ -336,7 +354,7 @@
 (defn- parse-definition
   [source module-namespace {:keys [context-for] :as options}]
   (let [definition (assoc source :namespace module-namespace)
-        ctx (context definition context-for)
+        ctx (context definition context-for (::valid-names? options))
         common {:source source :namespace module-namespace :fn-id (:fn-id ctx)
                 :declaration-records (:declaration-records ctx) :origin-ledger (:origin-ledger ctx)}]
     (if (type-only? definition)
@@ -398,7 +416,8 @@
   [module {:keys [context-for] :as options}]
   (validate-source! module)
   (when-not (ifn? context-for) (reject! :context-provider-required))
-  (let [definitions (mapv #(parse-definition % (:namespace module) options) (:fns module))
+  (let [options (assoc options ::valid-names? (per-name-table valid-names?))
+        definitions (mapv #(parse-definition % (:namespace module) options) (:fns module))
         records (unique-records (mapcat definition-records definitions))
         owners (map :fn-id (mapcat #(tree-seq :inline-definitions (comp vals :inline-definitions) %) definitions))]
     (when-not (= (count owners) (count (set owners))) (reject! :duplicate-definition))
@@ -414,24 +433,10 @@
           {} (sort-by (fn [[ref _]] [(if (qualified-keyword? ref) 0 1) (str ref)]) names)))
 
 
-(defn- reference-index
-  "Definitions in one module usually share a resolved name table.
-   Reuse only the last identical immutable table within this emission."
-  []
-  (let [previous (volatile! nil)]
-    (fn [names]
-      (let [[prior index] @previous]
-        (if (identical? names prior)
-          index
-          (let [next-index (id->name names)]
-            (vreset! previous [names next-index])
-            next-index))))))
-
-
 (defn- emit-definition
-  [parsed context-for index-for]
+  [parsed context-for index-for valid?]
   (let [{module-namespace :namespace :keys [source]} parsed
-        ctx (context (assoc source :namespace module-namespace) context-for)]
+        ctx (context (assoc source :namespace module-namespace) context-for valid?)]
     (when-not (= (select-keys parsed [:fn-id :input-type-id :contract :declaration-records :origin-ledger])
                  (select-keys ctx [:fn-id :input-type-id :contract :declaration-records :origin-ledger]))
       (reject! :export-context-drift))
@@ -453,8 +458,9 @@
   (when-not (and (= 2 (:input-format parsed)) (map? (:module parsed))
                  (vector? (:definitions parsed)) (ifn? context-for))
     (reject! :invalid-export))
-  (let [index-for (reference-index)
-        module (assoc (:module parsed) :fns (mapv #(emit-definition % context-for index-for) (:definitions parsed)))
+  (let [index-for (per-name-table id->name)
+        valid? (per-name-table valid-names?)
+        module (assoc (:module parsed) :fns (mapv #(emit-definition % context-for index-for valid?) (:definitions parsed)))
         reparsed (parse-module-v2 module options)]
     (when-not (and (= (:records parsed) (:records reparsed))
                    (= (mapv #(select-keys % [:configurations :inline-definitions :list-builders :binding-domains]) (:definitions parsed))

@@ -32,3 +32,11 @@
   (is (= {} (types/unify '[:union :null [:list a]] :null)))
   (is (= {} (types/unify '[:union :any [:list a]] [:list :text])))
   (is (= {} (types/unify '[:union b [:list a]] [:list :text]))))
+
+
+(deftest disjoint-collection-arms-retain-the-selected-element-type
+  (let [choices '[:union [:list a] [:set b]]]
+    (doseq [[input variable] [[[:list :text] 'a] [[:set :text] 'b]]
+            [left right] [[choices input] [input choices]]]
+      (is (= {variable :text} (types/unify left right))))
+    (is (types/fail? (types/unify choices [:set :text] {'b :int})))))

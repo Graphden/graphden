@@ -1745,19 +1745,21 @@
             subst supported-members)))
 
 
-(defn- nullable-constructor-unification
-  "A non-null data constructor selects the only non-null union arm.
-   Infer its nested variables before permissive subtyping can discard them."
+(defn- constructor-unification
+  "Bind nested variables when the other arm is null or a disjoint collection.
+   A wildcard or another instance of the same constructor stays ambiguous."
   [a b subst]
-  (let [[nullable concrete] (if (union-type? a) [a b] [b a])
-        members (union-members nullable)
-        arm (first (remove #{:null} members))]
-    (when (and (not (union-type? concrete)) (= 2 (count members))
-               (some #{:null} members) (vector? concrete) (vector? arm)
-               (contains? #{:list :set :map :tuple} (first concrete))
-               (= (first concrete) (first arm))
-               (type-any? type-var? arm))
-      (unify arm concrete subst))))
+  (let [[choices concrete] (if (union-type? a) [a b] [b a])
+        members (union-members choices)]
+    (when (and (= 2 (count members)) (vector? concrete)
+               (contains? #{:list :set :map :tuple} (first concrete)))
+      (let [matches? #(and (vector? %) (= (first concrete) (first %)))
+            [arm other] (if (matches? (first members)) members (reverse members))]
+        (when (and (matches? arm) (type-any? type-var? arm)
+                   (or (= :null other)
+                       (and (vector? other)
+                            (= #{:list :set} (set [(first concrete) (first other)])))))
+          (unify arm concrete subst))))))
 
 
 (defn- try-unify-unions
@@ -1770,8 +1772,8 @@
    arm; multiple distinct solutions fail rather than guess an assignment.
    The legacy fallback chain below applies without execution variables.
 
-   0. **Unique nullable data constructor** — a non-null list/map/set/tuple
-      selects the only non-null arm and binds its nested value variables.
+   0. **Unique data constructor** — a non-null list/map/set/tuple
+      selects the only matching arm and binds its nested value variables.
    1. **Subtype-direction success** — `:null ⊆ [:union :null T]` etc.;
       matches the lenient `:any` handling in `unify`.
    2. **Common-member strip + single-leftover unify** —
@@ -1787,7 +1789,7 @@
   (if (or (has-execution-vars? a) (has-execution-vars? b))
     (unify-execution-unions a b subst)
     (or
-      (nullable-constructor-unification a b subst)
+      (constructor-unification a b subst)
       (when (or (subtype? a b) (subtype? b a)) subst)
       (let [{:keys [common a-rest b-rest]} (union-rest-and-tv a b)]
         (when (and (seq common) (= 1 (count a-rest)) (= 1 (count b-rest)))

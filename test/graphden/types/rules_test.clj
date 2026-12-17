@@ -53,12 +53,12 @@
    declaration shows up as a failing drift guard, not as silently
    different assertions."
   {:first    {:return [:union :null 'a] :args {:coll [:union :null [:list 'a]]}}
-   :rest     {:return [:list 'a] :args {:coll [:list 'a]}}
+   :rest     {:return [:list 'a] :args {:coll [:union :null [:list 'a]]}}
    :cons     {:return [:list 'a] :args {:item 'a :coll [:list 'a]}}
    :take     {:return [:list 'a] :args {:count :non-negative-int :coll [:list 'a]}}
    :drop     {:return [:list 'a] :args {:count :non-negative-int :coll [:list 'a]}}
    :reverse  {:return [:list 'a] :args {:coll [:list 'a]}}
-   :sort     {:return [:list 'a] :args {:coll [:list 'a]}}
+   :sort     {:return [:list 'a] :args {:coll [:union [:list 'a] [:set 'a]]}}
    :distinct {:return [:list 'a] :args {:coll [:list 'a]}}
    :vec      {:return [:list 'a] :args {:coll [:list 'a]}}
    :range    {:return [:list :int] :args {:start :int :end :int :step :int}}
@@ -559,6 +559,9 @@
 
 
 (deftest sort-and-distinct-preserve-elem-type
+  (is (= [:list :text]
+         (compute-return-type :sort
+                              {:coll {:type [:set :text]}} :jsonb)))
   (is (= [:list :int]
          (compute-return-type :sort
                               {:coll {:type [:list :int]}} :jsonb)))
@@ -699,13 +702,16 @@
                               :any))))
 
 
-(deftest assoc-in-builds-record-on-empty-input
-  (is (= {:user {:name :text}}
-         (compute-return-type :assoc-in
-                              {:m {:type :any}
-                               :path {:type :sequence :value [:user :name]}
-                               :v {:type :text :value "Alice"}}
-                              :any))))
+(deftest assoc-in-builds-record-only-on-known-empty-input
+  (let [result (fn [m-type]
+                 (compute-return-type :assoc-in
+                                      {:m {:type m-type}
+                                       :path {:type :sequence :value [:user :name]}
+                                       :v {:type :text :value "Alice"}}
+                                      :any))]
+    (is (= {:user {:name :text}} (result :empty-map)))
+    (is (= {:user {:name :text}} (result :null)))
+    (is (= :any (result :any)))))
 
 
 (deftest assoc-in-falls-back-on-non-literal-path

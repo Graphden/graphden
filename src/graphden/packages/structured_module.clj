@@ -9,6 +9,7 @@
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
     [graphden.input.precise-storage :as precise]
+    [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.source-context :as source-context]
     [graphden.input.staged-module :as staged]
@@ -182,6 +183,23 @@
       record)))
 
 
+(defn- alias-domains
+  "Keep a closed alias schema only when its erasure agrees with the slot.
+   The descriptor reader checks the local membership and type again."
+  [record members aliases input names module-ns]
+  (let [slots (into {} (map (juxt :slot-id identity)) members)
+        entries (for [{:keys [id name type-fn-id]} aliases
+                      :let [schema (get-in input [(keyword name) :type])
+                            member (slots id)]
+                      :when (and (vector? schema) (precise/erased-primitive? schema type-fn-id)
+                                 (= type-fn-id (types/resolve-type-ref schema names)))]
+                  [(str id) (str type-fn-id) (str (:id member)) (:position member)
+                   (precise/schema schema names module-ns)])]
+    (if (seq entries)
+      (assoc record :constraint [receipt/tag (vec (sort-by first (into (second (:constraint record)) entries)))])
+      record)))
+
+
 (defn- parent-labels
   [{:keys [parent parents] :as source}]
   (cond
@@ -216,7 +234,8 @@
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
           members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
-          record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
+          inherited-record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
+          record (alias-domains inherited-record members aliases input names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))
           contract (descriptor/resolve-contract
                      (-> dependencies
@@ -232,7 +251,7 @@
         (let [other-input (get-in dependencies [:fns other :input-type-fn-id])
               rows (derived-members dependencies owner other (get-in dependencies [:members other-input]) aliases)]
           (when-not (and (uuid? other-input) (= (set members) (set rows))
-                         (migration/same-edn? record (inherited-input owner (get-in dependencies [:fns other-input :constraint]) rows)))
+                         (migration/same-edn? inherited-record (inherited-input owner (get-in dependencies [:fns other-input :constraint]) rows)))
             (reject! :incompatible-derived-parents))))
       (when-not (and (migration/same-edn? declared input)
                      (= (count declared) (count (:fields contract)) (count members))
@@ -366,3 +385,31 @@
       (let [[public private] (split-at (- (count fns) (count private-ids)) (:definitions parsed))]
         (assoc parsed :definitions (vec public)
                :private-definitions (into {} (map (juxt :fn-id identity)) private))))))
+
+
+(defn- extend-index
+  [index records]
+  (reduce (fn [by-id {:keys [id] :as row}]
+            (when (contains? by-id id) (reject! :derived-dependency-collision))
+            (assoc by-id id (dissoc row :kind))) index records))
+
+
+(defn load-derived
+  "Build a public entry point for a checksum-pinned module. Each lookup
+   projects the executable closure from source rows and explicitly supplied
+   dependencies. No prior installation, registry changes or native code
+   loading. Supply the returned context to compile-boot-stored."
+  [dependencies names payload pin]
+  (let [{:keys [records definitions]} (parse-derived dependencies names payload pin)
+        groups (group-by :kind records)
+        by-owner #(group-by :fn-id (vals %))
+        graph {:fns (extend-index (:fns dependencies) (:fn groups))
+               :fields (extend-index (:fields dependencies) (:slot groups))
+               :members (by-owner (extend-index (into {} (map (juxt :id identity)) (mapcat val (:members dependencies)))
+                                                (:fn-slot groups)))
+               :bindings (by-owner (extend-index (:bindings dependencies) (:input-binding groups)))}
+        public (into {} (map (juxt (comp :name :source) :fn-id)) definitions)]
+    {:public public
+     :resolve (fn [label]
+                (let [id (or (public label) (reject! :unknown-public-declaration))]
+                  {:fn-id id :context (view/collect-frozen id graph)}))}))

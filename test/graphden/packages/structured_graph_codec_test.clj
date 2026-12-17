@@ -725,6 +725,30 @@
       (is (thrown? clojure.lang.ExceptionInfo (parse changed))))))
 
 
+(deftest source-entry-resolves-private-dependencies-without-exporting-them
+  (let [primitive (ids/primitive-fn-id :text)
+        dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %) {:id primitive :name "text"}))
+                                 (assoc :input-binding [])))
+        input {:value {:type :text :required true}}
+        text (pr-str (wire/encode-unreadable-kws {:input-format 2 :namespace module-path
+                                                  :fns [{:name :consumer :parent :root :input input :bind {:value [:ref (keyword module-path "source")]}}]
+                                                  :private-fns [{:name :source :parent :root :input input :bind {:value [:value "Ada"]}}]}))
+        load-source #(installed-module/load-derived % {:root root}
+                                                    (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                    {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
+        loaded (load-source dependencies)
+        entry ((:resolve loaded) :consumer)]
+    (is (= {:consumer consumer} (:public loaded)))
+    (is (= consumer (:fn-id entry)))
+    (is (= source (get-in entry [:context :bindings link :ref-fn-id])))
+    (is (= "Ada" (get-in entry [:context :bindings source-binding :value])))
+    (is (thrown? clojure.lang.ExceptionInfo ((:resolve loaded) :source)))
+    (is (thrown? clojure.lang.ExceptionInfo (load-source (assoc-in dependencies [:bindings link] {:id link :fn-id root}))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          ((:resolve (load-source (update dependencies :fns dissoc primitive))) :consumer)))))
+
+
 (deftest derived-sequence-declares-its-own-list-constructor
   (doseq [[schema element] [[:sequence :any] [[:list :numeric] :numeric]]]
     (let [dependencies (frozen (-> (graph)
@@ -802,13 +826,20 @@
                                  (assoc-in [:slot 0 :type-fn-id] seq-id)
                                  (assoc :input-binding [])))
         text (pr-str {:input-format 2 :namespace module-path
-                      :fns [{:name :source :parent :root :input {:value {:type value :required true}} :bind {}}]})
+                      :fns [{:name :source :parent :root :input {:value {:type value :required true}} :bind {}}
+                            {:name :consumer :parent :source
+                             :input {:value {:type value :required true}
+                                     :values {:type value :required false :description nil}}
+                             :bind {:value [:project [:values]]}}]})
         parsed (installed-module/parse-derived dependencies {:root root}
                                                (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
                                                {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
         rows (group-by :kind (:records parsed))
         id (:id (first (:fn-slot rows)))
         input (some :constraint (:fn rows))]
+    (let [domains (second (last (keep :constraint (:fn rows))))]
+      (is (= #{(str field) (str (ids/slot-id consumer :values))} (set (map first domains))))
+      (is (= [value value] (mapv last domains))))
     (is (uuid? id))
     (is (not= parent-member id))
     (is (= [:graphden.input/field-types-v1 [(assoc entry 2 (str id))]] input))))

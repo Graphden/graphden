@@ -649,3 +649,48 @@
     (is (= [:union :null [:list (keyword module-path "record")]] (get-in body [:configure [:value] :type])))
     (is (thrown? clojure.lang.ExceptionInfo
           (codec/checked-body (assoc-in snapshot [:fns record :name] "other") paths consumer)))))
+
+
+(deftest derived-module-rebuilds-owners-and-forward-references-from-parents-alone
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc :input-binding [])))
+        input {:value {:type :text :required true}}
+        module {:namespace module-path :input-format 2
+                :fns [{:name :consumer :parent :root :input input :bind {:value [:ref (keyword module-path "source")]}}
+                      {:name :source :parent :root :input input :bind {:value [:value "Ada"]}}]}
+        parse (fn [m]
+                (let [text (pr-str (wire/encode-unreadable-kws m))]
+                  (installed-module/parse-derived dependencies {:root root}
+                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
+        records (:records (parse module))
+        rows (into {} (map (juxt :id identity)) records)]
+    (is (= source (get-in rows [link :ref-fn-id])))
+    (is (= "Ada" (get-in rows [source-binding :value])))
+    (is (= [root] (get-in rows [source :parent-ids])))
+    (is (= 2 (count (filter #(= :fn-slot (:kind %)) records))))
+    (doseq [changed [(assoc-in module [:fns 0 :input :value :type] :int)
+                     (assoc-in module [:fns 1 :parent] :other)
+                     (assoc-in module [:fns 1 :args] {})
+                     (assoc-in module [:fns 1 :name] :consumer)
+                     (update module :fns pop)]]
+      (is (thrown? clojure.lang.ExceptionInfo (parse changed))))))
+
+
+(deftest derived-sequence-declares-its-own-list-constructor
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :sequence))
+                                 (assoc :input-binding [])))
+        text (pr-str {:input-format 2 :namespace module-path
+                      :fns [{:name :source :parent :root :input {:value {:type :sequence :required true}}
+                             :bind {:value [:list-builder {:tail :append-only :items [[:value 1] [:value 2]]}]}}]})
+        parsed (installed-module/parse-derived dependencies {:root root}
+                                               (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                               {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
+        rows (into {} (map (juxt :id identity)) (:records parsed))
+        builder-id (:builder-id (builder/origin source field))]
+    (is (= builder-id (get-in rows [source-binding :ref-fn-id])))
+    (is (= "[:list :any]" (get-in rows [builder-id :constraint 6])))
+    (is (= [1 2] (mapv #(get-in rows [(ids/binding-list-item-id source-binding %) :value]) [0 1])))))

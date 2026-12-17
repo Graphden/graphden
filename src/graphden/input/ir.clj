@@ -289,6 +289,20 @@
                (vals t))))
 
 
+(defn- record-choice
+  [expected]
+  (let [arms (types/union-members expected)]
+    (when (and (= 2 (count arms)) (every? types/record-type? arms))
+      (let [[plain] (filter nontraversing-record? arms)
+            [deferred] (remove nontraversing-record? arms)]
+        (when (and plain deferred
+                   (nontraversing-record? (into {} (remove (comp types/list-type? val)) deferred))
+                   (every? #(or (validator/shallow-type? %) (nontraversing-record? %))
+                           (keep #(when (types/list-type? %) (types/list-elem %)) (vals deferred)))
+                   (validatable-type? expected))
+          (materialized-record/->RecordChoice plain deferred))))))
+
+
 (defn- shallow-invocation-read
   [analysis expressions scopes [scope path :as address] expected]
   (when (= :invoke (get-in expressions [address :op]))
@@ -306,6 +320,11 @@
                    (and (= expected (:expected-type binding))
                         (every? #(or (= :null %) (nontraversing-record? %)) (types/union-members expected))))
                (validatable-type? expected)) expected
+
+          (and (= expected actual (:expected-type binding)) (types/union-type? expected)
+               (or (native-argument? analysis address "core.logic" :if :then)
+                   (native-argument? analysis address "core.logic" :if :else)))
+          (record-choice expected)
 
           ;; Validate elements as they are demanded. Native keys and vals
           ;; return nil on an empty map despite their declared list result.
@@ -1146,13 +1165,17 @@
                    (and (= :read (:op alias)) (= address (:source alias)) (= expected (:type alias))
                         (= {:kind :projection :scope scope :path path}
                            (get-in analysis [:scopes (second scope) :bindings port :expression]))))
-               (= expected (:type cell) (:expected-type binding))
+               (= (:type cell) (:expected-type binding))
+               (or (= expected (:type cell))
+                   (and (= address port) (= :read (:op cell)) (= :sequence (:type cell))
+                        (= expected [:list [:list :any]])))
                (list-domain/native? analysis scopes scope filter-id
                                     '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
                                     '[:list a] #{}))
       (case (:op cell)
         :read
-        (when (and (= expected [:list [:map :keyword :any]]) (= actual [:list :any]))
+        (when (and (#{[:list [:map :keyword :any]] [:list [:list :any]]} expected)
+                   (= actual [:list :any]))
           (let [source (checked-projection-source analysis expressions address expected #{} true)
                 origin (expressions source)]
             (when (and (= :sequence (:type origin))

@@ -2462,6 +2462,35 @@
     (is (not (check (assoc-in model [:scopes [] :bindings source :reference :mode] :value) owner)))))
 
 
+(deftest filter-checks-projected-registry-rows-on-demand
+  (let [id (ids/fn-id "core.hof" :filter)
+        scope [(random-uuid) []]
+        field [(random-uuid)]
+        source [scope field]
+        paths {:pred [(ids/slot-id id :pred)] :coll [(ids/slot-id id :coll)]}
+        port [scope (:coll paths)]
+        native {:base-fn-id id :argument-paths paths
+                :root-entry {:fn-id id :namespace "core.hof" :name :filter :effects #{}
+                             :args '{:pred [:fn {:item a} :bool #{} :unknown] :coll [:union :null [:list a]]}
+                             :return '[:list a]}}
+        domain [:list [:list :any]]
+        binding {:expected-type :sequence
+                 :reference {:mode :projection :source source :actual-type [:list :any]}
+                 :expression {:kind :projection :scope scope :path field}}
+        model {:scopes {[] {:signature-source native :bindings {port binding}}}}
+        expressions {port {:op :read :type :sequence :source source}
+                     source {:op :supplied :type :sequence}}
+        proof #(#'ir/typed-filter-input %1 %2 {scope native} port domain)
+        guard (mapped/build-check (proof model expressions))
+        rows (guard (lazy-seq (cons [:int "display"] (list 42))))]
+    (is (= [:int "display"] (first rows)))
+    (is (thrown? clojure.lang.ExceptionInfo (second rows)))
+    (is (nil? (proof model (assoc-in expressions [source :type] :any))))
+    (is (nil? (proof model (assoc-in expressions [port :type] :any))))
+    (is (nil? (proof (assoc-in model [:scopes [] :bindings port :reference :source] port) expressions)))
+    (is (nil? (proof (assoc-in model [:scopes [] :signature-source :root-entry :effects] #{:db}) expressions)))))
+
+
 (deftest projected-call-argument-requires-the-actual-typed-producer
   (let [[owner binding field target] (repeatedly 4 random-uuid)
         call (ids/fn-id "core.system" :call)
@@ -2780,3 +2809,33 @@
     (is (not (check analysis :f (assoc pure 2 :any))))
     (is (not (check analysis :f (assoc pure 1 {:item dictionary :other :int}))))
     (is (not (check (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:io}) :f pure)))))
+
+
+(deftest conditional-record-results-check-list-items-at-demand
+  (let [[owner edge target] (repeatedly 3 random-uuid)
+        id (ids/fn-id "core.logic" :if)
+        path [(ids/slot-id id :else)]
+        address [[owner []] path]
+        native {:base-fn-id id :argument-paths {:else path}
+                :root-entry {:fn-id id :namespace "core.logic" :name :if}}
+        expected (validator/checked-type [:union {:ok :bool :reason :text} {:ok :bool :items [:list {:name :keyword}]}])
+        binding {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type expected
+                 :reference {:mode :value :actual-type expected}}
+        graph {:scopes {[] {:bindings {address binding} :signature-source native}
+                        [edge] {:fn-id target :signature {:return expected}}}}
+        cell {:op :invoke :type expected :scope [owner [edge]] :target-id target :binding-id edge}
+        proof #(#'ir/shallow-invocation-read % {address cell} {} address expected)
+        check (materialized-record/build-check (proof graph))
+        failure {:ok false :reason "taken"}
+        seen (atom 0)
+        result (check {:ok true :items (lazy-seq (swap! seen inc) (cons {:name :x} (list {:name 1})))})]
+    (is (identical? failure (check failure)))
+    (is (true? (:ok result)))
+    (is (zero? @seen))
+    (is (= {:name :x} (first (:items result))))
+    (is (thrown? clojure.lang.ExceptionInfo (second (:items result))))
+    (is (= 1 @seen))
+    (is (thrown? clojure.lang.ExceptionInfo (check {:ok false})))
+    (is (nil? (proof (assoc-in graph [:scopes [edge] :signature :return] :any))))
+    (is (nil? (proof (update-in graph [:scopes []] dissoc :signature-source))))
+    (is (nil? (#'ir/record-choice [:union {:a [:list :text]} {:b [:list :int]}])))))

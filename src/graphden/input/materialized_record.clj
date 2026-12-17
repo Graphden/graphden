@@ -251,7 +251,7 @@
         (throw error)))))
 
 
-(defn build-check
+(defn- build-fields
   [receipt]
   (when (instance? Fields receipt)
     (let [checks (merge (update-vals (:type receipt) field-check)
@@ -270,3 +270,26 @@
                               [name (input/field-cell #(checked-value value name (get checks name identity)))]))
                     (keys value)))
             (meta value)))))))
+
+
+(defrecord RecordChoice
+  [plain deferred])
+
+
+(defn build-check
+  "Try the flat record first. A mismatch leaves exactly one possible arm,
+   whose list fields can be checked as they are read."
+  [receipt]
+  (if (instance? RecordChoice receipt)
+    (let [plain (validator/build (:plain receipt))
+          deferred (build-fields (->Fields (:deferred receipt)))]
+      (fn [value]
+        (if (and (map? value) (every? #(contains? value %) (keys (:plain receipt))))
+          (try
+            (plain value)
+            (catch clojure.lang.ExceptionInfo error
+              (if (= :execution-error/type-mismatch (:type (ex-data error)))
+                (deferred value)
+                (throw error))))
+          (deferred value))))
+    (build-fields receipt)))

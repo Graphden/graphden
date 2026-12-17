@@ -10,10 +10,10 @@ the program is a typed graph in a database — not text in files — and the
 runtime executes that graph directly, hot-reloads it, branches it, and
 multi-tenants it.
 
-Functions and their compositions are stored as rows (`fn`, `slot`,
-`binding`), edited through a visual graph editor, type-checked and
-effect-tracked as you build, and executed by an in-memory compiled
-registry that refreshes from the database without a redeploy.
+Graphden stores functions, input types and bindings as versioned rows.
+You can bind part of a record in the editor, see which fields remain
+open and supply those fields for a single run. The compiler checks
+types and effects against the selected branch.
 
 ![The Graphden editor: the app.server.web-server fn-def as a graph — typed slots (handler, port 1..65535), bound refs, and the inspector showing parent, return type, and the tracked effect set](docs/editor-screenshot.png)
 
@@ -40,7 +40,7 @@ substrate instead of surrounding machinery:
   parallel git checkout. Branch a project, diff it, merge it with
   conflict detection — of the code itself.
 - **Types, effects, and secrets are first-class graph metadata.** Every
-  slot carries a type; every fn carries its tracked effects
+  input field carries a type; every fn carries its tracked effects
   (`db`/`io`/`network`/`time`/…); values marked `[:secret T]` are tracked
   through the graph and hidden at execution sinks. The editor shows you
   all of it while you build.
@@ -95,46 +95,37 @@ honest answers.
 
 ---
 
-## Example: a web server as pure data
+## Bind part of a record
 
-Graphden separates **base functions** (small Clojure primitives, each
-wrapping ~one library call) from **fn-defs** (pure-data compositions of
-them). A running HTTP server is just a composition:
+The [profile lesson](docs/tutorial/43-structured-input.md) takes a record
+with three text fields. On an installation with the structured input
+lessons enabled, import this graph into a writable branch with
+`POST /api/import/graph?target=main` and content type `application/edn`.
+Replace `main` with the branch name if needed.
 
 ```clojure
-;; fn-defs are pure data — no Clojure code
-(def fn-defs
-  [;; Constant handler: (fn [_] response)
-   {:name :hello-handler-fn
-    :parent :const
-    :args {:value {:status 200 :body "Hello from Graphden!"}}}
-
-   ;; Build a route map. :hello-handler-fn is EXECUTED here — assoc's :value
-   ;; slot is not :fn-typed, so the executor evaluates the ref.
-   {:name :hello-route-data-fn
-    :parent :assoc
-    :args {:map {}, :key "handler", :value :hello-handler-fn}}
-
-   ;; A router over those routes.
-   {:name :router-fn
-    :parent :router
-    :args {:routes [["/" {:get :hello-route-data-fn}]]}}
-
-   ;; Start the server. :router-fn is PASSED AS A FUNCTION here —
-   ;; http-server's :handler slot IS :fn-typed, so the executor hands the
-   ;; fn-id over instead of executing it.
-   {:name :web-server-fn
-    :parent :http-server
-    :args {:handler :router-fn
-           :port 8080}}])
+{:fns [{:namespace "people.records" :name :ada-profile
+        :parent :lessons.structured-input/lesson-profile
+        :bind {:profile {:name [:value "Ada"]}}}]}
 ```
 
-One concept — the **slot's type** — drives both the editor's type chip
-and the runtime dispatch: `:fn`-typed slots receive the fn-id (a
-higher-order callable); every other slot gets the executed result. There
-is no name-based special-casing anywhere in the executor.
+Select `people.records/ada-profile` and open **Structured inputs**. Under **Bound
+inputs**, you can edit or remove `profile.name`. **Run** asks for the
+remaining fields. Enter `42` for `id` and `ada@example.test` for `email`.
+The function returns the complete record.
 
-Full walkthrough: [ARCHITECTURE.md § Composition](docs/ARCHITECTURE.md#part-6-composition-fn-defs).
+```json
+{"id":"42","name":"Ada","email":"ada@example.test"}
+```
+
+The next run can use a different email. The saved name stays in place
+until you edit or remove its binding. To [bind the entire profile](docs/tutorial/46-whole-record-binding.md),
+remove the name binding first. A whole record and one of its fields
+cannot occupy the same input at once.
+
+See [optional fields and defaults](docs/tutorial/45-optional-input-default.md)
+and the [structured input storage guide](docs/STRUCTURED_INPUT_STORAGE.md)
+for more on editing, importing and versioning inputs.
 
 ---
 
@@ -188,29 +179,30 @@ self-install on first run; `npm install` once for the JS/CSS set. See
 Three layers, each depending only on the one below:
 
 ```text
-┌────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────┐
 │  EXECUTOR      compile graph → in-memory registry of         │
 │                closures; execute; type-check; effect-track   │
-├────────────────────────────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────┤
 │  STORAGE       StorageCRUD / ExecutionGraph / Constraints    │
 │                Postgres backend · VersionedStorage decorator │
 │                · RemoteStorage (BYO executor over HTTP)      │
-├────────────────────────────────────────────────────────────┤
-│  DATA SCHEMA   fn / slot / fn-slot / binding /               │
-│                binding-list-item · versioned (branch+version)│
-└────────────────────────────────────────────────────────────┘
+├──────────────────────────────────────────────────────────────┤
+│  DATA SCHEMA   fn / slot / fn-slot / input-binding           │
+│                branch and version history                    │
+└──────────────────────────────────────────────────────────────┘
 ```
 
-Execution is served entirely from the in-memory compiled registry
-(~microseconds/node); Postgres is touched at compile/invalidation time
-and for durable writes, not on the execution inner loop. See
-[ARCHITECTURE.md](docs/ARCHITECTURE.md) and [SCALING.md](docs/SCALING.md).
+For structured functions, the executor reads an authorized snapshot,
+checks the input bindings and compiles the graph. Each invocation gets
+its own values for the open fields. See the [runtime guide](docs/STRUCTURED_INPUT_RUNTIME.md)
+and [architecture overview](docs/ARCHITECTURE.md).
 
 ### Source layout (`src/graphden/`)
 
 | Area | Namespaces |
 |------|-----------|
 | Executor | `executor/` (compile pipeline, registry, composition), `executor_runtime/` (`-main`) |
+| Structured inputs | `input/` (type analysis, remaining fields, binding commands, execution) |
 | CRUD & API | `crud/` (entities, branches, secrets, type-check, fn-execution) |
 | Types | `types/` (subtype/unify/narrow, checker) |
 | Schema | `schema/` (protocol, malli, graph, versioned, fields) |

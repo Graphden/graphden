@@ -141,6 +141,38 @@
        (= {:kind :value :value value} (:expression binding))))
 
 
+(def ^:private assoc-operand [(ids/slot-id (ids/fn-id "core.collections" :assoc) :map)])
+
+
+(defn projected-map-arm
+  "A shared collection can feed both lookup and assoc. Only a read
+   through the nullable local map alias selects the dictionary arm.
+   The alias and its native consumer must both retain a field check."
+  [graph [[owner path :as scope] _ :as address]]
+  (let [node (get-in graph [:scopes path])
+        native [scope assoc-operand]
+        bound (get-in node [:bindings native])
+        [from fields :as local] (get-in bound [:reference :source])
+        input (get-in node [:bindings local])
+        [root route :as source] (get-in input [:reference :source])
+        expected (:expected-type input)
+        collection (get-in input [:reference :actual-type])]
+    (when (and (seq path) (= scope from) (= [owner []] root)
+               (or (= address native) (= address local))
+               (= 1 (count fields) (count route))
+               (= {:kind :projection :scope from :path fields} (:expression bound))
+               (= {:kind :projection :scope root :path route} (:expression input))
+               (= :projection (get-in bound [:reference :mode]) (get-in input [:reference :mode]))
+               (true? (get-in bound [:reference :nil-when-absent?]))
+               (= expected (:expected-type bound) (get-in bound [:reference :actual-type]))
+               (types/map-type? (types/strip-null expected))
+               (types/type-var? (types/map-key (types/strip-null expected)))
+               (= [:union :null [:map (types/map-key (types/strip-null expected)) :any]] expected)
+               (= [:union :null [:list :any] [:map :any :any] [:set :any]] collection)
+               (nil? (get-in graph [:scopes [] :bindings source])))
+      expected)))
+
+
 (defn dictionary-projection-type
   "Recognize a checked dictionary from a JSONB-typed lookup result.
    The checker still requires a validator at the projected read."

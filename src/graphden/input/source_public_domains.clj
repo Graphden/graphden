@@ -40,7 +40,8 @@
                (= (:type-id physical) (:type-fn-id origin) (get-in graph [:slot-map field :type-fn-id]))
                (= (:required physical) (boolean (:required free))))
       (when-let [domain (generic/independent-argument-domain signature argument)]
-        {:base base :argument argument :field field :schema expected :domain domain :required (:required physical)}))))
+        {:base base :argument argument :field field :schema expected :domain domain
+         :required (:required physical) :alias-required (boolean (:required origin))}))))
 
 
 (defn join
@@ -84,7 +85,7 @@
   (let [[scope path] address
         row (get (:reader-domains receipt) (dissoc reader :required))
         native-address [scope [(:field row)]]]
-    (and row (= path [(:slot-id reader)]) (= required (:required row))
+    (and row (= path [(:slot-id reader)]) (= required (:required reader) (:alias-required row))
          (checked-use? row graph address completion-type)
          (some #(field-guard? row graph native-address %) (:obligations graph)))))
 

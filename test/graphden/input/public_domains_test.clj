@@ -70,7 +70,7 @@
 (deftest shared-collection-domain-validates-the-selected-operation
   (let [{:keys [root entry result flag legacy signatures impls prepared] :as sample} (fixture)
         receipt (readers/public-input-receipt prepared root signatures :seed)]
-    (is (= [:union :null [:list :any] [:map :any :any]] (:type receipt)))
+    (is (= [:union :null [:list :any] [:map :any :any] [:set :any]] (:type receipt)))
     (is (= (:type receipt) (get-in entry [:proposed :input :seed :type])))
     (let [get-id (ids/fn-id "core.collections" :get)]
       (doseq [changed [(assoc-in signatures [get-id :physical-abi :arguments :coll :field-id] (random-uuid))
@@ -81,7 +81,7 @@
     (is (= :authored-source-equivalent (:verification entry)) (:blocked result))
     (when (= :authored-source-equivalent (:verification entry))
       (let [{:keys [normal cold]} (open/runtimes sample)]
-        (doseq [[pick seed] [[true [:only]] [true {0 false}] [false {:x nil}] [true nil] [false nil]]]
+        (doseq [[pick seed] [[true [:only]] [true #{0}] [true {0 false}] [false {:x nil}] [true nil] [false nil]]]
           (reset! flag pick)
           (is (= (legacy {:seed seed}) (normal {:seed seed} {}) (cold {:seed seed} {}))))
         (let [after (:analysis (execution/compile-package (:package result) root signatures impls))
@@ -97,8 +97,8 @@
           (reset! flag pick)
           (is (= (legacy {}) (normal {} {}) (cold {} {}))))
         (reset! flag false)
-        (doseq [invoke [normal cold]]
-          (is (= :execution-error/type-mismatch (try (invoke {:seed [:wrong]} {}) nil
+        (doseq [invoke [normal cold] invalid [[:wrong] #{0}]]
+          (is (= :execution-error/type-mismatch (try (invoke {:seed invalid} {}) nil
                                                      (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))))))
 
 

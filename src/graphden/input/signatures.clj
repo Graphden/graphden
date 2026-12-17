@@ -269,7 +269,9 @@
                                 source (get-in entry [:reference :source])
                                 base (if source (fact source pending) (reference-fact graph entry))
                                 base (if-let [present (present-projection graph entry)]
-                                       (assoc base :type (:actual-type present)) base)
+                                       (assoc base :type (:actual-type present))
+                                       (if-let [arm (and source (lookup-abi/projected-map-arm graph (:address entry)))]
+                                         (assoc base :type arm) base))
                                 names (subvec (names-at contract path) (count prefix))
                                 binder (or (:outer-parameter-binder entry)
                                            (when (and (= scope (first source)) (= 1 (count prefix) (count (second source))))

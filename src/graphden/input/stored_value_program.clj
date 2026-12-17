@@ -12,18 +12,29 @@
   (some calls path))
 
 
+(defn- at-argument?
+  [calls field scope path]
+  (and (calls (peek scope))
+       (= 1 (count (filter calls scope)))
+       (= [field] path)))
+
+
 (defn- independent-reference?
   [calls field owner row]
-  (or (= owner (:fn-id row))
-      (and (not= owner (:resolver-fn-id row))
-           (not= owner (:type-override-fn-id row))
-           (not (enters calls (:projection-scope-path row)))
-           (let [path (:scope-path row)]
-             (or (not (enters calls path))
-                 (and (calls (peek path))
-                      (= 1 (count (filter calls path)))
-                      (= [field] (:target-path row))
-                      (= "projection" (:expression-kind row))
+  ;; The detached input preserves the argument slot. Public declarations
+  ;; and projections can address it, but never a descendant of the call.
+  (let [scope (:scope-path row)
+        source (:projection-scope-path row)
+        projection? (= "projection" (:expression-kind row))]
+    (or (= owner (:fn-id row))
+        (and (not= owner (:resolver-fn-id row))
+             (not= owner (:type-override-fn-id row))
+             (or (not (enters calls source))
+                 (and projection? (at-argument? calls field source (:projection-path row))))
+             (or (not (enters calls scope))
+                 (and (at-argument? calls field scope (:target-path row))
+                      (or projection?
+                          (and (true? (:public-root row)) (nil? (:expression-kind row)) (not (:value-present row))))
                       (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal]))))))))
 
 

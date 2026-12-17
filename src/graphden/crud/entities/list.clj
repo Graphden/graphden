@@ -58,11 +58,10 @@
         kept-binding-ids (into #{} (map :id) kept-bindings)
         kept-items      (filterv #(contains? kept-binding-ids (:binding-id %))
                                  (:list-items graph))]
-    {:fns        kept-fns
-     :slots      kept-slots
-     :fn-slots   kept-fn-slots
-     :bindings   kept-bindings
-     :list-items kept-items}))
+    (cond-> {:fns kept-fns :slots kept-slots :fn-slots kept-fn-slots
+             :bindings kept-bindings :list-items kept-items}
+      (:input-bindings graph)
+      (assoc :input-bindings (filterv #(contains? fn-id-set (:fn-id %)) (:input-bindings graph))))))
 
 
 (defonce ^:private blanked-rows
@@ -111,6 +110,8 @@
         (:bindings graph)   (update :bindings
                                     (fn [bs]
                                       (filterv #(not (contains? hidden-fn-ids (:fn-id %))) bs)))
+        (:input-bindings graph)
+        (update :input-bindings (fn [bs] (filterv #(not (contains? hidden-fn-ids (:fn-id %))) bs)))
         (:list-items graph) (update :list-items
                                     (fn [items]
                                       (filterv #(not (contains? dropped-binding-ids (:binding-id %)))
@@ -243,7 +244,7 @@
    (if (nil? @view-impl-filter)
      {:graph graph :hidden #{}}
      (let [scope (when root-ids (subtree-fn-id-closure graph root-ids))
-           bound (into #{} (map :fn-id) (:bindings graph))
+           bound (into #{} (map :fn-id) (concat (:bindings graph) (:input-bindings graph)))
            rows (filterv #(and (or (nil? scope) (contains? scope (:id %)))
                                (has-composition? bound %))
                          (:fns graph))
@@ -254,7 +255,7 @@
 
 
 (defn concealed-export-rows
-  "The raw five-table `rows` (`packages.export/read-graph` — what a BYO
+  "The raw graph `rows` (`packages.export/read-graph` — what a BYO
    executor loads, `GET /api/export/graph-rows`) as the CURRENT viewer may
    see them. A fn whose composition is hidden ships as a SIGNATURE-ONLY
    row: `:parent-ids []` and `:concealed? true` (so the executor tells it
@@ -277,8 +278,10 @@
             ;; Every row roots the walk except an anonymous COMPOSED one
             ;; (a helper — it ships only when something shipped refs it)
             ;; and an anonymous hidden one (nothing of it is the viewer's).
+            input-owners (into #{} (map :fn-id) (:input-bindings g))
             anon-helper? #(and (nil? (:name %))
-                               (or (seq (:parent-ids %)) (contains? hidden (:id %))))
+                               (or (seq (:parent-ids %)) (contains? input-owners (:id %))
+                                   (contains? hidden (:id %))))
             roots (into [] (comp (remove anon-helper?) (map :id)) (:fns g))
             kept (filter-graph-to-fn-ids g (subtree-fn-id-closure g roots))]
         (update kept :fns (fn [fs]

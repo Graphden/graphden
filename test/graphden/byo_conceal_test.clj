@@ -24,6 +24,7 @@
     [graphden.storage.postgres.core :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as pth]
+    [graphden.storage.remote.core :as remote]
     [graphden.versioning.storage.core :as vs]
     [org.httpkit.client :as http]
     [org.httpkit.server :as hk]))
@@ -112,3 +113,28 @@
         (finally
           (reset! entities/view-impl-filter nil)
           (sp/close storage))))))
+
+
+(deftest remote-inputs-follow-only-visible-composition
+  (let [visible (random-uuid)
+        hidden (random-uuid)
+        shared (random-uuid)
+        private-helper (random-uuid)
+        reference (fn [owner target] {:id (random-uuid) :fn-id owner :expression-kind "ref" :ref-fn-id target})
+        public-link (reference visible shared)
+        secret (reference hidden private-helper)
+        graph {:fns [{:id visible :name "visible"} {:id hidden :name "hidden"}
+                     {:id shared :parent-ids [visible]} {:id private-helper}]
+               :slots [] :fn-slots [] :bindings [] :list-items []
+               :input-bindings [public-link secret {:id (random-uuid) :fn-id private-helper :value "secret"}]}
+        previous @entities/view-impl-filter]
+    (try
+      (reset! entities/view-impl-filter (hide-named "hidden"))
+      (let [bundle (entities/concealed-export-rows graph)
+            storage (remote/from-bundle bundle)]
+        (is (= #{visible hidden shared} (set (map :id (:fns bundle)))))
+        (is (:concealed? (first (filter #(= hidden (:id %)) (:fns bundle)))))
+        (is (= [public-link] (:input-bindings bundle)))
+        (is (= [public-link] (sp/query-entities storage :input-binding {:fn-id visible})))
+        (is (empty? (sp/query-entities storage :input-binding {:fn-id hidden}))))
+      (finally (reset! entities/view-impl-filter previous)))))

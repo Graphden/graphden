@@ -7,7 +7,7 @@
 (defn edges
   "One edge per semantic use. The caller must pass a graph already filtered for
    its viewer; this pure index does not make authorization decisions."
-  [{:keys [fns slots fn-slots bindings list-items]}]
+  [{:keys [fns slots fn-slots bindings list-items input-bindings]}]
   (let [visible-owners (into #{} (map :id) fns)
         slot-by-id (into {} (map (juxt :id identity)) slots)
         binding-by-id (into {} (map (juxt :id identity)) bindings)
@@ -34,6 +34,11 @@
                   (edge fn-id resolver-fn-id :resolver-of
                         (:name (get slot-by-id slot-id))))
                 bindings)
+          (mapcat (fn [{:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
+                    (keep identity [(edge fn-id ref-fn-id :ref-of nil)
+                                    (edge fn-id resolver-fn-id :resolver-of nil)
+                                    (edge fn-id type-override-fn-id :binding-of nil)]))
+                  input-bindings)
           (keep (fn [{:keys [id base-fn-id]}]
                   (edge id base-fn-id :base-of nil))
                 fns)

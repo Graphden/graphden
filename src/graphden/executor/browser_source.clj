@@ -19,10 +19,7 @@
     [graphden.storage.source-projection :as projection]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
-    [graphden.versioning.branch-local :as branch-local]
-    [graphden.versioning.storage.resolution :as resolution]
-    [next.jdbc :as jdbc]
-    [next.jdbc.transaction :as jdbc-tx])
+    [graphden.versioning.read-snapshot :as snapshot])
   (:import
     (java.sql
       Connection)))
@@ -625,20 +622,7 @@
   (let [datasource (tx/datasource storage)]
     (when (or (nil? datasource) (instance? Connection datasource))
       (reject! :snapshot-storage-unsupported))
-    (binding [jdbc-tx/*nested-tx* :prohibit
-              resolution/*branch-chain-cache* (atom {})
-              resolution/*merges-memo* (atom {})
-              resolution/*graph-load-memo* (atom {})
-              branch-local/*storage-caches-override* (atom {})]
-      (jdbc/with-transaction [connection datasource {:isolation :repeatable-read :read-only true}]
-                             (when *statement-timeout-ms*
-                               ;; PostgreSQL configuration RPC; value remains a parameter.
-                               (jdbc/execute! connection
-                                              ["select set_config('statement_timeout', ?, true)"
-                                               (str *statement-timeout-ms*)]))
-                             (check-snapshot!)
-                             (grouped/call-with-snapshot-cache
-                               connection #(f (tx/with-connection storage connection)))))))
+    (snapshot/call-with-snapshot storage *statement-timeout-ms* check-snapshot! f)))
 
 
 (defn- ordinary-snapshot

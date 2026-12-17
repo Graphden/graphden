@@ -1,4 +1,4 @@
-(ns ^:integration ^{:clj-kondo/config (quote {:lint-as {graphden.input.storage-test/with-storage clojure.core/let}})} graphden.input.storage-test
+(ns ^:integration ^#:clj-kondo{:config (quote {:lint-as #:graphden.input.storage-test{with-storage clojure.core/let}})} graphden.input.storage-test
   "Real PostgreSQL checks of offline v2 storage, using the normal decorators."
   (:require
     [clojure.edn :as edn]
@@ -28,6 +28,7 @@
     [graphden.input.references :as input-refs]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-edit]
+    [graphden.packages.export :as export]
     [graphden.packages.loader :as package-loader]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as record-ids]
@@ -42,6 +43,7 @@
     [graphden.storage.postgres.source-revision :as revision]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.postgres-test-helpers :as th]
+    [graphden.storage.remote.core :as remote]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
     [graphden.types.core :as types]
@@ -50,7 +52,8 @@
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.input :as input-storage]
     [graphden.versioning.storage.resolution :as resolution]
-    [next.jdbc :as jdbc]))
+    [next.jdbc :as jdbc]
+    [org.httpkit.server :as hk]))
 
 
 (def ^:dynamic *container* nil)
@@ -1923,3 +1926,27 @@
       (is (= :input/invalid-row
              (attempt #(sp/create-entity v :input-binding
                                          (assoc (literal ids [user name] "blocked") :fn-id (:id child)))))))))
+
+
+(deftest remote-executor-keeps-branch-input-after-http-export
+  (with-storage [base (base-storage)]
+    (let [main (vs/wrap-with-versioning base)
+          {:keys [owner user name] :as ids} (seed! main)
+          branch (vs/create-branch! main "remote-input")
+          storage (vs/switch-branch main (:id branch))
+          row (sp/create-entity storage :input-binding (literal ids [user name] "Alice"))
+          natives (trusted-native owner :send {:user {:name :text :email :text}} :text
+                                  (fn [args _] (:name (runtime/resolve-arg args :user))))
+          hub (hk/run-server (fn [_]
+                               {:status 200 :body (pr-str (entity-list/concealed-export-rows
+                                                            (export/read-graph storage)))})
+                             {:port 0})]
+      (try
+        (let [url (str "http://localhost:" (:local-port (meta hub)))
+              replica (remote/create-remote-storage url "test" nil "acme")
+              invoke (compile-from-storage replica owner natives)]
+          (is (empty? (:input-bindings (export/read-graph main))))
+          (is (= (:id row) (:id (first (sp/query-entities replica :input-binding {:fn-id owner})))))
+          (is (= "Alice" (invoke {:user {:email "alice@example.test"}}
+                                 (exec-context/create-context {:storage replica :base-fns natives})))))
+        (finally (hub :timeout 100))))))

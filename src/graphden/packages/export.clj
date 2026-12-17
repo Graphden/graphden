@@ -71,9 +71,11 @@
     [graphden.executor.compile.lookups :as compile-lookups]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
+    [graphden.storage.tx :as tx]
     [graphden.types.core :as types]
     [graphden.util.ns-path :as ns-path]
-    [graphden.versioning.graph-rows :as graph-rows]))
+    [graphden.versioning.graph-rows :as graph-rows]
+    [graphden.versioning.read-snapshot :as snapshot]))
 
 
 ;; =============================================================================
@@ -611,9 +613,17 @@
   (ns-path/path-map (sp/query-entities storage :ns {})))
 
 
+(defn- remote-rows
+  [storage]
+  (let [graph (graph-rows/read-all storage)
+        visible (into #{} (map :id) (:fns graph))]
+    (assoc graph :input-bindings
+           (into [] (filter #(contains? visible (:fn-id %))) (sp/query-entities storage :input-binding {})))))
+
+
 (defn read-graph
-  "Fetch the five graph tables as raw rows, keyed
-   `{:fns :slots :fn-slots :bindings :list-items}`. VersionedStorage resolves
+  "Fetch the graph for a remote executor as raw rows, keyed
+   `{:fns :slots :fn-slots :bindings :list-items :input-bindings}`. VersionedStorage resolves
    the current per-branch view; a plain storage reads the rows directly.
 
    Public because it IS the raw-rows bundle a remote / BYO executor bootstraps
@@ -621,7 +631,10 @@
    through the org-scoped request storage it returns exactly the caller's org
    + public rows — the shard a BYO executor serves."
   [storage]
-  (graph-rows/read-all storage))
+  (let [pool (tx/datasource storage)]
+    (if (and pool (not (instance? java.sql.Connection pool)))
+      (snapshot/call-with-snapshot storage nil (constantly nil) remote-rows)
+      (remote-rows storage))))
 
 
 (defn- rows->records
@@ -646,9 +659,9 @@
    deterministic fn-ids. A caller already holding the namespace rows for
    the same snapshot can supply them instead of reading them again."
   ([storage]
-   (rows->records (read-graph storage) (ns-id->path-map storage)))
+   (rows->records (graph-rows/read-all storage) (ns-id->path-map storage)))
   ([storage namespaces]
-   (rows->records (read-graph storage) (ns-path/path-map namespaces))))
+   (rows->records (graph-rows/read-all storage) (ns-path/path-map namespaces))))
 
 
 (defn- without-concealed-fns
@@ -688,7 +701,7 @@
   ([storage conceal]
    (export-graph storage conceal (fn [definitions _ _] definitions)))
   ([storage conceal finish]
-   (let [raw (read-graph storage)
+   (let [raw (graph-rows/read-all storage)
          visible (without-concealed-fns raw (conceal raw))
          paths (ns-id->path-map storage)]
      (finish (records->fn-defs (rows->records visible paths)) (:fns visible) paths))))
@@ -745,7 +758,7 @@
    nothing it is built from rides along."
   ([storage root-id] (export-subtree storage root-id identity))
   ([storage root-id conceal]
-   (let [graph (read-graph storage)
+   (let [graph (graph-rows/read-all storage)
          reach (subtree-fn-ids graph root-id)
          reachable (keep-fns graph reach)
          visible (conceal reachable)

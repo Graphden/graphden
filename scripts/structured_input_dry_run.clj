@@ -493,10 +493,11 @@
       (cond-> {:repositories (inventory/cli-repositories repositories) :manifest manifest}
         artifact (assoc :artifact artifact))
       (case (first args)
-        "--repo" (let [[_ label root & more] args]
-                   (when-not (and label root)
-                     (throw (ex-info "Expected --repo LABEL PATH" {:code :invalid-arguments})))
-                   (recur more (into repositories ["--repo" label root]) manifest artifact))
+        ("--repo" "--external-package")
+        (let [[flag label root & more] args]
+          (when-not (and label root)
+            (throw (ex-info "Expected --repo LABEL PATH or --external-package LABEL NAME" {:code :invalid-arguments})))
+          (recur more (into repositories [flag label root]) manifest artifact))
         "--manifest" (let [[_ path & more] args]
                        (when (or manifest (nil? path) (str/starts-with? path "--"))
                          (throw (ex-info "Expected one --manifest PATH" {:code :invalid-arguments})))

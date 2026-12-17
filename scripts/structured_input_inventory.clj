@@ -34,23 +34,27 @@
 
 
 (defn- input-paths
-  [root]
-  (->> ["resources/packages/**/package.edn" "resources/packages/**/fns.edn"]
-       (mapcat #(fs/glob root %))
-       (filter fs/regular-file?)
-       (map #(str (fs/relativize root %)))
-       sort
-       vec))
+  [root external-packages]
+  (let [directories (cons root (for [package external-packages]
+                                 (fs/path root "external-packages" package)))]
+    (->> (for [directory directories
+               pattern ["resources/packages/**/package.edn" "resources/packages/**/fns.edn"]
+               path (fs/glob directory pattern)]
+           path)
+         (filter fs/regular-file?)
+         (map #(str (fs/relativize root %)))
+         sort
+         vec)))
 
 
 (defn- source-snapshot
-  [root]
+  [{:keys [root external-packages]}]
   (let [inputs (into (sorted-map)
                      (map (fn [path]
                             (let [content (Files/readAllBytes (fs/path root path))]
                               [path {:content (String. ^bytes content "UTF-8")
                                      :sha256 (digest content)}])))
-                     (input-paths root))
+                     (input-paths root external-packages))
         files (into (sorted-map) (map (fn [[path input]] [path (:content input)])) inputs)
         checksums (into (sorted-map) (map (fn [[path input]] [path (:sha256 input)])) inputs)]
     {:files files
@@ -204,14 +208,23 @@
   (when (or (empty? repositories)
             (not= (count repositories) (count (set (map :label repositories)))))
     (throw (ex-info "Provide repositories with distinct labels" {})))
-  (let [checked (mapv (fn [{:keys [label root]}]
+  (let [checked (mapv (fn [{:keys [label root external-packages]}]
                         (when-not (and (string? label) (re-matches #"[A-Za-z0-9][A-Za-z0-9._-]*" label)
                                        root (fs/directory? root))
                           (throw (ex-info "Expected repository label and existing directory" {:label label})))
                         (let [root (fs/canonicalize root)]
                           (when-not (= root (fs/canonicalize (git-output root "rev-parse" "--show-toplevel")))
                             (throw (ex-info "Root must be a Git repository checkout" {:label label})))
-                          {:label label :root root}))
+                          (when (some? external-packages)
+                            (when-not (and (vector? external-packages)
+                                           (= (count external-packages) (count (set external-packages)))
+                                           (every? #(and (string? %) (re-matches #"[a-z0-9][a-z0-9.-]*" %)
+                                                         (let [dir (fs/path root "external-packages" %)]
+                                                           (and (= dir (fs/canonicalize dir))
+                                                                (fs/directory? (fs/path dir "resources/packages")))))
+                                                   external-packages))
+                              (throw (ex-info "Expected distinct in-tree external packages" {:label label}))))
+                          {:label label :root root :external-packages external-packages}))
                       (sort-by :label repositories))]
     (when-not (= (count checked) (count (set (map :root checked))))
       (throw (ex-info "Repository roots must be distinct" {})))
@@ -223,31 +236,40 @@
    Output paths are relative and contain neither roots nor source payloads."
   [repositories]
   (let [repositories (checked-repositories repositories)
-        snapshots (mapv #(source-snapshot (:root %)) repositories)
+        snapshots (mapv source-snapshot repositories)
         reports (mapv #(repository-inventory (:label %1) %2) repositories snapshots)
-        after (mapv #(source-snapshot (:root %)) repositories)]
+        after (mapv source-snapshot repositories)]
     (when-not (= snapshots after)
       (throw (ex-info "Inventory inputs changed during scan; rerun on stable checkouts" {})))
     {:schema-version 1
-     :coverage {:source-glob "resources/packages/**/{package,fns}.edn"
-                :classification :syntax-only
-                :excludes [:build-output :external-package-mirrors :database-history
-                           :embedded-fixtures :tutorial-snippets :effective-contracts]}
+     :coverage (cond-> {:source-glob "resources/packages/**/{package,fns}.edn"
+                        :classification :syntax-only
+                        :excludes [:build-output :external-package-mirrors :database-history
+                                   :embedded-fixtures :tutorial-snippets :effective-contracts]}
+                 (some (comp seq :external-packages) repositories)
+                 (assoc :included-external-packages (into {} (keep (fn [{:keys [label external-packages]}]
+                                                                     (when (seq external-packages) [label (vec (sort external-packages))]))) repositories)))
      :repositories reports
      :totals (apply sum-counts (map :counts reports))}))
 
 
 (defn cli-repositories
-  "Accept repeated --repo LABEL PATH arguments; never discover sibling roots."
+  "Accept --repo LABEL PATH and optional --external-package LABEL NAME."
   [args]
   (loop [remaining args repositories []]
     (if (empty? remaining)
       (if (seq repositories) repositories
           (throw (ex-info "Usage: --repo LABEL PATH [--repo LABEL PATH ...]" {})))
       (let [[flag label root & more] remaining]
-        (when-not (and (= "--repo" flag) label root (not (str/starts-with? root "--")))
-          (throw (ex-info "Expected --repo LABEL PATH" {:flag flag})))
-        (recur more (conj repositories {:label label :root root}))))))
+        (when-not (and label root (not (str/starts-with? root "--")))
+          (throw (ex-info "Expected --repo LABEL PATH or --external-package LABEL NAME" {:flag flag})))
+        (case flag
+          "--repo" (recur more (conj repositories {:label label :root root}))
+          "--external-package"
+          (let [index (first (keep-indexed (fn [i repo] (when (= label (:label repo)) i)) repositories))]
+            (when-not index (throw (ex-info "Declare the repository before its external packages" {:label label})))
+            (recur more (update-in repositories [index :external-packages] (fnil conj []) root)))
+          (throw (ex-info "Expected --repo or --external-package" {:flag flag})))))))
 
 
 (defn report-text

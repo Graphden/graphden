@@ -58,6 +58,27 @@
   (inventory/inventory [{:label "fixture" :root root}]))
 
 
+(deftest in-tree-packages-are-explicit-and-checksummed
+  (with-repository
+    (fn [root]
+      (let [prefix "external-packages/extra/resources/packages/extra/"
+            file (str prefix "main/fns.edn")
+            capture #(inventory/inventory [{:label "fixture" :root root :external-packages %}])]
+        (write-file! root (str prefix "package.edn") (pr-str {:name "extra" :modules ["main"]}))
+        (write-file! root file (pr-str {:namespace "extra" :fns [{:name :child :parent :base}]}))
+        (let [pinned (capture ["extra"])]
+          (is (= pinned (inventory/inventory (inventory/cli-repositories
+                                               ["--repo" "fixture" (str root) "--external-package" "fixture" "extra"]))))
+          (is (= 1 (get-in (scan root) [:totals :packages])))
+          (is (= 2 (get-in pinned [:totals :packages])))
+          (is (= 3 (get-in pinned [:totals :definitions])))
+          (is (string? (get-in pinned [:repositories 0 :source-identity :file-checksums file])))
+          (write-file! root file (pr-str {:namespace "extra" :fns []}))
+          (is (not= pinned (capture ["extra"]))))
+        (doseq [names [["extra" "extra"] [".."] ["other"]]]
+          (is (thrown? clojure.lang.ExceptionInfo (capture names))))))))
+
+
 (deftest canonical-corpus-and-module-reconciliation
   (with-repository
     (fn [root]

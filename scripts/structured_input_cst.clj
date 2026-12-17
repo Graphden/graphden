@@ -1454,3 +1454,53 @@
       {:status :applied :text target-text})
 
     :else (refuse :checksum-mismatch {})))
+
+
+(defn- installed-input-edits
+  [source starts loc proposal]
+  (let [args (key-loc loc :args)
+        target (if args (z/right args) (z/down loc))
+        [[_ column]] (z/position-span (or args target))
+        line-break (if (str/includes? source "\r\n") "\r\n" "\n")
+        indent (str line-break (apply str (repeat (dec column) " ")))
+        nodes (tree-seq node/inner? node/children (z/node target))
+        comments (keep #(when (= :comment (node/tag %)) (str/trim-newline (node/string %))) nodes)
+        blocks (for [key [:bind :configure] :when (contains? proposal key)]
+                 (str key " " (migration/stable-edn (proposal key))))
+        text (str/join indent (concat comments [(migration/stable-edn (:input proposal))] blocks))]
+    (when (some #(= :uneval (node/tag %)) nodes) (refuse :unsupported-reader-discard {}))
+    (if args
+      [(node-edit source starts args (constantly ":input"))
+       (node-edit source starts target (constantly text))]
+      [(node-edit source starts target #(str ":input " text indent %))])))
+
+
+(defn preview-installed-module
+  "Splice only the input surface of a complete set of recovered compositions.
+   Keep the original declarations and parent spelling. This preview carries
+   no source-equivalence verdict and cannot authorize publication."
+  [source declarations]
+  (let [{module-ns :namespace :keys [fns] :as module} (inventory/read-edn "<stock source>" source)
+        _ (format/require-legacy! module "<stock source>")
+        definitions (module-definitions source module-ns)
+        proposals (into {} (map (juxt :definition :proposed)) declarations)
+        starts (line-starts source)
+        bodies (mapv #(proposals [module-ns (:name %)]) fns)]
+    (when-not (and (seq fns) (= (count fns) (count proposals) (count declarations))
+                   (not-any? :code declarations)
+                   (every? (fn [[original body]]
+                             (and (or (:parent original) (:parents original))
+                                  (= (:name original) (:name body)) (= module-ns (:namespace body))
+                                  (map? (:input body)) (map? (:bind body))
+                                  (not-any? #(contains? original %) [:input :bind :configure])))
+                           (map vector fns bodies)))
+      (refuse :whole-module-proof-required {}))
+    (let [edits (into [(module-header-edit source starts module)]
+                      (mapcat #(installed-input-edits source starts (definitions (:name %)) %)) bodies)
+          result (patch source module-ns edits)
+          emitted (inventory/read-edn "<stock target>" (:target-text result))
+          expected (mapv #(merge (dissoc %1 :args) (select-keys %2 [:input :bind :configure])) fns bodies)]
+      (format/require-v2! emitted)
+      (when-not (migration/same-edn? (assoc module :input-format 2 :fns expected) emitted)
+        (refuse :planner-ledger-mismatch {}))
+      result)))

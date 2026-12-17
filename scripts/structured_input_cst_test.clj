@@ -1294,5 +1294,24 @@
     (is (= :planner-ledger-mismatch (reason #(cst/entry-operations (assoc-in entry [:proposed :configure] {})))))))
 
 
+(deftest installed-preview-preserves-declaration-text-and-protects-the-whole-file
+  (let [source (str "{:namespace \"demo\" :fns [;; module comment\r\n"
+                    " {:name :a :parent :base :args {;; inside\r\n :x 1}}\r\n"
+                    " {:name :b :parent :a}]}")
+        entries (mapv (fn [k bind]
+                        {:definition ["demo" k] :proposed {:namespace "demo" :name k :input {} :bind bind}})
+                      [:a :b] [{:x [:value 1]} {}])
+        plan (cst/preview-installed-module source entries)
+        target (:target-text plan)]
+    (is (str/includes? target ";; module comment\r\n"))
+    (is (str/includes? target ";; inside\r\n"))
+    (is (str/includes? target ":name :a :parent :base"))
+    (is (= {:x [:value 1]} (get-in (edn/read-string target) [:fns 0 :bind])))
+    (is (= :already-applied (:status (cst/apply-text plan target))))
+    (is (= :checksum-mismatch (reason #(cst/apply-text plan (str source " ")))))
+    (is (= :whole-module-proof-required (reason #(cst/preview-installed-module source (pop entries)))))
+    (is (= :whole-module-proof-required (reason #(cst/preview-installed-module source (assoc-in entries [0 :code] :drift)))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

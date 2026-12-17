@@ -1336,6 +1336,16 @@
     (is (= :unsupported-native-input (reason #(preview (assoc-in module [:fns 1 :args :x :default] "other")))))))
 
 
+(deftest native-preview-preserves-effect-expectations
+  (let [preview #(cst/preview-installed-module
+                   (pr-str {:namespace "demo"
+                            :fns [{:name :guard :args {} :return-type :text :expects-effects %}]}) [])]
+    (doseq [expected [#{} #{:db}]]
+      (is (= expected (get-in (edn/read-string (:target-text (preview expected))) [:fns 0 :expects-effects]))))
+    (doseq [invalid [nil [] #{"db"} #{:unknown/db}]]
+      (is (= :unsupported-native-input (reason #(preview invalid)))))))
+
+
 (deftest installed-native-module-is-already-applied
   (let [source (pr-str {:input-format 2 :namespace "demo" :fns [{:name :native :input {} :return-type :text}]})
         plan (cst/preview-installed-module source [])]

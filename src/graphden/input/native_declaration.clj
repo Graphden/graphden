@@ -22,7 +22,10 @@
        (= (count (:fns module)) (count (set (map :name (:fns module)))))
        (every? (fn [d]
                  (and (simple-keyword? (:name d))
-                      (every? #{:name :description :input :return-type :tags :effects :branch-local?} (keys d))
+                      (every? #{:name :description :input :return-type :tags :effects :expects-effects :branch-local?} (keys d))
+                      (or (not (contains? d :expects-effects))
+                          (and (set? (:expects-effects d))
+                               (every? simple-keyword? (:expects-effects d))))
                       (:return-type d)
                       (map? (:input d))
                       (every? native-field? (:input d))))

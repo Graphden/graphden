@@ -171,7 +171,8 @@
         local (into (set (map :name definitions)) (map #(keyword ns-name (name (:name %)))) definitions)
         parents (into #{} (comp (mapcat #(or (:parents %) (when-let [parent (:parent %)] [parent]))) (remove local)
                                 (map #(or (refs %) (reject! :external-parent-required)))) definitions)
-        deps (reduce (partial merge-with merge) {} (map dependency-for parents))]
+        types (into #{} (comp (mapcat (comp vals :configure)) (map :type) (remove local) (keep refs)) definitions)
+        deps (reduce (partial merge-with merge) {} (map dependency-for (into parents types)))]
     (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))
     [(context/build-context deps) refs]))
 

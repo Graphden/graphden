@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
+    [graphden.input.precise-storage :as precise]
     [graphden.input.rows :as rows]
     [graphden.input.source-context :as source-context]
     [graphden.input.staged-module :as staged]
@@ -111,18 +112,31 @@
       field)))
 
 
+(defn- list-projection?
+  [projection [kind options]]
+  (and (= :list-builder kind) (vector? (:items options))
+       (some #{projection} (:items options))))
+
+
 (defn- alias-fields
-  "A new input name can supply an inherited field through a projection.
-   Its source pointer and type come from that exact parent field."
-  [dependencies id {:keys [input bind]} contract]
+  "Direct projections preserve their parent slot. List operands introduce
+   an independent field whose type comes from the declared input."
+  [dependencies names id {:keys [input bind configure]} contract]
   (let [base (into {} (map (juxt :name identity)) (:fields contract))]
     (mapv (fn [label]
-            (let [[field & more] (keep (fn [[k v]] (when (= [:project [label]] v) (base k))) bind)
-                  slot (ids/slot-id id label)]
-              (when-not (and field (empty? more) (not (get-in dependencies [:fields slot])))
+            (let [projection [:project [label]]
+                  [field & more] (keep (fn [[k v]] (when (= projection v) (base k))) bind)
+                  slot (ids/slot-id id label)
+                  override (get-in configure [[(:name field)] :type])
+                  independent? (and (nil? field) (some #(and (vector? %) (list-projection? projection %)) (vals bind)))
+                  type (if independent? (get-in input [label :type]) override)]
+              (when-not (and (or field independent?) (empty? more) (not (get-in dependencies [:fields slot]))
+                             (or (and field (nil? type)) (keyword? type)))
                 (reject! :derived-input-mismatch))
-              {:kind :slot :name (name label) :id slot :source-slot-id (:id field)
-               :type-fn-id (:type-id field) :required false :description nil}))
+              (cond-> {:kind :slot :name (name label) :id slot
+                       :type-fn-id (if type (types/resolve-type-ref type names) (:type-id field))
+                       :required false :description nil}
+                field (assoc :source-slot-id (:id field)))))
           (sort (remove base (keys input))))))
 
 
@@ -198,7 +212,7 @@
                    (not (get-in dependencies [:fns id])))
       (reject! :unsupported-derived-declaration))
     (let [inherited (descriptor/resolve-contract dependencies base)
-          aliases (alias-fields dependencies id source inherited)
+          aliases (alias-fields dependencies names id source inherited)
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
           members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
@@ -263,8 +277,11 @@
     (cond
       (and (= 1 (count types)) (first (vals types))
            (every? (into #{:namespace :name :description} (keys types)) (keys source)))
-      {:fn-id id :origin-ledger {} :name->id names
-       :declaration-records (resolve-owner (records/parse-fn-def source names))}
+      (let [rows (records/parse-fn-def source names)
+            typed (if (map? (:type source))
+                    (:declaration-records (precise/record-declaration source rows names))
+                    rows)]
+        {:fn-id id :origin-ledger {} :name->id names :declaration-records (resolve-owner typed)})
 
       (native/module? {:namespace module-ns :input-format 2 :fns [definition]})
       (let [rows (records/base-declaration-records source (native/abi-fields source) names)]
@@ -293,8 +310,9 @@
         targets (merge names local)
         parents (update-vals by-id #(into #{} (comp (map targets) (filter by-id)) (parent-labels %)))
         children (reduce-kv (fn [index id deps] (reduce #(update %1 %2 conj id) index deps)) {} parents)
-        roots (into [] (filter #(empty? (parents %))) (keys by-id))]
-    (loop [pending roots graph dependencies contexts {}]
+        ;; The queue loads local type declarations before their consumers.
+        roots (sort-by #(boolean (seq (parent-labels (by-id %)))) (filter #(empty? (parents %)) (keys by-id)))]
+    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph dependencies contexts {}]
       (if-let [id (peek pending)]
         (let [source (by-id id)
               labels (parent-labels source)

@@ -692,12 +692,22 @@
         (is (thrown? clojure.lang.ExceptionInfo (parents (assoc-in diamond [:fns 0 :parents] bad)))))
       (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in diamond [:fns 0 :parent] :root)))))
     (let [signature {:name :lookup :input {:value :text} :return-type :text}
-          schema {:name :profile :type {:label :text}}
+          schema {:name :profile :type {:label :text :scores [:list :int]}}
           child {:name :view :parent :lookup :input (assoc-in input [:value :description] nil) :bind {:value [:value "Ada"]}}
           mixed (assoc module :fns [child schema signature])
           result (parse mixed)
           id #(ids/fn-id module-path %)
           owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) (:records result)))]
+      (let [projected (-> child
+                          (assoc :bind {:value [:project [:person]]} :configure {[:value] {:type :profile}})
+                          (assoc-in [:input :person] {:type {:label :text :scores [:list :int]} :required false :description nil}))
+            parsed (parse (assoc mixed :fns [projected signature schema]))
+            alias-id (ids/slot-id (id :view) :person)
+            records (into {} (map (juxt :id identity)) (:records parsed))]
+        (is (= (id :profile) (get-in records [alias-id :type-fn-id])))
+        (is (= (ids/slot-id (id :lookup) :value) (get-in records [alias-id :source-slot-id])))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (parse (assoc-in mixed [:fns 0] (assoc-in projected [:input :person :type] :int))))))
       (is (= [(id :lookup)] (:parent-ids (owners (id :view)))))
       (is (= module-id (:namespace-id (owners (id :profile)))))
       (is (nil? (:input-type-fn-id (owners (id :profile)))))
@@ -734,6 +744,26 @@
       (is (= (ids/primitive-fn-id element) (get-in rows [(ids/slot-id builder-id :item-0) :type-fn-id])))
       (is (= (str source-binding) (get-in rows [builder-id :constraint 7])))
       (is (= [1 2] (mapv #(get-in rows [(ids/binding-list-item-id source-binding %) :value]) [0 1]))))))
+
+
+(deftest derived-list-projections-keep-independent-field-identities
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :sequence))
+                                 (assoc :input-binding [])))
+        text (pr-str {:input-format 2 :namespace module-path
+                      :fns [{:name :source :parent :root
+                             :input {:value {:type :sequence :required true}
+                                     :arg {:type :any :required false :description nil}}
+                             :bind {:value [:list-builder {:tail :append-only :items [[:project [:arg]] [:value 2]]}]}}]})
+        parsed (installed-module/parse-derived dependencies {:root root}
+                                               (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                               {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
+        rows (into {} (map (juxt :id identity)) (:records parsed))
+        arg (ids/slot-id source :arg)]
+    (is (= (ids/primitive-fn-id :any) (get-in rows [arg :type-fn-id])))
+    (is (nil? (get-in rows [arg :source-slot-id])))
+    (is (= [arg] (get-in rows [(ids/binding-list-item-id source-binding 0) :projection-path])))))
 
 
 (deftest derived-alias-preserves-field-origin-and-explicit-purity

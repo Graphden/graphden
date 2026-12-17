@@ -2137,6 +2137,42 @@
                           [at [root type]])))))) checks)))
 
 
+(defn- projected-host-domain
+  "Keep the callable wrapper at the supplied field. A mapped argument
+   comes from the checked collection, and a nullary call has no argument
+   from which to infer its free result."
+  [analysis expressions public [scope :as address] expected]
+  (when (host/host-contract? expected)
+    (let [native (get-in analysis [:scopes (second scope) :signature-source])
+          args (types/fn-args expected)
+          ret (types/fn-ret expected)]
+      (cond
+        (and (native-argument? analysis address "core.collections" :assoc :value)
+             (= #{} (get-in native [:root-entry :effects])))
+        (host/independent-unary-domain expected)
+
+        (and (native-argument? analysis address "core.system" :call-noargs-traced :func)
+             (empty? args) (types/type-var? ret)
+             (list-domain/native-source? native (:base-fn-id native) '{:func [:fn {} a :any :unknown]} 'a #{:db}))
+        [:fn {} :any :any :unknown]
+
+        (and (native-argument? analysis address "core.hof" :map :func)
+             (= [:item] (keys args)) (types/type-var? (:item args)) (= :any ret)
+             (list-domain/native-source? native (:base-fn-id native)
+                                         '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                                         '[:list b] #{}))
+        (let [coll [scope (get-in native [:argument-paths :coll])]
+              expected-coll [:union :null [:list (:item args)]]
+              source (checked-projection-source analysis expressions coll expected-coll #{} true)
+              domain (public source)
+              items (if (types/list-type? domain) domain (types/strip-null domain))]
+          (when (and (= :supplied (get-in expressions [source :op]))
+                     (= domain (get-in expressions [source :type]))
+                     (= expected-coll (get-in expressions [coll :type]))
+                     (types/list-type? items))
+            (host/read-type [:fn {:item (types/list-elem items)} :any :any :unknown])))))))
+
+
 (defn- projected-host-inputs
   "Carry a checked public callable through a transparent native value port."
   [analysis expressions closures obligations]
@@ -2153,10 +2189,8 @@
                        (vals closures))]
     (into {}
           (keep (fn [{:keys [address kind trigger expected-type additional-types]}]
-                  (when (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
-                             (= #{} (get-in analysis [:scopes (second (first address)) :signature-source :root-entry :effects]))
-                             (native-argument? analysis address "core.collections" :assoc :value))
-                    (when-let [domain (host/independent-unary-domain expected-type)]
+                  (when (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types))
+                    (when-let [domain (projected-host-domain analysis expressions public address expected-type)]
                       (let [[scope] address
                             {:keys [op source type nil-when-absent?]} (expressions address)
                             origin (expressions source)

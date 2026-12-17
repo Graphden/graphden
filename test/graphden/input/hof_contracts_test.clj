@@ -7,6 +7,7 @@
     [graphden.input.compile :as stored]
     [graphden.input.context :as context]
     [graphden.input.hof-contracts :as hof]
+    [graphden.input.ir :as ir]
     [graphden.input.obligations :as obligations]
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input]
@@ -203,3 +204,45 @@
     (is (not (accepts? (change address :actual-type (assoc broad 2 :text)))))
     (is (not (accepts? (change address :mode :graph-callable))))
     (is (not (accepts? (assoc-in graph [:scopes [] :signature-source :root-entry :effects] #{:io}))))))
+
+
+(deftest projected-readers-require-their-native-contract-and-a-checked-item-source
+  (let [id (ids/fn-id "core.hof" :map)
+        paths (into {} (map #(vector % [(ids/slot-id id %)])) [:func :coll])
+        scope [(random-uuid) []]
+        address [scope (:func paths)]
+        coll [scope (:coll paths)]
+        field [(random-uuid)]
+        source [scope field]
+        native {:base-fn-id id :argument-paths paths
+                :root-entry {:fn-id id :namespace "core.hof" :name :map :effects #{}
+                             :args '{:func [:fn {:item a} b :any :unknown] :coll [:union :null [:list a]]}
+                             :return '[:list b]}}
+        node {:signature-source native
+              :bindings {coll {:reference {:mode :projection :source source}
+                               :expression {:kind :projection :scope scope :path field}}}}
+        expressions {coll {:op :read :source source :type '[:union :null [:list item]]}
+                     source {:op :supplied :type [:list :text]}}
+        expected '[:fn {:item item} :any :any :unknown]
+        domain #(@#'ir/projected-host-domain {:scopes {[] %1}} %2 {source [:list :text]} address %3)]
+    (is (= [:fn {:item :text} :any :any :unknown] (domain node expressions expected)))
+    (is (nil? (domain node (assoc-in expressions [source :type] [:list :int]) expected)))
+    (is (nil? (domain node (assoc-in expressions [source :op] :invoke) expected)))
+    (is (nil? (domain node expressions (assoc expected 2 'item))))
+    (is (nil? (domain node expressions (assoc expected 3 #{}))))
+    (is (nil? (domain (assoc-in node [:signature-source :root-entry :effects] #{:io}) expressions expected)))))
+
+
+(deftest a-projected-traced-call-requires-the-nullary-host-abi
+  (let [id (ids/fn-id "core.system" :call-noargs-traced)
+        path [(ids/slot-id id :func)]
+        native {:base-fn-id id :argument-paths {:func path}
+                :root-entry {:fn-id id :namespace "core.system" :name :call-noargs-traced :effects #{:db}
+                             :args '{:func [:fn {} a :any :unknown]} :return 'a}}
+        address [[(random-uuid) []] path]
+        domain #(@#'ir/projected-host-domain {:scopes {[] {:signature-source %1}}} {} {} address %2)
+        expected '[:fn {} a :any :unknown]]
+    (is (= [:fn {} :any :any :unknown] (domain native expected)))
+    (is (nil? (domain native (assoc expected 1 {:request :text}))))
+    (is (nil? (domain native (assoc expected 3 #{}))))
+    (is (nil? (domain (assoc-in native [:root-entry :return] :any) expected)))))

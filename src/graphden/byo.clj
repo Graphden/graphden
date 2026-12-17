@@ -23,6 +23,7 @@
     [clojure.string :as str]
     [clojure.tools.logging :as log]
     [graphden.clients.sql-pool :as sql-pool]
+    [graphden.executor.browser-contracts :as contracts]
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as ectx]
     [graphden.executor.interface :as exec]
@@ -31,6 +32,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.route-mounts :as mounts]
     [graphden.input.stored-implementations :as implementations]
+    [graphden.packages.linked-runtime :as linked]
     [graphden.packages.loader :as pkg]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.protocol.core :as sp]
@@ -61,9 +63,10 @@
     (do
       (when (seq extra)
         (throw (ex-info "Cannot override pinned package implementations" {:type :byo/unpinned-implementation})))
-      (-> (pkg/load-structured-directory packages config {})
-          pkg-sync/prepare-base-fns-from-packages!
-          :base-fns))
+      (let [loaded (pkg/load-structured-directory packages config {})
+            prepared (linked/prepare! loaded)]
+        (pkg-sync/register-linked-types! loaded)
+        (:base-fns prepared)))
     (do
       (doseq [[name impl] extra] (exec/register-base-fn! name impl))
       (or extra {}))))
@@ -76,7 +79,7 @@
         authorize! (fn [row]
                      (when (:concealed? row)
                        (throw (ex-info "Cannot run concealed composition" {:type :execution-error/fn-concealed})))
-                     (policy row))
+                     (or (policy row) (when (contracts/bare-primitive-owner? row) :bare-type)))
         invoke (or (mounts/prepare-remote-application ctx storage authorize! owner)
                    (let [frozen (view/collect storage owner authorize!)
                          trusted (implementations/boot-native-roots (:base-fns ctx) frozen)]

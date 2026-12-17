@@ -9,14 +9,12 @@
   (:require
     [clojure.java.io :as io]
     [clojure.tools.logging :as log]
-    [graphden.input.ambient-method :as ambient]
     [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.stock-catalog :as stock-catalog]
-    [graphden.input.stored-route-scopes :as route-scopes]
+    [graphden.packages.linked-runtime :as linked]
     [graphden.packages.loaded :as loaded]
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
-    [graphden.packages.owned :as owned]
     [graphden.packages.structured-lessons :as lessons]
     [graphden.packages.sync :as sync]
     [graphden.versioning.storage.core :as vs]
@@ -58,20 +56,6 @@
   (loaded/clear!))
 
 
-(defn- installed-inputs
-  "Expose installed native roots to the same authoring checks as declared primitives.
-   Child creation still checks the live fields, signature, effects and permissions."
-  [base-fns catalog]
-  (let [signatures (::owned/native-signatures (meta base-fns))
-        types (into (or (::owned/primitive-input-types (meta base-fns)) {})
-                    (keep (fn [{:keys [id name input-type-fn-id return-type-fn-id parent-ids]}]
-                            (when (and (uuid? input-type-fn-id) return-type-fn-id (empty? parent-ids)
-                                       (get signatures id) (owned/owned-impl? id (get base-fns (keyword name))))
-                              [id input-type-fn-id])))
-                    (:fn catalog))]
-    (vary-meta base-fns assoc ::owned/primitive-input-types types)))
-
-
 (defn- installed-base-fns
   [storage packages extra-base-fns path digest]
   (when-not (and (seq path) (seq digest) (map? (:structured-graph packages)) (empty? extra-base-fns))
@@ -84,15 +68,8 @@
             (throw (ex-info "Installed structured modules differ from loaded packages"
                             {:type :input/invalid-stock-catalog :code :stock-installation-mismatch})))
         _ (stock-catalog/verify-linked! catalog (:structured-graph packages))
-        prepared (sync/prepare-base-fns-from-packages! packages)]
-    ;; Anonymous functions and generated descriptors have no package name
-    ;; entry. Their identities come from the verified installer receipt.
-    (owned/record-owned-ids! (map :id (:fn catalog)))
+        prepared (linked/prepare! packages)]
     (-> prepared
-        (update :base-fns installed-inputs catalog)
-        (update :base-fns vary-meta assoc ::ambient/public-labels (ambient/public-labels (:input-binding catalog)))
-        (update :base-fns vary-meta assoc ::route-scopes/fragments
-                (route-scopes/installed-fragments (:structured-graph packages)))
         (assoc :stock-catalog (vary-meta catalog assoc :graphden.input.stock-source/browser-inputs
                                          (into {} (keep (fn [[id signature]]
                                                           (when-let [proof (:browser-input signature)]

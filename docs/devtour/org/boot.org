@@ -82,13 +82,13 @@ Opens the PostgreSQL connection pool and initializes the declared schema. An opt
 :PROPERTIES:
 :CUSTOM_ID: boot/packages
 :FILE: src/graphden/system/init/packages.clj
-:LINE: 37
+:LINE: 35
 :MINS: 1.7
 :END:
 
 Loads core, web, app, [[file:glossary.org::#term/integrant][addon]] packages, and external packages from the operator manifest. The following [[file:glossary.org::#term/base-function][base-function]] and function-entity components register implementations and synchronize graph definitions into storage.
 
-- source :: [[file:../../../src/graphden/system/init/packages.clj::(defmethod ig/init-key :app/packages ][src/graphden/system/init/packages.clj:37]]
+- source :: [[file:../../../src/graphden/system/init/packages.clj::(defmethod ig/init-key :app/packages ][src/graphden/system/init/packages.clj:35]]
 - see also :: [[file:packages.org::#packages/load-packages][load-packages]], [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]]
 - referenced from :: [[file:constellation.org::#constellation/read-manifest][read-manifest]]
 

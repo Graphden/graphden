@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.executor.registry.core :as registry]
     [graphden.input.stock-catalog :as stock]
+    [graphden.packages.linked-runtime :as linked]
     [graphden.packages.loader :as loader]
     [graphden.packages.manifest :as manifest]
     [graphden.packages.owned :as owned]
@@ -74,7 +75,7 @@
                       (assoc row :id missing) (assoc row :id foreign)]}
         base (with-meta {:transform identity} {::owned/native-signatures {root {} child {} foreign {}}})]
     (with-redefs [owned/owned-impl? (fn [id impl] (and (not= foreign id) (identical? impl identity)))]
-      (let [result (#'packages/installed-inputs base catalog)]
+      (let [result (#'linked/installed-inputs base catalog)]
         (is (= {root input} (::owned/primitive-input-types (meta result))))
         (is (= base result))
         (is (= (::owned/native-signatures (meta base)) (::owned/native-signatures (meta result))))))))

@@ -152,10 +152,10 @@ Implements read-only ~StorageCRUD~ over graph rows fetched from the hub through 
 :PROPERTIES:
 :CUSTOM_ID: platform/start-byo!
 :FILE: src/graphden/byo.clj
-:LINE: 195
+:LINE: 198
 :MINS: 6.7
 :END:
 
 Assembles a customer-hosted executor using remote read-only graph storage, [[file:glossary.org::#term/sse][SSE]] [[file:glossary.org::#term/invalidation][invalidation]], and a local HTTP server. The same execution core runs the downloaded graph while the hub remains responsible for writes.
 
-- source :: [[file:../../../src/graphden/byo.clj::(defn start-byo!][src/graphden/byo.clj:195]]
+- source :: [[file:../../../src/graphden/byo.clj::(defn start-byo!][src/graphden/byo.clj:198]]

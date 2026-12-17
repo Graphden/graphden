@@ -118,7 +118,9 @@
                 (get defs-by-name type))]
     (when (and (uuid? id) (uuid? type-id)
                (or (and (= :any declared)
-                        (or (= [:list :any] type) (map? (:type named))))
+                        (or (= [:list :any] type) (map? (:type named))
+                            (and (contains? #{:keyword :text :int :bool :uuid :numeric :float :decimal} type)
+                                 (= type-id (get primitive-ids type)))))
                    (and (= :value field) (= id (ids/fn-id "core.logic" :const))
                         (= 'a declared (get-in defs-by-name [declaring :return-type]))
                         (map? (:refine named)))))

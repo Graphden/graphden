@@ -68,6 +68,24 @@
     (is (= :blocked (:status (replay (assoc-in planned [:definitions 2 :proposed :configure [:value] :type] :text)))))))
 
 
+(deftest inherited-any-field-retains-an-explicit-primitive-pin
+  (let [base {:namespace "fixture" :name :contains-key :args {:key :any} :return-type :bool}
+        child {:namespace "fixture" :name :json-key :parent :contains-key
+               :args {:key {:as :key :type :keyword :description "JSON key"}}}
+        definitions [base child]
+        context (parse/prepare-module definitions {} {})
+        plan (source/plan-module definitions context)
+        replay #(last (:definitions (source/verify-module % context)))
+        entry (replay plan)
+        [row] (get-in entry [:v2 :bindings])]
+    (is (= :authored-source-equivalent (:verification entry)) (:blockers entry))
+    (is (= {:type :keyword :description "JSON key"} (get-in entry [:proposed :configure [:key]])))
+    (is (= (ids/primitive-fn-id :keyword) (:type-override-fn-id row)))
+    (is (= [(ids/slot-id (ids/fn-id "fixture" :contains-key) :key)] (:target-path row)))
+    (is (false? (:value-present row)))
+    (is (= :blocked (:status (replay (assoc-in plan [:definitions 1 :proposed :configure [:key] :type] :text)))))))
+
+
 (deftest renamed-field-description-stays-on-the-original-binding
   (let [spec {:as :public-title :type :text :description "Authored title"}
         {:keys [entry context plan]} (fixture {:title spec})

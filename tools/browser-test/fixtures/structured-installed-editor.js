@@ -96,6 +96,12 @@ async function main() {
     const bookmark = origin + '/#fn:' + owner;
     assert.equal((await page.goto(origin, {waitUntil: 'domcontentloaded'})).status(), 200);
     await selectOwner(page);
+    // Each apply invalidates in-flight plans. Observe the installed root before
+    // starting the next series of writes, including after a cold page reload.
+    const installedRoot = () => page.waitForFunction(() => window.gdEditorRoot?.rootId())
+      .then(handle => handle.jsonValue());
+    const rootId = await installedRoot();
+    assert.match(rootId, /^[0-9a-f-]{36}$/i);
     await revealInputs(page, 'Structured inputs');
     const binding = () => page.evaluate(id =>
       window.gdStructuredInputFor(id)?.occupied?.find(field => field.path.join('.') === 'profile'), owner);
@@ -150,6 +156,7 @@ async function main() {
     await page.evaluate(url => history.replaceState(null, '', url), bookmark);
     await page.reload({waitUntil: 'domcontentloaded'});
     await page.waitForFunction(id => window.gdStructuredInputFor?.(id)?.status === 'available', owner);
+    assert.equal(await installedRoot(), rootId);
     assert.equal(page.url(), bookmark);
     assert.equal((await binding())['version-id'], first['version-id']);
     await edit({...alias, 'display-name': 'First browser edit'},

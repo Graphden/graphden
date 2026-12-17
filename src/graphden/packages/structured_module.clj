@@ -174,6 +174,21 @@
     (default-alias-order labels (:input source) (:bind source))))
 
 
+(defn- forwarded-fields
+  [graph contract {:keys [alias-sources input bind] :as source} routes]
+  (when (contains? source :alias-sources)
+    (when-not (and (map? alias-sources) (seq alias-sources)) (reject! :invalid-alias-source))
+    (doseq [[label {:keys [path type] :as spec}] alias-sources]
+      (when-not (and (contains? input label) (map? spec) (= #{:path :type} (set (keys spec)))
+                     (vector? path) (= label (peek path)) (get routes path)
+                     (= [:project [label]] (get bind path))
+                     (or (keyword? type) (rich/closed-callable-shape? type)))
+        (reject! :invalid-alias-source)))
+    (let [result (shared/resolve-fields graph contract (select-keys routes (map :path (vals alias-sources))))]
+      (when-not (= (set (keys result)) (set (keys alias-sources))) (reject! :invalid-alias-source))
+      result)))
+
+
 (defn- alias-fields
   "Direct projections preserve their parent slot. List operands introduce
    an independent field whose type comes from the declared input."
@@ -182,17 +197,23 @@
     (mapv (fn [label]
             (let [projection [:project [label]]
                   [field & more] (keep (fn [[k v]] (when (= projection v) (base k))) bind)
+                  forwarded (get (::forwarded source) label)
                   slot (ids/slot-id id label)
                   override (get-in configure [[(:name field)] :type])
                   independent? (and (nil? field) (some #(and (vector? %) (list-projection? projection %)) (vals bind)))
-                  type (if independent? (get-in input [label :type]) override)]
-              (when-not (and (or field independent?) (empty? more) (not (get-in dependencies [:fields slot]))
-                             (or (and field (nil? type)) (keyword? type) (and field (rich/closed-callable-shape? type))))
+                  type (cond
+                         forwarded (get-in source [:alias-sources label :type])
+                         independent? (get-in input [label :type])
+                         :else override)]
+              (when-not (and (or field independent? forwarded) (not (and forwarded (or field independent?))) (empty? more) (not (get-in dependencies [:fields slot]))
+                             (or (and field (nil? type)) (keyword? type) (and field (vector? type) (format/configuration-type? type))
+                                 (and (or forwarded field) (rich/closed-callable-shape? type))))
                 (reject! :derived-input-mismatch))
               (cond-> {:kind :slot :name (name label) :id slot
                        :type-fn-id (if type (types/resolve-type-ref type names) (:type-id field))
                        :required false :description nil}
-                field (assoc :source-slot-id (:id field)))))
+                field (assoc :source-slot-id (:id field))
+                forwarded (merge (select-keys (input label) [:description :required]) {:source-slot-id forwarded}))))
           (alias-order (remove base (keys input)) source))))
 
 
@@ -334,7 +355,8 @@
                        (when-not (or (rich/callable-shape? type) (rich/closed-callable-shape? type))
                          (reject! :unsupported-derived-configuration))
                        [(get-in source [:bind (first path)]) type]))
-        rows (mapcat (comp types/inline-fn-type-rows-from-form second) assertions)]
+        rows (concat (mapcat (comp types/inline-fn-type-rows-from-form second) assertions)
+                     (mapcat (comp types/inline-fn-type-rows-from-form :type) (vals (:alias-sources source))))]
     {:rows (persisted/encode-rows rows names (:namespace source))
      :aliases (into {} (keep (fn [[form type]]
                                (when (and (vector? form) (= :project (first form)) (vector? (second form)))
@@ -356,7 +378,7 @@
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :alias-order :expects-effects :lambda-params :branch-local?} (keys source))
+    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :alias-order :alias-sources :expects-effects :lambda-params :branch-local?} (keys source))
                    (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
                    (or (not (contains? source :return-type)) (keyword? return-type)
                        (map? return-type) (vector? return-type))
@@ -373,11 +395,13 @@
           carried (get-in dependencies [::shared base])
           visible (update source :input #(apply dissoc % implicit))
           projected (projected-records dependencies id visible inherited)
-          reserved (into (set (:alias-order source)) (map (comp keyword :name)) projected)
-          candidates (remove (comp reserved peek key) (get-in dependencies [::candidates id]))
+          reserved (into (set (concat (:alias-order source) (keys (:alias-sources source)))) (map (comp keyword :name)) projected)
+          routes (get-in dependencies [::candidates id])
+          candidates (remove (comp reserved peek key) routes)
+          forwarded (forwarded-fields dependencies inherited source routes)
           borrowed (when-not capture (shared/resolve-fields dependencies inherited (into {} candidates)))
           shared-fields (merge (select-keys carried (keys input)) borrowed)
-          public (update visible :input #(apply dissoc % (keys borrowed)))
+          public (assoc (update visible :input #(apply dissoc % (keys borrowed))) ::forwarded forwarded)
           narrowed (narrowed-fields id source inherited)
           replaced (into (set (cons (:field capture) (vals carried))) (map :source-slot-id narrowed))
           aliases (into narrowed (alias-fields dependencies names id (update public :input #(apply dissoc % (map (comp keyword :name) projected))) inherited))
@@ -417,7 +441,7 @@
                      (not (get-in dependencies [:fns (:id record)])))
         (reject! :derived-input-mismatch))
       (merge (local-policies id contract names source)
-             {:alias-order (:alias-order source) ::capture capture ::shared shared-fields ::borrowed borrowed :fn-id id :scope [id []] :input-type-id (:id record)
+             {:alias-sources (:alias-sources source) :alias-order (:alias-order source) ::capture capture ::shared shared-fields ::borrowed borrowed ::forwarded forwarded :fn-id id :scope [id []] :input-type-id (:id record)
               :contract (update contract :fields #(mapv (partial parsing-field source (:aliases assertions)) %))
               :named-projection-type-id names
               :name->id names :explicit-list-binding? true
@@ -429,7 +453,7 @@
                                        :slot-id (:id field) :fn-id id :position position})
                                     (range) aliases)}
               :resolve-config-type (fn [t]
-                                     (when-not (keyword? t) (reject! :unsupported-derived-configuration))
+                                     (when-not (format/configuration-type? t) (reject! :unsupported-derived-configuration))
                                      {:type t :type-override-fn-id (types/resolve-type-ref t names)})
               :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
               :binding-id (fn [scope path]
@@ -664,6 +688,10 @@
     (doseq [[path {:keys [source-names row]}] routes
             :when (and (= [(peek path)] source-names) (get (::borrowed ctx) (peek path)))]
       (when-not (= (:projection-path row) (:target-path row)) (reject! :derived-input-mismatch)))
+    (doseq [[label field] (::forwarded ctx)]
+      (let [route (get routes (get-in ctx [:alias-sources label :path]))]
+        (when-not (and (= [label] (:source-names route)) (= [field] (get-in route [:row :target-path])))
+          (reject! :derived-input-mismatch))))
     (assoc ctx :scoped-inputs routes :inherited-scoped-refs inherited
            ::scoped/snapshot-id (:snapshot-id graph)
            ::scoped/installed-contract (fn [snapshot caller target]

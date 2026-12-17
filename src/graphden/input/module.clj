@@ -136,6 +136,9 @@
   (let [ctx (context-for definition)
         owner (ids/fn-id (:namespace definition) (:name definition))
         declarations (:declaration-records ctx)]
+    (when (and (contains? definition :alias-sources)
+               (not (and (map? (:alias-sources definition)) (= (:alias-sources ctx) (:alias-sources definition)))))
+      (reject! :invalid-alias-source))
     (when (and (contains? definition :alias-order)
                (not (and (vector? (:alias-order definition)) (= (:alias-order ctx) (:alias-order definition)))))
       (reject! :invalid-alias-order))

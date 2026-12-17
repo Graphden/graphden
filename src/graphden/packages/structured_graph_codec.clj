@@ -3,6 +3,7 @@
    supplies field identities. Nothing in an incoming definition can establish
    an origin, register a native function or authorize a read."
   (:require
+    [graphden.input.binding-domains :as domains]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
     [graphden.input.context :as context]
@@ -21,6 +22,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
+    [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]))
 
 
@@ -365,13 +367,24 @@
              [source target])))
 
 
+(defn- stored-domain
+  [ctx domain]
+  (let [refs (into {} (map #(vector % (qualified-name ctx %))) (nominal/references {:constraint domain}))]
+    (let [expanded (nominal/decode domain #(:type (descriptor/resolve-descriptor ctx %)) (constantly nil))]
+      (when (context/call-with-types ctx #(or (types/contains-secret? expanded)
+                                              (types/contains-hide-result-marker? expanded)))
+        (reject! :concealed-export-binding)))
+    {:type (nominal/decode domain refs (constantly nil))
+     ::domain-names (into {} (map (fn [[id label]] [label id])) refs)}))
+
+
 (defn- binding-types
   "Resolve type assertions from the frozen declaration only. Projection
    pins must agree with the physical source or target field."
   [{:keys [contract fns] :as ctx} local]
   (into {}
         (keep (fn [{:keys [expression-kind projection-path target-path projection-scope-path]
-                    id :type-override-fn-id}]
+                    binding :id id :type-override-fn-id}]
                 (when id
                   (when-not (and (nil? (get-in fns [id :input-type-fn-id]))
                                  (or (nil? expression-kind) (contains? #{"ref" "value"} expression-kind)
@@ -383,10 +396,14 @@
                                                             (types/contains-hide-result-marker? type)))
                       (reject! :concealed-export-binding)))
                   [(field-path contract target-path)
-                   (let [row (fns id)]
-                     (assoc (if (and (:anonymous-hash row) (= :fn (first (:constraint row))))
-                              (callable-type ctx id)
-                              {:type (configured-type ctx id)})
+                   (let [row (fns id)
+                         descriptor (fns (get-in ctx [:fns (:owner ctx) :input-type-fn-id]))
+                         domain (when (field-receipt/binding-domains? (:constraint descriptor))
+                                  (domains/stored-type ctx [binding id]))]
+                     (assoc (cond
+                              domain (stored-domain ctx domain)
+                              (and (:anonymous-hash row) (= :fn (first (:constraint row)))) (callable-type ctx id)
+                              :else {:type (configured-type ctx id)})
                             :type-override-fn-id id))])))
         local))
 
@@ -431,6 +448,9 @@
 (defn- context-for
   [{:keys [owner fns contract by-owner bindings snapshot-id] :as ctx} uses routes references]
   (let [row (fns owner)
+        input (fns (:input-type-fn-id row))
+        constraint (:constraint input)
+        domains? (field-receipt/binding-domains? constraint)
         ;; Reusing one field at different calls must not collapse their
         ;; identities before the module parser checks for duplicate records.
         owned (by-owner owner)
@@ -442,7 +462,11 @@
     {:fn-id owner :scope [owner []] :input-type-id (:input-type-fn-id row)
      :contract (update contract :fields
                        #(mapv (fn [field] (merge field (get-in uses [[(:id field)] :field]))) %))
-     :declaration-records [(assoc row :kind :fn)] :origin-ledger {}
+     :declaration-records (cond-> [(assoc row :kind :fn)]
+                            domains? (conj (cond-> (assoc input :kind :fn)
+                                             (seq (second constraint)) (assoc :constraint [field-receipt/tag (second constraint)])
+                                             (empty? (second constraint)) (dissoc :constraint))))
+     :origin-ledger {} :binding-domains (when domains? (last constraint))
      :name->id (into {} (map (fn [[id ref]] [ref id])) references)
      :list-type-names (into {} (mapcat :type-names) (vals uses))
      :list-history (update-vals uses :history) :explicit-list-binding? true :scoped-inputs routes
@@ -478,6 +502,8 @@
         emitted (module/emit-module-v2 parsed options)
         actual (first (:definitions parsed))]
     (when-not (migration/same-edn? source emitted) (reject! :export-source-drift))
+    (when-not (migration/same-edn? (:binding-domains context) (:binding-domains actual))
+      (reject! :export-binding-drift))
     (verify-lists! uses actual)
     (let [records (filterv #(and (= :input-binding (:kind %)) (= (:fn-id context) (:fn-id %))) (:records parsed))]
       (same-bindings! owned records)
@@ -557,6 +583,31 @@
       own)))
 
 
+(defn- alias-sources
+  "An alias can feed several independent occurrences of the same name.
+   Preserve its declaring path, with the original nominal type when known."
+  [{:keys [fields owner members fns] :as ctx} routes]
+  (into {}
+        (for [{:keys [slot-id]} (members owner)
+              :let [{:keys [source-slot-id type-fn-id] label :name} (fields slot-id)
+                    path (when source-slot-id
+                           (first (sort (for [[path {:keys [row]}] routes
+                                              :when (and (= [slot-id] (:projection-path row))
+                                                         (= [] (:projection-scope-path row))
+                                                         (= [source-slot-id] (:target-path row))
+                                                         (= label (name (peek path))))]
+                                          path))))]
+              :when path
+              :let [type (fns type-fn-id)
+                    declared (cond
+                               (primitive-names type-fn-id) (primitive-names type-fn-id)
+                               (:namespace-id type) (qualified-name ctx type-fn-id)
+                               (and (:anonymous-hash type) (= :fn (first (:constraint type))))
+                               (:type (callable-type ctx type-fn-id)))]
+              :when declared]
+          [(keyword label) {:path path :type declared}])))
+
+
 (defn- replay-body
   [frozen paths by-owner owner source]
   (let [owned (by-owner owner)
@@ -581,13 +632,15 @@
         policies (merge-with merge pins annotations descriptions)
         types (into {} (map (juxt :type identity)) (vals pins))
         declaration-ctx (cond-> ctx callback (update-in [:fns owner] dissoc :constraint))
+        sources (alias-sources ctx routes)
         aliases (mapv #(keyword (get-in frozen [:fields (:slot-id %) :name]))
                       (sort-by :position (get-in frozen [:members owner])))
         definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind routes refs))
+                     (seq sources) (assoc :alias-sources sources)
                      (next aliases) (assoc :alias-order aliases)
                      callback (assoc :callback-input callback)
                      (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description :default]))))
-        surface [:input :bind :configure :alias-order :callback-input]
+        surface [:input :bind :configure :alias-order :alias-sources :callback-input]
         parsed (if source
                  (do
                    (when-not (migration/same-edn? (select-keys definition surface) (select-keys source surface))
@@ -595,8 +648,9 @@
                    (merge (apply dissoc definition surface) (select-keys source surface)))
                  definition)
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
+                       :type-name->id (into {} (mapcat ::domain-names) (vals pins))
                        :origin-ledger {:installed-defaults defaults}
-                       :binding-descriptions descriptions :callback-input callback :alias-order aliases)
+                       :binding-descriptions descriptions :callback-input callback :alias-order aliases :alias-sources sources)
         options (callable-context options ctx pins local)
         records (verify-module! parsed options uses owned)]
     {:definition parsed :records records :covered (into operands (map :id) owned)}))

@@ -5,6 +5,7 @@
     [graphden.auth.provider :as auth]
     [graphden.executor.browser-source :as browser-source]
     [graphden.input.authoring-principal :as principal]
+    [graphden.input.binding-domains :as domains]
     [graphden.input.context :as context]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as lists]
@@ -427,6 +428,27 @@
         (is (= :any (get-in body [:configure [:value] :type])))
         (is (= :text (get-in body [:input :item :type])))
         (is (= [:project [:item]] (get-in body [:bind :value])))))
+    (testing "a projection keeps the checked structural domain erased by its primitive type"
+      (let [type [:map :text :any]
+            fk (records/resolve-type-ref type {})
+            data (projected-record fk)
+            policy {:type type :type-override-fn-id fk :target-path [field]}
+            domain (domains/authored consumer [(second (:input-binding data))] {[:value] policy} identity)
+            pinned (assoc-in data [:fn 4 :constraint] [:graphden.input/binding-types-v1 [] domain])
+            body (codec/checked-body (frozen pinned) paths consumer)]
+        (is (= type (get-in body [:configure [:value] :type])))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (codec/checked-body (frozen (assoc-in pinned [:fn 4 :constraint 2 0 6] "invalid")) paths consumer)))))
+    (testing "binding domains round-trip a qualified record name without exposing storage tokens"
+      (let [type [:list (keyword module-path "record")]
+            fk (ids/primitive-fn-id :sequence)
+            data (projected-record fk)
+            policy {:type type :type-override-fn-id fk :target-path [field]}
+            domain (domains/authored consumer [(second (:input-binding data))] {[:value] policy}
+                                     (constantly [:list [:graphden.input/nominal (str record)]]))
+            pinned (assoc-in data [:fn 4 :constraint] [:graphden.input/binding-types-v1 [] domain])
+            body (codec/checked-body (frozen pinned) paths consumer)]
+        (is (= type (get-in body [:configure [:value] :type])))))
     (testing "a pinned record cannot disclose a nested secret field"
       (let [hidden (random-uuid)
             data (assoc-in (projected-record record) [:slot 2 :type-fn-id] hidden)
@@ -800,6 +822,22 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (testing "a public alias retains a separately typed physical source on a checked path"
+      (let [path [:value :argument]
+            port {:type :text :required false :description nil}
+            alias-id (ids/slot-id consumer :argument)
+            call (-> module
+                     (assoc-in [:fns 1 :bind :value] [:project [:argument]])
+                     (assoc-in [:fns 1 :input :argument] port)
+                     (assoc-in [:fns 0 :input :argument] (assoc port :required true))
+                     (assoc-in [:fns 0 :alias-sources :argument] {:path path :type :text})
+                     (assoc-in [:fns 0 :bind path] [:project [:argument]]))
+            rows (:records (parse call))
+            slot (some #(when (= alias-id (:id %)) %) rows)]
+        (is (= (ids/slot-id source :argument) (:source-slot-id slot)))
+        (is (true? (:required slot)))
+        (doseq [changed [{:path [:value :value] :type :text} {:path path :type :bool} {:path path :type :text :id alias-id}]]
+          (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in call [:fns 0 :alias-sources :argument] changed)))))))
     (testing "a reference can supply a port of an immediate local call"
       (let [argument (ids/slot-id source :argument)
             port {:type :text :required false :description nil}

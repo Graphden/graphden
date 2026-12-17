@@ -3,6 +3,7 @@
     [babashka.fs :as fs]
     [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
+    [graphden.input.artifact-edn :as artifact]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
@@ -130,6 +131,22 @@
       (is (thrown? clojure.lang.ExceptionInfo
             (#'replay/publish! output (assoc package :files {"../fns.edn" source}))))
       (is (not (fs/exists? output)))
+      (let [destination (str (fs/path temp "fresh"))
+            snapshot {:branch [{:id (random-uuid)}]}
+            receipt {:catalog {:branch (get-in snapshot [:branch 0 :id])}}
+            release {:snapshot snapshot :receipt receipt :fingerprint (migration/fingerprint snapshot)}
+            publish #(#'replay/publish-fresh! destination (assoc package :installation-digest "approved") release)]
+        (with-redefs [artifact/write-one! (fn [_ _] (throw (java.io.IOException. "Interrupted")))]
+          (is (thrown? java.io.IOException (publish))))
+        (is (not (fs/exists? destination)))
+        (let [report (publish)
+              {:keys [payload files]} (layout/read-directory (str (fs/path destination "modules")))]
+          (is (= (:fingerprint release) (:image-fingerprint report)))
+          (is (= "approved" (:installation-digest report)))
+          (is (= graph (select-keys (layout/load-pinned payload (:sha256 report) files) (keys graph))))
+          (is (= snapshot (artifact/read-one (io/reader (io/file destination "image.edn")))))
+          (is (= receipt (artifact/read-one (io/reader (io/file destination "receipt.edn")))))
+          (is (thrown? clojure.lang.ExceptionInfo (publish)))))
       (let [{:keys [sha256 module-count]} (#'replay/publish! output package)
             {:keys [payload files]} (layout/read-directory output)]
         (is (= 1 module-count))

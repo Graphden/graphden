@@ -419,20 +419,62 @@
   (publish! output (compile-closure repositories pinned source receipt admission)))
 
 
+(defn- read-file
+  [file]
+  (artifact/read-one (io/reader file :encoding "UTF-8")))
+
+
+(defn- read-source
+  [snapshot]
+  (with-open [stream (io/input-stream snapshot)
+              gzip (GZIPInputStream. stream)]
+    (:source (read-file gzip))))
+
+
 (defn stage-command!
   "stage-stock SNAPSHOT.edn.gz RECEIPT.edn ADMISSION.edn NEWDIR --repo LABEL PATH ..."
   [[snapshot receipt-file approval output & args]]
   (when-not (and output (seq args)) (reject! :missing-stage-arguments))
   (when (fs/exists? output) (reject! :output-exists))
   (let [repositories (inventory/cli-repositories args)
-        read-file #(artifact/read-one (io/reader % :encoding "UTF-8"))
         admission (read-file approval)]
     (when-not (and (map? admission)
                    (every? #(some? (get admission %)) [:source-fingerprint :installation-digest :package-names :branch-id]))
       (reject! :missing-stage-admission))
     (let [receipt (read-file receipt-file)
-          source (with-open [stream (io/input-stream snapshot)
-                             gzip (GZIPInputStream. stream)]
-                   (:source (read-file gzip)))]
+          source (read-source snapshot)]
       (assoc (stage-closure! output repositories (inventory/inventory repositories) source receipt admission)
              :status :complete :exit-code 0))))
+
+
+(defn- publish-fresh!
+  [output closure {:keys [snapshot receipt fingerprint]}]
+  (let [destination (fs/absolutize output)
+        temp (fs/create-temp-dir {:dir (fs/parent destination) :prefix ".structured-release-"})]
+    (try
+      (when (fs/exists? destination) (reject! :output-exists))
+      (let [report (publish! (fs/path temp "modules") closure)]
+        (doseq [[file value] [["image.edn" snapshot] ["receipt.edn" receipt]]]
+          (with-open [writer (io/writer (io/file (str temp) file) :encoding "UTF-8")]
+            (artifact/write-one! writer value)))
+        (Files/move temp destination (make-array CopyOption 0))
+        (assoc report :image-fingerprint fingerprint))
+      (finally
+        (when (fs/exists? temp) (fs/delete-tree temp))))))
+
+
+(defn stage-fresh-command!
+  "stage-fresh SNAPSHOT.edn.gz ADMISSION.edn NEWDIR --repo LABEL PATH ...
+   Produce a single complete release for a new database. Never write the
+   deployment pins into the bundle they authenticate."
+  [[snapshot approval output & args]]
+  (when-not (and output (seq args)) (reject! :missing-stage-arguments))
+  (when (fs/exists? output) (reject! :output-exists))
+  (let [repositories (inventory/cli-repositories args)
+        admission (read-file approval)
+        pinned (inventory/inventory repositories)
+        source (read-source snapshot)
+        release ((requiring-resolve 'graphden.input.fresh-stock/prepare) source admission)
+        closure (compile-closure repositories pinned source (:receipt release)
+                                 (assoc admission :installation-digest (:digest release)))]
+    (assoc (publish-fresh! output closure release) :status :complete :exit-code 0)))

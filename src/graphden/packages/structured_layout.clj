@@ -56,8 +56,7 @@
 
 (defn- sources
   [declarations modules]
-  (let [entries (for [{:keys [payload admission]} modules
-                      :let [{ns-name :namespace :keys [fns private-fns]} (staged/read-pinned-package payload (:sha256 admission))]
+  (let [entries (for [{{ns-name :namespace :keys [fns private-fns]} :source} modules
                       definition (concat fns private-fns)
                       :when (or (:parent definition) (:parents definition))]
                   [(owner-id declarations ns-name (:name definition)) definition])
@@ -147,7 +146,7 @@
                 (reject! :missing-expression))))))
 
 
-(defn link
+(defn- link-sources
   "Rebuild every binding from a trusted layout and pinned V2 module bytes.
    Re-emit every surface to check labels, types, scoped paths and policies.
    No access to an installation or old package sources."
@@ -156,13 +155,21 @@
                  (map? locations) (every? (fn [[id row]] (and (uuid? id) (= id (:id row)))) locations)
                  (= (select-keys declarations [:fns :fields :members ::codec/generated-owners ::codec/generated-labels]) declarations)
                  (every? map? (map declarations [:fns :fields :members]))) (reject! :unsupported-layout))
-  (let [modules (mapv #(update % :payload (fn [payload] (aclone ^bytes payload))) modules)
+  (let [modules (mapv (fn [{:keys [payload admission] :as entry}]
+                        (let [snapshot (aclone ^bytes payload)]
+                          (assoc entry :payload snapshot :source (staged/read-pinned-package snapshot (:sha256 admission))))) modules)
         index (merge (list-index declarations) {:definitions (sources declarations modules)
                                                 :fields (:fields declarations) :locations locations :declarations declarations})
         linked (context/build-context (assoc declarations :bindings (update-vals locations (partial link-row index))))
         read-module (module/reader linked paths)]
     (doseq [{:keys [payload admission]} modules] (read-module payload admission))
-    linked))
+    {:graph linked :modules (into {} (map (juxt :path :source)) modules)}))
+
+
+(defn link
+  "Link a trusted in-memory layout and source admissions during compilation."
+  [data modules]
+  (:graph (link-sources data modules)))
 
 
 (defn- digest
@@ -190,7 +197,7 @@
       {:payload payload :sha256 (digest payload)})))
 
 
-(defn load-pinned
+(defn load-sources
   "Cold load exact module bytes by path. Authenticate the layout before
    decompressing or reading any module, then verify the whole linked graph."
   [payload expected-sha256 files]
@@ -202,6 +209,12 @@
             (artifact/read-one reader))]
       (when-not (and (seq modules) (= (set (keys files)) (set (keys modules))) (every? bytes? (vals files)))
         (reject! :module-paths))
-      (let [graph (link data (mapv (fn [[path admission]] {:payload (get files path) :admission admission}) modules))]
+      (let [{:keys [graph] :as result} (link-sources data (mapv (fn [[path admission]] {:path path :payload (get files path) :admission admission}) modules))]
         (when-not (= graph-sha256 (graph-digest graph)) (reject! :graph-mismatch))
-        graph))))
+        result))))
+
+
+(defn load-pinned
+  "Load the graph alone when the caller does not need native declarations."
+  [payload expected-sha256 files]
+  (:graph (load-sources payload expected-sha256 files)))

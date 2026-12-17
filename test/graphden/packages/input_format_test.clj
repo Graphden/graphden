@@ -8,7 +8,8 @@
     [graphden.packages.loaded :as loaded]
     [graphden.packages.loader :as loader]
     [graphden.packages.primitive-input :as primitive]
-    [graphden.packages.records.ids :as ids])
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-layout :as layout])
   (:import
     (java.nio.file
       Files)))
@@ -268,3 +269,32 @@
         (let [field {:type :any :required false :default default}
               echo (load! [(assoc-in definition [:input :x] field)])]
           (is (= {:type :any :required false :value default} (get-in echo [:args :x]))))))))
+
+
+(deftest pinned-closure-precedes-implementation-effects
+  (let [effects (atom 0)
+        path "resources/packages/format-fixture-main/nested/early/fns.edn"
+        text (pr-str {:input-format 2 :namespace "format.fixture"
+                      :fns [{:name :echo :input {:x :int} :return-type :int}]})
+        files {path (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)}
+        graph {:fns {} :fields {} :members {} :bindings {}}
+        entry {:path path :admission {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []}}
+        {:keys [payload sha256]} (layout/pack graph {} [entry])
+        run #(loader/load-structured-packages ["format-fixture-main"] payload sha256 %)
+        fixtures {"packages/format-fixture-main/package.edn" (package-source ["nested/early"] [])
+                  "packages/format-fixture-main/nested/early/impls.clj" impl-source
+                  "packages/format-fixture-main/nested/early/fns.edn" "untrusted"}]
+    (binding [*on-effect* #(swap! effects inc)]
+      (with-sources (assoc fixtures "packages/format-fixture-main/package.edn" (package-source ["nested/early" "late"] []))
+        (fn [_]
+          (is (= :package-error/structured-modules (:type (input-format-error #(run files)))))
+          (is (zero? @effects))))
+      (with-sources fixtures
+        (fn [{:keys [reads]}]
+          (is (some? (input-format-error #(run {path (byte-array 1)}))))
+          (is (zero? @effects))
+          (let [packages (run files)]
+            (is (= 1 @effects))
+            (is (= {:x {:type :int :required true}} (get-in packages [:base-fn-defs :echo :args])))
+            (is (= graph (select-keys (:structured-graph packages) (keys graph))))
+            (is (not-any? #(str/ends-with? % "/fns.edn") @reads))))))))

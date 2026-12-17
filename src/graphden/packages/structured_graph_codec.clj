@@ -456,6 +456,7 @@
         bind (reduce-kv (fn [result path usage] (assoc-in result (field-path contract path) (:form usage))) bind uses)
         pins (into (binding-types ctx local) (keep (fn [[path {:keys [pin]}]] (when pin [path pin]))) routes)
         annotations (field-annotations ctx pins local)
+        defaults (into {} (keep #(when (rows/default-source? %) [(:id %) (assoc (binding-record %) :expression-kind nil)])) local)
         descriptions (binding-descriptions contract local)
         policies (merge-with merge pins annotations descriptions)
         types (into {} (map (juxt :type identity)) (vals pins))
@@ -471,6 +472,7 @@
                    (merge (apply dissoc definition surface) (select-keys source surface)))
                  definition)
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
+                       :origin-ledger {:installed-defaults defaults}
                        :binding-descriptions descriptions :callback-input callback)
         records (verify-module! parsed options uses owned)]
     {:definition parsed :records records :covered (into operands (map :id) owned)}))

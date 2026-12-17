@@ -557,6 +557,13 @@
         verify #((codec/installed-body-reader snapshot paths) source %)]
     (is (= {[:value] {:description "Label"} [:fallback] {:default [:project [:value]]}} (:configure body)))
     (is (= #{source-binding target} (set (map :id (:records (verify body))))))
+    (let [historic (random-uuid)
+          open (frozen (assoc data :input-binding [(assoc policy :id historic)]))
+          declaration (codec/checked-body open paths source)
+          check #((codec/installed-body-reader open paths) source %)]
+      (is (= {:default [:project [:value]]} (get-in declaration [:configure [:fallback]])))
+      (is (= [historic] (mapv :id (:records (check declaration)))))
+      (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in declaration [:configure [:fallback] :default] [:project [:fallback]])))))
     (is (thrown? clojure.lang.ExceptionInfo (verify (assoc-in body [:configure [:value] :description] "Other"))))
     (is (thrown? clojure.lang.ExceptionInfo (verify (update-in body [:configure [:fallback]] dissoc :default))))
     (is (thrown? clojure.lang.ExceptionInfo

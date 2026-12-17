@@ -160,7 +160,7 @@
 
 
 (defn- resolve-configuration
-  [{:keys [contract scope resolve-config-type self-pin declaration-records binding-id field-annotations binding-descriptions named-projection-type-id callable-reference-pins]} state [names {:keys [type] :as spec}]]
+  [{:keys [contract scope origin-ledger resolve-config-type self-pin declaration-records binding-id field-annotations binding-descriptions named-projection-type-id callable-reference-pins]} state [names {:keys [type] :as spec}]]
   (let [path (:path (input/resolve-address contract scope names))
         expression (get-in state [[scope path] :expression])
         callable-id (when (and (rich/closed-callable-shape? type) (= :projection (:kind expression)) (= scope (:scope expression)))
@@ -170,15 +170,20 @@
       (scoped/projected-default? spec)
       (let [source (:path (input/resolve-address contract scope (second (:default spec))))
             writer (get state [scope source])
-            id (binding-id scope path)]
-        (when-not (and (= id (ids/binding-id (first scope) (first path))) (= 1 (count path))
-                       (not= path source) (nil? expression)
-                       (uuid? (:binding-id writer)) (contains? #{:ref :value} (get-in writer [:expression :kind])))
+            id (binding-id scope path)
+            row (rows/normalize {:kind :input-binding :id id :fn-id (first scope)
+                                 :scope-path [] :target-path path :expression-kind nil :value-present false
+                                 :projection-scope-path [] :projection-path source})
+            installed (get-in origin-ledger [:installed-defaults id])]
+        ;; A pinned snapshot can retain an earlier binding UUID and read
+        ;; an open local input. Both addresses must match its exact row.
+        (when-not (and (= 1 (count path)) (not= path source) (nil? expression)
+                       (if installed
+                         (and (= row installed) (= 1 (count source)))
+                         (and (= id (ids/binding-id (first scope) (first path)))
+                              (uuid? (:binding-id writer)) (contains? #{:ref :value} (get-in writer [:expression :kind])))))
           (reject! :unproved-default-source))
-        [names (assoc spec :target-path path :address [scope path]
-                      :row (rows/normalize {:kind :input-binding :id id :fn-id (first scope)
-                                            :scope-path [] :target-path path :expression-kind nil :value-present false
-                                            :projection-scope-path [] :projection-path source}))])
+        [names (assoc spec :target-path path :address [scope path] :row row)])
 
       (and (not (contains? state [scope path])) (get field-annotations names))
       (let [annotation (get field-annotations names)

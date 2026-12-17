@@ -9,6 +9,7 @@
     [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-types :as structured-types]
     [graphden.packages.sync :as sync]
+    [graphden.system.config :as config]
     [graphden.system.init.exec]
     [graphden.system.init.packages :as packages]
     [graphden.versioning.storage.core :as vs]
@@ -137,3 +138,14 @@
       (is (= [] (ig/init-key :exec/fn-entities config)))
       (is (= #{id helper} (set (keys @calls))))
       (is (= [:child (dissoc entry :resolved-bindings)] (get @calls id))))))
+
+
+(deftest release-settings-reach-both-application-profiles
+  (doseq [profile [:dev :prod]]
+    (let [system (config/read-config profile [])]
+      (is (= {:structured-directory (System/getenv "GRAPHDEN_STRUCTURED_DIRECTORY")
+              :structured-sha256 (System/getenv "GRAPHDEN_STRUCTURED_SHA256")}
+             (select-keys (:app/packages system) [:structured-directory :structured-sha256])))
+      (is (= {:stock-receipt (System/getenv "GRAPHDEN_STOCK_RECEIPT")
+              :stock-digest (System/getenv "GRAPHDEN_STOCK_DIGEST")}
+             (select-keys (:exec/base-fns system) [:stock-receipt :stock-digest]))))))

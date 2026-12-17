@@ -26,10 +26,17 @@ The command checks the original declarations and types, reloads the generated
 module bytes and compares the linked graph with the approved installation.
 It publishes only a complete set in a new directory.
 
-Keep the returned `:sha256` separately. Set `:structured-directory` and
-`:structured-sha256` on `:app/packages`, and `:stock-receipt` (path) and
-`:stock-digest` (approved installation digest) on `:exec/base-fns`. The
-resolved package list, including `executor-packages.edn`, must match the
+Keep the returned `:sha256` separately. For the dev and prod profiles,
+supply all four settings from the approved release.
+
+| Environment variable | Integrant setting | Value |
+| --- | --- | --- |
+| `GRAPHDEN_STRUCTURED_DIRECTORY` | `:app/packages :structured-directory` | Directory produced by `stage-stock` |
+| `GRAPHDEN_STRUCTURED_SHA256` | `:app/packages :structured-sha256` | Layout digest returned by staging |
+| `GRAPHDEN_STOCK_RECEIPT` | `:exec/base-fns :stock-receipt` | Path to the installer receipt |
+| `GRAPHDEN_STOCK_DIGEST` | `:exec/base-fns :stock-digest` | Approved installation digest |
+
+The resolved package list, including `executor-packages.edn`, must match the
 installation. For example, a receipt without mathx cannot authorize a boot
 with the default mathx manifest. Additional primitive modules require their
 own input admissions and a matching combined installation receipt.

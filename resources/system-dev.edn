@@ -35,7 +35,9 @@
 
  ;; Load packages from resources/packages/
  :app/packages
- {:package-names ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples"]}
+ {:package-names ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples"]
+  :structured-directory #or [#env GRAPHDEN_STRUCTURED_DIRECTORY nil]
+  :structured-sha256 #or [#env GRAPHDEN_STRUCTURED_SHA256 nil]}
 
  :exec/base-fns
  {:storage #ig/ref :db/versioned

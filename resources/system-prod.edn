@@ -67,7 +67,9 @@
  ;; endpoint / the package publish-install UI; the app still boots (app no
  ;; longer references their routes; the editor hides the Packages panel when
  ;; registry is absent).
- {:package-names ["core" "storage" "web" "app-base" "app" "registry" "mcp"]}
+ {:package-names ["core" "storage" "web" "app-base" "app" "registry" "mcp"]
+  :structured-directory #or [#env GRAPHDEN_STRUCTURED_DIRECTORY nil]
+  :structured-sha256 #or [#env GRAPHDEN_STRUCTURED_SHA256 nil]}
 
  :exec/base-fns
  {:storage #ig/ref :db/versioned

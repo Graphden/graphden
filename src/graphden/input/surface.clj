@@ -30,7 +30,12 @@
   [graph edge-at scope-path]
   (let [scope [(:fn-id graph) scope-path]
         node (get-in graph [:scopes scope-path :remaining-contract])]
-    (letfn [(visit
+    (letfn [(expose
+              [node field]
+              (if (and (:public-root node) (::exports graph) (seq scope-path))
+                (do (vswap! (::exports graph) conj field) nil)
+                field))
+            (visit
               [node path]
               (let [address [scope path]
                     edge (edge-at address)
@@ -46,12 +51,12 @@
                     (let [child (scope-input graph edge-at (second (:to edge)))
                           required? (boolean (some :required-now? (:fields child)))]
                       (when (seq (:fields child))
-                        (merge names {:kind :reference-inputs
-                                      :input-scope (:to edge) :result-address address :result-type (:type node)
-                                      :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
-                                      :reference-mode (:mode edge)
-                                      :required required? :required-now? required?
-                                      :type (:type child) :fields (:fields child)}))))
+                        (expose node (merge names {:kind :reference-inputs
+                                                   :input-scope (:to edge) :result-address address :result-type (:type node)
+                                                   :reference-binding-id (:binding-id edge) :target-fn-id (:target-fn-id edge)
+                                                   :reference-mode (:mode edge)
+                                                   :required required? :required-now? required?
+                                                   :type (:type child) :fields (:fields child)})))))
                   :else
                   (let [fields (when (:fields node)
                                  (named-fields (into [] (keep #(visit % (conj path (:id %)))) (:fields node))))
@@ -65,10 +70,7 @@
                                                                       (and (= (count fields) (count (:fields node)))
                                                                            (every? :whole-bindable? fields))))})]
                     (when-not (and (seq (:fields node)) (empty? fields))
-                      (let [field (cond-> route fields (assoc :fields fields))]
-                        (if (and (:public-root node) (::exports graph) (seq scope-path))
-                          (do (vswap! (::exports graph) conj field) nil)
-                          field)))))))]
+                      (expose node (cond-> route fields (assoc :fields fields))))))))]
       (or (visit node []) {:kind :input-record :type {} :fields []}))))
 
 

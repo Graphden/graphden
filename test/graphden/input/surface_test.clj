@@ -142,3 +142,28 @@
     (is (= "Ada" (get-in bound [address :expression :value])))
     (is (not (contains? (:routes public) [:user])))
     (is (thrown? clojure.lang.ExceptionInfo (surface/bind-input ctx public {:user {:nickname "Ada"}} options)))))
+
+
+(deftest occupied-exposed-fields-keep-their-editor-path
+  (let [{:keys [owner edge target input-name context]} (ref-fixture)
+        [marker writer child] (repeatedly 3 random-uuid)
+        row {:fn-id owner :scope-path [edge] :target-path [input-name]}
+        ctx (-> context
+                (assoc-in [:bindings marker] (assoc row :id marker :public-root true :public-name "nickname" :value-present false))
+                (assoc-in [:signatures target :return] {:name :text}))
+        analyze #(analysis/analyze-effective-input % owner {:check-expression check/check-input-binding})
+        literal (assoc-in ctx [:bindings writer]
+                          (assoc row :id writer :expression-kind "value" :value "Ada" :value-present true))
+        bound (analyze literal)
+        address [[owner [edge]] [input-name]]
+        linked (-> ctx
+                   (assoc-in [:fns child] (get-in ctx [:fns target]))
+                   (assoc-in [:signatures child :return] :text)
+                   (assoc-in [:bindings writer] (assoc row :id writer :expression-kind "ref" :ref-fn-id child :value-present false)))
+        public (:public-input (analyze linked))]
+    (is (= address (structured/rename-address ctx (analyze ctx) [:nickname])))
+    (is (= address (structured/rename-address literal bound [:nickname])))
+    (is (nil? (structured/rename-address literal bound [:user :nickname])))
+    (is (= :reference-inputs (get-in public [:routes [:nickname] :kind])))
+    (is (= [[owner [edge writer]] [input-name]] (get-in public [:routes [:nickname :name] :address])))
+    (is (not (contains? (:routes public) [:user])))))

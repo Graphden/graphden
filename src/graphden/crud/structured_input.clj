@@ -183,8 +183,11 @@
                            (not (or (concealed-container? (:type node))
                                     (concealed-container? (:type declared)))))
                       (let [declared-fields (into {} (map (juxt :id identity)) (:fields declared))]
-                        (mapcat (fn [{:keys [id name public-name] :as child}]
-                                  (visit uses scope (conj ids id) (conj names (or (some-> public-name keyword) name))
+                        (mapcat (fn [{:keys [id name public-name public-root] :as child}]
+                                  ;; An exposed input keeps its public path after binding.
+                                  ;; The use chain is still part of the stored address.
+                                  (visit uses scope (conj ids id)
+                                         (conj (if public-root [] names) (or (some-> public-name keyword) name))
                                          child (get declared-fields id)))
                                 (:fields node))))))))]
       (vec (visit-scope [] [])))))

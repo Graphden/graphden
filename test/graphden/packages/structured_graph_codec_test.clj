@@ -769,6 +769,26 @@
       (is (thrown? clojure.lang.ExceptionInfo (parse changed))))))
 
 
+(deftest fresh-scopes-follow-inherited-reference-edges
+  (let [base (graph)
+        dependencies (frozen (assoc base :input-binding [(second (:input-binding base))]))
+        input {:value {:type :text :required true}}
+        child (ids/fn-id module-path :child)
+        entry {:name :child :parent :consumer :input input :bind {[:value :value] [:value "Ada"]}}
+        parse (fn [deps d]
+                (let [text (pr-str {:input-format 2 :namespace module-path :fns [d]})]
+                  (installed-module/parse-derived deps {:consumer consumer}
+                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
+        parsed (parse dependencies entry)
+        [row] (filter #(= :input-binding (:kind %)) (:records parsed))]
+    (is (= [child [link] [field] "Ada"] ((juxt :fn-id :scope-path :target-path :value) row)))
+    (is (= (ids/binding-id child field) (:id row)))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (frozen base) entry)))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (assoc dependencies :bindings {}) entry)))
+    (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc entry :bind {[:value :unknown] [:value "Ada"]}))))))
+
+
 (deftest source-entry-resolves-private-dependencies-without-exporting-them
   (let [primitive (ids/primitive-fn-id :text)
         dependencies (frozen (-> (graph)

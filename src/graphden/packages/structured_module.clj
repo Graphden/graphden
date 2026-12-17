@@ -2,6 +2,7 @@
   "Load checksum-pinned V2 declarations against an independently authorized
    installed graph. No package implementation is evaluated here."
   (:require
+    [graphden.input.core :as input]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
@@ -11,6 +12,7 @@
     [graphden.input.precise-storage :as precise]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
+    [graphden.input.scoped-source :as scoped]
     [graphden.input.source-context :as source-context]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.ids :as ids]
@@ -353,6 +355,83 @@
       (rows/state (map #(assoc % :fn-id fn-id) (mapcat groups (inheritance/declaration-order graph fn-id)))))))
 
 
+(defn- scoped-address
+  "Follow one unambiguous named call at each step. An inherited reference
+   keeps the binding identity of the ancestor that supplied it."
+  [graph by-owner owner path]
+  (when-not (and (<= 2 (count path) 129) (every? simple-keyword? path))
+    (reject! :invalid-derived-scope))
+  (loop [caller owner prefix [] edges [] labels path]
+    (let [label (first labels)
+          scope [owner prefix]
+          own (descriptor/resolve-contract graph caller)
+          contract (if (some #(= label (:name %)) (:fields own))
+                     own (:contract (inheritance/declared-view graph caller)))
+          slot (:path (input/resolve-address contract scope [label]))
+          writers (for [ancestor (inheritance/declaration-order graph caller)
+                        row (by-owner ancestor)
+                        :when (and (empty? (:scope-path row)) (= slot (:target-path row)) (rows/occupied? row))]
+                    row)]
+      (if (next labels)
+        (let [[{:keys [id fn-id ref-fn-id expression-kind]} & more] writers]
+          (when-not (and (= "ref" expression-kind) (empty? more) (uuid? ref-fn-id)
+                         (not (some #{id} prefix)))
+            (reject! :unverified-scoped-input))
+          (recur ref-fn-id (conj prefix id)
+                 (conj edges {:name label :from [scope slot] :binding-id id :target-fn-id ref-fn-id :origin-fn-id fn-id})
+                 (next labels)))
+        (do
+          (when (seq writers) (reject! :occupied-scoped-input))
+          {:public-path path :address [scope slot] :edges edges :field-owner caller
+           :owner-parents (get-in graph [:fns owner :parent-ids]) :snapshot-id (:snapshot-id graph)})))))
+
+
+(defn- scoped-row
+  [ctx [[owner prefix] [field :as target]] form]
+  (let [[tag payload] (when (vector? form) form)]
+    (when-not (and (vector? form) (= 2 (count form))) (reject! :invalid-derived-scope))
+    (rows/normalize
+      (merge {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix :target-path target}
+             (case tag
+               :value {:expression-kind "value" :value-present true :value payload}
+               :ref {:expression-kind "ref" :value-present false :ref-fn-id (get (:name->id ctx) payload)}
+               (reject! :unverified-scoped-input))))))
+
+
+(defn- add-scoped-context
+  [graph by-owner {:keys [fn-id binding-id] :as ctx} entries]
+  (let [routes (into {} (map (fn [[path form]]
+                               (let [route (scoped-address graph by-owner fn-id path)]
+                                 [path (assoc route :row (scoped-row ctx (:address route) form))]))) entries)
+        inherited (into {} (keep (fn [{:keys [edges]}]
+                                   (let [{:keys [origin-fn-id binding-id target-fn-id from]} (first edges)]
+                                     (when (not= fn-id origin-fn-id)
+                                       [binding-id {:fn-id origin-fn-id :ref-fn-id target-fn-id :slot-id (first (second from))}]))))
+                        (vals routes))
+        origins (into {} (map (juxt :address #(get-in % [:row :id]))) (vals routes))]
+    (assoc ctx :scoped-inputs routes :inherited-scoped-refs inherited
+           ::scoped/snapshot-id (:snapshot-id graph)
+           ::scoped/installed-contract (fn [snapshot caller target]
+                                         (when-not (= snapshot (:snapshot-id graph)) (reject! :invalid-derived-scope))
+                                         (let [own (descriptor/resolve-contract graph caller)]
+                                           (if (descriptor/find-node own target) own
+                                               (:contract (inheritance/declared-view graph caller)))))
+           :binding-id (fn [scope path] (or (origins [scope path]) (binding-id scope path))))))
+
+
+(defn- scoped-options
+  [graph source {:keys [context-for] :as options}]
+  (let [entries (fn [d] (when (map? (:bind d)) (filter (comp vector? key) (:bind d))))]
+    (if-not (some (comp seq entries) (:fns source))
+      options
+      (let [local (update source :fns #(mapv (fn [d] (if (seq (entries d)) (update d :bind scoped/local-form) d)) %))
+            parsed (module/parse-module-v2 local options)
+            by-owner (group-by :fn-id (concat (vals (:bindings graph)) (filter #(= :input-binding (:kind %)) (:records parsed))))
+            contexts (into {} (for [d (:fns source) :let [paths (entries d)] :when (seq paths)]
+                                [(:name d) (add-scoped-context graph by-owner (context-for d) paths)]))]
+        {:context-for (fn [definition] (or (contexts (:name definition)) (context-for definition)))}))))
+
+
 (defn parse-derived
   "Read types, native signatures and compositions with a shared input layout.
    The caller provides resolved parent and reference names. All local names
@@ -378,6 +457,7 @@
           options {:context-for (fn [definition]
                                   (or (contexts (ids/fn-id module-ns (:name definition)))
                                       (reject! :unknown-derived-declaration)))}
+          options (scoped-options graph source options)
           parsed (module/parse-module-v2 source options)]
       (check-occupancy! graph parsed)
       (when-not (migration/same-edn? source (module/emit-module-v2 parsed options))

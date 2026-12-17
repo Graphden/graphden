@@ -165,8 +165,15 @@
                (types/fn-type? callable-type) (= callable-type (:callable-type reference))
                (= parameters (vec (keys (types/fn-args narrow))) (vec (keys (types/fn-args callable-type))))
                (types/subtype? callable-type narrow)))
-        (and (nil? binding) (seq seen) (= [] path) (= [slot] fields)
-             (some #(and (= slot (:id %)) (= narrow (:type %))) (get-in node [:configured-contract :fields])))))))
+        ;; An unbound named input may be supplied directly at the root or
+        ;; exposed by an inner call. A nested source must still be available.
+        (let [matches? #(and (= slot (:id %)) (= narrow (:type %)))]
+          (and (nil? binding) (= [slot] fields)
+               (some matches? (get-in node [:configured-contract :fields]))
+               (or (= [] path)
+                   (and (= [root []] (:root-scope graph)) (vector? path)
+                        (not (contains? (:hidden-input-addresses graph) at))
+                        (some matches? (get-in node [:remaining-contract :fields]))))))))))
 
 
 (defn- direct-call-check?

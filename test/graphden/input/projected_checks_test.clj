@@ -26,6 +26,12 @@
                :closures {source {:parameters [:id :error] :callable-type actual}}}
         check #(#'obligations/named-call-check? % address narrow scheme)]
     (is (= narrow (check graph)))
+    (let [field {:id (first (second source)) :type narrow}
+          supplied (-> graph
+                       (update-in [:scopes [] :bindings] dissoc source)
+                       (assoc-in [:scopes [] :configured-contract :fields] [field]))]
+      (is (= narrow (check supplied)))
+      (is (not (check (assoc-in supplied [:scopes [] :configured-contract :fields 0 :type] :any)))))
     (is (not (check (assoc-in graph [:scopes [] :signature-source :root-entry :name] :call-noargs))))
     (is (not (check (assoc-in graph [:closures source :parameters] [:error :id]))))
     (is (not (check (assoc-in graph [:scopes [] :bindings source :reference :capture-resolved?] false))))
@@ -87,5 +93,14 @@
                                            :expression {:kind :projection :scope (first root) :path [slot]}}}}}}
         check #(#'obligations/named-argument-source? % field t)]
     (is (check graph))
+    (let [path (second (first field))
+          entry {:id (first (second field)) :type t}
+          nested (-> graph (assoc :root-scope [owner []])
+                     (assoc-in [:scopes path] {:configured-contract {:fields [entry]}
+                                               :remaining-contract {:fields [entry]}}))]
+      (is (check nested))
+      (is (not (check (assoc nested :hidden-input-addresses #{field}))))
+      (is (not (check (update-in nested [:scopes path] dissoc :remaining-contract))))
+      (is (not (check (assoc nested :root-scope [(random-uuid) []])))))
     (is (not (check (assoc-in graph [:scopes [] :configured-contract :fields 0 :type] :any))))
     (is (not (check (assoc-in graph [:scopes [] :bindings root] {:reference {:mode :value}}))))))

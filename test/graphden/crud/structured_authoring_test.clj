@@ -21,6 +21,7 @@
     [graphden.test-infra.lesson-contact :as contact]
     [graphden.test-infra.lesson-optional :as optional]
     [graphden.test-infra.lesson-profile :as lesson]
+    [graphden.test-infra.structured-mcp :as mcp]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.resolution :as resolution]
     [integrant.core :as ig]
@@ -582,52 +583,6 @@
         (is (= "Inherited path" (run-profile-name origin token child {:email "e"})))))))
 
 
-(defn- mcp-input!
-  [origin token args]
-  (let [response (request origin token :post "/mcp"
-                          {:content-type "application/json"
-                           :body (json/generate-string {:jsonrpc "2.0" :id 71 :method "tools/call"
-                                                        :params {:name "configure-input" :arguments args}})})]
-    (when (is (= 200 (:status response)) "POST /mcp serves the optional MCP router")
-      (let [rpc (json/parse-string (:body response) true)]
-        (is (= 71 (:id rpc)))
-        (or (:error rpc) (some-> (get-in rpc [:result :content 0 :text]) (json/parse-string true)))))))
-
-
-(defn- exercise-mcp-input!
-  [origin token storage]
-  (let [branch-name "mcp-structured-input-proof"
-        branch (vs/create-branch! storage branch-name)
-        target (vs/switch-branch storage (:id branch))
-        name "mcp-profile-config"
-        created (request origin token :post "/api/entities/fn"
-                         {:content-type "application/x-www-form-urlencoded"
-                          :headers {"x-graphden-branch" branch-name}
-                          :body (str "name=" name "&parent-ids=" lesson/root)})
-        owner (:id (first (sp/query-entities target :fn {:name name})))
-        bind-args {:branch branch-name :phase "preview" :action "bind"
-                   :fn-id owner :path ["profile" "name"] :value "Ada"}
-        propose #(mcp-input! origin token %)
-        apply! (fn [params]
-                 (let [receipt (propose params)]
-                   (is (true? (:ok receipt)) (pr-str receipt))
-                   (when (:ok receipt)
-                     (propose (merge (assoc params :phase "apply")
-                                     (select-keys receipt [:expected-state :expected-version]))))))]
-    (is (<= 200 (:status created) 299) (pr-str created))
-    (is (= -32602 (:code (propose (assoc bind-args :branch "main")))))
-    (is (nil? (sp/read-entity storage :fn owner)))
-    (let [bound (apply! bind-args)
-          binding-id (:binding-id bound)
-          edit (-> bind-args (dissoc :path) (assoc :action "edit" :binding-id binding-id :value "Bea"))]
-      (is (true? (:committed bound)) (pr-str bound))
-      (when binding-id
-        (is (true? (:committed (apply! edit))))
-        (is (= "Bea" (:value (sp/read-entity target :input-binding (parse-uuid binding-id)))))
-        (is (true? (:committed (apply! (-> edit (dissoc :value) (assoc :action "remove"))))))
-        (is (nil? (sp/read-entity target :input-binding (parse-uuid binding-id))))))))
-
-
 (deftest ordinary-extend-and-named-input-commands
   (let [storage (:storage golden/*bootstrap*)
         packages (ig/init-key :app/packages {:package-names (into app-packages ["lessons" "reftext" "closedinputfixture" "lesson-contact" "refprofile"])
@@ -651,7 +606,7 @@
         (exercise-commands! origin token storage seams)
         (exercise-reference! origin token storage seams denied)
         (exercise-callable-field! origin handler token storage ctx)
-        (exercise-mcp-input! origin token storage)
+        (mcp/exercise! request origin token storage)
         (exercise-whole-record! origin token storage)
         (exercise-whole-reference! origin token storage)
         (exercise-pair! origin token storage)

@@ -1,0 +1,144 @@
+(ns graphden.packages.structured-editor-smoke
+  "Opt-in destructive browser scenario against a disposable PostgreSQL instance.
+   Run from a fresh development JVM with an independently pinned fresh release."
+  (:require
+    [clojure.edn :as edn]
+    [clojure.java.io :as io]
+    [clojure.test :as test :refer [is]]
+    [graphden.auth.provider :as auth]
+    [graphden.executor.context :as context]
+    [graphden.input.artifact-edn :as artifact]
+    [graphden.input.fresh-stock :as fresh]
+    [graphden.input.stock-source :as installed]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-lessons :as lessons]
+    [graphden.storage.postgres.core :as pg]
+    [graphden.storage.postgres.test-setup :as setup]
+    [graphden.storage.protocol.core :as sp]
+    [graphden.system.branch-router :as router]
+    [graphden.system.branch-router.epoch :as epoch]
+    [graphden.system.init.exec]
+    [graphden.system.init.packages]
+    [graphden.test-infra.browser-loopback :as browser]
+    [graphden.test-infra.schemas :as schemas]
+    [graphden.test-infra.seams :as seams]
+    [graphden.test-infra.structured-mcp :as mcp]
+    [graphden.versioning.storage.core :as vs]
+    [integrant.core :as ig]
+    [org.httpkit.client :as client])
+  (:import
+    (java.io
+      File)))
+
+
+(defn- request
+  [origin token method uri {:keys [content-type body headers]}]
+  (let [response @(client/request {:method method :url (str origin uri)
+                                   :headers (assoc headers "authorization" (str "Bearer " token)
+                                                   "content-type" content-type)
+                                   :body body :timeout 1000000})]
+    (when-let [error (:error response)] (throw error))
+    response))
+
+
+(defn- check-editor!
+  [origin token storage]
+  (let [owner (ids/fn-id "people.records" :ada)
+        definition {:namespace "people.records" :name :ada :parent :lessons.structured-input/lesson-profile
+                    :bind {:profile {:id [:value "1"] :name [:value "Ada"] :email [:value "a@example.org"]}}}
+        imported (request origin token :post "/api/import/graph?target=main"
+                          {:content-type "application/edn" :body (pr-str {:fns [definition]})})]
+    (when (is (= 200 (:status imported)))
+      (is (= "ada" (:name (sp/read-entity storage :fn owner))))
+      (browser/exercise-origin! 1200 origin token "tools/browser-test/fixtures/structured-installed-editor.js" owner)
+      (let [rows (sp/query-entities storage :input-binding {:fn-id owner})]
+        (is (= 3 (count rows)))
+        (is (= #{"display-name" "contact-email"} (into #{} (keep :public-name) rows)))
+        (is (= [{:id "1" :name "Second browser edit" :email "second@example.org"}]
+               (mapv :value (filter #(= "value" (:expression-kind %)) rows))))
+        (is (empty? (sp/query-entities storage :binding {:fn-id owner})))))))
+
+
+(defn- check-router!
+  [ctx token]
+  (let [branch-router (ig/init-key :exec/branch-router {:context ctx})
+        handler #(router/dispatch branch-router %)]
+    (try
+      (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router branch-router})
+      (browser/with-server handler
+                           (fn [origin]
+                             (check-editor! origin token (:storage ctx))
+                             (mcp/exercise! request origin token (:storage ctx))))
+      (finally
+        (ig/halt-key! :exec/api-routes-js-cache :ok)
+        (ig/halt-key! :exec/branch-router branch-router)))))
+
+
+(defn- boot!
+  [storage release path digest]
+  (let [cfg (:app/packages (edn/read-string (slurp (io/resource "system-structured-lessons.edn"))))
+        names ["core" "storage" "web" "app-base" "app" "registry" "mcp" "examples"]
+        packages (ig/init-key :app/packages (merge cfg release {:package-names names}))
+        opts {:storage storage :packages packages :stock-receipt path :stock-digest digest}
+        registered (ig/init-key :exec/base-fns opts)
+        catalog (:stock-catalog registered)
+        token (str (random-uuid))
+        ctx (assoc (context/create-context {:storage storage :base-fns (:base-fns registered)})
+                   :stock-source (installed/bind-catalog storage catalog)
+                   :auth-provider (auth/single-token-provider token))]
+    (is (= (:fn catalog) (ig/init-key :exec/fn-entities (assoc opts :base-fns registered))))
+    (is (seq (get-in ctx [:stock-source :browser-inputs])))
+    (ig/init-key :exec/compiled-registry {:context ctx})
+    (check-router! ctx token)))
+
+
+(defn- exercise!
+  [db directory layout-sha image-pin stock-pin]
+  (let [read-file #(artifact/read-one (io/reader (io/file directory %) :encoding "UTF-8"))
+        release {:structured-directory (str (io/file directory "modules")) :structured-sha256 layout-sha}
+        _ (fresh/install! db (read-file "image.edn") image-pin)
+        receipt (read-file "receipt.edn")
+        storage (vs/->VersionedStorage db (get-in receipt [:catalog :branch]))
+        extended (lessons/install! storage receipt stock-pin release)
+        file (File/createTempFile "graphden-lessons-" ".edn")]
+    (try
+      (with-open [writer (io/writer file :encoding "UTF-8")]
+        (artifact/write-one! writer (:receipt extended)))
+      (boot! storage release (str file) (:digest extended))
+      (finally (io/delete-file file)))))
+
+
+(defn- run-fixture!
+  [args]
+  (when-not (= 4 (count args))
+    (throw (ex-info "Expected release directory, layout SHA-256, image fingerprint and receipt digest" {})))
+  ;; Finish the branch refresh before releasing the temporary database.
+  (binding [test/*report-counters* (ref test/*initial-report-counters*)
+            epoch/*epoch-heal-sync?* true]
+    (try
+      ((setup/container-fixture)
+       (fn []
+         (seams/isolated-seams-fixture
+           (fn []
+             (let [db (pg/create-storage (assoc (setup/get-container-config) :pool-size 6))]
+               (try
+                 (sp/initialize db (schemas/full-schema {:packages? true :stats? true}))
+                 (apply exercise! db args)
+                 (finally (sp/close db))))))))
+      (let [{:keys [fail error] :as report} @test/*report-counters*]
+        (when (pos? (+ fail error)) (throw (ex-info "Installed editor smoke failed" report)))
+        (prn (assoc (select-keys report [:pass :fail :error]) :status :passed)))
+      (finally (shutdown-agents)))))
+
+
+(defn -main
+  [& args]
+  ;; This entry point owns the test JVM and its container shutdown hook.
+  (let [status (try
+                 (run-fixture! args)
+                 0
+                 (catch Exception e
+                   (Throwable/.printStackTrace e)
+                   1))]
+    (flush)
+    (System/exit status)))

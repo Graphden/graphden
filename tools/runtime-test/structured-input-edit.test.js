@@ -8,7 +8,45 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname,
   '../../resources/packages/app/editor/editor-edit-structured-input.js'), 'utf8');
 
+async function checkRefreshFence() {
+  const {createDocument} = require('./mini-dom');
+  const document = createDocument();
+  let ready = false;
+  let finish;
+  const refreshed = new Promise(resolve => { finish = resolve; });
+  let opened = 0;
+  const ctx = vm.createContext({
+    document,
+    window: {gdGraphEditsReady: () => ready, gdWaitForGraphReady: () => refreshed},
+    openStructuredInputPopover() { opened++; },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname,
+    '../../resources/packages/app/editor/editor-type-expand-render.js'), 'utf8'), ctx);
+  function mount(isCurrent) {
+    const row = document.createElement('div');
+    document.body.appendChild(row);
+    ctx.appendStructuredInputAction(row, {isCurrent}, 'remove', 'Remove', {path: ['name']});
+    return row.querySelector('button');
+  }
+  const current = mount(() => true);
+  const stale = mount(() => !ready);
+  assert.equal(current.disabled, true);
+  current.click();
+  assert.equal(opened, 0);
+  ready = true;
+  finish();
+  await refreshed;
+  assert.equal(stale.disabled, true);
+  assert.equal(current.disabled, false);
+  current.click();
+  assert.equal(opened, 1);
+  ready = false;
+  current.click();
+  assert.equal(opened, 1);
+}
+
 async function run() {
+  await checkRefreshFence();
   const requests = [];
   const buttons = new Map();
   let picker;

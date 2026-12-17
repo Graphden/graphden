@@ -48,6 +48,9 @@ async function change(page, dialog, button) {
   assert.equal(response.status(), 200, JSON.stringify(result));
   assert.equal(result.committed, true, JSON.stringify(result));
   await dialog.waitFor({state: 'hidden'});
+  // The committed response precedes the replacement of the selected subtree.
+  await page.waitForFunction(id => window.gdGraphEditsReady()
+    && window.gdStructuredInputFor(id)?.status === 'available', owner);
   return result;
 }
 
@@ -62,6 +65,7 @@ async function selectOwner(page) {
 }
 
 async function revealInputs(page, name) {
+  await page.waitForFunction(() => window.gdGraphEditsReady());
   const disclosure = page.getByRole('button', {name, exact: true});
   if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.press('Enter');
 }

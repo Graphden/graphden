@@ -635,9 +635,18 @@ function appendStructuredInputAction(row, target, action, verb, field) {
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-expanded', 'false');
   }
+  // A subtree can arrive before the editor finishes replacing its graph.
+  // Never open a draft against controls from an intermediate render.
+  const ready = () => window.gdGraphEditsReady?.() !== false && target.isCurrent();
+  if (!ready()) {
+    button.disabled = true;
+    window.gdWaitForGraphReady?.().then(() => {
+      if (button.isConnected && ready()) button.disabled = false;
+    });
+  }
   button.addEventListener('click', event => {
     event.stopPropagation();
-    if (!target.isCurrent()) return;
+    if (!ready()) return;
     if (action === 'type') showProvenancePopover(field, button, target);
     else openStructuredInputPopover(button, target, action, field);
   });

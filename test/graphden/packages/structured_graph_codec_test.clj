@@ -89,6 +89,19 @@
       (is (thrown? clojure.lang.ExceptionInfo (verify (update resolved :bindings dissoc link) defs))))))
 
 
+(deftest archived-local-identities-come-only-from-the-verified-view
+  (let [data (-> (graph)
+                 (assoc-in [:input-binding 0 :id] (random-uuid))
+                 (assoc-in [:input-binding 1 :id] (random-uuid)))
+        snapshot (frozen data)
+        bodies (mapv #(codec/checked-body snapshot paths %) [source consumer])]
+    (is (= (mapv #(codec/checked-body (frozen (graph)) paths %) [source consumer]) bodies))
+    (is (true? (codec/verify-stock! (catalog data) snapshot paths bodies)))
+    (is (thrown? clojure.lang.ExceptionInfo (codec/verify-stock! (catalog (graph)) snapshot paths bodies)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/checked-body (assoc-in (frozen (graph)) [:bindings link :id] (random-uuid)) paths consumer)))))
+
+
 (deftest require-explicit-representation-of-every-row
   (let [resolved (frozen (graph))]
     (doseq [mutation [{:terminal true} {:resolver-fn-id (random-uuid)}
@@ -202,6 +215,79 @@
                                       paths bodies))))
     (let [replaced (frozen (assoc-in data [:input-binding 1 :id] (random-uuid)))]
       (is (thrown? clojure.lang.ExceptionInfo (codec/verify-stock! installed replaced paths bodies))))))
+
+
+(deftest export-keeps-explicit-false-distinct-from-an-absent-default
+  (let [data (-> (graph)
+                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :bool))
+                 (assoc-in [:slot 0 :required] false)
+                 (assoc-in [:fn-slot 0 :input-default] {:value false})
+                 (assoc :input-binding []))
+        snapshot (frozen data)
+        bodies (mapv #(codec/checked-body snapshot paths %) [source consumer])]
+    (is (false? (get-in bodies [0 :input :value :default])))
+    (is (true? (codec/verify-stock! (catalog data) snapshot paths (round-trip bodies))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/verify-stock! (catalog data) snapshot paths (update-in bodies [0 :input :value] dissoc :default))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/checked-body (frozen (assoc-in data [:fn-slot 0 :input-default :value] true)) paths source)))))
+
+
+(deftest inherited-list-reference-keeps-its-physical-item-id
+  (let [fragment (merge (builder/origin source field)
+                        (builder/parse-fragment source-binding
+                                                [:list-builder {:tail :append-only :items [[:ref :root]]}]
+                                                {:root root})
+                        {:resolved-identity? true})
+        list-type {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        records (lists/materialize-chain [fragment] list-type {})
+        input (migration/input-type-record {:id consumer})
+        prefix (ids/slot-id consumer :prefix)
+        item (ids/binding-list-item-id source-binding 0)
+        route {:id (random-uuid) :fn-id consumer :scope-path [source-binding item] :target-path [field]
+               :expression-kind "projection" :value-present false :projection-scope-path [] :projection-path [prefix]}
+        data (-> (graph)
+                 (assoc-in [:fn 2 :parent-ids] [source])
+                 (assoc-in [:fn 2 :input-type-fn-id] (:id input))
+                 (assoc-in [:slot 0 :type-fn-id] (:type-id list-type))
+                 (update :fn conj input)
+                 (update :slot conj {:id prefix :name "prefix" :type-fn-id (:type-id list-type) :required true})
+                 (update :fn-slot conj (member (:id input) field 0) (member (:id input) prefix 1))
+                 (assoc :input-binding [route]))
+        data (reduce (fn [g row] (update g (:kind row) conj (dissoc row :kind))) data records)
+        snapshot (frozen data)
+        body #(codec/checked-body % paths consumer)]
+    (is (= [:project [:prefix]] (get-in (body snapshot) [:bind [:value :item-0 :value]])))
+    (doseq [changed [(assoc-in snapshot [:fns consumer :parent-ids] [root])
+                     (assoc-in snapshot [:fns (:builder-id fragment) :constraint] nil)
+                     (assoc-in snapshot [:bindings item :id] (random-uuid))]]
+      (is (thrown? clojure.lang.ExceptionInfo (body changed))))))
+
+
+(deftest nested-forwarding-follows-each-installed-reference
+  (let [input (migration/input-type-record {:id consumer})
+        prefix (ids/slot-id consumer :prefix)
+        route {:id (random-uuid) :fn-id consumer :scope-path [link source-binding] :target-path [field]
+               :expression-kind "projection" :value-present false :projection-scope-path [] :projection-path [prefix]}
+        data (-> (graph)
+                 (assoc-in [:fn 2 :input-type-fn-id] (:id input))
+                 (update :fn conj input)
+                 (update :slot conj {:id prefix :name "prefix" :type-fn-id (ids/primitive-fn-id :text) :required true})
+                 (update :fn-slot conj (member (:id input) field 0) (member (:id input) prefix 1))
+                 (assoc-in [:input-binding 0] {:id source-binding :fn-id source :scope-path [] :target-path [field]
+                                               :expression-kind "ref" :value-present false :ref-fn-id root})
+                 (update :input-binding conj route))
+        snapshot (frozen data)
+        body #(codec/checked-body % paths consumer)
+        exported (body snapshot)]
+    (is (= [:project [:prefix]] (get-in exported [:bind [:value :value :value]])))
+    (is (true? (codec/verify-stock! (catalog data) snapshot paths
+                                    (round-trip [exported (codec/checked-body snapshot paths source)]))))
+    (doseq [changed [(assoc-in snapshot [:bindings link :ref-fn-id] root)
+                     (assoc-in snapshot [:bindings source-binding :fn-id] consumer)
+                     (assoc-in snapshot [:bindings (:id route) :scope-path] [link link])
+                     (update snapshot :bindings dissoc source-binding)]]
+      (is (thrown? clojure.lang.ExceptionInfo (body changed))))))
 
 
 (defn- projected-record

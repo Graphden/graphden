@@ -80,11 +80,13 @@
         ref (qualified-name ctx owner)
         input (into {} (map (fn [{:keys [name] :as field}]
                               (let [usage (uses [(:id field)])]
-                                [name (cond-> (select-keys field [:type :description :required])
+                                [name (cond-> (select-keys field [:type :description :required :default])
                                         (seq (:type-names usage)) (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
     (when-not (and (= 1 (count parent-ids))
                    (not-any? some? (vals (apply dissoc (fns owner) declaration-keys)))
-                   (not-any? #(contains? % :default) (tree-seq :fields :fields contract)))
+                   ;; Occurrence defaults below a record need their own path in EDN.
+                   (not-any? #(contains? % :default)
+                             (mapcat #(rest (tree-seq :fields :fields %)) (:fields contract))))
       (reject! :unsupported-export-owner))
     (cond-> {:namespace (namespace ref) :name (keyword (name ref))
              :parent (qualified-name ctx (first parent-ids)) :input input}
@@ -168,32 +170,82 @@
         (reject! :export-list-drift)))))
 
 
+(defn- reference-edge
+  "List operands keep the original item UUID. Only attach the item proof
+   after checking the preceding constructor, its receipt and the position."
+  [ctx prior {:keys [binding-id target-fn-id origin-fn-id from] label :name :as edge}]
+  (let [fragment (receipt/parsed-origin ctx (get-in ctx [:fns target-fn-id :constraint]))
+        parent (:source-list-fragment prior)
+        position (when (and parent (re-matches #"item-[0-9]+" (name label)))
+                   (parse-long (subs (name label) 5)))]
+    (cond-> edge
+      (and fragment (= [target-fn-id origin-fn-id binding-id (second from)]
+                       [(:builder-id fragment) (:owner-id fragment) (:binding-id fragment) [(:target-id fragment)]]))
+      (assoc :source-list-fragment (assoc fragment :scope-path [] :target-path (second from)))
+      (and position (true? (get (:required parent) position))
+           (= binding-id (ids/binding-list-item-id (:binding-id parent) position)))
+      (assoc :source-list-operand {:position position :item-id binding-id :ref-fn-id target-fn-id
+                                   :binding-id (:binding-id parent)}))))
+
+
+(defn- reference-chain
+  "Follow the stored occurrence, including an inherited reference only when
+   it is the unique local writer for that field in the current lineage."
+  [{:keys [owner contract bindings by-owner] :as ctx} scope-path]
+  (loop [caller owner input contract edges [] prefix []]
+    (if (= prefix scope-path)
+      edges
+      (let [link (nth scope-path (count prefix))
+            {origin :fn-id via :target-path child :ref-fn-id :as row} (some-> (bindings link) rows/normalize)
+            lineage (inheritance/declaration-order ctx caller)
+            writers (for [id lineage
+                          candidate (by-owner id)
+                          :when (and (empty? (:scope-path candidate)) (= via (:target-path candidate))
+                                     (:expression-kind candidate))]
+                      (:id candidate))]
+        (when-not (and (= link (:id row)) (= "ref" (:expression-kind row)) (= [] (:scope-path row))
+                       (uuid? child) (= 1 (count via)) (= [link] (vec writers))
+                       (not (some #{link} prefix)))
+          (reject! :unsupported-export-scope))
+        (let [[through] (field-path input via)
+              edge {:name through :from [[owner prefix] via] :origin-fn-id origin :binding-id link :target-fn-id child}]
+          (recur child (descriptor/resolve-contract ctx child) (conj edges (reference-edge ctx (peek edges) edge)) (conj prefix link)))))))
+
+
 (defn- projection
-  [{:keys [owner contract fns bindings snapshot-id] :as ctx}
+  [{:keys [owner contract fns snapshot-id] :as ctx}
    {:keys [expression-kind scope-path target-path projection-scope-path projection-path] :as row}]
-  (let [[link] scope-path
-        {caller :fn-id via :target-path child :ref-fn-id} (some-> (bindings link) rows/normalize)]
-    (when-not (and (= "projection" expression-kind) (= [] projection-scope-path)
-                   (= 1 (count scope-path) (count via) (count target-path) (count projection-path))
-                   (= caller owner) (uuid? child) (= [] (get-in bindings [link :scope-path])))
-      (reject! :unsupported-export-scope))
-    (let [field (first target-path)
-          [leaf] (field-path (descriptor/resolve-contract ctx child) target-path)
-          [origin & others] (filter #(= field (ids/slot-id % leaf)) (inheritance/declaration-order ctx child))
-          [through] (field-path contract via)
-          path [through leaf]
-          edge {:name through :from [[owner []] via] :origin-fn-id owner :binding-id link :target-fn-id child}]
-      (when-not (and origin (empty? others)) (reject! :unsupported-export-scope))
-      [path {:public-path path :source-names (field-path contract projection-path)
-             :edges [edge] :field-owner origin :owner-parents (:parent-ids (fns owner))
-             :address [[owner scope-path] target-path] :snapshot-id snapshot-id
-             :expression {:kind :projection}
-             :row (assoc (binding-record row) :id (migration/derived-id :forwarded-field owner link field))}])))
+  (when-not (and (= "projection" expression-kind) (= [] projection-scope-path)
+                 (seq scope-path) (= 1 (count target-path) (count projection-path)))
+    (reject! :unsupported-export-scope))
+  (let [edges (reference-chain ctx scope-path)
+        child (:target-fn-id (peek edges))
+        field (first target-path)
+        [leaf] (field-path (descriptor/resolve-contract ctx child) target-path)
+        [origin & others] (filter #(= field (ids/slot-id % leaf)) (inheritance/declaration-order ctx child))
+        path (conj (mapv :name edges) leaf)
+        nested? (boolean (next edges))]
+    (when-not (and origin (empty? others)) (reject! :unsupported-export-scope))
+    [path {:public-path path :source-names (field-path contract projection-path)
+           :edges edges :field-owner origin :owner-parents (:parent-ids (fns owner))
+           :address [[owner scope-path] target-path] :snapshot-id snapshot-id
+           :expression {:kind :projection} :nested-reader? nested?
+           :row (assoc (binding-record row) :id (migration/derived-id :forwarded-field owner
+                                                                      (if nested? scope-path (first scope-path)) field))}]))
 
 
 (defn- context-for
-  [{:keys [owner fns contract]} uses routes references]
-  (let [row (fns owner)]
+  [{:keys [owner fns contract by-owner bindings]} uses routes references]
+  (let [row (fns owner)
+        ;; Replayed field paths may have kept a pre-migration UUID. Only
+        ;; the exact local occurrence in the frozen view supplies that ID.
+        local-ids (into {}
+                        (keep (fn [{:keys [id scope-path target-path] :as binding}]
+                                (when (empty? scope-path)
+                                  (when-not (= binding (some-> (bindings id) rows/normalize))
+                                    (reject! :export-binding-drift))
+                                  [target-path id])))
+                        (by-owner owner))]
     {:fn-id owner :scope [owner []] :input-type-id (:input-type-fn-id row)
      :contract (update contract :fields
                        #(mapv (fn [field] (merge field (get-in uses [[(:id field)] :field]))) %))
@@ -201,7 +253,14 @@
      :name->id (into {} (map (fn [[id ref]] [ref id])) references)
      :list-type-names (into {} (mapcat :type-names) (vals uses))
      :list-history (update-vals uses (constantly [])) :scoped-inputs routes
-     :binding-id (fn [_ path] (reduce ids/binding-id owner path))}))
+     :inherited-scoped-refs (into {}
+                                  (keep (fn [{:keys [edges]}]
+                                          (let [{:keys [origin-fn-id binding-id target-fn-id from]} (first edges)]
+                                            (when (not= owner origin-fn-id)
+                                              [binding-id {:fn-id origin-fn-id :ref-fn-id target-fn-id
+                                                           :slot-id (first (second from))}]))))
+                                  (vals routes))
+     :binding-id (fn [_ path] (or (local-ids path) (reduce ids/binding-id owner path)))}))
 
 
 (defn- verify-module!

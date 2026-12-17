@@ -740,3 +740,24 @@
     (is (uuid? id))
     (is (not= parent-member id))
     (is (= [:graphden.input/field-types-v1 [(assoc entry 2 (str id))]] input))))
+
+
+(deftest derived-local-parents-are-order-independent-and-preserve-occupancy
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:fn-slot 0] (migration/input-membership-record
+                                                          {:id root} (member root field 0)))
+                                 (assoc :input-binding [])))
+        input {:value {:type :text :required true}}
+        child {:name :consumer :parent :source :input input :bind {}}
+        parent {:name :source :parent :root :input input :bind {:value [:value "Ada"]}}
+        parse (fn [defs]
+                (let [text (pr-str {:input-format 2 :namespace module-path :fns defs})]
+                  (installed-module/parse-derived dependencies {:root root}
+                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
+        rows (into {} (map (juxt :id identity)) (:records (parse [child parent])))]
+    (is (= [source] (get-in rows [consumer :parent-ids])))
+    (is (= (set (vals rows)) (set (:records (parse [parent child])))))
+    (is (thrown? clojure.lang.ExceptionInfo (parse [child (assoc parent :parent :consumer)])))
+    (is (thrown? clojure.lang.ExceptionInfo (parse [(assoc child :bind (:bind parent)) parent])))))

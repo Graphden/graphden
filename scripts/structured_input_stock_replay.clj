@@ -168,8 +168,9 @@
   (let [owners (into #{} (map #(ids/fn-id ns-name (:name %))) definitions)
         private-ids (into owners (map #(:id (migration/input-type-record {:id %}))) owners)
         refs (into {} (remove (comp owners val)) names)
-        parents (into #{} (map (fn [definition]
-                                 (or (refs (:parent definition)) (reject! :external-parent-required)))) definitions)
+        local (into (set (map :name definitions)) (map #(keyword ns-name (name (:name %)))) definitions)
+        parents (into #{} (comp (map :parent) (remove local)
+                                (map #(or (refs %) (reject! :external-parent-required)))) definitions)
         deps (reduce (partial merge-with merge) {} (map dependency-for parents))]
     (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))
     [(context/build-context deps) refs]))

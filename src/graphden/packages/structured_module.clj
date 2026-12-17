@@ -8,6 +8,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
+    [graphden.input.rows :as rows]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as records]
@@ -199,6 +200,43 @@
        :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases))})))
 
 
+(defn- attach-input
+  [dependencies {:keys [input-type-id declaration-records]}]
+  (let [groups (group-by :kind declaration-records)
+        add (fn [by-id records] (into by-id (map (juxt :id identity)) records))]
+    (-> dependencies
+        (update :fns add (:fn groups))
+        (update :fields add (:slot groups))
+        (assoc-in [:members input-type-id] (:fn-slot groups)))))
+
+
+(defn- derived-contexts
+  "Resolve same-module parents in dependency order, independent of file order.
+   Only declarations are inherited here. Occupancy is checked after parsing."
+  [dependencies namespace-id names module-ns definitions]
+  (let [local (into {} (map (fn [{:keys [name]}] [name (ids/fn-id module-ns name)])) definitions)
+        by-id (into {} (map (fn [d] [(local (:name d)) (assoc d :namespace module-ns)])) definitions)
+        targets (merge names local)
+        children (group-by #(targets (:parent (by-id %))) (keys by-id))
+        roots (into [] (remove #(contains? by-id (targets (:parent (by-id %))))) (keys by-id))]
+    (loop [pending roots graph dependencies contexts {}]
+      (if-let [id (peek pending)]
+        (let [source (by-id id)
+              parent (:parent source)
+              ctx (derived-context graph namespace-id (assoc names parent (targets parent)) source)]
+          (recur (into (pop pending) (children id)) (attach-input graph ctx) (assoc contexts id ctx)))
+        (do
+          (when-not (= (count contexts) (count definitions)) (reject! :cyclic-derived-parent))
+          {:contexts contexts :graph graph})))))
+
+
+(defn- check-occupancy!
+  [graph parsed]
+  (let [groups (group-by :fn-id (concat (vals (:bindings graph)) (filter #(= :input-binding (:kind %)) (:records parsed))))]
+    (doseq [{:keys [fn-id]} (:definitions parsed)]
+      (rows/state (map #(assoc % :fn-id fn-id) (mapcat groups (inheritance/declaration-order graph fn-id)))))))
+
+
 (defn parse-derived
   "Read fresh single-parent compositions against authorized dependencies.
    The caller provides resolved parent and reference names. All local names
@@ -215,8 +253,12 @@
                              (let [ref (keyword module-ns (clojure.core/name name))]
                                (when (contains? result ref) (reject! :duplicate-derived-name))
                                (assoc result ref (ids/fn-id module-ns name)))) names fns)
-          options {:context-for (partial derived-context dependencies namespace-id resolved)}
+          {:keys [contexts graph]} (derived-contexts dependencies namespace-id resolved module-ns fns)
+          options {:context-for (fn [definition]
+                                  (or (contexts (ids/fn-id module-ns (:name definition)))
+                                      (reject! :unknown-derived-declaration)))}
           parsed (module/parse-module-v2 source options)]
+      (check-occupancy! graph parsed)
       (when-not (migration/same-edn? source (module/emit-module-v2 parsed options))
         (reject! :derived-source-drift))
       parsed)))

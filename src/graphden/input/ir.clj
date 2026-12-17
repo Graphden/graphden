@@ -302,7 +302,10 @@
                  (= actual (get-in analysis [:scopes (second source) :signature :return])))
         (cond
           (and (= expected actual) (types/union-type? expected)
-               (validator/shallow-type? expected) (validatable-type? expected)) expected
+               (or (validator/shallow-type? expected)
+                   (and (= expected (:expected-type binding))
+                        (every? #(or (= :null %) (nontraversing-record? %)) (types/union-members expected))))
+               (validatable-type? expected)) expected
 
           ;; Validate elements as they are demanded. Native keys and vals
           ;; return nil on an empty map despite their declared list result.
@@ -395,13 +398,13 @@
   [analysis expressions [scope :as address] expected]
   (when (types/union-type? expected)
     (let [arms (set (types/union-members expected))
-          record (first (disj arms :null))
+          records (disj arms :null)
           node (get-in analysis [:scopes (second scope)])
           {:keys [argument-paths root-entry]} (:signature-source node)
           reader [scope (:value argument-paths)]
           source (:source (expressions reader))
           name (:name root-entry)]
-      (when (and (types/record-type? record) (= #{:null record} arms)
+      (when (and (contains? arms :null) (seq records) (every? types/record-type? records)
                  (#{:nil? :some?} name) (native-argument? analysis reader "core.logic" name :value)
                  (= ['{:value a} :bool #{}] ((juxt :args :return :effects) root-entry))
                  (contains? #{reader source} address) source

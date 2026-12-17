@@ -744,7 +744,7 @@
         reader [predicate-scope [(ids/slot-id pred :value)]]
         local [predicate-scope [field]]
         source [[owner [outer]] [field]]
-        expected [:union :null {:name :text}]
+        expected [:union :null {:name :text} {:synthetic :bool}]
         abi {:base-fn-id pred :argument-paths {:value (second reader)}
              :root-entry {:fn-id pred :namespace "core.logic" :name :nil?
                           :args '{:value a} :return :bool :effects #{}}}
@@ -2734,3 +2734,24 @@
     (is (empty? (defaults expressions (assoc closure :detachable? true))))
     (is (empty? (defaults (assoc-in expressions [fallback :op] :invoke) closure)))
     (is (empty? (defaults (assoc-in expressions [fallback :type] :any) closure)))))
+
+
+(deftest nullable-invocation-results-check-record-fields-without-reading-nested-sequences
+  (let [[owner edge field target] (repeatedly 4 random-uuid)
+        address [[owner []] [field]]
+        proof (fn [item]
+                (let [expected [:union :null item]
+                      binding {:binding-id edge :expression {:kind :ref :fn-id target} :expected-type expected
+                               :reference {:mode :value :actual-type expected}}
+                      graph {:scopes {[] {:bindings {address binding}} [edge] {:fn-id target :signature {:return expected}}}}
+                      cell {:op :invoke :type expected :scope [owner [edge]] :target-id target :binding-id edge}]
+                  (#'ir/shallow-invocation-read graph {address cell} {} address expected)))
+        item {:count [:refine :int [:>= 0]] :label :text}
+        check (proof item)
+        value {:count 0 :label "item"}]
+    (is (= [:union :null item] check))
+    (is (nil? (validator/validate! check nil)))
+    (is (= value (validator/validate! check value)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check (assoc value :count -1))))
+    (is (nil? (proof {:nested [:list :int]})))
+    (is (nil? (proof {:rows {:value :text}})))))

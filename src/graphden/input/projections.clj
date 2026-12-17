@@ -123,8 +123,8 @@
 
 
 (defn- bound-dictionary-read-type
-  "An ordinary projection of an occupied dictionary cell retains the value
-   producer's type through a nullable forwarding field."
+  "A checked dictionary keeps its type through a nullable forwarding field
+   when it comes from a root input or an occupied producer."
   [graph source declared {:keys [address binding-id expression reference]}]
   (let [{:keys [actual-type mode] upstream :source} reference]
     (when (and (= source address) (uuid? binding-id)
@@ -142,13 +142,18 @@
             producer (get-in graph [:scopes child])]
         (when (and (= root owner (:fn-id graph))
                    (= 1 (count fields) (count local)) (prefix? parent scope)
-                   (= upstream (:address bound)) (uuid? (:binding-id bound)) (uuid? target)
-                   (= :ref (get-in bound [:expression :kind]))
-                   (= :value (get-in bound [:reference :mode]))
-                   (= target (:fn-id producer))
-                   (= actual-type (get-in bound [:reference :actual-type]) (get-in producer [:signature :return]))
-                   (some #(= [upstream [root child] :value target]
-                             (mapv % [:from :to :mode :target-fn-id])) (:dependencies graph)))
+                   (or (and (empty? parent) (nil? bound)
+                            (let [contract (get-in graph [:scopes parent :configured-contract])
+                                  field (descriptor/find-node contract fields)]
+                              (and field (not (contains? field :default)) (nil? (:default-source field))
+                                   (= actual-type (:type field) (descriptor/read-type-at contract fields)))))
+                       (and (= upstream (:address bound)) (uuid? (:binding-id bound)) (uuid? target)
+                            (= :ref (get-in bound [:expression :kind]))
+                            (= :value (get-in bound [:reference :mode]))
+                            (= target (:fn-id producer))
+                            (= actual-type (get-in bound [:reference :actual-type]) (get-in producer [:signature :return]))
+                            (some #(= [upstream [root child] :value target]
+                                      (mapv % [:from :to :mode :target-fn-id])) (:dependencies graph)))))
           actual-type)))))
 
 

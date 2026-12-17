@@ -1,8 +1,11 @@
 (ns graphden.input.offline-ui-operation-results
   "Keep the archived UI operation value at its local declaration."
   (:require
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
     [graphden.input.migration :as migration]
     [graphden.input.offline-ordinary-captures :as ordinary]
+    [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -95,6 +98,72 @@
       (assoc claim :reads (into (filterv #(not (replaced (:id %))) reads) (map :row) replacement)))))
 
 
+(defn- shared-result
+  "Place identical reads at their common formatter before assigning new
+   projection IDs. Each child retains its own original result writer."
+  [target versions children parent claims]
+  (let [[stamp & later] (versions parent)
+        event (juxt :branch-id :change-id :change-revision)
+        input (get-in target [:fns parent :input-type-fn-id])
+        members (get-in target [:members input])
+        readers (fn [claim] (set (map #(dissoc % :fn-id :id) (:reads claim))))
+        paths (readers (first claims))]
+    (when (and (formatter-parents parent) stamp (empty? later) (nil? (:deleted-at stamp))
+               (uuid? input) (nil? (get-in target [:fns parent :org-id]))
+               (seq paths) (= (set (map :owner claims)) (children parent))
+               (not-any? #(= "result" (get-in target [:fields (:slot-id %) :name])) members)
+               (every? (fn [{:keys [owner reads member] :as claim}]
+                         (and (= [parent] (get-in target [:fns owner :parent-ids]))
+                              (= (event stamp) (event (:stamp claim)))
+                              (= result-field (:slot-id member))
+                              (= (count paths) (count reads)) (= paths (readers claim)))) claims))
+      {:owner parent :name "result" :stamp stamp
+       :position (inc (reduce max -1 (keep :position members)))
+       :member {:fn-id input :slot-id result-field :id (ids/fn-slot-id input result-field)}
+       :reads (mapv (fn [{:keys [scope-path target-path] :as row}]
+                      (assoc row :fn-id parent
+                             :id (migration/derived-id :ui-result-reader parent scope-path target-path)))
+                    (sort-by input-address paths))})))
+
+
+(defn- verified-surface?
+  [target trusted owner]
+  (try
+    (let [analysis (:analysis (compile/compile-stored (view/collect-frozen owner target) owner trusted))
+          [field & more] (get-in analysis [:public-input :root :fields])]
+      (and (= :checked (:status analysis)) (empty? more)
+           (= [:result [:map :keyword :any] [[owner []] [result-field]]]
+              ((juxt :name :type :address) field))))
+    (catch clojure.lang.ExceptionInfo error
+      (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
+        (throw error)))))
+
+
+(defn- install-formatters
+  [source plan target history trusted claims]
+  (when (and (seq claims) (every? some? claims) (:graph history))
+    (let [parent #(first (get-in target [:fns (:owner %) :parent-ids]))
+          groups (group-by parent claims)
+          versions (group-by :fn-id (:fn-version source))
+          children (reduce (fn [m {:keys [id parent-ids]}]
+                             (reduce #(update %1 %2 (fnil conj #{}) id) m parent-ids)) {} (:fn source))
+          owners (sort (keys groups))
+          shared (mapv #(shared-result target versions children % (groups %)) owners)]
+      (when (and (every? some? shared) (every? (:births history) owners)
+                 (not-any? #(or (contains? groups (:ref-fn-id %)) (contains? groups (:resolver-fn-id %)))
+                           (vals (:by-id target)))
+                 (every? (fn [owner]
+                           (every? #(= #{:result} (:accepted (surface/surface-names owner ((:graph history) %))))
+                                   (filter (partial <= (get-in history [:births owner])) (:cuts history)))) owners))
+        (let [by-parent (into {} (map (juxt :owner :reads)) shared)
+              checked (mapv #(assoc % :reads (by-parent (parent %))) claims)]
+          (ordinary/install-group
+            source plan (into shared (map #(assoc % :reads []) claims))
+            (fn [next-target]
+              (and (every? #(verified-surface? next-target trusted %) owners)
+                   (ordinary/verifies-inherited-values? target checked trusted next-target)))))))))
+
+
 (defn replay
   "Restore each archived formatter result and route through any existing exact
    projection group. Leave independent legacy fields for their own replay."
@@ -112,7 +181,9 @@
       (let [forwarded (forwarded-result-reads target)
             claims (mapv #(when % (upstream-projections target forwarded %))
                          (ordinary/inherited-value-claims source target history writers))]
-        (or (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted)) plan))
+        (or (install-formatters source plan target history trusted claims)
+            (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted))
+            plan))
       plan)))
 
 
@@ -129,5 +200,7 @@
             field (get-in target [:fields outcome-field])
             claims (when (= ["outcome" native-map-field outcome-type] (port-shape field))
                      (ordinary/inherited-value-claims source target history writers))]
-        (or (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted)) plan))
+        (or (install-formatters source plan target history trusted claims)
+            (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted))
+            plan))
       plan)))

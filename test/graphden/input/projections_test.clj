@@ -171,6 +171,12 @@
                         [scope-id] {:bindings {source relay}}
                         producer {:fn-id target :signature {:return dictionary}}}}
         check (fn [model] (#'projections/source-read-type model source nullable))]
+    (let [field {:id slot :name :value :type dictionary}
+          root (assoc-in graph [:scopes []] {:configured-contract {:type {:value dictionary} :fields [field]}})]
+      (is (= dictionary (check root)))
+      (is (= nullable (check (assoc-in root [:scopes [] :configured-contract :fields 0 :default] nil))))
+      (is (= nullable (check (assoc-in root [:scopes [] :configured-contract :fields 0 :type] nullable))))
+      (is (= nullable (check (assoc-in root [:scopes [scope-id] :bindings source :reference :nil-when-absent?] true)))))
     (is (= dictionary (check graph)))
     (doseq [changed [(update-in graph [:scopes [] :bindings] dissoc upstream)
                      (assoc-in graph [:scopes [] :bindings upstream :reference :actual-type] nullable)

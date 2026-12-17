@@ -53,3 +53,24 @@
     (is (not (proof index (assoc row :id (random-uuid)) field)))
     (is (not (proof (assoc-in index [:by-id marker :type-override-fn-id] (ids/primitive-fn-id :jsonb)) row field)))
     (is (not (proof (update index :by-id dissoc marker) row field)))))
+
+
+(deftest shared-formatter-requires-complete-sibling-reader-agreement
+  (let [parent (ids/fn-id "app.ui-components" :component-export-result)
+        [left right input edge field branch change] (repeatedly 7 random-uuid)
+        result @#'ui-results/result-field
+        stamp {:branch-id branch :change-id change :change-revision 1}
+        reader {:expression-kind "projection" :scope-path [edge] :target-path [field]
+                :projection-scope-path [] :projection-path [result] :value-present false}
+        claim (fn [id] {:owner id :stamp stamp :member {:slot-id result}
+                        :reads [(assoc reader :fn-id id :id (random-uuid))]})
+        claims (mapv claim [left right])
+        graph {:fns {parent {:input-type-fn-id input} left {:parent-ids [parent]} right {:parent-ids [parent]}}}
+        shared #(#'ui-results/shared-result graph {parent [stamp]} {parent #{left right}} parent %)
+        port (shared claims)]
+    (is (= {:fn-id input :slot-id result :id (ids/fn-slot-id input result)} (:member port)))
+    (is (= [(assoc reader :fn-id parent)] (mapv #(dissoc % :id) (:reads port))))
+    (is (= port (shared (reverse claims))))
+    (is (nil? (shared (pop claims))))
+    (is (nil? (shared (assoc-in claims [1 :stamp :change-revision] 2))))
+    (is (nil? (shared (assoc-in claims [0 :reads 0 :target-path] [(random-uuid)]))))))

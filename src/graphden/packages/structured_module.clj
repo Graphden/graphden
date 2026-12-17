@@ -214,6 +214,30 @@
     :else []))
 
 
+(defn- local-policies
+  "Resolve field annotations against the declaration, including explicit
+   empty policies. Metadata on a bound input belongs to its writer."
+  [owner contract names {:keys [configure bind]}]
+  (reduce-kv
+    (fn [policies path {:keys [description type] :as spec}]
+      (if (and (vector? path) (= 1 (count path)) (map? spec)
+               (every? #{:type :description} (keys spec)))
+        (let [target (:path (input/resolve-address contract [owner []] path))
+              id (ids/binding-id owner (first target))]
+          (if (contains? bind (first path))
+            (cond-> policies
+              description (assoc-in [:binding-descriptions path]
+                                    {:target-path target :binding-id id :description description}))
+            (let [row (cond-> {:kind :input-binding :id id :fn-id owner :scope-path [] :target-path target
+                               :expression-kind nil :value-present false}
+                        description (assoc :description description)
+                        type (assoc :type-override-fn-id (types/resolve-type-ref type names)))]
+              (assoc-in policies [:field-annotations path]
+                        (assoc spec :target-path target :row (rows/normalize row))))))
+        policies))
+    {} (or configure {})))
+
+
 (defn- derived-context
   [dependencies namespace-id names {module-ns :namespace :keys [name input description expects-effects lambda-params return-type] :as source}]
   (let [id (ids/fn-id module-ns name)
@@ -259,30 +283,31 @@
                      (= (count declared) (count (:fields contract)) (count members))
                      (not (get-in dependencies [:fns (:id record)])))
         (reject! :derived-input-mismatch))
-      {:fn-id id :scope [id []] :input-type-id (:id record)
-       :contract (update contract :fields
-                         (fn [fields]
-                           (mapv (fn [field]
-                                   (if (and (= :sequence (:type field))
-                                            (= :list-builder (get-in source [:bind (:name field) 0])))
-                                     (assoc field :type [:list :any])
-                                     field)) fields)))
-       :name->id names :explicit-list-binding? true
-       ;; Historical direct memberships prove the origin of the copied
-       ;; input memberships. They do not enter the executable input graph.
-       :origin-ledger {:alias-memberships
-                       (mapv (fn [position field]
-                               {:kind :fn-slot :id (ids/fn-slot-id id (:id field))
-                                :slot-id (:id field) :fn-id id :position position})
-                             (range) aliases)}
-       :resolve-config-type (fn [t]
-                              (when-not (keyword? t) (reject! :unsupported-derived-configuration))
-                              {:type t :type-override-fn-id (types/resolve-type-ref t names)})
-       :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
-       :binding-id (fn [scope path]
-                     (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
-                     (reduce ids/binding-id id path))
-       :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases return-rows))})))
+      (merge (local-policies id contract names source)
+             {:fn-id id :scope [id []] :input-type-id (:id record)
+              :contract (update contract :fields
+                                (fn [fields]
+                                  (mapv (fn [field]
+                                          (if (and (= :sequence (:type field))
+                                                   (= :list-builder (get-in source [:bind (:name field) 0])))
+                                            (assoc field :type [:list :any])
+                                            field)) fields)))
+              :name->id names :explicit-list-binding? true
+              ;; Historical direct memberships prove the origin of the copied
+              ;; input memberships. They do not enter the executable input graph.
+              :origin-ledger {:alias-memberships
+                              (mapv (fn [position field]
+                                      {:kind :fn-slot :id (ids/fn-slot-id id (:id field))
+                                       :slot-id (:id field) :fn-id id :position position})
+                                    (range) aliases)}
+              :resolve-config-type (fn [t]
+                                     (when-not (keyword? t) (reject! :unsupported-derived-configuration))
+                                     {:type t :type-override-fn-id (types/resolve-type-ref t names)})
+              :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
+              :binding-id (fn [scope path]
+                            (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
+                            (reduce ids/binding-id id path))
+              :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases return-rows))}))))
 
 
 (defn- declaration-context

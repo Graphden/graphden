@@ -723,6 +723,15 @@
       (is (= (ids/primitive-fn-id :text) (get-in rows [source-binding :type-override-fn-id])))
       (is (= :fn (get-in rows [answer :kind])))
       (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in configured [:fns 1 :configure] {[:bad] {:type :text}})))))
+    (let [empty-policy (-> module
+                           (assoc-in [:fns 1 :bind] {})
+                           (assoc-in [:fns 1 :configure] {[:value] {}}))
+          policy (some #(when (= source-binding (:id %)) %) (:records (parse empty-policy)))
+          annotated (assoc-in module [:fns 1 :configure] {[:value] {:type :text :description "Input label"}})
+          writer (some #(when (= source-binding (:id %)) %) (:records (parse annotated)))]
+      (is (= [source [field] false nil] ((juxt :fn-id :target-path :value-present :expression-kind) policy)))
+      (is (= ["Ada" "Input label" (ids/primitive-fn-id :text)]
+             ((juxt :value :description :type-override-fn-id) writer))))
     (let [private (parse (assoc module :fns [(first (:fns module))] :private-fns [(second (:fns module))]))]
       (is (= [consumer] (mapv :fn-id (:definitions private))))
       (is (= #{source} (set (keys (:private-definitions private)))))

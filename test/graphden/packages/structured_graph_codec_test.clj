@@ -715,6 +715,25 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (testing "a callback parameter can feed a deeper input of the same invocation"
+      (let [port (ids/slot-id (ids/fn-id module-path :pair) :arg)
+            result (ids/slot-id (ids/fn-id module-path :pair) :result)
+            spec {:type :text :required true :description nil}
+            callback {:name :source :parent :pair :input {:arg spec :result spec}
+                      :bind {:result [:ref (keyword module-path "leaf")]}}
+            path [:value :result :value]
+            body (-> module
+                     (assoc-in [:fns 0 :bind path] [:project [:value :arg]])
+                     (assoc-in [:fns 1] callback)
+                     (update :fns conj {:name :pair :input {:arg :text :result :text} :return-type :text}
+                             {:name :leaf :parent :root :input input :bind {}}))
+            prefix [link (ids/binding-id source result)]
+            id (migration/derived-id :archived-unary-parameter link prefix [field])
+            projected (some #(when (= id (:id %)) %) (:records (parse body)))]
+        (is (= [prefix [field] [link] [port]]
+               ((juxt :scope-path :target-path :projection-scope-path :projection-path) projected)))
+        (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in body [:fns 0 :bind path] [:project [:value :result]]))))
+        (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in body [:fns 0 :bind path] [:project path]))))))
     (let [configured (-> module
                          (assoc-in [:fns 1 :configure] {[:value] {:type :text}})
                          (assoc-in [:fns 1 :return-type] {:answer :text}))

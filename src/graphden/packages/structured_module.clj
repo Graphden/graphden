@@ -469,6 +469,30 @@
            :owner-parents (get-in graph [:fns owner :parent-ids]) :snapshot-id (:snapshot-id graph)})))))
 
 
+(def ^:private walk-parameters
+  ;; The outer walk and the inner key transformation share the original
+  ;; parameter identity scheme used by both levels of the stored callback.
+  (set (map #(ids/slot-id (ids/fn-id "core.collections" %) :f) [:postwalk :update-keys])))
+
+
+(defn- callback-projection
+  "Only forward a free parameter of this same callback to a deeper
+   invocation. The two routes are verified independently by the reader."
+  [graph route {:keys [fn-id scope-path target-path] :as row} payload]
+  (let [{[[owner prefix] source] :address :as donor} (scoped-address graph fn-id payload)
+        [writer] prefix
+        port (second (:from (first (:edges donor))))
+        domain (if (and (walk-parameters (first port)) (= :value (peek payload)))
+                 :archived-router-walk-parameter :archived-unary-parameter)]
+    (when-not (and (= owner fn-id) (= 1 (count prefix)) (< 1 (count scope-path))
+                   (= writer (first scope-path)) (= writer (ids/binding-id owner (first port))))
+      (reject! :unverified-callback-projection))
+    (assoc route :installed-donor donor :source-names payload
+           :row (rows/normalize
+                  (assoc row :id (migration/derived-id domain writer scope-path target-path)
+                         :expression-kind "projection" :projection-scope-path prefix :projection-path source)))))
+
+
 (defn- scoped-route
   [graph {:keys [fn-id contract scope] :as ctx} path form]
   (let [[tag payload] (when (vector? form) form)
@@ -477,14 +501,16 @@
     (let [row {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix :target-path target :value-present false}]
       (case tag
         :project
-        (let [source (:path (input/resolve-address contract scope payload))
-              writer (get (::origins graph) [owner (first source)])
-              id (if writer (migration/derived-id :lexical-read writer prefix target)
-                     (migration/derived-id :inherited-reader owner prefix target))]
-          (assoc route :source-names payload
-                 :row (rows/normalize
-                        (assoc row :id id
-                               :expression-kind "projection" :projection-scope-path [] :projection-path source))))
+        (if (and (vector? payload) (next payload))
+          (callback-projection graph route row payload)
+          (let [source (:path (input/resolve-address contract scope payload))
+                writer (get (::origins graph) [owner (first source)])
+                id (if writer (migration/derived-id :lexical-read writer prefix target)
+                       (migration/derived-id :inherited-reader owner prefix target))]
+            (assoc route :source-names payload
+                   :row (rows/normalize
+                          (assoc row :id id
+                                 :expression-kind "projection" :projection-scope-path [] :projection-path source)))))
         :value (assoc route :row (rows/normalize (assoc row :expression-kind "value" :value-present true :value payload)))
         :ref (assoc route :row (rows/normalize (assoc row :expression-kind "ref" :ref-fn-id (get (:name->id ctx) payload))))
         (reject! :unverified-scoped-input)))))

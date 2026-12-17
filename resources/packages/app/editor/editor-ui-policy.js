@@ -24,6 +24,12 @@ window.gdReadGraphResponse = async (request, signal, current, retryResponse, max
   const assertCurrent = () => {
     if (signal?.aborted || !current()) throw new DOMException('Graph read changed', 'AbortError');
   };
+  // A write invalidates the plan snapshot before it refreshes the tree.
+  // Avoid starting more reads against that snapshot while it is changing.
+  while (globalThis.gdInputWritePending?.() && performance.now() < deadline) {
+    assertCurrent();
+    await window.gdWaitForGraphPolicy(signal);
+  }
   while (true) {
     assertCurrent();
     let response;

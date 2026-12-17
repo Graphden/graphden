@@ -40,10 +40,23 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 const transientRefusal = () => ({ok: false, status: 422,
   json: async () => ({ok: false, code: 'policy-refresh-required', retryable: true})});
 (async () => {
-  const editing = fixture();
+  const waiting = fixture();
   let writing = true;
+  waiting.context.gdInputWritePending = () => writing;
+  const deferred = waiting.window.gdEditorRoot.reload();
+  assert.equal(waiting.requests.length, 0, 'defer the initial read during an input write');
+  writing = false;
+  waiting.policyWaits.shift().resolve();
+  await flush();
+  waiting.reply(0, true, 'settled');
+  await deferred;
+  assert.deepEqual(waiting.executed, ['settled']);
+  waiting.window.gdEditorRoot.dispose();
+
+  const editing = fixture();
   editing.context.gdInputWritePending = () => writing;
   const plan = editing.window.gdEditorRoot.reload();
+  writing = true;
   editing.requests[0].resolve(transientRefusal());
   await flush();
   editing.policyWaits.shift().resolve();

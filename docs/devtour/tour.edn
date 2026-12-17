@@ -1819,7 +1819,15 @@
            compare the displayed version with the preview. The editor repeats the command
            with its preview basis, then reloads the graph. A refused proposal keeps the draft
            in the popover."
-     :see [[:editor "appendStructuredInputStrip"] [:crud "with-plan"]]}
+     :see [[:editor "appendStructuredInputStrip"] [:crud "with-plan"] [:editor "loadGraphData"]]}
+
+    {:file "resources/packages/app/editor/editor-main.js" :defn loadGraphData
+     :say "After an edit, the browser fetches the namespace tree and type information in
+           parallel. Once the tree is installed, the selected subtree can load while the
+           type request finishes. Follow the authorization and subtree counters to see how
+           a later refresh supersedes this one. Expanded input paths reopen only if the
+           same function is still selected and owns the refreshed subtree."
+     :see [[:editor "openStructuredInputPopover"] [:editor "appendStructuredInputStrip"]]}
 
     {:file "resources/packages/app/editor/editor-canvas-bindings-graph.js" :defn projection
      :say "Projects authorized source labels, finite seal facts and flag-form copy into a passive

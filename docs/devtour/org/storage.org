@@ -25,13 +25,13 @@ Stores input bindings at stable UUID field paths. Each function points to a vers
 :PROPERTIES:
 :CUSTOM_ID: storage/prepare-installation
 :FILE: src/graphden/input/stock_catalog.clj
-:LINE: 126
+:LINE: 147
 :MINS: 1.4
 :END:
 
 Checks the approved source fingerprint and builds the migration plan and installation receipt together. A receipt pins the resolved public main branch, including generated helpers. The installer supplies the expected package names and owner IDs independently. An existing artifact must pass a fresh comparison before it can receive a receipt.
 
-- source :: [[file:../../../src/graphden/input/stock_catalog.clj::(defn prepare-installation][src/graphden/input/stock_catalog.clj:126]]
+- source :: [[file:../../../src/graphden/input/stock_catalog.clj::(defn prepare-installation][src/graphden/input/stock_catalog.clj:147]]
 - see also :: [[file:storage.org::#storage/apply!][apply!]]
 - referenced from :: [[file:storage.org::#storage/install-stock!][install-stock!]]
 
@@ -39,13 +39,13 @@ Checks the approved source fingerprint and builds the migration plan and install
 :PROPERTIES:
 :CUSTOM_ID: storage/install-stock!
 :FILE: src/graphden/input/offline.clj
-:LINE: 689
+:LINE: 692
 :MINS: 1.2
 :END:
 
 Builds the approved installation and applies its plan in one pass. The writer compares the stopped database with the approved source under lock. A retry against the exact target leaves the graph unchanged. Keep the receipt and pin its digest independently for restart. Save the original artifact for recovery.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn install-stock!][src/graphden/input/offline.clj:689]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn install-stock!][src/graphden/input/offline.clj:692]]
 - see also :: [[file:storage.org::#storage/prepare-installation][prepare-installation]], [[file:packages.org::#packages/check-installed-compositions!][check-installed-compositions!]]
 - same file :: [[file:storage.org::#storage/apply!][apply!]]
 - referenced from :: [[file:packages.org::#packages/check-installed-compositions!][check-installed-compositions!]]
@@ -54,13 +54,13 @@ Builds the approved installation and applies its plan in one pass. The writer co
 :PROPERTIES:
 :CUSTOM_ID: storage/apply!
 :FILE: src/graphden/input/offline.clj
-:LINE: 681
+:LINE: 684
 :MINS: 1.4
 :END:
 
 Rehearses an additive migration on a stopped database copy. The artifact preserves raw history, shared binding origins and exact timestamps. Apply verifies its plan and source fingerprint under the graph writer lock, checks every branch, and commits atomically. Nested callbacks certify the original parameter readers at each invocation path, including the history of the physical types and bindings. When a full reader trace exceeds its limit, the literal writer can use a bounded transfer graph that reconstructs every original reference path. Unsupported semantic forms block the complete artifact. Restore refuses to erase changes made after the rehearsal.
 
-- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:681]]
+- source :: [[file:../../../src/graphden/input/offline.clj::(defn apply!][src/graphden/input/offline.clj:684]]
 - see also :: [[file:storage.org::#storage/validate-view!][validate-view!]]
 - same file :: [[file:storage.org::#storage/install-stock!][install-stock!]]
 - referenced from :: [[file:storage.org::#storage/prepare-installation][prepare-installation]], [[file:storage.org::#storage/evidence][evidence]]
@@ -82,13 +82,13 @@ Matches an expression-free rename to its native field, alias membership and orig
 :PROPERTIES:
 :CUSTOM_ID: storage/validate-view!
 :FILE: src/graphden/versioning/storage/input.clj
-:LINE: 158
+:LINE: 176
 :MINS: 2.5
 :END:
 
 Checks scoped field paths, occupied prefixes and public name collisions, including inherited rows. The writer and merge transaction call this validator under locks. The input analyzer checks recursive reference availability and callable types.
 
-- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:158]]
+- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:176]]
 - see also :: [[file:types.org::#types/remaining-input][remaining-input]]
 - referenced from :: [[file:storage.org::#storage/apply!][apply!]]
 

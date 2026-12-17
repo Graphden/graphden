@@ -473,8 +473,11 @@ following declaration requires an implementation named `:echo`.
 ```
 
 Each field needs a type. A keyword is shorthand for a required field.
-Use `:required false` for an optional field. An explicit `:default` belongs
-only on optional fields. The loader preserves the difference between
+Use `:required false` for an optional field. Native fields with an implementation
+fallback must state `:required` explicitly. With `:required true`, the
+declared slot stays required and the implementation receives the fallback
+as part of its ABI. This rule applies only to native declarations.
+The loader preserves the difference between
 an absent default, `nil`, `false` and an empty collection in the implementation
 interface. It checks all module headers before evaluating implementations.
 Mixed declarations, duplicate names and parent or binding expressions

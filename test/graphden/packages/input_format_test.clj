@@ -261,6 +261,9 @@
       (let [echo (load! [definition])]
         (is (= {:x {:type :int :required true}} (:args echo)))
         (is (= 7 ((:impl echo) {:x 7} nil))))
+      (let [field {:type :any :required true :default {}}
+            echo (load! [(assoc-in definition [:input :x] field)])]
+        (is (= {:type :any :required true :value {}} (get-in echo [:args :x]))))
       (doseq [default [nil false []]]
         (let [field {:type :any :required false :default default}
               echo (load! [(assoc-in definition [:input :x] field)])]

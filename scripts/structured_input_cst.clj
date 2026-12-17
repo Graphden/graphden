@@ -1479,16 +1479,20 @@
 (defn- native-preview
   [source starts loc module-ns {:keys [args] :as original}]
   (let [fallback? #(and (map? %) (contains? % :value))
-        fields (update-vals (or args {}) #(if (fallback? %) (assoc (dissoc % :value) :default (:value %)) %))
+        ;; The native loader defaults omitted :required flags to true.
+        ;; A fallback value alone must not change the stored requirement.
+        normalized (update-vals (or args {}) #(if (fallback? %) (merge {:required true} %) %))
+        fields (update-vals normalized #(if (fallback? %) (assoc (dissoc % :value) :default (:value %)) %))
         proposed (assoc (dissoc original :args) :input fields)]
     (when-not (and (native/module? {:namespace module-ns :input-format 2 :fns [proposed]})
-                   (migration/same-edn? (or args {}) (native/abi-fields proposed)))
+                   (migration/same-edn? normalized (native/abi-fields proposed)))
       (refuse :unsupported-native-input {}))
     {:target proposed
      :edits (if-let [key (key-loc loc :args)]
               (into [(node-edit source starts key (constantly ":input"))]
                     (for [[field spec] args :when (fallback? spec)]
-                      (node-edit source starts (key-loc (value-at loc [:args field]) :value) (constantly ":default"))))
+                      (node-edit source starts (key-loc (value-at loc [:args field]) :value)
+                                 (constantly (if (contains? spec :required) ":default" ":required true :default")))))
               [(node-edit source starts (z/down loc) #(str ":input {} " %))])}))
 
 

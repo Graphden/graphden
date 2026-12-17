@@ -9,7 +9,7 @@
            (and (map? field) (some? (:type field))
                 (every? #{:type :description :required :default} (keys field))
                 (boolean? (get field :required true))
-                (or (not (contains? field :default)) (false? (:required field)))))))
+                (or (not (contains? field :default)) (contains? field :required))))))
 
 
 (defn module?

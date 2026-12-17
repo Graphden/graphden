@@ -1336,6 +1336,13 @@
     (is (= :unsupported-native-input (reason #(preview (assoc-in module [:fns 1 :args :x :default] "other")))))))
 
 
+(deftest native-preview-keeps-required-ports-with-an-implementation-fallback
+  (let [source "{:namespace \"demo\" :fns [{:name :load :args {:where {:type :filter ; preserve\n :value {}}} :return-type :any}]}"
+        text (:target-text (cst/preview-installed-module source []))]
+    (is (= {:type :filter :required true :default {}} (get-in (edn/read-string text) [:fns 0 :input :where])))
+    (is (re-find #"; preserve" text))))
+
+
 (deftest native-preview-preserves-effect-expectations
   (let [preview #(cst/preview-installed-module
                    (pr-str {:namespace "demo"

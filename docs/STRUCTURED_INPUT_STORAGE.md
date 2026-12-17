@@ -47,14 +47,12 @@ the versioning machinery. JSONB path references retain slot and binding identiti
 during reclamation. Legacy function cleanup conservatively retains owners and
 targets referenced by v2 rows until those rows are explicitly removed.
 
-This validator checks structural scope/path validity and occupancy among the
-resolved supplied rows. It does **not** recursively instantiate a referenced
-function's occupied or missing inputs into every use scope. It also does not
-perform expected-type/HOF classification, evaluate refs, or compute the effective
-remaining input. Field traversal uses declared record memberships; aliases that
-need expansion must be materialized by the type layer before this validator.
-Those responsibilities belong to the following checker and
-executor stages; public v2 writers remain disabled until they exist.
+The storage validator checks scope paths, record membership and occupancy
+among resolved rows. The input checker follows each reference, accounts
+for its bound fields, checks callable contracts and derives the remaining
+input. An editor or MCP command goes through both layers. The checker
+can reject a structurally valid row when its value has the wrong type or
+its reference introduces a dependency cycle.
 
 ## Artifact workflow
 
@@ -237,6 +235,18 @@ package functions remain read-only.
 4. Reload the selected function to see its stored state. **Run** requires
    values for all remaining required fields. Optional fields can stay absent.
    An explicit null is a supplied value and must satisfy the field type.
+
+A reference can expose its own fields below the bound path. **Has
+configured inputs** means other bindings depend on that particular use
+of the reference. Remove those nested bindings before replacing or
+removing the reference. The server checks for dependent bindings across
+the branch, including ones outside the selected subtree. If a change
+would orphan a binding, the reference stays in place.
+
+After a successful edit the editor refreshes its namespace tree, selected
+subtree and type information. A saved edit retains the binding ID and
+advances the version. If another edit wins the race between preview and
+apply, refresh the function and review the current value before retrying.
 
 For example, the following whole-graph definition creates a child of the
 installed arithmetic function. Its public input name is `amount`. The

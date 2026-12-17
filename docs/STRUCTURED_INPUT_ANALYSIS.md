@@ -8,12 +8,20 @@ writes the graph. See [storage](STRUCTURED_INPUT_STORAGE.md) and
 
 `graphden.input.context/build-context` accepts ID-keyed functions, fields,
 memberships, authored bindings, rich type bodies and signatures. The caller
-supplies namespace-resolved aliases and alias-to-type IDs; missing names never
-fall back to the process registry. The context captures marker policy. A future
-caller-owned cache must include graph epoch, branch/revision and type/marker
-policy in its snapshot identity; a function row version alone is insufficient.
-There is no shared analysis cache yet. Contexts without an explicit snapshot ID
-receive a fresh context token; callers must not reuse it for changed snapshot data.
+supplies namespace-resolved aliases and alias-to-type IDs. Missing names
+never fall back to the process registry. The context captures marker policy
+and receives a fresh snapshot ID unless the caller supplies one. A function
+row version alone cannot identify its dependencies.
+
+During a check, small unions can share a canonical result within the same
+alias and marker registries at the same comparison depth. This cache ends
+with the check. For installed routes, a separate cache belongs to one
+stock installation. Every mount reads and authorizes the factory again.
+Reuse requires the identical native registry and matching frozen inputs,
+including EDN collection kinds and numeric representations. Each mount
+binds its own branch context, backend and occurrence inputs. See
+[`factory-program`](../src/graphden/input/route_mounts.clj) and the
+[branch isolation tests](../test/graphden/input/route_mounts_test.clj).
 
 The `signatures/infer-use` adapter feeds canonical scoped facts into
 `types.check/infer-input-signature`. It requires explicit implementation

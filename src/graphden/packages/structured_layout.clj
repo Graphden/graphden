@@ -1,0 +1,207 @@
+(ns graphden.packages.structured-layout
+  "Link V2 package expressions against a pinned physical declaration layout.
+   The layout carries type, occurrence and identity information. Literal
+   payloads and reference targets come from the module text."
+  (:require
+    [clojure.java.io :as io]
+    [graphden.input.artifact-edn :as artifact]
+    [graphden.input.context :as context]
+    [graphden.input.list-constructor-receipt :as receipt]
+    [graphden.input.list-records :as lists]
+    [graphden.input.migration :as migration]
+    [graphden.input.rows :as rows]
+    [graphden.input.staged-module :as staged]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-module :as module]
+    [graphden.util.hex :as hex])
+  (:import
+    (java.io
+      ByteArrayInputStream
+      ByteArrayOutputStream)
+    (java.security
+      MessageDigest)
+    (java.util.zip
+      GZIPInputStream
+      GZIPOutputStream)))
+
+
+(defn- reject!
+  [code]
+  (throw (ex-info "Invalid structured package layout" {:type :input/package-layout :code code})))
+
+
+(defn- location
+  [row]
+  ;; SQL snapshots distinguish missing columns from explicitly stored nil.
+  (let [columns [:expression-kind :value-present :value :ref-fn-id]]
+    (cond-> (reduce (fn [m k] (if (contains? m k) (assoc m k nil) m)) row columns)
+      (:expression-kind row) (assoc :bound? true))))
+
+
+(defn capture
+  "Offline only. Strip expression columns before serializing the approved
+   declaration and occurrence layout. No storage handle is retained."
+  [frozen paths]
+  {:format :graphden/package-layout-v2
+   :paths paths
+   :declarations (select-keys frozen [:fns :fields :members ::codec/generated-owners ::codec/generated-labels])
+   :locations (update-vals (:bindings frozen) location)})
+
+
+(defn- owner-id
+  [declarations ns-name label]
+  (get (::codec/generated-owners declarations) [ns-name label] (ids/fn-id ns-name label)))
+
+
+(defn- sources
+  [declarations modules]
+  (let [entries (for [{:keys [payload admission]} modules
+                      :let [{ns-name :namespace :keys [fns private-fns]} (staged/read-pinned-package payload (:sha256 admission))]
+                      definition (concat fns private-fns)
+                      :when (or (:parent definition) (:parents definition))]
+                  [(owner-id declarations ns-name (:name definition)) definition])
+        index (into {} entries)
+        expected (into #{} (keep (fn [[id f]] (when (seq (:parent-ids f)) id))) (:fns declarations))]
+    (when-not (and (= (count entries) (count index)) (= expected (set (keys index))))
+      (reject! :composition-coverage))
+    index))
+
+
+(defn- list-index
+  [graph]
+  (let [constructors (into {} (keep (fn [[id {:keys [constraint]}]]
+                                      (when (and (vector? constraint) (or (= receipt/tag (first constraint)) (receipt/append-only? constraint)))
+                                        (let [origin (receipt/parsed-origin graph constraint)]
+                                          (when-not (= id (:builder-id origin)) (reject! :constructor-identity))
+                                          [id origin])))) (:fns graph))
+        edges (into {} (map (juxt :binding-id identity)) (vals constructors))]
+    (when-not (= (count edges) (count constructors)) (reject! :constructor-identity))
+    {:constructors constructors :edges edges}))
+
+
+(defn- label
+  [{:keys [fields]} id]
+  (or (some-> (get-in fields [id :name]) keyword) (reject! :unknown-field)))
+
+
+(defn- source-form
+  [{:keys [definitions locations edges] :as index} {:keys [id fn-id scope-path target-path]}]
+  (let [names (mapv (partial label index) target-path)
+        path (cond
+               (empty? scope-path) names
+               (and (edges id) (= [:tail] names)) [(label index (:target-id (edges id)))]
+               :else [(into (mapv #(label index (first (get-in locations [% :target-path]))) scope-path) names)])]
+    (get-in definitions (into [fn-id :bind] path))))
+
+
+(defn- item-form
+  [{:keys [locations] :as index} constructor port]
+  (let [[op spec] (source-form index (locations (:binding-id constructor)))]
+    (when-not (= :list-builder op) (reject! :missing-constructor))
+    (case port
+      :tail (when (= :closed (:tail spec)) [:value []])
+      (when-let [[_ n] (re-matches #"item-([0-9]+)" (name port))]
+        (get (:items spec) (parse-long n))))))
+
+
+(def ^:private adapter-marker (Object.))
+
+
+(defn- expression
+  [{:keys [constructors edges locations] :as index} {:keys [id fn-id scope-path target-path] :as row}]
+  (let [port (label index (first target-path))
+        parent (edges (peek scope-path))
+        adapter (locations (peek scope-path))]
+    (cond
+      (edges id) (source-form index row)
+      (constructors fn-id) (item-form index (constructors fn-id) port)
+      (and parent (= fn-id (:owner-id parent)))
+      (let [form (item-form index parent port)]
+        (if (and (= :project (first form)) (locations (migration/derived-id :public-html-operand id)))
+          adapter-marker form))
+      (and adapter (= id (migration/derived-id :public-html-operand (:id adapter))))
+      (item-form index (edges (peek (:scope-path adapter))) (label index (first (:target-path adapter))))
+      :else (source-form index row))))
+
+
+(defn- link-row
+  [{:keys [declarations edges] :as index} {occupied? :bound? :keys [id] :as address}]
+  (when (some some? (map address [:expression-kind :value-present :value :ref-fn-id]))
+    (reject! :unexpected-expression))
+  (let [base (assoc (dissoc address :bound?) :value-present false)
+        form (when occupied? (expression index address))
+        [op value] (when (vector? form) form)]
+    (rows/normalize
+      (cond
+        (not occupied?)
+        base
+        (identical? form adapter-marker) (assoc base :expression-kind "ref" :ref-fn-id lists/concat-operand)
+        :else (case op
+                :value (assoc base :expression-kind "value" :value-present true :value value)
+                :project (assoc base :expression-kind "projection")
+                :list-builder (assoc base :expression-kind "ref" :ref-fn-id (:builder-id (edges id)))
+                :ref (do
+                       (when-not (qualified-keyword? value) (reject! :unqualified-reference))
+                       (assoc base :expression-kind "ref" :ref-fn-id (owner-id declarations (namespace value) (keyword (name value)))))
+                (reject! :missing-expression))))))
+
+
+(defn link
+  "Rebuild every binding from a trusted layout and pinned V2 module bytes.
+   Re-emit every surface to check labels, types, scoped paths and policies.
+   No access to an installation or old package sources."
+  [{layout-format :format :keys [declarations locations paths]} modules]
+  (when-not (and (= layout-format :graphden/package-layout-v2)
+                 (map? locations) (every? (fn [[id row]] (and (uuid? id) (= id (:id row)))) locations)
+                 (= (select-keys declarations [:fns :fields :members ::codec/generated-owners ::codec/generated-labels]) declarations)
+                 (every? map? (map declarations [:fns :fields :members]))) (reject! :unsupported-layout))
+  (let [modules (mapv #(update % :payload (fn [payload] (aclone ^bytes payload))) modules)
+        index (merge (list-index declarations) {:definitions (sources declarations modules)
+                                                :fields (:fields declarations) :locations locations :declarations declarations})
+        linked (context/build-context (assoc declarations :bindings (update-vals locations (partial link-row index))))
+        read-module (module/reader linked paths)]
+    (doseq [{:keys [payload admission]} modules] (read-module payload admission))
+    linked))
+
+
+(defn- digest
+  [payload]
+  (hex/encode (MessageDigest/.digest (MessageDigest/getInstance "SHA-256") ^bytes payload)))
+
+
+(defn- graph-digest
+  [graph]
+  (migration/canonical-sha256 (select-keys graph [:fns :fields :members :bindings])))
+
+
+(defn pack
+  "Offline compiler output. Store the returned digest separately in the
+   installation admission. Module contents stay in their individual files."
+  [frozen paths modules]
+  (let [pins (into {} (map (juxt :path :admission)) modules)
+        data (assoc (capture frozen paths) :modules pins :graph-sha256 (graph-digest frozen))
+        buffer (ByteArrayOutputStream.)]
+    (when-not (and (seq pins) (= (count pins) (count modules)) (every? string? (keys pins)))
+      (reject! :module-paths))
+    (with-open [writer (io/writer (GZIPOutputStream. buffer) :encoding "UTF-8")]
+      (artifact/write-one! writer data))
+    (let [payload (ByteArrayOutputStream/.toByteArray buffer)]
+      {:payload payload :sha256 (digest payload)})))
+
+
+(defn load-pinned
+  "Cold load exact module bytes by path. Authenticate the layout before
+   decompressing or reading any module, then verify the whole linked graph."
+  [payload expected-sha256 files]
+  (when-not (bytes? payload) (reject! :layout-bytes-required))
+  (let [snapshot (aclone ^bytes payload)]
+    (when-not (= expected-sha256 (digest snapshot)) (reject! :layout-checksum))
+    (let [{:keys [modules graph-sha256] :as data}
+          (with-open [reader (io/reader (GZIPInputStream. (ByteArrayInputStream. snapshot)) :encoding "UTF-8")]
+            (artifact/read-one reader))]
+      (when-not (and (seq modules) (= (set (keys files)) (set (keys modules))) (every? bytes? (vals files)))
+        (reject! :module-paths))
+      (let [graph (link data (mapv (fn [[path admission]] {:payload (get files path) :admission admission}) modules))]
+        (when-not (= graph-sha256 (graph-digest graph)) (reject! :graph-mismatch))
+        graph))))

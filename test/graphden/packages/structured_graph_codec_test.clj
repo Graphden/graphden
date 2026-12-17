@@ -20,6 +20,7 @@
     [graphden.packages.records.wire :as wire]
     [graphden.packages.structured-bundle :as structured]
     [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-module :as installed-module]
     [graphden.packages.structured-shared :as shared]
     [graphden.storage.remote.core :as remote]))
@@ -469,6 +470,13 @@
             pinned (assoc-in data [:fn 4 :constraint] [:graphden.input/binding-types-v1 [] domain])
             body (codec/checked-body (frozen pinned) paths consumer)]
         (is (= type (get-in body [:configure [:value] :type])))
+        (testing "cold linking validates binding domains only after rebuilding their rows"
+          (let [base (frozen pinned)
+                forms (mapv #(dissoc (codec/checked-body base paths %) :namespace) [source consumer])
+                text (pr-str (wire/encode-unreadable-kws {:namespace module-path :input-format 2 :fns forms}))
+                entry {:payload (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                       :admission {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []}}]
+            (is (= (:bindings base) (:bindings (layout/link (layout/capture base paths) [entry]))))))
         (is (thrown? clojure.lang.ExceptionInfo
               (codec/checked-body (frozen (assoc-in pinned [:fn 4 :constraint 2 0 6] "invalid")) paths consumer)))))
     (testing "binding domains round-trip a qualified record name without exposing storage tokens"
@@ -760,6 +768,14 @@
     (is (= [:ref (keyword module-path (name label))] (get-in (codec/checked-body approved paths consumer) [:bind :value])))
     (doseq [snapshot [ambiguous (assoc base :bindings {})]]
       (is (empty? (::codec/generated-owners (codec/with-generated-owners snapshot paths #{root consumer})))))))
+
+
+(deftest generated-private-declarations-include-name-derived-owners
+  (let [id (ids/fn-id module-path :_new)
+        snapshot {:fns {id {:id id :name "_new" :namespace-id module-id :parent-ids [root]}}}
+        collect #(::codec/generated-owners (codec/with-generated-owners snapshot paths %))]
+    (is (= {[module-path :_new] id} (collect #{root})))
+    (is (empty? (collect #{root id})))))
 
 
 (deftest generated-private-identity-requires-an-independent-migration-inventory
@@ -1528,3 +1544,37 @@
                      (assoc-in certificate [:scoped-list :records 0 :id] (random-uuid))
                      (assoc-in certificate [:scoped-list :form 1 :items] [])]]
       (is (thrown? clojure.lang.ExceptionInfo (parse changed))))))
+
+
+(deftest cold-layout-links-only-pinned-source-expressions
+  (let [base (frozen (graph))
+        body #(dissoc (codec/checked-body base paths %) :namespace)
+        module {:namespace module-path :input-format 2 :fns (mapv body [source consumer])}
+        file (fn [form]
+               (let [text (pr-str (wire/encode-unreadable-kws form))]
+                 {:path "demo/fns.edn"
+                  :payload (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                  :admission {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []}}))
+        entry (file module)
+        files {(:path entry) (:payload entry)}
+        physical (layout/capture base paths)
+        {:keys [payload sha256]} (layout/pack base paths [entry])
+        loaded (layout/load-pinned payload sha256 files)]
+    (is (nil? (get-in physical [:locations source-binding :value])))
+    (is (nil? (get-in physical [:locations link :ref-fn-id])))
+    (is (= (:bindings base) (:bindings loaded)))
+    (doseq [changed [(assoc-in physical [:declarations :bindings] (:bindings base))
+                     (assoc-in physical [:locations link :ref-fn-id] source)
+                     (assoc-in physical [:locations link :id] source-binding)]]
+      (is (thrown? clojure.lang.ExceptionInfo (layout/link changed [entry]))))
+    (doseq [entries [[] [entry entry] [(file (update module :fns pop))]]]
+      (is (thrown? clojure.lang.ExceptionInfo (layout/link physical entries))))
+    (is (thrown? clojure.lang.ExceptionInfo (layout/load-pinned payload "wrong" files)))
+    (is (thrown? clojure.lang.ExceptionInfo (layout/load-pinned payload sha256 {})))
+    (let [changed (file (assoc-in module [:fns 0 :bind :value] [:value "Bea"]))
+          altered {(:path changed) (:payload changed)}
+          repacked (layout/pack base paths [changed])]
+      (is (= "Bea" (get-in (layout/link physical [changed]) [:bindings source-binding :value])))
+      (is (thrown? clojure.lang.ExceptionInfo (layout/load-pinned payload sha256 altered)))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (layout/load-pinned (:payload repacked) (:sha256 repacked) altered))))))

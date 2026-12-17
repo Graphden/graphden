@@ -60,10 +60,9 @@
                            name (if anonymous? (str "_private-" id) name)]
                      :when (and path (string? name) (String/.startsWith name "_")
                                 (simple-keyword? (keyword name)))
-                     :let [canonical (ids/fn-id path (keyword name))]
-                     :when (not= canonical id)]
+                     :let [canonical (ids/fn-id path (keyword name))]]
                  (do
-                   (when (or (not (uuid? id)) (contains? fns canonical) (contains? original-ids canonical))
+                   (when (or (not (uuid? id)) (and (not= canonical id) (contains? fns canonical)) (contains? original-ids canonical))
                      (reject! :ambiguous-generated-identity))
                    [[path (keyword name)] id]))
         index (into {} owners)]

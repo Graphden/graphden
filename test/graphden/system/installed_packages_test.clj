@@ -4,6 +4,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.loader :as loader]
+    [graphden.packages.manifest :as manifest]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-layout :as layout]
@@ -173,3 +174,13 @@
         (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in release [component setting] missing))))))
     (doseq [path [[:app/packages :structured-sha256] [:exec/base-fns :stock-digest]]]
       (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in release path "wrong")))))))
+
+
+(deftest pinned-additions-follow-the-entire-stock-manifest
+  (let [release {:package-names ["core" "app"] :extra-package-names ["lessons"]
+                 :structured-directory "release" :structured-sha256 (apply str (repeat 64 "a"))}]
+    (with-redefs [manifest/read-manifest (constantly {})
+                  manifest/package-names (constantly ["mathx"])
+                  loader/load-structured-directory (fn [names _ _] {:packages names})]
+      (is (= ["core" "app" "mathx" "lessons"]
+             (:packages (ig/init-key :app/packages release)))))))

@@ -36,8 +36,12 @@
   ;; § Packages channel): the tenancy addon appends its own fns-package(s) — e.g.
   ;; the org-admin UI — via the manifest WITHOUT restating the core list,
   ;; so they load only when the addon is active.
-  (let [names (vec (concat package-names extra-package-names
-                           (manifest/package-names (manifest/read-manifest))))
+  (let [declared (manifest/package-names (manifest/read-manifest))
+        ;; A pinned addition extends the entire installed set. Its receipt
+        ;; already includes the executor manifest in the stock prefix.
+        names (vec (if (:structured-directory config)
+                     (concat package-names declared extra-package-names)
+                     (concat package-names extra-package-names declared)))
         opts (into {} (remove (comp nil? val)) (select-keys config [:primitive-input :primitive-inputs]))]
     (log/info "Loading packages:" names)
     (let [packages (load-package-set names config opts)]

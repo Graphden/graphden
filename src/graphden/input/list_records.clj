@@ -57,8 +57,17 @@
      {:kind :fn-slot :id (ids/fn-slot-id input-id id) :fn-id input-id :slot-id id :position position}]))
 
 
+(defn- reference-type-id
+  [names label]
+  (cond
+    (format/list-reference-types label) (ids/primitive-fn-id label)
+    (and (qualified-keyword? label)
+         (= (get names label) (ids/fn-id (namespace label) (keyword (name label))))) (get names label)
+    :else (reject! :unsupported-list-reference-type)))
+
+
 (defn- operand-rows
-  [input-id {:keys [owner-id builder-id]} use-path element-id {:keys [id position kind fn-id value source-id] :as item}]
+  [names input-id {:keys [owner-id builder-id]} use-path element-id {:keys [id position kind fn-id value source-id] :as item}]
   (let [[field membership] (field-rows input-id builder-id (str "item-" position) position element-id (not= :projection kind))
         binding (rows/normalize
                   (merge {:kind :input-binding :id id :fn-id builder-id :scope-path [] :target-path [(:id field)]}
@@ -68,7 +77,7 @@
                                               (positions/occurrence-policy item))
                            :value {:expression-kind "value" :value-present true :value value}
                            :ref (cond-> {:expression-kind "ref" :value-present false :ref-fn-id fn-id}
-                                  (:type item) (assoc :type-override-fn-id (ids/primitive-fn-id (:type item))))
+                                  (:type item) (assoc :type-override-fn-id (reference-type-id names (:type item))))
                            (reject! :invalid-list-item))))]
     [field membership binding]))
 
@@ -90,7 +99,7 @@
                 :constraint (receipt/receipt fragment element-id (:type-id field) (:type field))}
          tail (field-rows input-id builder-id :tail (count items) (:type-id field) false)]
      (when-not (= tail-id (:id (first tail))) (reject! :invalid-list-chain))
-     (into (into [owner input] (mapcat (partial operand-rows input-id fragment use-path element-id)) items) tail))))
+     (into (into [owner input] (mapcat (partial operand-rows name->id input-id fragment use-path element-id)) items) tail))))
 
 
 (def ^:private reference-types-by-id
@@ -98,7 +107,7 @@
 
 
 (defn- read-operand
-  [by-field membership]
+  [names by-field membership]
   (let [row (get by-field (:slot-id membership))
         item {:id (:id row) :position (:position membership)}]
     (case (:expression-kind row)
@@ -107,6 +116,10 @@
                           (positions/occurrence-policy row))
       "ref" (cond-> (assoc item :kind :ref :fn-id (:ref-fn-id row))
               (:type-override-fn-id row) (assoc :type (or (reference-types-by-id (:type-override-fn-id row))
+                                                          (some (fn [[label fk]]
+                                                                  (when (and (qualified-keyword? label) (= fk (:type-override-fn-id row))
+                                                                             (= fk (reference-type-id names label)))
+                                                                    label)) names)
                                                           (reject! :unsupported-list-reference-type))))
       (reject! :missing-list-operand))))
 
@@ -121,7 +134,7 @@
    (let [members (sort-by :position (filter #(= :fn-slot (:kind %)) records))
          bindings (filter #(= :input-binding (:kind %)) records)
          by-field (into {} (map (juxt (comp first :target-path) identity)) bindings)
-         result (assoc (dissoc origin :items) :items (mapv (partial read-operand by-field) (butlast members)))
+         result (assoc (dissoc origin :items) :items (mapv (partial read-operand name->id by-field) (butlast members)))
          order #(sort-by (juxt :kind (comp str :id)) %)]
      (when-not (migration/same-edn? (order records) (order (materialize result field name->id use-path)))
        (reject! :list-declaration-mismatch))
@@ -279,6 +292,31 @@
     (assoc (builder/link-fragments fragments) :fragments fragments)))
 
 
+(def concat-operand (ids/fn-id "core.collections" :concat-operand))
+
+
+(defn expand-public-operands
+  "Optional HTML inputs feed concat through a native adapter. Its argument
+   keeps the projection and policy, under a deterministic child address."
+  [records owner contract]
+  (let [ports (into #{} (keep (fn [{:keys [id name type required]}]
+                                (when (and (= :any type) (false? required)
+                                           (= id (migration/derived-id :public-html-field (ids/slot-id owner name))))
+                                  id))) (:fields contract))]
+    (if (empty? ports)
+      records
+      (into []
+            (mapcat (fn [{:keys [id fn-id expression-kind projection-path scope-path] :as row}]
+                      (if (and (= owner fn-id) (= "projection" expression-kind) (= 1 (count scope-path))
+                               (= 1 (count projection-path)) (contains? ports (first projection-path)))
+                        [(-> row (dissoc :projection-path :projection-scope-path)
+                             (assoc :expression-kind "ref" :ref-fn-id concat-operand))
+                         (assoc row :id (migration/derived-id :public-html-operand id)
+                                :scope-path (conj scope-path id) :target-path [(ids/slot-id concat-operand :value)])]
+                        [row])))
+            records))))
+
+
 (defn retarget-edge
   "Move only the outer reference of a single migrated constructor.
    Operands and the constructor receipt retain their original identities."
@@ -317,7 +355,7 @@
         (reject! :positional-list-field-mismatch))
       (assoc (recover-chain (mapv :owner-id fragments) original-target descriptor names records)
              :field descriptor
-             :records (cond-> records archive (retarget-edge fn-id (:binding-id origin) original-target target))))))
+             :records (cond-> (expand-public-operands records fn-id contract) archive (retarget-edge fn-id (:binding-id origin) original-target target))))))
 
 
 (defn- use-records

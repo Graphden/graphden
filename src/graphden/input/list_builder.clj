@@ -168,7 +168,7 @@
           (fn [position {:keys [id kind value fn-id source-id] :as item}]
             (when-not (and (= position (:position item))
                            (if resolved-identity? (uuid? id) (= id (ids/binding-list-item-id binding-id position)))
-                           (or (not (contains? item :type)) (and (= :ref kind) (format/list-reference-types (:type item))))
+                           (or (not (contains? item :type)) (and (= :ref kind) (or (format/list-reference-types (:type item)) (qualified-keyword? (:type item)))))
                            (case kind
                              :projection (and (positions/valid-policy? (positions/occurrence-policy item)) (uuid? owner-id) (uuid? source-id) (nil? fn-id) (not (contains? item :value)))
                              :ref (and (uuid? fn-id) (not (contains? item :value)))

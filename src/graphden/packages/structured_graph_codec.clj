@@ -130,7 +130,7 @@
         input (into {} (map (fn [{:keys [name] :as field}]
                               (let [usage (uses [(:id field)])]
                                 [name (cond-> (select-keys field [:type :description :required :default])
-                                        (or (and (not (:archive usage)) (seq (:type-names usage)))
+                                        (or (and (not (:archive usage)) (:nominal? usage))
                                             (and usage (= :sequence (:type field)) (not= [:list :any] (get-in usage [:field :type]))))
                                         (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
     (when-not (and (vector? parent-ids) (seq parent-ids) (= (count parent-ids) (count (set parent-ids)))
@@ -174,6 +174,26 @@
             (map binding-record (concat (by-owner builder) operands)))))
 
 
+(defn- recover-operands
+  "Reconstruct projections only when the adapter and its argument replay
+   exactly. A regular reference to the same native function stays a ref."
+  [{:keys [owner contract bindings]} records]
+  (let [children (into {}
+                       (keep (fn [{:keys [id fn-id ref-fn-id]}]
+                               (when (and (= owner fn-id) (= lists/concat-operand ref-fn-id))
+                                 (when-let [child (bindings (migration/derived-id :public-html-operand id))]
+                                   [id (binding-record child)])))) records)
+        original (mapv (fn [{:keys [id scope-path target-path] :as row}]
+                         (if-let [child (children id)]
+                           (assoc child :id id :scope-path scope-path :target-path target-path)
+                           row)) records)
+        installed (into records (vals children))
+        order #(sort-by (juxt :kind :id) %)]
+    (when-not (migration/same-edn? (order installed) (order (lists/expand-public-operands original owner contract)))
+      (reject! :list-declaration-mismatch))
+    [original installed]))
+
+
 (defn- list-chain
   "Each continuation belongs to an ancestor in the same single-parent
    lineage. Replaying all rows proves the tail addresses and any seal."
@@ -188,9 +208,9 @@
                              (let [receipt (get-in fns [(:ref-fn-id entry) :constraint])]
                                (and (vector? receipt) (= 8 (count receipt))))) edges))
       (reject! :unsupported-export-list))
-    (let [records (vec (mapcat (partial list-rows ctx) edges))
+    (let [[records installed] (recover-operands ctx (vec (mapcat (partial list-rows ctx) edges)))
           chain (lists/recover-chain contributors target field type-names records)]
-      (assoc chain :records records))))
+      (assoc chain :records installed))))
 
 
 (defn- migrated-target?
@@ -225,14 +245,23 @@
                                    (or migrated? (= :sequence (:type local-declaration)) (= list-type (:type local-declaration))))
                       (reject! :unsupported-export-list))
                     (qualified-name ctx element-id))
-          type-names (if nominal {nominal element-id} {})
+          type-names (into (if nominal {nominal element-id} {})
+                           (keep (fn [{:keys [type-override-fn-id]}]
+                                   (when (and type-override-fn-id (get-in ctx [:fns type-override-fn-id :namespace-id]))
+                                     (let [node (descriptor/resolve-descriptor ctx type-override-fn-id)]
+                                       (when (or (types/contains-secret? (:type node))
+                                                 (types/contains-hide-result-marker? (:type node))
+                                                 (get-in ctx [:fns type-override-fn-id :input-type-fn-id]))
+                                         (reject! :unsupported-list-reference-type))
+                                       [(qualified-name ctx type-override-fn-id) type-override-fn-id]))))
+                           (get-in ctx [:by-owner builder-id]))
           field {:type (if nominal [:list nominal] list-type) :type-id return-id}
           original (cond-> edge migrated? (assoc :target-path [target-id]))
           chain (list-chain ctx original target-id field type-names)
           fragment (peek (:fragments chain))
           refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :fn-id (:items fragment)))
           labels (into {} (map (fn [id] [id (keyword (:name (fields id)))])) (keep :source-id (:items fragment)))]
-      {:archive (when migrated? {:slot target-id :field field})
+      {:nominal? nominal-element? :archive (when migrated? {:slot target-id :field field})
        :records (cond-> (:records chain) migrated? (lists/retarget-edge owner id target-id active))
        :history (pop (:fragments chain)) :field field :type-names type-names
        :form (builder/emit-fragment fragment refs labels) :refs refs})))
@@ -256,13 +285,14 @@
 (defn- verify-lists!
   "Module syntax infers a new list identity. The installed receipt also
    records the original edge UUID and the rich list type erased by its FK."
-  [uses parsed]
+  [uses parsed contract]
   (when-not (= (set (keys uses)) (set (keys (:list-builders parsed))))
     (reject! :export-list-drift))
   (doseq [[path {:keys [records field type-names archive]}] uses]
     (let [fragments (get-in parsed [:list-builders path :fragments])
           {:keys [binding-id owner-id]} (peek fragments)
-          regenerated (cond-> (lists/materialize-chain fragments field type-names)
+          generated (lists/materialize-chain fragments field type-names)
+          regenerated (cond-> (lists/expand-public-operands generated owner-id contract)
                         archive (lists/retarget-edge owner-id binding-id (:slot archive) (first path)))
           ordered #(sort-by (juxt :kind :id) %)]
       (when-not (migration/same-edn? (ordered records) (ordered regenerated))
@@ -642,7 +672,7 @@
     (when-not (migration/same-edn? source emitted) (reject! :export-source-drift))
     (when-not (migration/same-edn? (:binding-domains context) (:binding-domains actual))
       (reject! :export-binding-drift))
-    (verify-lists! uses actual)
+    (verify-lists! uses actual (:contract context))
     (let [records (filterv #(and (= :input-binding (:kind %)) (= (:fn-id context) (:fn-id %))) (:records parsed))]
       (same-bindings! owned records)
       records)))

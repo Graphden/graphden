@@ -153,7 +153,7 @@
 (defn typed-list-reference?
   [form]
   (and (vector? form) (= 3 (count form)) (= :ref (first form)) (keyword? (second form))
-       (map? (peek form)) (= #{:type} (set (keys (peek form)))) (list-reference-types (:type (peek form)))))
+       (map? (peek form)) (= #{:type} (set (keys (peek form)))) (or (list-reference-types (:type (peek form))) (qualified-keyword? (:type (peek form))))))
 
 
 (defn- list-origin?

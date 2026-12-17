@@ -675,6 +675,28 @@
       (is (= [consumer] (mapv :fn-id (:definitions private))))
       (is (= #{source} (set (keys (:private-definitions private)))))
       (is (= records (:records private))))
+    (let [branch (fn [n] {:name n :parent :root :input input})
+          join {:name :join :parents [:left :right] :input input}
+          diamond (assoc module :fns [join (branch :right) (branch :left)])
+          parents (fn [m] (some #(when (= "join" (:name %)) (:parent-ids %)) (:records (parse m))))]
+      (is (= (mapv #(ids/fn-id module-path %) [:left :right]) (parents diamond)))
+      (doseq [bad [[:left :left] [:left :join] [:unknown :right] [] :left]]
+        (is (thrown? clojure.lang.ExceptionInfo (parents (assoc-in diamond [:fns 0 :parents] bad)))))
+      (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in diamond [:fns 0 :parent] :root)))))
+    (let [signature {:name :lookup :input {:value :text} :return-type :text}
+          schema {:name :profile :type {:label :text}}
+          child {:name :view :parent :lookup :input (assoc-in input [:value :description] nil) :bind {:value [:value "Ada"]}}
+          mixed (assoc module :fns [child schema signature])
+          result (parse mixed)
+          id #(ids/fn-id module-path %)
+          owners (into {} (map (juxt :id identity)) (filter #(= :fn (:kind %)) (:records result)))]
+      (is (= [(id :lookup)] (:parent-ids (owners (id :view)))))
+      (is (= module-id (:namespace-id (owners (id :profile)))))
+      (is (nil? (:input-type-fn-id (owners (id :profile)))))
+      (is (uuid? (:input-type-fn-id (owners (id :lookup)))))
+      (doseq [invalid [(assoc schema :args {}) (assoc schema :parent :root)
+                       (assoc schema :bind {}) (assoc signature :args {})]]
+        (is (thrown? clojure.lang.ExceptionInfo (parse (assoc module :fns [invalid]))))))
     (is (= [root] (get-in rows [source :parent-ids])))
     (is (= 2 (count (filter #(= :fn-slot (:kind %)) records))))
     (doseq [changed [(assoc-in module [:fns 0 :input :value :type] :int)

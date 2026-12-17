@@ -9,9 +9,11 @@
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
     [graphden.input.rows :as rows]
+    [graphden.input.source-context :as source-context]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as records]
+    [graphden.packages.records.types :as types]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.types.field-receipt :as receipt]))
 
@@ -127,11 +129,11 @@
 (defn- inherited-origin
   "Locate the ancestor that introduced the membership. Descendants copy
    that first identity even when several generations share the same slot."
-  [base lineage {:keys [id fn-id slot-id]}]
+  [dependencies base lineage {:keys [id fn-id slot-id]}]
   (or (some (fn [ancestor]
               (let [original (ids/fn-slot-id ancestor slot-id)]
                 (when (= id (migration/derived-id :membership base original)) original)))
-            lineage)
+            (concat lineage (keep #(get-in dependencies [:fns % :input-type-fn-id]) lineage)))
       (when (= id (ids/fn-slot-id fn-id slot-id)) id)
       (reject! :unknown-derived-membership)))
 
@@ -142,7 +144,7 @@
         extra (map-indexed (fn [position field] {:slot-id (:id field) :position position}) aliases)]
     (mapv (fn [{:keys [slot-id] :as member}]
             (let [origin (if (:id member)
-                           (inherited-origin base lineage member)
+                           (inherited-origin dependencies base lineage member)
                            (ids/fn-slot-id (:id owner) slot-id))
                   row (assoc (select-keys member [:slot-id :position :input-default]) :id origin)]
               (assoc (migration/input-membership-record owner row) :kind :fn-slot)))
@@ -166,13 +168,27 @@
       record)))
 
 
+(defn- parent-labels
+  [{:keys [parent parents] :as source}]
+  (cond
+    (contains? source :parent)
+    (if (and (keyword? parent) (not (contains? source :parents))) [parent] (reject! :invalid-derived-parent))
+
+    (contains? source :parents)
+    (if (and (vector? parents) (seq parents) (every? keyword? parents)) parents (reject! :invalid-derived-parent))
+
+    :else []))
+
+
 (defn- derived-context
-  [dependencies namespace-id names {module-ns :namespace :keys [name parent input description expects-effects lambda-params] :as source}]
+  [dependencies namespace-id names {module-ns :namespace :keys [name input description expects-effects lambda-params return-type] :as source}]
   (let [id (ids/fn-id module-ns name)
-        base (names parent)
+        parent-ids (mapv names (parent-labels source))
+        base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :input :bind :expects-effects :lambda-params :branch-local?} (keys source))
-                   (simple-keyword? name) (keyword? parent) (uuid? base-input)
+    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :input :bind :expects-effects :lambda-params :branch-local?} (keys source))
+                   (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
+                   (or (not (contains? source :return-type)) (keyword? return-type))
                    (map? input) (every? simple-keyword? (keys input))
                    (or (not (contains? source :expects-effects)) (and (set? expects-effects) (every? simple-keyword? expects-effects)))
                    (or (not (contains? source :lambda-params)) (and (vector? lambda-params) (every? simple-keyword? lambda-params)))
@@ -182,7 +198,7 @@
       (reject! :unsupported-derived-declaration))
     (let [inherited (descriptor/resolve-contract dependencies base)
           aliases (alias-fields dependencies id source inherited)
-          owner (assoc (records/composed-declaration-record source [base] nil) :namespace-id namespace-id)
+          owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
           members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
           record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
           callable (assoc owner :input-type-fn-id (:id record))
@@ -194,6 +210,14 @@
                          (update :fields into (map (juxt :id identity) aliases))) id)
           contract (update contract :fields #(mapv (partial constructor-input source) %))
           declared (into {} (map (fn [field] [(:name field) (select-keys field [:type :description :required :default])])) (:fields contract))]
+      ;; A diamond must give the child the same membership origins and
+      ;; field types through every path. Occupancy is checked separately.
+      (doseq [other (rest parent-ids)]
+        (let [other-input (get-in dependencies [:fns other :input-type-fn-id])
+              rows (derived-members dependencies owner other (get-in dependencies [:members other-input]) aliases)]
+          (when-not (and (uuid? other-input) (= (set members) (set rows))
+                         (migration/same-edn? record (inherited-input owner (get-in dependencies [:fns other-input :constraint]) rows)))
+            (reject! :incompatible-derived-parents))))
       (when-not (and (migration/same-edn? declared input)
                      (= (count declared) (count (:fields contract)) (count members))
                      (not (get-in dependencies [:fns (:id record)])))
@@ -214,14 +238,38 @@
        :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases))})))
 
 
+(defn- declaration-context
+  "Build type and native rows without evaluating implementations. Only
+   type declarations can enter the general record parser."
+  [dependencies namespace-id names {module-ns :namespace :as source}]
+  (let [id (ids/fn-id module-ns (:name source))
+        definition (dissoc source :namespace)
+        types (select-keys source [:type :refine :list :union :map :tuple :variant :marker :fn-type])
+        resolve-owner (fn [rows]
+                        (mapv #(if (= id (:id %)) (assoc % :namespace-id namespace-id) %) rows))]
+    (when (get-in dependencies [:fns id]) (reject! :duplicate-derived-name))
+    (cond
+      (and (= 1 (count types)) (first (vals types))
+           (every? (into #{:namespace :name :description} (keys types)) (keys source)))
+      {:fn-id id :origin-ledger {} :name->id names
+       :declaration-records (resolve-owner (records/parse-fn-def source names))}
+
+      (native/module? {:namespace module-ns :input-format 2 :fns [definition]})
+      (let [rows (records/base-declaration-records source (native/abi-fields source) names)]
+        (update (source-context/declaration-context (source-context/environment {:name->id names}) source rows [])
+                :declaration-records resolve-owner))
+
+      :else (reject! :unsupported-derived-declaration))))
+
+
 (defn- attach-input
-  [dependencies {:keys [input-type-id declaration-records]}]
+  [dependencies {:keys [declaration-records]}]
   (let [groups (group-by :kind declaration-records)
         add (fn [by-id records] (into by-id (map (juxt :id identity)) records))]
     (-> dependencies
         (update :fns add (:fn groups))
         (update :fields add (:slot groups))
-        (assoc-in [:members input-type-id] (:fn-slot groups)))))
+        (update :members merge (group-by :fn-id (:fn-slot groups))))))
 
 
 (defn- derived-contexts
@@ -231,14 +279,19 @@
   (let [local (into {} (map (fn [{:keys [name]}] [name (ids/fn-id module-ns name)])) definitions)
         by-id (into {} (map (fn [d] [(local (:name d)) (assoc d :namespace module-ns)])) definitions)
         targets (merge names local)
-        children (group-by #(targets (:parent (by-id %))) (keys by-id))
-        roots (into [] (remove #(contains? by-id (targets (:parent (by-id %))))) (keys by-id))]
+        parents (update-vals by-id #(into #{} (comp (map targets) (filter by-id)) (parent-labels %)))
+        children (reduce-kv (fn [index id deps] (reduce #(update %1 %2 conj id) index deps)) {} parents)
+        roots (into [] (filter #(empty? (parents %))) (keys by-id))]
     (loop [pending roots graph dependencies contexts {}]
       (if-let [id (peek pending)]
         (let [source (by-id id)
-              parent (:parent source)
-              ctx (derived-context graph namespace-id (assoc names parent (targets parent)) source)]
-          (recur (into (pop pending) (children id)) (attach-input graph ctx) (assoc contexts id ctx)))
+              labels (parent-labels source)
+              ctx (if (seq labels)
+                    (derived-context graph namespace-id (merge names (select-keys targets labels)) source)
+                    (declaration-context graph namespace-id targets source))
+              ready (assoc contexts id ctx)
+              unlocked (filter #(every? ready (parents %)) (children id))]
+          (recur (into (pop pending) unlocked) (attach-input graph ctx) ready))
         (do
           (when-not (= (count contexts) (count definitions)) (reject! :cyclic-derived-parent))
           {:contexts contexts :graph graph})))))
@@ -252,7 +305,7 @@
 
 
 (defn parse-derived
-  "Read fresh single-parent compositions against authorized dependencies.
+  "Read types, native signatures and compositions with a shared input layout.
    The caller provides resolved parent and reference names. All local names
    are derived from the module, including forward references. No prior rows
    of this module are required. Only :definitions are public. Private

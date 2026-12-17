@@ -169,7 +169,7 @@
         private-ids (into owners (map #(:id (migration/input-type-record {:id %}))) owners)
         refs (into {} (remove (comp owners val)) names)
         local (into (set (map :name definitions)) (map #(keyword ns-name (name (:name %)))) definitions)
-        parents (into #{} (comp (map :parent) (remove local)
+        parents (into #{} (comp (mapcat #(or (:parents %) (when-let [parent (:parent %)] [parent]))) (remove local)
                                 (map #(or (refs %) (reject! :external-parent-required)))) definitions)
         deps (reduce (partial merge-with merge) {} (map dependency-for parents))]
     (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))

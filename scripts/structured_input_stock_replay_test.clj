@@ -22,6 +22,7 @@
                   :binding [edge literal] :binding-list-item [item]}
         check #(#'replay/proposal (#'replay/original-index %) {ns-id "demo"} identity captured)]
     (is (= root (:proposed (check original))))
+    (is (= [{:id child :body child}] (:generated (check original))))
     (doseq [changed [(assoc-in original [:binding 1 :value] {:key nil})
                      (assoc-in original [:binding-list-item 0 :position] 1)
                      (assoc-in original [:fn 0 :parent-ids] [])

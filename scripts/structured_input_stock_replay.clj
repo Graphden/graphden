@@ -9,7 +9,9 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.util.ns-path :as ns-path]
-    [structured-input-dry-run :as dry]))
+    [structured-input-cst :as cst]
+    [structured-input-dry-run :as dry]
+    [structured-input-inventory :as inventory]))
 
 
 (defn- reject!
@@ -67,11 +69,11 @@
       (let [refs (into #{} (comp (keep :ref-fn-id) (filter lifted) (remove seen)) batch)]
         (when (some #(empty? (lifted %)) refs) (reject! :missing-inline-owner))
         (recur (into (pop pending) (map lifted) refs) (into seen refs) (into result batch)))
-      (assoc group :rows result))))
+      (assoc group :rows result :lifted-ids (vec (sort seen))))))
 
 
 (defn- proposal
-  [installed paths read-body {:keys [source rows]}]
+  [installed paths read-body {:keys [source rows lifted-ids]}]
   (let [qualified [(:namespace source) (:name source)]
         id (apply ids/fn-id qualified)
         entry {:id id :definition qualified :file (:source-file source)}]
@@ -80,7 +82,8 @@
             owners (keys (:functions authored))]
         (if (and (contains? (:functions authored) id)
                  (every? #(migration/same-edn? (declaration authored nil %) (declaration installed paths %)) owners))
-          (assoc entry :proposed (read-body id))
+          (cond-> (assoc entry :proposed (read-body id))
+            (seq lifted-ids) (assoc :generated (mapv (fn [child] {:id child :body (read-body child)}) lifted-ids)))
           (assoc entry :code :original-declaration-drift)))
       (catch clojure.lang.ExceptionInfo e
         (assoc entry :code (or (:code (ex-data e)) :unsupported-installed-body))))))
@@ -101,6 +104,40 @@
     results))
 
 
+(defn- preview
+  [roots by-file [repository path checksum]]
+  (let [location {:repository repository :path path}
+        entries (by-file [repository path])
+        text (dry/checked-text (roots repository) path checksum)]
+    (try
+      (let [patch (cst/preview-installed-module text entries)
+            target (:text (cst/apply-text patch text))]
+        (when-not (= :already-applied (:status (cst/apply-text patch target)))
+          (reject! :unstable-preview))
+        (assoc location :status (if (= text target) :unchanged :preview) :patch patch
+               :generated (vec (distinct (mapcat :generated entries)))))
+      (catch clojure.lang.ExceptionInfo error
+        (assoc location :status :blocked
+               :reason (or (:reason (ex-data error)) (:code (ex-data error)) :unsupported-source))))))
+
+
+(defn- previews
+  [repositories pinned names declarations]
+  (let [roots (into {} (map (juxt :label :root)) repositories)
+        files (for [{:keys [label source-identity packages]} (:repositories pinned)
+                    package packages :when (names (:name package))
+                    path (:listed package)]
+                [label path (get-in source-identity [:file-checksums path])])
+        by-path (group-by second files)
+        address (fn [{:keys [file]}]
+                  (let [[match & others] (by-path file)]
+                    (when (or (nil? match) (seq others)) (reject! :ambiguous-source-path))
+                    (subvec match 0 2)))
+        results (mapv (partial preview roots (group-by address declarations)) files)]
+    (when-not (= pinned (inventory/inventory repositories)) (reject! :source-drift))
+    results))
+
+
 (defn plan
   "Derive both the verified V2 catalog and the original rows from the same
    approved snapshot. Keep every rejection in the result. No files change."
@@ -110,9 +147,11 @@
         uninstalled (remove names (keys packages))]
     (when-not (and (= (count names) (count package-names)) (every? packages names))
       (reject! :source-package-mismatch))
-    (let [{:keys [receipt]} (stock/prepare-installation source admission)]
+    (let [{:keys [receipt]} (stock/prepare-installation source admission)
+          declarations (candidates source (:catalog receipt) (mapcat packages package-names))]
       {:uninstalled-packages (vec (sort uninstalled))
        :source-identities (mapv #(select-keys % [:label :source-identity]) (:repositories pinned))
        :source-fingerprint (:source-fingerprint admission)
        :installation-digest (stock/installation-digest receipt)
-       :declarations (candidates source (:catalog receipt) (mapcat packages package-names))})))
+       :declarations declarations
+       :previews (previews repositories pinned names declarations)})))

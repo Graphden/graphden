@@ -85,7 +85,8 @@
   [:type :refine :list :map :tuple :union :variant :fn-type :marker])
 
 
-(defn- definition-kind
+(defn definition-kind
+  "Syntactic role of a top-level package declaration."
   [definition]
   (cond
     (contains? definition :parents) :multiple-parent

@@ -36,7 +36,8 @@
     (str/join (map #(format "%02x" (bit-and % 255)) digest))))
 
 
-(defn- checked-text
+(defn checked-text
+  "Read the exact UTF-8 bytes of a file listed in a trusted inventory."
   [root path checksum]
   (let [source-bytes (Files/readAllBytes (fs/path root path))]
     (when-not (= checksum (sha256 source-bytes))

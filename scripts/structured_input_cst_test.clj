@@ -1313,5 +1313,27 @@
     (is (= :whole-module-proof-required (reason #(cst/preview-installed-module source (assoc-in entries [0 :code] :drift)))))))
 
 
+(deftest installed-preview-distinguishes-native-defaults-from-literal-values
+  (let [record {:name :profile :type {:key :text}}
+        native {:name :base :args {:x {:type :text :required false :value nil}} :return-type :text}
+        child {:name :child :parent :base :args {:x {:value "Ada"}}}
+        module {:namespace "demo" :fns [record native child]}
+        entries [{:definition ["demo" :child] :proposed {:namespace "demo" :name :child :input {} :bind {:x [:value "Ada"]}}}]
+        preview #(cst/preview-installed-module (pr-str %) entries)
+        [declaration root bound] (:fns (edn/read-string (:target-text (preview module))))]
+    (is (= declaration record))
+    (is (= {:x {:type :text :required false :default nil}} (:input root)))
+    (is (= {:x [:value "Ada"]} (:bind bound)))
+    (is (= :unsupported-native-input (reason #(preview (assoc-in module [:fns 1 :args :x :default] "other")))))))
+
+
+(deftest installed-native-module-is-already-applied
+  (let [source (pr-str {:input-format 2 :namespace "demo" :fns [{:name :native :input {} :return-type :text}]})
+        plan (cst/preview-installed-module source [])]
+    (is (empty? (:edits plan)))
+    (is (= {:status :already-applied :text source} (cst/apply-text plan source)))
+    (is (= :whole-module-proof-required (reason #(cst/preview-installed-module source [{:code :missing}]))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

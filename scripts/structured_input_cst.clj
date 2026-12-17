@@ -1475,7 +1475,42 @@
       [(node-edit source starts target #(str ":input " text indent %))])))
 
 
-(defn preview-installed-module
+(defn- native-preview
+  [source starts loc module-ns {:keys [args] :as original}]
+  (let [fallback? #(and (map? %) (contains? % :value))
+        fields (update-vals (or args {}) #(if (fallback? %) (assoc (dissoc % :value) :default (:value %)) %))
+        proposed (assoc (dissoc original :args) :input fields)]
+    (when-not (and (native/module? {:namespace module-ns :input-format 2 :fns [proposed]})
+                   (migration/same-edn? (or args {}) (native/abi-fields proposed)))
+      (refuse :unsupported-native-input {}))
+    {:target proposed
+     :edits (if-let [key (key-loc loc :args)]
+              (into [(node-edit source starts key (constantly ":input"))]
+                    (for [[field spec] args :when (fallback? spec)]
+                      (node-edit source starts (key-loc (value-at loc [:args field]) :value) (constantly ":default"))))
+              [(node-edit source starts (z/down loc) #(str ":input {} " %))])}))
+
+
+(defn- installed-preview
+  [source starts definitions module-ns proposals original]
+  (let [label (:name original)
+        loc (definitions label)
+        body (proposals [module-ns label])]
+    (case (inventory/definition-kind original)
+      (:single-parent :multiple-parent)
+      (do
+        (when-not (and (= label (:name body)) (= module-ns (:namespace body))
+                       (map? (:input body)) (map? (:bind body)))
+          (refuse :whole-module-proof-required {}))
+        {:target (merge (dissoc original :args) (select-keys body [:input :bind :configure]))
+         :edits (installed-input-edits source starts loc body)})
+      :base-declaration (native-preview source starts loc module-ns original)
+      (if (contains? original :args)
+        (refuse :unsupported-type-input {})
+        {:target original :edits []}))))
+
+
+(defn- preview-legacy-module
   "Splice only the input surface of a complete set of recovered compositions.
    Keep the original declarations and parent spelling. This preview carries
    no source-equivalence verdict and cannot authorize publication."
@@ -1485,22 +1520,26 @@
         definitions (module-definitions source module-ns)
         proposals (into {} (map (juxt :definition :proposed)) declarations)
         starts (line-starts source)
-        bodies (mapv #(proposals [module-ns (:name %)]) fns)]
-    (when-not (and (seq fns) (= (count fns) (count proposals) (count declarations))
-                   (not-any? :code declarations)
-                   (every? (fn [[original body]]
-                             (and (or (:parent original) (:parents original))
-                                  (= (:name original) (:name body)) (= module-ns (:namespace body))
-                                  (map? (:input body)) (map? (:bind body))
-                                  (not-any? #(contains? original %) [:input :bind :configure])))
-                           (map vector fns bodies)))
+        composed (filter #(or (:parent %) (:parents %)) fns)]
+    (when-not (and (seq fns) (= (count composed) (count proposals) (count declarations))
+                   (not-any? :code declarations))
       (refuse :whole-module-proof-required {}))
-    (let [edits (into [(module-header-edit source starts module)]
-                      (mapcat #(installed-input-edits source starts (definitions (:name %)) %)) bodies)
+    (let [entries (mapv (partial installed-preview source starts definitions module-ns proposals) fns)
+          edits (into [(module-header-edit source starts module)] (mapcat :edits) entries)
           result (patch source module-ns edits)
-          emitted (inventory/read-edn "<stock target>" (:target-text result))
-          expected (mapv #(merge (dissoc %1 :args) (select-keys %2 [:input :bind :configure])) fns bodies)]
+          emitted (inventory/read-edn "<stock target>" (:target-text result))]
       (format/require-v2! emitted)
-      (when-not (migration/same-edn? (assoc module :input-format 2 :fns expected) emitted)
+      (when-not (migration/same-edn? (assoc module :input-format 2 :fns (mapv :target entries)) emitted)
         (refuse :planner-ledger-mismatch {}))
       result)))
+
+
+(defn preview-installed-module
+  "Recognize already converted native modules without rewriting their bytes."
+  [source declarations]
+  (let [module (inventory/read-edn "<stock source>" source)]
+    (if (native/module? module)
+      (do
+        (when (seq declarations) (refuse :whole-module-proof-required {}))
+        (patch source (:namespace module) []))
+      (preview-legacy-module source declarations))))

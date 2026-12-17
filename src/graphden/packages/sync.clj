@@ -29,8 +29,10 @@
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.registry.interface :as registry]
+    [graphden.executor.source-contract :as source-contract]
     [graphden.input.access :as input-access]
     [graphden.input.format :as input-format]
+    [graphden.input.migration :as migration]
     [graphden.input.stored-rule-aliases :as rule-aliases]
     [graphden.packages.arithmetic-input :as arithmetic]
     [graphden.packages.loader :as pkg]
@@ -39,11 +41,13 @@
     [graphden.packages.records :as records]
     [graphden.packages.records.parse :as records-parse]
     [graphden.packages.records.slot-resolution :as slot-res]
+    [graphden.packages.records.types :as record-types]
     [graphden.packages.structured-bundle :as structured-bundle]
     [graphden.packages.structured-types :as structured-types]
     [graphden.packages.type-declaration :as type-declaration]
     [graphden.packages.type-seed :as type-seed]
     [graphden.services.port-check :as port-check]
+    [graphden.storage.expected-source :as expected-source]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.postgres.graph-epoch :as epoch]
     [graphden.storage.protocol.config :as sp-config]
@@ -1340,6 +1344,28 @@
       (port-check/warn-on-collisions! expanded-fn-defs))))
 
 
+(defn- installed-declaration
+  "Account for generated inputs and recovered list returns in expected writer
+   rows. The list element must match the independent package annotation."
+  [installed returns names {:keys [id return-type-fn-id] :as row}]
+  (let [pinned (installed id)
+        input-id (migration/derived-id :input-type id)
+        result-id (:return-type-fn-id pinned)
+        descriptor (installed result-id)
+        declared (returns id)
+        [form element] (when (vector? declared) declared)]
+    (cond-> row
+      (and (= input-id (:input-type-fn-id pinned)) (contains? installed input-id))
+      (assoc :input-type-fn-id input-id)
+
+      (and (= (records/primitive-fn-id :sequence) return-type-fn-id)
+           (= :list form) (= 2 (count declared)) (keyword? element)
+           (uuid? (:element-fn-id descriptor))
+           (empty? (:parent-ids descriptor)) (nil? (:return-type-fn-id descriptor))
+           (= (:element-fn-id descriptor) (record-types/resolve-type-ref element names)))
+      (assoc :return-type-fn-id result-id))))
+
+
 (defn register-linked-types!
   "Install the static output of the strict offline sweep. The compiled
    signatures do not grant any checker cache hits or storage authority."
@@ -1348,6 +1374,24 @@
   (doseq [[id {:keys [input-types] label :name :as signature}] structured-signatures]
     (registry-core/record-rich-types-raw!
       id label (assoc (dissoc signature :input-types) :args input-types))))
+
+
+(defn check-offline-compositions!
+  "Check the offline source before packaging. Derive structural witnesses from
+   authored declarations and deterministic input IDs, never from live bodies."
+  [storage packages {:keys [stock-catalog] :as base-fns-info} skip-allowlist-gate?]
+  (let [{:keys [fn-defs extra-name->id extra-defs] :as input} (composition-input packages base-fns-info)]
+    (when (seq fn-defs)
+      (let [{:keys [records prepared]} (fn-core/prepare-compositions fn-defs extra-name->id extra-defs)
+            ns-ids (into {} (map (fn [[id path]] [path id])) (ns-path-index storage))
+            installed (into {} (map (juxt :id identity)) (:fn stock-catalog))
+            returns (into {} (map (juxt :fn-id :return-type)) fn-defs)
+            attach (partial installed-declaration installed returns extra-name->id)
+            graph (update (fn-core/expected-record-graph records ns-ids) :fns #(mapv attach %))
+            canonical (expected-source/canonical-graph storage graph)
+            fingerprints (when canonical (source-contract/fingerprints canonical))]
+        (check-compositions! storage (assoc input :prepared prepared) (with-meta {} {::fn-core/source-fingerprints fingerprints})
+                             {:skip-allowlist-gate? skip-allowlist-gate?})))))
 
 
 (defn sync-fn-entities-from-packages!

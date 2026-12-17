@@ -351,7 +351,7 @@
         base (sync/prepare-base-fns-from-packages! packages)
         before (:by-id @(registry/active-rich-types-atom))]
     (when-not (= package-names (mapv :name (:packages packages))) (reject! :source-package-mismatch))
-    (sync/check-installed-compositions! storage packages (assoc base :stock-catalog catalog) false)
+    (sync/check-offline-compositions! storage packages (assoc base :stock-catalog catalog) false)
     (verify-resources! pinned (set package-names))
     (let [compiled (apply dissoc (:by-id @(registry/active-rich-types-atom)) (keys before))
           signatures (update-vals compiled structured-types/project)]

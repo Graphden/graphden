@@ -293,6 +293,7 @@
         parents (if (:parent fd) [(:parent fd)] (:parents fd))]
     (-> #{}
         (into (mapcat #(walk-refs idx %)) parents)
+        (into (::input-references fd))
         (into (walk-refs idx (:args fd)))
         (into (walk-refs idx (:return-type fd)))
         (into (mapcat #(walk-refs idx (get fd %))) type-row-fields))))

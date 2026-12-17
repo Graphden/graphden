@@ -22,6 +22,8 @@
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.request :as request]
     [graphden.crud.types-api :as types-api]
+    [graphden.executor.context :as context]
+    [graphden.input.read-view :as input-view]
     [graphden.lint.core :as lint]
     [graphden.packages.owned :as owned]
     [graphden.storage.protocol.core :as sp]
@@ -113,12 +115,24 @@
     :else v))
 
 
+(defn- read-input-targets
+  "Read links only for visible composed owners, after the implementation
+   filter removed concealed parent edges. Keep UUIDs, never literal payloads."
+  [storage graph]
+  (let [owners (into #{} (comp (filter composed-row?) (filter :input-type-fn-id) (map :id)) (:fns graph))]
+    (when (seq owners)
+      (reduce (fn [targets {:keys [fn-id ref-fn-id resolver-fn-id type-override-fn-id]}]
+                (update targets fn-id (fnil into #{}) (remove nil? [ref-fn-id resolver-fn-id type-override-fn-id])))
+              {} (input-view/reference-bindings storage owners)))))
+
+
 (defn- graph-indexes
   "The per-fn groupings `fn-def-of` reads — built once per snapshot."
-  [{:keys [fns slots fn-slots bindings list-items]} ns-rows]
+  [{:keys [fns slots fn-slots bindings list-items] :as graph} ns-rows]
   (let [fn-by-id (into {} (map (juxt :id identity)) fns)
         ns-path (ns-paths ns-rows)]
     {:fn-by-id fn-by-id
+     :input-targets (::input-targets graph)
      :ns-path ns-path
      :ref (partial ref-kw fn-by-id ns-path)
      :slot-by-id (into {} (map (juxt :id identity)) slots)
@@ -132,7 +146,7 @@
    `:parents` / `:args` / `:return-type` / `:lambda-params` /
    `:expects-effects` / `:branch-local?`), every reference spelled as a
    namespace-qualified keyword."
-  [{:keys [ns-path ref slot-by-id items-by-binding bindings-by-fn fn-slots-by-fn]} row]
+  [{:keys [ns-path ref slot-by-id items-by-binding bindings-by-fn fn-slots-by-fn input-targets fn-by-id]} row]
   (let [slot-name (fn [slot-id] (some-> (get slot-by-id slot-id) :name keyword))
         bound (into {}
                     (keep (fn [b]
@@ -155,6 +169,11 @@
              :namespace (or (ns-path (:namespace-id row)) "")
              :parents (into [] (keep ref) (:parent-ids row))
              :args args}
+      (:input-type-fn-id row)
+      (assoc ::lint/input-references
+             (into #{} (comp (keep fn-by-id) (filter composed-row?)
+                             (map (fn [target] [(or (ns-path (:namespace-id target)) "") (fn-name-kw target)])))
+                   (get input-targets (:id row))))
       (:return-type-fn-id row) (assoc :return-type (ref (:return-type-fn-id row)))
       (some? (:lambda-params row)) (assoc :lambda-params (:lambda-params row))
       (some? (:expects-effects row)) (assoc :expects-effects (:expects-effects row))
@@ -308,11 +327,12 @@
   (let [ix (graph-indexes graph (:ns-rows prev))
         key-of lint/fn-key
         old-keys (into {} (map (fn [[id fd]] [id (key-of fd)])) (:fn-defs prev))
+        ids-by-key (group-by old-keys (keys old-keys))
         refs-of (lint/referrers (:refs (:lint-state prev)))
         moved-keys (into #{} (keep old-keys) moved)
         rebuild (into moved
                       (comp (mapcat #(get refs-of %))
-                            (keep (fn [k] (some (fn [[id kk]] (when (= kk k) id)) old-keys))))
+                            (mapcat ids-by-key))
                       moved-keys)
         fn-by-id (:fn-by-id ix)
         fn-defs (reduce (fn [m id]
@@ -355,7 +375,11 @@
    scratch."
   [prev graph suppress]
   (let [rows (rows-by-fn graph)
-        moved (changed-fn-ids (:rows prev) rows)]
+        old-links (::input-targets (:graph prev))
+        new-links (::input-targets graph)
+        moved (into (changed-fn-ids (:rows prev) rows)
+                    (filter #(not= (get old-links %) (get new-links %)))
+                    (concat (keys old-links) (keys new-links)))]
     (when-not (non-composed-moved? (:rows prev) rows moved)
       (delta-state* prev graph suppress rows moved))))
 
@@ -384,6 +408,7 @@
         ;; about composition). The hidden set rides the memo key — one
         ;; org's members may hold different grants, and a shared entry
         ;; would thrash between their views on every read.
+        epoch (context/invalidation-epoch ctx)
         {graph :graph hidden :hidden} (entity-list/concealed-view
                                         (types-api/cached-or-load-graph ctx))
         k [(tctx/current-org) (vcore/current-branch-id storage) hidden]
@@ -395,9 +420,11 @@
         ;; invalidates nothing here).
         nss (read-ns-rows ctx)
         same-ns? (and prev (= (:ns-rows prev) nss))]
-    (if (and same-ns? (identical? (:graph prev) graph) (= (:suppress prev) suppress))
+    (if (and same-ns? (identical? (:snapshot prev) graph) (= (:epoch prev) epoch) (= (:suppress prev) suppress))
       (lint/warnings (:findings prev))
-      (let [entry (or (when same-ns? (delta-state prev graph suppress))
-                      (full-state graph nss suppress))]
-        (remember! k entry generation)
+      (let [linked (assoc graph ::input-targets (read-input-targets storage graph))
+            entry (or (when same-ns? (delta-state prev linked suppress))
+                      (full-state linked nss suppress))]
+        (when (= epoch (context/invalidation-epoch ctx))
+          (remember! k (assoc entry :snapshot graph :epoch epoch) generation))
         (lint/warnings (:findings entry))))))

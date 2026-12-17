@@ -80,3 +80,48 @@
       (finally (reset! entities/view-impl-filter nil)))
     (testing "the memo is keyed per concealed set — the unfiltered view is not served the filtered answer"
       (is (= [[(uid 31) (uid 32)]] (dup-ids ctx))))))
+
+
+(deftest structured-input-reachability-follows-visible-bindings-after-edits
+  (let [owner (uid 51)
+        target (uid 52)
+        epoch (atom 0)
+        reads (atom [])
+        links (atom [])
+        g (update (graph) :fns into
+                  [{:id owner :name "run" :namespace-id (uid 1) :parent-ids [assoc-id] :input-type-fn-id (uid 53)}
+                   {:id target :name "_helper" :namespace-id (uid 1) :parent-ids [assoc-id]}])
+        ctx (assoc (stub-ctx g) :invalidation-count epoch
+                   :storage #_{:clj-kondo/ignore [:missing-protocol-method]}
+                   (reify sp/StorageCRUD
+                     (query-entities [_ _ _] ns-rows)
+
+                     (query-entities [_ _ _ _] ns-rows)
+
+
+                     sp/StorageBoundedQuery
+
+                     (query-bounded-entities
+                       [_ table where _]
+                       (swap! reads conj [table where])
+                       @links)))
+        unused? #(boolean (some (fn [finding]
+                                  (and (= :unreferenced-private (:rule finding))
+                                       (= [target] (:fn-ids finding))))
+                                (lg/lint-branch ctx #{})))]
+    (is (unused?))
+    (is (unused?))
+    (is (= [[:input-binding {:fn-id [owner]}]] @reads))
+    (doseq [role [:ref-fn-id :resolver-fn-id :type-override-fn-id]]
+      (reset! links [{:fn-id owner :target-path [(uid 54) (uid 55)] role target}])
+      (swap! epoch inc)
+      (is (not (unused?)) (name role))
+      (reset! links [])
+      (swap! epoch inc)
+      (is (unused?)))
+    (let [before @reads]
+      (reset! entities/view-impl-filter #(entities/strip-impl-of % #{owner}))
+      (try
+        (is (unused?))
+        (is (= before @reads))
+        (finally (reset! entities/view-impl-filter nil))))))

@@ -405,6 +405,23 @@
     (is (not (check scopes [site (assoc first-read :type [:union :null [:list 'another]])])))))
 
 
+(deftest any-parameter-needs-an-independent-native-reader
+  (let [scope [(random-uuid) []]
+        abi (native-source "core.strings" :name '{:value a} [:union :null :text])
+        binder (variables/type-in-scope scope 'a)
+        site {:address [scope [(random-uuid)]] :type :any}
+        reader {:address [scope (get-in abi [:argument-paths :value])] :type binder}
+        check (fn [native subst field]
+                (#'ir/checked-native-parameter? {:scopes {[] {:signature-source native}} :substitution subst}
+                                                {scope native} :any [site field]))]
+    (is (check abi {} reader))
+    (is (not (check abi {binder :text} reader)))
+    (is (not (check abi {} (assoc reader :type :text))))
+    (is (not (check abi {} (assoc reader :type 'unrelated))))
+    (is (not (check (assoc-in abi [:root-entry :return] 'a) {} reader)))
+    (is (not (check (assoc-in abi [:root-entry :args :second] 'a) {} reader)))))
+
+
 (deftest first-checks-its-closed-list-arm-after-an-eager-list-operation
   (let [owner (random-uuid) edge (random-uuid) target (random-uuid) scope [owner []] child [owner [edge]]
         list-type [:list :text] expected [:union :null list-type]

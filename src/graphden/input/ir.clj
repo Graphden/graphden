@@ -2962,17 +2962,29 @@
          (= {:parameters parameters :positional positional} original-parameters))))
 
 
+(defn- independent-any-reader?
+  [scopes [scope] type]
+  (let [entry (get-in scopes [scope :root-entry])]
+    (and (types/type-var? type)
+         (some (fn [[argument schema]]
+                 (and (= type (variables/type-in-scope scope schema))
+                      (= :any (generic/independent-argument-domain entry argument))))
+               (:args entry)))))
+
+
 (defn- checked-native-parameter?
   [analysis scopes parameter readers]
   (when (and (or (types/primitive? parameter) (types/list-type? parameter))
-             (not= :any parameter) (validatable-type? parameter)
+             (validatable-type? parameter)
              (some #(= parameter (:type %)) readers))
     (every?
       (fn [{:keys [address type]}]
         (or (= parameter type)
             (when-let [domain (generic/read-type analysis scopes address type)]
-              (and (contains? #{:any [:list :any] [:union :null [:list :any]]} domain)
-                   (types/subtype? parameter domain)))))
+              (if (= :any parameter)
+                (and (= :any domain) (independent-any-reader? scopes address type))
+                (and (contains? #{:any [:list :any] [:union :null [:list :any]]} domain)
+                     (types/subtype? parameter domain))))))
       readers)))
 
 

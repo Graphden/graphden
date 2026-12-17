@@ -7,8 +7,8 @@
     [graphden.input.list-read-domain :as domain]
     [graphden.input.source-mapped-captures :as mapped-captures]
     [graphden.input.source-mapped-reader :as mapped-reader]
-    [graphden.input.source-read-checks :as read-checks]
     [graphden.input.source-query-parameters :as query-parameters]
+    [graphden.input.source-read-checks :as read-checks]
     [graphden.input.source-restored-input :as restored]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
@@ -514,7 +514,14 @@
                  (and (every? by-address readers) (= :graph-callable (get-in bound [:reference :mode]))
                       (true? (get-in bound [:reference :capture-resolved?]))
                       (= (:expected-type original-bound) (:expected-type bound))
-                      (retained-callable-type? (:callable-type old) (:callable-type new) bound (get original-contracts from))
+                      (or (retained-callable-type? (:callable-type old) (:callable-type new) bound (get original-contracts from))
+                          (let [prior (:callable-type old)
+                                current (:callable-type new)]
+                            (and (types/fn-type? prior) (types/fn-type? current)
+                                 (= :any (types/fn-ret (:expected-type bound)))
+                                 (= current (assoc prior 2 (types/fn-ret current)))
+                                 (read-checks/retained-lookup-result? before after (ffirst from)
+                                                                      (types/fn-ret prior) (types/fn-ret current)))))
                       (= (:callable-type new) (get-in bound [:reference :callable-type]))
                       (= (dissoc old :external-captures :callable-type) (dissoc new :external-captures :callable-type))
                       (= (frequencies remaining) (frequencies (filter (set remaining) installed)))

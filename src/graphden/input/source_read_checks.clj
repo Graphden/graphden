@@ -236,6 +236,66 @@
                                         (validates? domain value))))))
 
 
+(defn- private-lookup-key?
+  [graph owner type]
+  (when (lookup-abi/jsonb-get-collection-type? type)
+    (let [key-type (types/map-key (first (filter types/map-type? (types/union-members type))))]
+      (and (= key-type (types/resolve (:substitution graph) key-type))
+           (some (fn [[path {:keys [signature-source]}]]
+                   (let [{:keys [root-entry argument-paths base-fn-id]} signature-source
+                         scope [owner path]]
+                     (when (and (= base-fn-id (:fn-id root-entry))
+                                (= #{} (:effects root-entry))
+                                (= key-type (variables/type-in-scope scope 'a)))
+                       (let [operand (lookup-abi/collection-argument root-entry 'a)
+                             reader (binding-at graph [scope (:path operand)])]
+                         (and (= :coll (:argument operand)) (= (:path operand) (:coll argument-paths))
+                              (= :projection (get-in reader [:reference :mode]))
+                              (= type (:dispatch-type reader)))))))
+                 (:scopes graph))))))
+
+
+(defn retained-lookup-result?
+  "A lookup used as a callback can get a different private key binder
+   when a second lookup supplies its input. Both must be checked native
+   projections with the same collection arms."
+  [before after owner prior current]
+  (and (private-lookup-key? before owner prior)
+       (private-lookup-key? after owner current)
+       (= (variables/canonical-value-binders prior) (variables/canonical-value-binders current))))
+
+
+(defn specialized-lookup-read?
+  [before after certificates {:keys [address expected-type] :as check} replacement]
+  (when (and replacement (field-read? check) (empty? (:additional-types check)))
+    (let [[[owner] _] address
+          old (binding-at before address)
+          new (binding-at after address)
+          required (:expected-type replacement)
+          dispatch (:dispatch-type old)
+          kept [:binding-id :origin-fn-id :expression :dispatch-type]
+          element (fn [t]
+                    (if (types/list-type? t) (second t)
+                        (some #(when (types/list-type? %) (second %)) (types/union-members t))))]
+      (and (= replacement (assoc check :expected-type required))
+           (uuid? (:binding-id old)) (= (select-keys old kept) (select-keys new kept))
+           (= expected-type (:expected-type old) (types/resolve (:substitution before) dispatch))
+           (= required (:expected-type new) (types/resolve (:substitution after) dispatch))
+           (case (get-in new [:reference :mode])
+             :projection
+             (and (= :projection (get-in old [:reference :mode]))
+                  (certificates (get-in new [:reference :source]))
+                  (= (get-in new [:reference :source]) (get-in old [:reference :source]))
+                  (= required (get-in new [:reference :actual-type]))
+                  (private-lookup-key? before owner expected-type)
+                  (= required (types/resolve {(variables/type-in-scope (first address) 'a) :any} expected-type)))
+             :value
+             (and (value-use before after address)
+                  (= (variables/canonical-value-binders expected-type) (variables/canonical-value-binders required))
+                  (retained-lookup-result? before after owner (element expected-type) (element required)))
+             false)))))
+
+
 (defn- installed-record-field?
   [snapshot after prefix original actual {:keys [address row configuration]}]
   (let [[[_ path] [slot & tail]] address

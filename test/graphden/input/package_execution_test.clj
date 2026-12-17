@@ -25,8 +25,10 @@
     [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.loader :as loader]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
+    [graphden.packages.records.slot-resolution :as slots]
     [graphden.packages.sync :as sync]
     [graphden.storage.postgres.codec :as codec]
     [graphden.storage.protocol.config :as storage-config]
@@ -1911,18 +1913,31 @@
       (is (= expected (legacy args) (canonical args))))))
 
 
+(defn- version-collections
+  "Reproduce the published :first/coll writer identity. Its nullable
+   declaration would otherwise select the nested :reverse/coll reader."
+  [names]
+  (mapv (fn [definition]
+          (if (= :first (:name definition))
+            (let [field (ids/slot-id (ids/fn-id "core.collections" :first) :coll)
+                  original (history/prior-declaration-type field (get-in definition [:args :coll :type]))]
+              (slots/with-original-binding-domain definition (assoc-in definition [:args :coll :type] original)))
+            definition))
+        (declarations "packages/core/collections/fns.edn" names)))
+
+
 (deftest branch-search-captures-the-identity-row-outside-its-item-callback
   (let [storage (declarations "packages/storage/versioned/fns.edn"
                               #{:_rv-resolved-version-for-eid :_rv-latest-version-on-branch :_rv-versions-grouped-by-bid
                                 :_rv-versions-for-this-eid :_rv-this-eid :_rv-extract-branch-id :_rv-versions-on-bid
                                 :_rv-versions-on-bid-sorted :_rv-versions-on-bid-sorted-asc :_rv-extract-created-at})
         source (into storage (concat (declarations "packages/core/hof/fns.edn" #{:some :group-by :sort-by})
-                                     (declarations "packages/core/collections/fns.edn" #{:first :get :reverse})))
+                                     (version-collections #{:first :get :reverse})))
         owner (ids/fn-id "storage.versioned" :_rv-resolved-version-for-eid)
         compile-owner (fn [package root roots implementations]
                         (let [verify #(certification/verify-plan (:prepared package) source {} roots)
                               certified (:package (verify))
-                              readers legacy-readers/callback-readers
+                              readers @#'legacy-readers/callback-readers*
                               lower ir/lower-checked
                               compile-runtime #(execution/compile-package certified root roots implementations)
                               wrong (fn [& options]
@@ -1930,9 +1945,12 @@
                                         (fn [& args] (assoc (apply witness args) :positional {}))))]
                           (is (= :authored-source-equivalent (get-in certified [:closure-baselines root :verification])))
                           (is (= :unsupported-reference-use
-                                 (get-in (with-redefs [legacy-readers/callback-readers wrong] (verify)) [:blocked root :code])))
+                                 (get-in (with-redefs [legacy-readers/callback-readers* wrong] (verify)) [:blocked root :code])))
                           (is (= :unproved-captured-value-owner
-                                 (with-redefs [ir/lower-checked (fn [plan options] (lower plan (dissoc options :scoped-references)))]
+                                 (with-redefs [ir/lower-checked (fn [plan options]
+                                                                  (let [writer (ids/fn-id "storage.versioned" :_rv-versions-grouped-by-bid)
+                                                                        row (some #(when (= writer (:ref-fn-id %)) %) (vals (:input-bindings options)))]
+                                                                    (lower plan (update options :input-bindings dissoc (:id row)))))]
                                    (rejection-code compile-runtime))))
                           (compile-runtime)))
         groups (atom 0)
@@ -2038,7 +2056,7 @@
         source (into storage (concat (declarations "packages/core/logic/fns.edn" #{:and :if :nil? :some?})
                                      (declarations "packages/core/hof/fns.edn" #{:map :some :group-by :sort-by})
                                      (declarations "packages/core/refinements/fns.edn" #{:keyword-map :positive-int :non-negative-int})
-                                     (declarations "packages/core/collections/fns.edn" #{:get :first :reverse :merge :select-keys})))
+                                     (version-collections #{:get :first :reverse :merge :select-keys})))
         compile-owner (fn [package root roots implementations]
                         (let [{:keys [blocked] certified :package}
                               (certification/verify-plan (:prepared package) source {} roots)

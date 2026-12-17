@@ -1131,6 +1131,7 @@
                                       (and (not (contains? by-id (:id check)))
                                            (resolved-projected-check? snapshot analyze before after by-address check))) nil
                                   (or (specialized-shared-identity-read? snapshot analyze before after by-address check (get by-id (:id check)))
+                                      (reads/specialized-lookup-read? before after by-address check (get by-id (:id check)))
                                       (reads/specialized-null-test? before after check (get by-id (:id check)))
                                       (collections/repeated-lookup-read? before after by-address check (get by-id (:id check)))
                                       (collections/refined-read? #(checked-graph analyze snapshot % true) before after certificates check (get by-id (:id check))))
@@ -2001,8 +2002,7 @@
                           replacement (current-checks id)
                           signature (get-in before [:scopes scope-path :signature-source :root-entry])
                           collection (lookup-abi/collection-argument signature 'a)
-                          arms (set (types/union-members expected-type))
-                          [dictionary & extra] (filter types/map-type? arms)
+                          dictionary (some #(when (types/map-type? %) %) (types/union-members expected-type))
                           from (get-in prior [:reference :source])]
                       (cond
                         (= check replacement) result
@@ -2020,10 +2020,9 @@
                              (empty? additional-types)
                              (projected from) (= from (get-in current [:reference :source]))
                              (= :projection (get-in prior [:reference :mode]) (get-in current [:reference :mode]))
-                             (= path (:path collection)) dictionary (empty? extra)
-                             (= #{:null [:list :any]} (disj arms dictionary))
-                             (types/type-var? (types/map-key dictionary)) (= :any (types/map-val dictionary))
-                             (or (= (assoc check :expected-type [:union :null [:list :any] [:map :any :any]]) replacement)
+                             (= path (:path collection)) (= :coll (:argument collection))
+                             (lookup-abi/jsonb-get-collection-type? expected-type)
+                             (or (= (assoc check :expected-type (types/resolve {(types/map-key dictionary) :any} expected-type)) replacement)
                                  (let [source (reads/binding-at after from)
                                        writer (reads/binding-at after writer-address)
                                        result (get-in writer [:reference :actual-type])]
@@ -2034,8 +2033,9 @@
                                         (= {:kind :ref :fn-id (:ref-fn-id root-row)} (:expression writer))
                                         (types/map-type? result) (not (types/type-any? types/type-var? result))
                                         (= :any (types/map-val result))
-                                        (= (types/resolve (:substitution after) expected-type) [:union :null [:list :any] result])
-                                        (= (assoc check :expected-type [:union :null [:list :any] result]) replacement)))))
+                                        (= (types/resolve (:substitution after) expected-type)
+                                           (types/resolve {(types/map-key dictionary) (types/map-key result)} expected-type))
+                                        (= (assoc check :expected-type (types/resolve (:substitution after) expected-type)) replacement)))))
                         (conj result replacement)
                         :else (reduced nil))))
                   #{} old)]

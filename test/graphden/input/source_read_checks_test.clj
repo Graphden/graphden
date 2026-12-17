@@ -232,3 +232,30 @@
                      (assoc-in after [:scopes use-path :bindings [scope value-path] :expression :path] [field])
                      (assoc-in after [:scopes use-path :bindings source :binding-id] (random-uuid))]]
       (is (nil? (verify changed certificates current))))))
+
+
+(deftest lookup-result-binders-belong-to-their-exact-native-use
+  (let [owner (random-uuid)
+        lookup (ids/fn-id "core.collections" :get)
+        port [(ids/slot-id lookup :coll)]
+        domain '[:union :null [:list :any] [:map a :any] [:set :any]]
+        source {:base-fn-id lookup :argument-paths {:coll port}
+                :root-entry {:fn-id lookup :namespace "core.collections" :name :get :return :any :effects #{}
+                             :args {:coll domain :key :any :default :any}}}
+        graph (fn [path]
+                (let [scope [owner path]
+                      type (variables/type-in-scope scope domain)]
+                  [{:substitution {}
+                    :scopes {path {:signature-source source
+                                   :bindings {[scope port] {:dispatch-type type :reference {:mode :projection}}}}}}
+                   type]))
+        path [(random-uuid)]
+        [before prior] (graph [])
+        [after current] (graph path)
+        retained? #(reads/retained-lookup-result? before % owner prior current)]
+    (is (retained? after))
+    (is (not (retained? (assoc-in after [:scopes path :signature-source :root-entry :effects] #{:db}))))
+    (is (not (retained? (assoc-in after [:scopes path :signature-source :root-entry :args :key] 'a))))
+    (is (not (retained? (assoc-in after [:scopes path :bindings [[owner path] port] :dispatch-type] prior))))
+    (is (not (retained? (assoc-in after [:substitution (variables/type-in-scope [owner path] 'a)] :text))))
+    (is (not (reads/retained-lookup-result? before after owner prior (pop current))))))

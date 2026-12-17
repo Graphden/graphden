@@ -312,6 +312,24 @@
                                       :projection-scope-path [] :projection-path [item] :type-override-fn-id type-id}))))
 
 
+(deftest literal-and-reference-pins-are-part-of-the-installed-body
+  (let [id (ids/primitive-fn-id :text)
+        data (update (graph) :input-binding #(mapv (fn [row] (assoc row :type-override-fn-id id)) %))
+        snapshot (frozen data)
+        bodies (mapv #(codec/checked-body snapshot paths %) [source consumer])]
+    (is (every? #(= {[:value] {:type :text}} (:configure %)) bodies))
+    (is (true? (codec/verify-stock! (catalog data) snapshot paths (round-trip bodies))))
+    (doseq [index [0 1]]
+      (is (thrown? clojure.lang.ExceptionInfo
+            (codec/verify-stock! (catalog data) snapshot paths (update bodies index dissoc :configure)))))
+    (let [hidden (random-uuid)
+          masked (-> snapshot (assoc-in [:type-bodies hidden] [:secret :text])
+                     (assoc-in [:bindings link :type-override-fn-id] hidden))]
+      (is (= :concealed-export-binding
+             (try (codec/checked-body masked paths consumer)
+                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
+
+
 (deftest local-projection-preserves-the-installed-source-type
   (let [text (ids/primitive-fn-id :text)
         record (ids/fn-id module-path :record)]

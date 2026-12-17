@@ -149,3 +149,19 @@
       (is (= {:stock-receipt (System/getenv "GRAPHDEN_STOCK_RECEIPT")
               :stock-digest (System/getenv "GRAPHDEN_STOCK_DIGEST")}
              (select-keys (:exec/base-fns system) [:stock-receipt :stock-digest]))))))
+
+
+(deftest partial-releases-fail-before-evaluating-packages
+  (let [pin (apply str (repeat 64 "a"))
+        release {:app/packages {:structured-directory "release" :structured-sha256 pin}
+                 :exec/base-fns {:stock-receipt "receipt" :stock-digest pin}}
+        check #'config/check-release]
+    (is (= {} (check {})))
+    (is (= release (check release)))
+    (doseq [component (keys release)]
+      (is (thrown? clojure.lang.ExceptionInfo (check (dissoc release component))))
+      (doseq [setting (keys (release component))
+              missing [nil "" " " false]]
+        (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in release [component setting] missing))))))
+    (doseq [path [[:app/packages :structured-sha256] [:exec/base-fns :stock-digest]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in release path "wrong")))))))

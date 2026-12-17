@@ -167,12 +167,16 @@ target. When supplied an existing artifact, `offline/apply!` and
 `stock/installation-receipt` each independently regenerate and compare the plan.
 
 Set `GRAPHDEN_STOCK_RECEIPT` to that local file path and pin the returned
-digest independently in `GRAPHDEN_STOCK_DIGEST`. Both dev and prod check
+digest independently in `GRAPHDEN_STOCK_DIGEST`. Stage the matching modules
+using the [source staging command](STRUCTURED_INPUT_SOURCE.md#staging-an-installed-package-set).
+Set `GRAPHDEN_STRUCTURED_DIRECTORY` and `GRAPHDEN_STRUCTURED_SHA256` to
+the resulting module directory and its independent pin. Both dev and prod check
 the digest, resolved package order and active branch before registering runtime
 implementations. The installed graph supplies the function rows, so startup
 skips both package publication steps. The dev package list includes
 `examples` and needs its own matching installation. A partial configuration
-or extra base function override fails startup. With both settings absent,
+fails before loading package implementations. An extra base function override
+also fails startup. With all four settings absent,
 startup uses the ordinary package bootstrap.
 
 ## Transferring a graph between pinned installations
@@ -373,7 +377,8 @@ configuration independently of the receipt file.
 ```
 
 Set `GRAPHDEN_STOCK_RECEIPT` to the new file and `GRAPHDEN_STOCK_DIGEST`
-to the returned digest. Enable the fragment above and start the application.
+to the returned digest. Keep the approved stock directory and layout pin.
+Enable the fragment above and start the application.
 The installer adds only the lesson namespaces and definitions in one
 transaction. Startup verifies the checked modules and reuses the original
 routing catalog. An existing lesson namespace or function ID blocks a

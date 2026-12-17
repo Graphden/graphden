@@ -80,6 +80,21 @@
       (deep-merge cfg (dissoc fragment :graphden/require)))))
 
 
+(defn- check-release
+  "Reject partial releases before Integrant can evaluate any package source.
+   In particular, a receipt alone must never select the legacy loader."
+  [{:keys [app/packages exec/base-fns] :as config}]
+  (let [{:keys [structured-directory structured-sha256]} packages
+        {:keys [stock-receipt stock-digest]} base-fns
+        settings [structured-directory structured-sha256 stock-receipt stock-digest]]
+    (when (and (some some? settings)
+               (not (and (every? #(and (string? %) (not (str/blank? %))) settings)
+                         (every? #(re-matches #"[0-9a-f]{64}" %) [structured-sha256 stock-digest]))))
+      (throw (ex-info "A structured release requires its directory, receipt and both SHA-256 pins"
+                      {:type :package-error/structured-modules :code :incomplete-structured-release})))
+    config))
+
+
 (defn read-config
   "Reads system configuration for the given profile (`:dev` / `:test` /
    `:prod`), then deep-merges any addon config fragments (default: from
@@ -94,6 +109,7 @@
        (throw (ex-info (str "Config file not found: " filename)
                        {:profile profile
                         :filename filename})))
-     (reduce (fn [cfg res] (merge-addon cfg profile res))
-             (aero/read-config resource {:profile profile})
-             addon-resources))))
+     (check-release
+       (reduce (fn [cfg res] (merge-addon cfg profile res))
+               (aero/read-config resource {:profile profile})
+               addon-resources)))))

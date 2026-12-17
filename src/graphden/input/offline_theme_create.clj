@@ -14,18 +14,14 @@
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.ui.migration-targets :as targets]
     [graphden.versioning.storage.input :as inputs]))
 
 
-(defn- theme
-  [name]
-  (ids/fn-id "app.ui-theme" name))
-
-
-(def ^:private reserved (theme :_ui-theme-create-reserved))
-(def ^:private parent (theme :_ui-theme-create-parent-path))
-(def ^:private envelope (theme :_ui-theme-create-envelope))
-(def ^:private endpoint (theme :api-ui-theme-create-template))
+(def ^:private reserved (targets/theme :_ui-theme-create-reserved))
+(def ^:private parent (targets/theme :_ui-theme-create-parent-path))
+(def ^:private envelope (targets/theme :_ui-theme-create-envelope))
+(def ^:private endpoint (targets/theme :api-ui-theme-create-template))
 (def ^:private presence #uuid "618223f0-8b06-5ca4-8d2a-7b060a037821")
 (def ^:private destination #uuid "8538d049-5d56-5e87-9b00-0e7f0a013119")
 (def ^:private ns-id #uuid "477cd176-6b9d-55c6-a497-4b204001734b")
@@ -68,9 +64,9 @@
         request (caller t edge field)]
     (prove! (and (= 5 (count captures)) (= 2 (count aliases))
                  (= outer (caller t (subvec (:scope-path outer) (count prefix))
-                                  [(paths/slot t (theme :_ui-theme-create-parent-raw) "input")]))
-                 (= (theme :_ui-theme-create-parent-id) (:ref-fn-id path))
-                 (= (theme :_ui-theme-create-destination) (:ref-fn-id dest))
+                                  [(paths/slot t (targets/theme :_ui-theme-create-parent-raw) "input")]))
+                 (= (targets/theme :_ui-theme-create-parent-id) (:ref-fn-id path))
+                 (= (targets/theme :_ui-theme-create-destination) (:ref-fn-id dest))
                  (= ns-id (paths/slot t (get-in t [:by-id (first via) :ref-fn-id]) "ns-id"))
                  (= [coll-id] field) (= coll-id (get-in t [:fields input :source-slot-id]))
                  (= (ids/primitive-fn-id :jsonb) (:type-override-fn-id label) (get-in t [:fields input :type-fn-id]))

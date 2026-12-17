@@ -6,19 +6,19 @@
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-public-aliases :as public]
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.ui.migration-targets :as targets]))
 
 
-(def ^:private catalog (partial ids/fn-id "app.ui-tutorial-catalog"))
-(def ^:private section (catalog :_section-rows))
-(def ^:private root (catalog :root-view))
-(def ^:private label (catalog :_catalog-text-only-copy))
-(def ^:private inputs (catalog :_catalog-inputs))
+(def ^:private section (targets/catalog :_section-rows))
+(def ^:private root (targets/catalog :root-view))
+(def ^:private label (targets/catalog :_catalog-text-only-copy))
+(def ^:private inputs (targets/catalog :_catalog-inputs))
 
 
 (def ^:private readers
-  {:query (catalog :_catalog-query-input) :resume (catalog :_catalog-resume-input)
-   :lessons (catalog :_catalog-lessons-input) :text-only-copy label})
+  {:query (targets/catalog :_catalog-query-input) :resume (targets/catalog :_catalog-resume-input)
+   :lessons (targets/catalog :_catalog-lessons-input) :text-only-copy label})
 
 
 (defn- member
@@ -59,7 +59,7 @@
                  (= label (get-in idx [:by-id (peek via) :ref-fn-id]))
                  (= [root "projection" [] [(paths/slot idx root "inputs")] [field]]
                     ((juxt :fn-id :expression-kind :projection-scope-path :projection-path :target-path) row))))
-    [{:callers [root (catalog :catalog-component)]
+    [{:callers [root (targets/catalog :catalog-component)]
       :changes (conj (mapv (partial fallback idx input field) (range 3 7) children)
                      {:member (member input field 2)
                       :rows [(paths/project section field [(subvec via n) [field]])]})

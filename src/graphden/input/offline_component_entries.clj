@@ -19,7 +19,8 @@
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]
-    [graphden.types.nominal :as nominal]))
+    [graphden.types.nominal :as nominal]
+    [graphden.ui.migration-targets :as targets]))
 
 
 (defn- candidates
@@ -299,7 +300,7 @@
 (defn replay
   [source plan history original trusted prepared]
   (let [owners (candidates source prepared)
-        appearance (ids/fn-id "app.ui-appearance" :appearance-view)
+        appearance targets/appearance
         restore #(replay-owners source %1 history original trusted %2)
         ;; Option values read a positional argument inside a closure over
         ;; settings. Publish the repair only with the verified entry surface.

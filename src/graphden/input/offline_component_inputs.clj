@@ -10,24 +10,21 @@
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.ui.migration-targets :as targets]
     [graphden.versioning.storage.input :as inputs]))
 
 
-(def ^:private account (partial ids/fn-id "app.ui-account-menu"))
-(def ^:private catalog (partial ids/fn-id "app.ui-tutorial-catalog"))
-
-
 (def ^:private views
-  {(ids/fn-id "app.ui-recents" :root-view) #{"state" "inputs"}
-   (catalog :root-view) #{"inputs"}
-   (account :_root-base-view) #{"state" "theme"}})
+  {targets/recents-root #{"state" "inputs"}
+   (targets/catalog :root-view) #{"inputs"}
+   (targets/account :_root-base-view) #{"state" "theme"}})
 
 
 (defn- catalog-run
   "Each chapter receives one run from partition-by. The inner map must
    consume that run instead of the collection of all runs."
   [plan graph]
-  (let [owner (catalog :_section-rows)
+  (let [owner (targets/catalog :_section-rows)
         slot (ids/slot-id owner :run)
         coll (ids/slot-id (ids/fn-id "core.hof" :map) :coll)
         id (ids/binding-id owner coll)
@@ -37,7 +34,7 @@
                (prove! (= [owner [] [coll] nil false (:type-fn-id field)]
                           (mapv row [:fn-id :scope-path :target-path :expression-kind :value-present :type-override-fn-id])))
                (assoc row :expression-kind "projection" :projection-scope-path [] :projection-path [slot]))]
-    (prove! (and (= coll (:source-slot-id field)) (= (catalog :_catalog-lessons) (:type-fn-id field))
+    (prove! (and (= coll (:source-slot-id field)) (= (targets/catalog :_catalog-lessons) (:type-fn-id field))
                  (= [owner slot [] []] (mapv reader [:fn-id :slot-id :uses :callbacks]))))
     (-> plan
         (update-in [:additions :input-binding] changes/revise :id id edit)
@@ -47,7 +44,7 @@
 (defn- common-rows
   "Keep the inferred element type of both menu buttons through the generated list."
   [plan index]
-  (let [owner (account :_account-menu-common-rows)
+  (let [owner (targets/account :_account-menu-common-rows)
         field (ids/slot-id (ids/fn-id "core.collections" :list) :items)
         row (one (get-in index [:bindings owner]))
         origin (lists/origin owner field (:id row))
@@ -60,7 +57,7 @@
                  (assoc f :constraint (signature '[:list a])))]
     (prove! (and (= [owner [] [field] "ref" builder] (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
                  (= 2 (count items))
-                 (= (set (map account [:settings-row :organization-row])) (set (map :ref-fn-id items)))))
+                 (= (set (map targets/account [:settings-row :organization-row])) (set (map :ref-fn-id items)))))
     (-> plan
         (update-in [:additions :fn] changes/revise :id builder refine)
         (update-in [:additions :fn-version] changes/revise :fn-id builder refine))))
@@ -123,8 +120,8 @@
         (let [current (ordinary/index-target (at cut) {})
               storage (assoc current :bindings (:by-id current))
               g (graph cut)]
-          (prove! (= (get-in before [:slot-map (ids/slot-id (catalog :_section-rows) :run)])
-                     (get-in g [:slot-map (ids/slot-id (catalog :_section-rows) :run)])))
+          (prove! (= (get-in before [:slot-map (ids/slot-id (targets/catalog :_section-rows) :run)])
+                     (get-in g [:slot-map (ids/slot-id (targets/catalog :_section-rows) :run)])))
           (doseq [{:keys [owner member reads]} claims]
             (prove! (= (:slot-id member) (paths/slot current owner (get-in current [:fields (:slot-id member) :name]))))
             (prove! (= (set (map :id reads)) (set (map :id (projected-reads current owner (:slot-id member))))))

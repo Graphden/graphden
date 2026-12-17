@@ -12,7 +12,7 @@
       (fs/create-dirs (fs/path root "src/graphden/ui"))
       (fs/create-dirs (fs/path root "resources/packages/app/example"))
       (spit (str (fs/path root "src/graphden/runtime/example.clj"))
-            "(ns graphden.runtime.example)\n(def target (ids/fn-id \"app.ui-canvas\" :canvas-view))\n")
+            "(ns graphden.runtime.example)\n(def contract {:before '[:list a]})\n(def target (ids/fn-id \"app.ui-canvas\" :canvas-view))\n")
       (spit (str (fs/path root "src/graphden/ui/component_contracts.clj"))
             "(ns graphden.ui.component-contracts)\n(def target (ids/fn-id \"app.ui-canvas\" :canvas-view))\n")
       (spit (str (fs/path root "resources/packages/app/example/fns.edn"))

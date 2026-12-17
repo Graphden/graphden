@@ -148,6 +148,7 @@
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.config :as storage-config]
     [graphden.storage.protocol.core :as sp]
+    [graphden.ui.migration-targets :as targets]
     [graphden.versioning.storage.input :as input-storage]
     [graphden.versioning.storage.resolution :as resolution])
   (:import
@@ -437,7 +438,7 @@
                                                           (ids/fn-id "app.routes" :api-secret-inline-binding)
                                                           (ids/fn-id "app.routes" :api-secret-rotate-value)
                                                           (ids/fn-id "app.routes" :api-secret-binding-rotate)
-                                                          (ids/fn-id "app.ui-theme" :api-ui-theme-create-template)])
+                                                          (:api-ui-theme-create-template targets/theme)])
                          hub (registry-hub/replay source try-values original with-schema trusted)
                          parsed (query-parser/replay source hub original with-schema trusted)
                          resolved (form-resolver/replay source parsed original with-schema trusted)

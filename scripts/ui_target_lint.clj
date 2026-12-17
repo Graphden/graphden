@@ -59,7 +59,7 @@
   [path]
   (reader/parse-string-all (slurp (str path))
                            {:read-cond :allow :fn true :regex true :var true :deref true
-                            :syntax-quote true
+                            :syntax-quote true :quote true
                             :auto-resolve #(if % (str %) "ui-target-lint")}))
 
 

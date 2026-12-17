@@ -113,7 +113,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         host.insertBefore(formatControl, control);
         modeButtons.push(formatControl);
         if (taggedOnly) {
-          const sample = nonNullTypes[0] === 'uuid' ? '["uuid", "00000000-0000-0000-0000-000000000001"]' : '["set", []]';
+          const sample = nonNullTypes[0] === 'uuid' ? '["uuid", "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"]' : '["set", []]';
           const updatePlaceholder = () => { control.placeholder = formatControl.value === 'tagged' ? sample : ''; };
           formatControl.addEventListener('change', updatePlaceholder);
           updatePlaceholder();

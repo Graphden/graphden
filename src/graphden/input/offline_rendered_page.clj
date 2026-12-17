@@ -13,6 +13,7 @@
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
+    [graphden.ui.migration-targets :as targets]
     [graphden.versioning.storage.input :as inputs]))
 
 
@@ -398,8 +399,8 @@
 (defn replay-ui-preview
   "Keep the archived asset inputs and install all four inherited preview options."
   [source plan history trusted]
-  (let [owner (ids/fn-id "app.ui-preview" :_ui-preview-page-handler)
-        route (ids/fn-id "app.ui-preview" :ui-preview-page-route)
+  (let [owner targets/preview-handler
+        route targets/preview-route
         target (ordinary/index-target source plan)
         [branch & more] (:branch source)]
     (or (when (and branch (empty? more) (empty? (:branch-merge source)) (nil? (:base-branch-id branch))

@@ -15,7 +15,8 @@
         (recur (definitions (names parent)) (conj seen parent))))))
 
 
-(defn- destination
+(defn destination
+  "Resolve a nested call path to its last callee before the leaf."
   [definitions names source path]
   (loop [definition source labels (butlast path)]
     (let [[tag payload] (when-let [form (local-binding definitions names definition (first labels))]
@@ -81,6 +82,24 @@
                 (throw (ex-info "Ambiguous shared field" {:type :input/installed-module :code :derived-input-mismatch})))
               (assoc fields label field)))))
       {} routes)))
+
+
+(defn ordered-slots
+  "When a declaration combines several groups of ports, the stored order
+   need not match UUID or argument order. Require a complete permutation."
+  [{:keys [shared-order lambda-params] :as source} projected shared]
+  (let [positions (zipmap lambda-params (range))
+        owned (into {} (map (fn [{:keys [name id]}] [(keyword name) id])) projected)
+        fields (merge owned shared)]
+    (if (contains? source :shared-order)
+      (do
+        (when-not (and (vector? shared-order) (next shared-order)
+                       (= (count shared-order) (+ (count projected) (count shared)))
+                       (= (count shared-order) (count fields))
+                       (= (set shared-order) (set (keys fields))))
+          (throw (ex-info "Invalid shared field order" {:type :input/installed-module :code :invalid-shared-order})))
+        (mapv fields shared-order))
+      (into (mapv :id projected) (map val (sort-by (fn [[label slot]] [(get positions label Long/MAX_VALUE) slot]) shared))))))
 
 
 (defn members

@@ -296,10 +296,14 @@
 (defn- alias-domains
   "Keep a closed alias schema only when its erasure agrees with the slot.
    The descriptor reader checks the local membership and type again."
-  [record members aliases input names module-ns]
-  (let [slots (into {} (map (juxt :slot-id identity)) members)
+  [record members aliases {:keys [input configure bind]} names module-ns]
+  (let [overrides (into {} (keep (fn [[label form]]
+                                   (let [schema (get-in configure [[label] :type])]
+                                     (when (and (vector? schema) (vector? form) (= :project (first form)))
+                                       [(first (second form)) schema])))) bind)
+        slots (into {} (map (juxt :slot-id identity)) members)
         entries (for [{:keys [id name type-fn-id]} aliases
-                      :let [schema (get-in input [(keyword name) :type])
+                      :let [schema (or (overrides (keyword name)) (get-in input [(keyword name) :type]))
                             member (slots id)]
                       :when (and (vector? schema) (precise/erased-primitive? schema type-fn-id)
                                  (= type-fn-id (types/resolve-type-ref schema names)))]
@@ -383,7 +387,7 @@
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :alias-order :alias-sources :expects-effects :lambda-params :branch-local?} (keys source))
+    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
                    (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
                    (or (not (contains? source :return-type)) (keyword? return-type)
                        (map? return-type) (vector? return-type))
@@ -398,8 +402,10 @@
           capture (capture/prepare dependencies names id base source inherited)
           implicit (when capture (into [(:private capture)] (map #(keyword (get-in dependencies [:fields % :name]))) (:arguments capture)))
           carried (get-in dependencies [::shared base])
-          visible (update source :input #(apply dissoc % implicit))
-          projected (projected-records dependencies id visible inherited)
+          private (when-not capture (capture/lexical-fields dependencies id base source (get-in dependencies [::lexical-routes id])))
+          writers (into {} (map (fn [{:keys [writer slot]}] [[(:id slot)] writer])) (vals private))
+          visible (update source :input #(apply dissoc % (concat implicit (keys private))))
+          projected (projected-records dependencies id (update visible :input #(apply dissoc % (keys (:alias-sources source)))) inherited)
           reserved (into (set (concat (:alias-order source) (keys (:alias-sources source)))) (map (comp keyword :name)) projected)
           routes (get-in dependencies [::candidates id])
           candidates (remove (comp reserved peek key) routes)
@@ -413,7 +419,9 @@
           narrowed (narrowed-fields id source inherited)
           replaced (into (set (cons (:field capture) (vals carried))) (map :source-slot-id narrowed))
           aliases (into narrowed (alias-fields dependencies names id (update public :input #(apply dissoc % (map (comp keyword :name) projected))) inherited))
-          fields (cond-> (into aliases projected) capture (conj (:slot capture)))
+          fields (cond-> (into aliases projected)
+                   capture (conj (:slot capture))
+                   (seq private) (into (map :slot (vals private))))
           assertions (callable-assertions source names)
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
@@ -421,11 +429,11 @@
           inherited-members (into (derived-members dependencies owner base base-members aliases) (:members capture))
           input-id (:id (migration/input-type-record owner))
           start (inc (reduce max -1 (map :position inherited-members)))
-          positions (zipmap lambda-params (range))
-          shared-slots (sort-by (fn [[label slot]] [(get positions label Long/MAX_VALUE) slot]) shared-fields)
-          members (into inherited-members (shared/members input-id start (concat (map :id projected) (map val shared-slots))))
+          shared-slots (shared/ordered-slots source projected shared-fields)
+          members (into inherited-members (shared/members input-id start shared-slots))
+          members (into members (capture/lexical-members input-id (+ start (count shared-slots)) private))
           inherited-record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
-          record (alias-domains inherited-record members aliases input names module-ns)
+          record (alias-domains inherited-record members aliases source names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))
           graph (-> dependencies
                     (update :fns into (map (juxt :id identity) (:rows assertions)))
@@ -451,7 +459,7 @@
                      (not (get-in dependencies [:fns (:id record)])))
         (reject! :derived-input-mismatch))
       (merge (local-policies id contract names source)
-             {:alias-sources (:alias-sources source) :alias-order (:alias-order source) ::capture capture ::shared shared-fields ::borrowed borrowed ::forwarded forwarded :fn-id id :scope [id []] :input-type-id (:id record)
+             {::private private ::writers writers :shared-order (:shared-order source) :alias-sources (:alias-sources source) :alias-order (:alias-order source) ::capture capture ::shared shared-fields ::borrowed borrowed ::forwarded forwarded :fn-id id :scope [id []] :input-type-id (:id record)
               :contract (update contract :fields #(mapv (partial parsing-field source (:aliases assertions)) %))
               :named-projection-type-id names
               :name->id names :explicit-list-binding? true
@@ -468,7 +476,7 @@
               :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
               :binding-id (fn [scope path]
                             (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
-                            (or (get (:binding-ids capture) path) (reduce ids/binding-id id path)))
+                            (or (writers path) (get (:binding-ids capture) path) (reduce ids/binding-id id path)))
               :declaration-records (into [callable (assoc record :kind :fn)] (concat members fields return-rows (:rows assertions)))}))))
 
 
@@ -554,16 +562,17 @@
   (let [local (into {} (map (fn [{:keys [name]}] [name (ids/fn-id module-ns name)])) definitions)
         by-id (into {} (map (fn [d] [(local (:name d)) (assoc d :namespace module-ns)])) definitions)
         targets (merge names local)
+        lexical (update-vals by-id (partial capture/lexical-routes by-id targets))
         candidates (update-vals by-id (partial shared/candidates by-id targets))
         parents (into {} (for [[id d] by-id]
                            [id (into #{} (filter by-id)
-                                     (concat (vals (candidates id)) (map targets (concat (parent-labels d) (capture/references d)))))]))
+                                     (concat (vals (lexical id)) (vals (candidates id)) (map targets (concat (parent-labels d) (capture/references d)))))]))
         children (reduce-kv (fn [index id deps] (reduce #(update %1 %2 conj id) index deps)) {} parents)
         ;; The queue loads local type declarations before their consumers.
         local-records (group-by #(set (keys (:type (by-id %))))
                                 (keep (fn [[id d]] (when (map? (:type d)) id)) by-id))
         roots (sort-by #(boolean (seq (parent-labels (by-id %)))) (filter #(empty? (parents %)) (keys by-id)))]
-    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records ::candidates candidates) contexts {}]
+    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records ::candidates candidates ::lexical-routes lexical) contexts {}]
       (if-let [id (peek pending)]
         (let [source (by-id id)
               labels (parent-labels source)
@@ -673,6 +682,20 @@
                          :expression-kind "projection" :projection-scope-path prefix :projection-path source)))))
 
 
+(defn- lexical-source
+  "A reference may supply multiple readers. A promoted field
+   can retain the writer in the module's sole child of the declaration."
+  [graph owner slot]
+  (let [local (fn [id]
+                (let [writer (ids/binding-id id slot)
+                      row (get-in graph [:bindings writer])]
+                  (when (and (= id (:fn-id row)) (= [] (:scope-path row)) (= [slot] (:target-path row))
+                             (= "ref" (:expression-kind row)))
+                    writer)))
+        [child & more] (get-in graph [::children owner])]
+    (or (local owner) (when (and child (empty? more)) (local child)))))
+
+
 (defn- scoped-route
   [graph {:keys [fn-id contract scope] :as ctx} path form]
   (let [[tag payload] (when (vector? form) form)
@@ -684,7 +707,7 @@
         (if (and (vector? payload) (next payload))
           (callback-projection graph route row payload)
           (let [source (:path (input/resolve-address contract scope payload))
-                writer (get (::origins graph) [owner (first source)])
+                writer (or (get (::writers ctx) source) (get (::origins graph) [owner (first source)]))
                 alias-spec (get-in ctx [:alias-sources (first payload)])
                 via (when (= path (:path alias-spec)) (:via alias-spec))
                 member (ids/fn-slot-id owner (first source))
@@ -692,7 +715,9 @@
                      writer (migration/derived-id :lexical-read writer prefix target)
                      (= via :direct) (migration/derived-id :forwarded-input member (first prefix))
                      (= via :membership) (migration/derived-id :forwarded-input member [prefix target])
-                     :else (migration/derived-id :inherited-reader owner prefix target))]
+                     :else (if-let [origin (lexical-source graph owner (first source))]
+                             (migration/derived-id :archived-ordinary-lexical-reader origin prefix target)
+                             (migration/derived-id :inherited-reader owner prefix target)))]
             (assoc route :source-names payload
                    :row (rows/normalize
                           (assoc row :id id
@@ -732,6 +757,7 @@
                                        [binding-id {:fn-id origin-fn-id :ref-fn-id target-fn-id :slot-id (first (second from))}]))))
                         (vals routes))
         origins (into {} (map (juxt :address #(get-in % [:row :id]))) (vals routes))]
+    (capture/verify-lexical! (::private ctx) routes)
     (doseq [[path {:keys [source-names row]}] routes
             :when (and (= [(peek path)] source-names) (get (::borrowed ctx) (peek path))
                        (not (get-in ctx [:alias-sources (peek path) :shared])))]
@@ -772,7 +798,11 @@
             definitions (into {} (map (juxt (comp :fn-id context-for) identity)) (:fns source))
             captures (keep (comp ::capture context-for) (:fns source))
             resolve-path (fn [owner path] (first (second (:address (scoped-address graph owner path)))))
-            graph (assoc graph ::origins (capture/origins captures resolve-path definitions))
+            children (reduce-kv (fn [index id _]
+                                  (let [[parent & other] (get-in graph [:fns id :parent-ids])]
+                                    (if (and parent (empty? other)) (update index parent conj id) index)))
+                                {} definitions)
+            graph (assoc graph ::origins (capture/origins captures resolve-path definitions) ::children children)
             contexts (into {} (for [d (:fns source) :when (scoped? d)]
                                 [(:name d) (add-scoped-context graph (context-for d) (entries d) (policies d))]))]
         {:context-for (fn [definition] (or (contexts (:name definition)) (context-for definition)))}))))

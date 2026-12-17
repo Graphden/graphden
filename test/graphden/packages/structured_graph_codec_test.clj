@@ -20,6 +20,7 @@
     [graphden.packages.structured-bundle :as structured]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-module :as installed-module]
+    [graphden.packages.structured-shared :as shared]
     [graphden.storage.remote.core :as remote]))
 
 
@@ -649,6 +650,11 @@
           (is (thrown? clojure.lang.ExceptionInfo (configured (update data :fn #(conj (pop %) (assoc (peek %) :anonymous-hash "changed")))))))
         (is (thrown? clojure.lang.ExceptionInfo (configured (update record :slot #(mapv (fn [s] (assoc s :required false)) %))))))
       (is (thrown? clojure.lang.ExceptionInfo (body (assoc policy :terminal true)))))
+    (let [fallback (assoc route :value-present false :projection-scope-path [] :projection-path [field])
+          definition (body fallback)]
+      (is (= {:default [:project [:value]]} (get-in definition [:configure path])))
+      (is (not (contains? (:bind definition) path)))
+      (is (thrown? clojure.lang.ExceptionInfo (body (assoc fallback :projection-path [prefix])))))
     (is (= [:value ""] (get-in (body literal) [:bind path])))
     (is (= [:ref (keyword module-path "root")] (get-in (body reference) [:bind path])))
     (is (= {:type :text} (get-in (body (assoc reference :type-override-fn-id (ids/primitive-fn-id :text)))
@@ -714,6 +720,17 @@
       (is (true? (verify (body policy))))
       (is (thrown? clojure.lang.ExceptionInfo (verify (dissoc (body policy) :configure)))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc typed :terminal true))))))
+
+
+(deftest reader-policy-must-originate-in-verified-projection-pairs
+  (let [base (frozen (graph))
+        load-body (codec/installed-body-reader base paths)
+        body (codec/checked-body base paths consumer)
+        policy {:prefer-local {[:value :value] :demo/source}}]
+    (is (thrown? clojure.lang.ExceptionInfo (load-body consumer (assoc body :reader-policy policy))))
+    (doseq [pairs [[] [[(str link) (str source-binding)]] [["unknown" "unknown"]]]]
+      (let [unproved (assoc-in base [:fns consumer :constraint] [:graphden.input/alias-reader-precedence-v1 pairs])]
+        (is (thrown? clojure.lang.ExceptionInfo (codec/checked-body unproved paths consumer)))))))
 
 
 (deftest public-label-and-writer-share-an-address-with-distinct-identities
@@ -914,6 +931,15 @@
     (is (= "List or set to sort." (:description (read-field :text))))))
 
 
+(deftest shared-order-covers-projected-and-borrowed-fields-once
+  (let [slot-a (random-uuid)
+        slot-b (random-uuid)
+        order #(shared/ordered-slots {:shared-order %} [{:name "a" :id slot-a}] {:b slot-b})]
+    (is (= [slot-b slot-a] (order [:b :a])))
+    (doseq [changed [nil [] [:a] [:a :a] [:a :other] [:a :b :a]]]
+      (is (thrown? clojure.lang.ExceptionInfo (order changed))))))
+
+
 (deftest derived-module-keeps-an-identical-interned-callable
   (let [row (first (records/inline-fn-type-rows-from-form '[:fn {} a]))
         prior (assoc (dissoc row :kind) :author-id "installer" :org-id nil)
@@ -958,6 +984,11 @@
                          (assoc-in [:fns 0 :input :argument] port)
                          (assoc-in [:fns 0 :alias-sources :argument] {:path path :shared true}))
               shared-rows (:records (parse shared))]
+          (let [attached (assoc-in shared [:fns 0 :bind :argument] [:ref :root])
+                field-id (ids/slot-id source :argument)
+                writer (ids/binding-id consumer field-id)
+                reader (migration/derived-id :archived-ordinary-lexical-reader writer [link] [field-id])]
+            (is (some #(= reader (:id %)) (:records (parse attached)))))
           (is (not-any? #(= alias-id (:id %)) shared-rows))
           (is (some #(= [(ids/slot-id source :argument)] (:projection-path %)) shared-rows))
           (doseq [changed [{:path path :shared false} {:path path :shared true :type :text}]]
@@ -1141,6 +1172,19 @@
              ((juxt :scope-path :target-path :expression-kind :description :type-override-fn-id) field-row)))
       (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :configure {[:value :missing] {:type :text}}))))
       (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc policy :bind (:bind entry))))))
+    (let [writer (ids/binding-id child field)
+          private (keyword (str "$lexical-" writer))
+          capture (fn [label]
+                    (-> entry
+                        (assoc-in [:input label] {:type :text :required false})
+                        (assoc :bind {label [:value "Ada"] [:value :value] [:project [label]]})))
+          rows (into {} (map (juxt :id identity)) (:records (parse dependencies (capture private))))
+          slot (migration/derived-id :lexical-field writer)
+          reader (migration/derived-id :lexical-read writer [link] [field])]
+      (is (= [slot] (get-in rows [writer :target-path])))
+      (is (= [slot] (get-in rows [reader :projection-path])))
+      (is (= slot (get-in rows [(migration/derived-id :lexical-member writer) :slot-id])))
+      (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (capture (keyword (str "$lexical-" (random-uuid))))))))
     (is (= [child [link] [field] "Ada"] ((juxt :fn-id :scope-path :target-path :value) row)))
     (is (= (ids/binding-id child field) (:id row)))
     (is (thrown? clojure.lang.ExceptionInfo (parse (frozen base) entry)))

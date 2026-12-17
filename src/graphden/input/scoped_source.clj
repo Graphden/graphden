@@ -276,7 +276,9 @@
         [[source-owner source-use] source-path] (:address source)
         expected (rows/normalize
                    (merge (select-keys row [:org-id])
-                          {:kind :input-binding :id (migration/derived-id :default-projection owner use-path field-id)
+                          {:kind :input-binding :id (if (::installed-contract ctx)
+                                                      ((:binding-id ctx) [owner use-path] [field-id])
+                                                      (migration/derived-id :default-projection owner use-path field-id))
                            :fn-id owner :scope-path use-path :target-path [field-id]
                            :expression-kind nil :value-present false
                            :projection-scope-path source-use :projection-path source-path}))]

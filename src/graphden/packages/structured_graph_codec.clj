@@ -3,6 +3,8 @@
    supplies field identities. Nothing in an incoming definition can establish
    an origin, register a native function or authorize a read."
   (:require
+    [graphden.input.ambient-method :as ambient]
+    [graphden.input.archived-alias-reads :as archived]
     [graphden.input.binding-domains :as domains]
     [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
@@ -514,12 +516,17 @@
                                     {:kind :projection})
                      nil)
         projection? (= :projection (:kind expression))
+        fallback (when (and (nil? expression-kind) (= [] projection-scope-path) (= 1 (count projection-path)))
+                   (let [[writer & more] (filter #(and (= [] (:scope-path %)) (= projection-path (:target-path %))
+                                                       (#{"ref" "value"} (:expression-kind %)))
+                                                 ((:by-owner ctx) (:owner ctx)))]
+                     (when (and writer (empty? more)) (:id writer))))
         pin (when (and type-override-fn-id (or (nil? expression-kind) (= "ref" expression-kind)
                                                (and projection? (= [] projection-scope-path))))
               (let [input (call-contract ctx field-owner target-path)]
                 (cond-> (get (binding-types (assoc ctx :contract input ::projection-root contract) [row]) [(peek path)])
                   (and (nil? expression-kind) (string? (:description row))) (assoc :description (:description row)))))]
-    (when-not (and (or expression (and pin (nil? expression-kind) (nil? projection-path)))
+    (when-not (and (or expression fallback (and pin (nil? expression-kind) (nil? projection-path)))
                    (not= (:address donor) (:address target)))
       (reject! :unsupported-export-scope))
     [path (cond-> (assoc target :nested-reader? nested? :row (cond-> (binding-record row) (nil? expression-kind) (assoc :expression-kind nil)))
@@ -527,6 +534,7 @@
             projection? (assoc :source-names (or (:public-path donor) (field-path contract projection-path)))
             donor (assoc :installed-donor donor)
             (and projection? pin) (assoc :lexical-rename true)
+            fallback (assoc :fallback-origin fallback :configuration {:default [:project (field-path contract projection-path)]})
             pin (assoc :configuration (select-keys pin [:type :description]) :pin pin))]))
 
 
@@ -744,6 +752,67 @@
           [(keyword label) (cond-> {:path path :type declared} via (assoc :via via))])))
 
 
+(defn- alias-precedence
+  "Keep explicit projection precedence only when the installed reader
+   selects that exact inherited projection at the certified occurrence."
+  [{:keys [owner bindings] :as ctx} routes pairs]
+  (let [paths (into {} (map (fn [[path cert]] [(get-in cert [:row :id]) path])) routes)]
+    (into {}
+          (for [[new-id old-id] pairs
+                :let [local (bindings new-id)
+                      inherited (bindings old-id)
+                      scope (:scope-path local)
+                      split (- (count scope) (count (:scope-path inherited)))
+                      path (paths new-id)
+                      prefix (when (pos? split) (subvec scope 0 split))
+                      child (get-in routes [path :edges (dec split) :target-fn-id])
+                      replacement (assoc local :origin-fn-id owner :origin-use-path [])
+                      original (assoc inherited :origin-fn-id child :origin-use-path prefix)]]
+            (do
+              (when-not (and path prefix (= child (:fn-id inherited))
+                             (= [replacement] (archived/with-precedence ctx [owner scope] [replacement original])))
+                (reject! :invalid-alias-precedence))
+              [path (qualified-name ctx child)])))))
+
+
+(defn- request-reads
+  [ctx handler decoder reads]
+  (let [handler-ctx (assoc ctx :owner handler :checked-prefixes (volatile! {}) :callback nil
+                           :contract (descriptor/resolve-contract ctx handler))
+        named (mapv (fn [scope]
+                      (let [edges (reference-chain handler-ctx scope)]
+                        (when-not (= decoder (:target-fn-id (peek edges))) (reject! :invalid-ambient-method))
+                        (mapv :name edges))) reads)]
+    (when-not (= (count named) (count (set named))) (reject! :invalid-ambient-method))
+    (vec (sort named))))
+
+
+(defn- reader-policy
+  "Only the authorized installed graph can establish a reader policy."
+  [{:keys [fns owner] :as ctx} routes]
+  (let [{:keys [constraint] :as row} (fns owner)]
+    (cond
+      (ambient/receipt row)
+      (let [{:keys [allocation scope handler decoder field reads factory-hash]} (ambient/receipt row)
+            path (some (fn [[path {:keys [row]}]]
+                         (when (= [allocation scope handler [ambient/method-port]]
+                                  (mapv row [:id :scope-path :ref-fn-id :target-path])) path)) routes)]
+        (when-not (and path (= constraint (ambient/constraint allocation scope handler decoder field reads factory-hash)))
+          (reject! :invalid-ambient-method))
+        {:method path :handler (qualified-name ctx handler) :decoder (qualified-name ctx decoder)
+         :factory-hash factory-hash :read-paths (request-reads ctx handler decoder reads)})
+
+      (and (vector? constraint) (= :graphden.input/alias-reader-precedence-v1 (first constraint)))
+      (let [raw (second constraint)
+            pairs (when (and (vector? raw) (<= 1 (count raw) 32)
+                             (every? #(and (vector? %) (= 2 (count %)) (every? string? %)) raw))
+                    (mapv #(mapv parse-uuid %) raw))]
+        (when-not (and pairs (every? uuid? (mapcat identity pairs)) (= (count pairs) (count (into {} pairs)))
+                       (= constraint (archived/declaration (into {} pairs))))
+          (reject! :invalid-alias-precedence))
+        {:prefer-local (alias-precedence ctx routes pairs)}))))
+
+
 (defn- replay-body
   [frozen paths by-owner owner source]
   (let [owned (by-owner owner)
@@ -770,19 +839,27 @@
         annotations (field-annotations ctx pins local)
         defaults (into {} (keep #(when (rows/default-source? %) [(:id %) (assoc (binding-record %) :expression-kind nil)])) local)
         descriptions (binding-descriptions contract local)
-        policies (merge-with merge pins annotations descriptions)
+        fallbacks (into {} (keep (fn [[path cert]] (when (:fallback-origin cert) [path (:configuration cert)]))) routes)
+        policies (merge-with merge pins annotations descriptions fallbacks)
         types (into {} (map (juxt :type identity)) (vals pins))
-        declaration-ctx (cond-> ctx callback (update-in [:fns owner] dissoc :constraint))
+        policy (when-not callback (reader-policy ctx routes))
+        declaration-ctx (cond-> ctx (or policy callback) (update-in [:fns owner] dissoc :constraint))
+        shared-order (->> (get-in frozen [:members (get-in frozen [:fns owner :input-type-fn-id])])
+                          (filter (fn [{:keys [fn-id slot-id id]}] (= id (ids/fn-slot-id fn-id slot-id))))
+                          (sort-by :position)
+                          (mapv #(keyword (get-in frozen [:fields (:slot-id %) :name]))))
         sources (merge (shared-sources ctx routes) (alias-sources ctx routes))
         aliases (mapv #(keyword (get-in frozen [:fields (:slot-id %) :name]))
                       (sort-by :position (get-in frozen [:members owner])))
         definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind (into {} (filter (comp :expression val)) routes) refs))
+                     policy (assoc :reader-policy policy)
                      (seq labels) (assoc :public-names (update-vals labels (comp keyword :public-name)))
                      (seq sources) (assoc :alias-sources sources)
                      (next aliases) (assoc :alias-order aliases)
+                     (next shared-order) (assoc :shared-order shared-order)
                      callback (assoc :callback-input callback)
                      (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description :default]))))
-        surface [:input :bind :configure :alias-order :alias-sources :callback-input :public-names]
+        surface [:input :bind :configure :alias-order :alias-sources :callback-input :public-names :shared-order :reader-policy]
         parsed (if source
                  (do
                    (when-not (migration/same-edn? (select-keys definition surface) (select-keys source surface))
@@ -792,7 +869,7 @@
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
                        :type-name->id (into {} (mapcat ::domain-names) (vals pins))
                        :origin-ledger {:installed-defaults defaults}
-                       ::module/public-origins labels
+                       ::module/public-origins labels :shared-order shared-order :reader-policy policy
                        :binding-descriptions descriptions :callback-input callback :alias-order aliases :alias-sources sources)
         options (callable-context options ctx pins local)
         records (verify-module! parsed options uses owned)]

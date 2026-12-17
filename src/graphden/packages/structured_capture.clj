@@ -3,8 +3,10 @@
    The writer name is only a claim until a parent read proves its identity."
   (:require
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-shared :as shared]))
 
 
 (defn- reject!
@@ -41,6 +43,66 @@
   "Private writer targets supply the physical slots for exposed inputs."
   [definition]
   (map :callee (forwards definition)))
+
+
+(defn lexical-routes
+  "Find call sites that can prove the original local writer. A generated
+   label alone cannot authorize an arbitrary binding ID."
+  [definitions names {:keys [input bind] :as source}]
+  (into {}
+        (for [[path form] bind
+              :when (and (vector? path) (< 1 (count path) 130)
+                         (vector? form) (= :project (first form)) (vector? (second form)))
+              :let [label (first (second form))]
+              :when (and (writer-id label) (= [:project [label]] form) (contains? input label)
+                         (#{:value :ref} (get-in bind [label 0])))]
+          [path (shared/destination definitions names source path)])))
+
+
+(defn- inherited-callee
+  [graph parent [via _ :as path]]
+  (when (= 2 (count path))
+    (let [lineage (set (inheritance/declaration-order graph parent))
+          field (some #(when (= via (:name %)) (:id %)) (:fields (descriptor/resolve-contract graph parent)))
+          [ref & others] (for [r (vals (:bindings graph))
+                               :when (and (lineage (:fn-id r)) (= [] (:scope-path r))
+                                          (= [field] (:target-path r)) (= "ref" (:expression-kind r)))]
+                           (:ref-fn-id r))]
+      (when (empty? others) ref))))
+
+
+(defn lexical-fields
+  "Reconstruct private fields from the actual destination type. Verify
+   the same writer again once the whole graph is linked."
+  [graph owner parent {:keys [bind]} routes]
+  (let [claims (for [[path direct] routes
+                     :let [callee (or direct (inherited-callee graph parent path))]
+                     :when callee
+                     :let [label (get-in bind [path 1 0])
+                           writer (writer-id label)
+                           field (some #(when (= (peek path) (:name %)) %)
+                                       (:fields (descriptor/resolve-contract graph callee)))]
+                     :when (and field (= writer (ids/binding-id owner (:id field))))]
+                 [label {:writer writer :target (:id field)
+                         :slot {:kind :slot :name (name label) :id (migration/derived-id :lexical-field writer)
+                                :required false :type-fn-id (:type-id field)}}])]
+    (into (sorted-map) claims)))
+
+
+(defn lexical-members
+  [input-id start private]
+  (map-indexed (fn [position {:keys [writer slot]}]
+                 {:kind :fn-slot :id (migration/derived-id :lexical-member writer)
+                  :fn-id input-id :slot-id (:id slot) :position (+ position start)})
+               (sort-by :writer (vals private))))
+
+
+(defn verify-lexical!
+  [private routes]
+  (doseq [[label {:keys [target]}] private]
+    (when-not (some (fn [{:keys [source-names row]}]
+                      (and (= [label] source-names) (= [target] (:target-path row)))) (vals routes))
+      (reject!))))
 
 
 (defn prepare

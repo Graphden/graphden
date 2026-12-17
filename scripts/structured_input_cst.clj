@@ -1465,7 +1465,7 @@
         indent (str line-break (apply str (repeat (dec column) " ")))
         nodes (tree-seq node/inner? node/children (z/node target))
         comments (keep #(when (= :comment (node/tag %)) (str/trim-newline (node/string %))) nodes)
-        blocks (for [key [:bind :configure :alias-order :alias-sources :callback-input :public-names :lambda-params]
+        blocks (for [key [:bind :configure :alias-order :alias-sources :shared-order :callback-input :public-names :reader-policy :lambda-params]
                      :when (and (contains? proposal key) (not (and (= key :lambda-params) (key-loc loc key))))]
                  (str key " " (migration/stable-edn (proposal key))))
         text (str/join indent (concat comments [(migration/stable-edn (:input proposal))] blocks))]
@@ -1508,7 +1508,7 @@
           (when (and changed? (not (and (= [] (:lambda-params original)) (vector? params)
                                         (seq params) (every? simple-keyword? params))))
             (refuse :lambda-parameter-drift {}))
-          {:target (merge (dissoc original :args) (select-keys body [:input :bind :configure :alias-order :alias-sources :callback-input :public-names :lambda-params]))
+          {:target (merge (dissoc original :args) (select-keys body [:input :bind :configure :alias-order :alias-sources :shared-order :callback-input :public-names :reader-policy :lambda-params]))
            :edits (cond-> (installed-input-edits source starts loc body)
                     changed? (conj (node-edit source starts (z/right (key-loc loc :lambda-params))
                                               #(str (subs % 0 (dec (count %))) (str/join " " params) "]"))))}))

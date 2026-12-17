@@ -227,17 +227,27 @@
       (reject! :unknown-derived-membership)))
 
 
+(defn- json-request-member?
+  [base {:keys [id slot-id]}]
+  (and (= id (migration/derived-id :json-request-member base))
+       (= slot-id (migration/derived-id :json-request-field (ids/fn-id "web.crud" :parse-json-body)))))
+
+
 (defn- derived-members
   [dependencies owner base inherited aliases]
   (let [lineage (inheritance/declaration-order dependencies base)
         extra (map-indexed (fn [position field] {:slot-id (:id field) :position position}) aliases)]
     (mapv (fn [{:keys [slot-id] :as member}]
-            (let [origin (if (:id member)
-                           (inherited-origin dependencies base lineage member)
-                           (ids/fn-slot-id (:id owner) slot-id))
-                  row (assoc (select-keys member [:slot-id :position :input-default]) :id origin)]
-              (assoc (migration/input-membership-record owner row) :kind :fn-slot)))
-          (concat inherited extra))))
+            (if (json-request-member? base member)
+              (assoc (select-keys member [:slot-id :position]) :kind :fn-slot
+                     :id (migration/derived-id :json-request-member (:id owner))
+                     :fn-id (:id (migration/input-type-record owner)))
+              (let [origin (if (:id member)
+                             (inherited-origin dependencies base lineage member)
+                             (ids/fn-slot-id (:id owner) slot-id))
+                    row (assoc (select-keys member [:slot-id :position :input-default]) :id origin)]
+                (assoc (migration/input-membership-record owner row) :kind :fn-slot))))
+          (concat (remove #(capture/private-member? dependencies %) inherited) extra))))
 
 
 (defn- inherited-input

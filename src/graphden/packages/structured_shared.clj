@@ -6,10 +6,19 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(defn- local-binding
+  [definitions names source label]
+  (loop [{:keys [bind parent]} source seen #{}]
+    (if (contains? bind label)
+      (get bind label)
+      (when (and parent (not (seen parent)) (< (count seen) 128))
+        (recur (definitions (names parent)) (conj seen parent))))))
+
+
 (defn- destination
   [definitions names source path]
   (loop [definition source labels (butlast path)]
-    (let [[tag payload] (when-let [form (get-in definition [:bind (first labels)])]
+    (let [[tag payload] (when-let [form (local-binding definitions names definition (first labels))]
                           (when (vector? form) form))
           builder? (= :list-builder tag)
           item (second labels)
@@ -25,11 +34,25 @@
         (if tail (recur (definitions id) tail) id)))))
 
 
+(defn- direct-ports
+  "A caller can bind a field of an immediate local callee by its public
+   name. Multiple candidate callees have to agree on the physical slot."
+  [definitions names {:keys [input bind]}]
+  (for [[label form] bind
+        :when (and (simple-keyword? label) (contains? input label) (vector? form) (= :ref (first form)))
+        [via ref] bind
+        :when (and (simple-keyword? via) (not= via label) (vector? ref) (= :ref (first ref)))
+        :let [id (get names (second ref))]
+        :when (and (get-in definitions [id :input label])
+                   (not (some #(= [:project [label]] %) (vals bind))))]
+    [[via label] id]))
+
+
 (defn candidates
-  "Only same-name projections with no direct definition can share a slot."
+  "Resolve same-name projections and immediate local call arguments."
   [definitions names {:keys [input bind] :as source}]
   (when (map? bind)
-    (into {}
+    (into (into {} (direct-ports definitions names source))
           (for [[path form] bind
                 :when (and (vector? path) (< 1 (count path) 130))
                 :let [label (peek path)]

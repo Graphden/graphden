@@ -18,6 +18,15 @@
     (some-> (re-matches #"\$lexical-([0-9a-f-]{36})" (name label)) second parse-uuid)))
 
 
+(defn private-member?
+  "A lexical writer belongs to the defining scope. Descendants can
+   inherit its reads without redeclaring the private input."
+  [graph {:keys [id slot-id]}]
+  (when-let [writer (writer-id (keyword (get-in graph [:fields slot-id :name])))]
+    (and (= id (migration/derived-id :lexical-member writer))
+         (= slot-id (migration/derived-id :lexical-field writer)))))
+
+
 (defn- forwards
   [{:keys [bind]}]
   (for [[label form] bind

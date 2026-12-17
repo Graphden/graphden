@@ -748,6 +748,26 @@
           (codec/checked-body (assoc-in snapshot [:fns record :name] "other") paths consumer)))))
 
 
+(deftest lexical-writers-stay-in-the-declaring-input
+  (let [writer (random-uuid)
+        private (migration/derived-id :lexical-field writer)
+        input (migration/input-type-record {:id root})
+        slot {:id private :name (str "$lexical-" writer) :type-fn-id (ids/primitive-fn-id :text) :required false}
+        lexical (assoc (member (:id input) private 1) :id (migration/derived-id :lexical-member writer))
+        data (-> (graph)
+                 (update :fn #(vector (first %) (last %)))
+                 (update :slot conj slot)
+                 (update :fn-slot conj lexical)
+                 (assoc :input-binding []))
+        text (pr-str {:namespace module-path :input-format 2
+                      :fns [{:name :source :parent :root :input {:value {:type :text :required true}} :bind {}}]})
+        parse #(installed-module/parse-derived (frozen %) {:root root}
+                                               (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                               {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})]
+    (is (= [field] (vec (keep :slot-id (:records (parse data))))))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in data [:fn-slot 1 :id] (random-uuid)))))))
+
+
 (deftest native-declarations-restore-only-matching-field-revisions
   (let [path "core.collections"
         slot (ids/slot-id (ids/fn-id path :sort) :coll)
@@ -780,6 +800,17 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (testing "a reference can supply a port of an immediate local call"
+      (let [argument (ids/slot-id source :argument)
+            port {:type :text :required false :description nil}
+            call (-> module
+                     (assoc-in [:fns 1 :bind :value] [:project [:argument]])
+                     (assoc-in [:fns 1 :input :argument] port)
+                     (assoc-in [:fns 0 :input :argument] port)
+                     (assoc-in [:fns 0 :bind :argument] [:ref :root]))
+            rows (:records (parse call))]
+        (is (some #(and (= [argument] (:target-path %)) (= root (:ref-fn-id %))) rows))
+        (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in call [:fns 0 :bind :value] [:ref :root]))))))
     (testing "multiple aliases follow the declared order even when labels sort differently"
       (let [spec {:type :text :required false :description nil}
             dual {:name :source :parent :pair

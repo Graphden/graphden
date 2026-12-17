@@ -1079,7 +1079,7 @@
                                   (scoped-path? public-path)
                                   (= (:scope-path row) (mapv :binding-id edges) (second (first address)))
                                   (= [(:slot-id origin)] (:target-path row) (second address))
-                                  (= owner (:fn-id row) (first (first address)))
+                                  (= owner (:fn-id row) (ffirst address))
                                   (= [] (:projection-scope-path row))
                                   (= [(ids/slot-id owner (:alias rename))] (:projection-path row))
                                   (= ["projection" false] ((juxt :expression-kind :value-present) row)))) certificates))

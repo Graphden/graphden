@@ -790,11 +790,11 @@
                      (collections/captured-lookup before after address original expected-type actual)))
         proof (cond
                 lookup :checked-lookup
-                (collections/same-declared-map? snapshot address target original expected-type actual) :checked-map
-                (and (= original expected-type [:map :keyword :any])
-                     (nil? (reads/binding-at before address))
-                     (= (:id row) (:binding-id (reads/binding-at after address)))
-                     (collections/keyword-zipmap-result? after use-scope actual)) :checked-map
+                (or (collections/same-declared-map? snapshot address target original expected-type actual)
+                    (and (= original expected-type [:map :keyword :any])
+                         (nil? (reads/binding-at before address))
+                         (= (:id row) (:binding-id (reads/binding-at after address)))
+                         (collections/keyword-zipmap-result? after use-scope actual))) :checked-map
                 (and (= original expected-type)
                      (nil? (reads/binding-at before address))
                      (= (:id row) (:binding-id (reads/binding-at after address)))
@@ -1931,7 +1931,7 @@
                            (when-let [caller (restored/caller-input owner field anchor binding row producer (first certificates))]
                              (cond-> caller
                                (:public-identity restored-input) (assoc :public-identity (:public-identity restored-input)))))]
-              (when (and (or (not restored-input) caller) (or routed (not (some :captured-input (mapcat :edges certificates)))))
+              (when (and (or (not restored-input) caller) (or routed (not-any? :captured-input (mapcat :edges certificates))))
                 {:before before :owner-value? true :producer-graph (when open? producer) :shared-producer-inputs? (boolean shared) :needs-public-cells? (:needs-public-cells? shared)
                  :initializer (cond-> {:owner-value? true :field anchor :type type :slot-id slot-id :row row}
                                 caller (assoc :source-field field :caller (select-keys caller [:field :type :required :public-identity])))
@@ -2018,17 +2018,17 @@
                           dictionary (some #(when (types/map-type? %) %) (types/union-members expected-type))
                           from (get-in prior [:reference :source])]
                       (cond
-                        (= check replacement) result
-                        (and (nil? replacement) (or (empty? (reads/constraining-checks [check]))
-                                                    (reads/discharged-terminal? after (certified address) check)
-                                                    (reads/discharged-map-keys? before after check))) result
+                        (or (= check replacement)
+                            (and (nil? replacement) (or (empty? (reads/constraining-checks [check]))
+                                                        (reads/discharged-terminal? after (certified address) check)
+                                                        (reads/discharged-map-keys? before after check)))) result
                         (and (seq callables) (allocated/retained-read? before after certified callables check replacement))
                         (cond-> result replacement (conj replacement))
                         (and original-operands replacement (operands/retained-read? original-operands before after certified check replacement))
                         (conj result replacement)
-                        (and original-contracts (nil? replacement) (direct/checked-provisional-read? original-contracts before after check)) result
-                        (and (nil? replacement) (some ::reads/owner-writer readers)
-                             (reads/projected-record-result? before after certified check)) result
+                        (or (and original-contracts (nil? replacement) (direct/checked-provisional-read? original-contracts before after check))
+                            (and (nil? replacement) (some ::reads/owner-writer readers)
+                                 (reads/projected-record-result? before after certified check))) result
                         (and (= [:value-type :field-read] ((juxt :kind :trigger) check))
                              (empty? additional-types)
                              (projected from) (= from (get-in current [:reference :source]))

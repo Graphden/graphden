@@ -152,7 +152,7 @@
                           (native :_response-headers {:response shape} :text)
                           (native :response-immutable? {:value :text} :bool)])
         source (-> grouped (update :binding conj response)
-                   (update :fn into (map #(hash-map :id (ids/primitive-fn-id %) :name (name %)) ids/primitive-names))
+                   (update :fn into (for [item ids/primitive-names] {:id (ids/primitive-fn-id item), :name (name item)}))
                    stamp)]
     {:source source :trusted trusted :response response :history (revisions/reader-history source #{})
      :plan (migration/plan source)}))

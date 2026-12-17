@@ -39,7 +39,7 @@
   (and (= owner root) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
 
 
-(defn- routes-to-request?
+(defn- request-route?
   [{:keys [expressions value-obligations container-obligations whole-record-inputs host-input-domains]} analysis start anchor]
   (loop [address start seen #{}]
     (or (= address anchor)
@@ -101,7 +101,7 @@
         external (into #{} (comp (map (comp :source val)) (filter outside?)) local)
         anchors (into {} (keep (fn [source]
                                  (cond (= source carrier) [source carrier]
-                                       (routes-to-request? plan analysis source anchor) [source anchor])))
+                                       (request-route? plan analysis source anchor) [source anchor])))
                       external)]
     (when (and (seq anchors) (= external (set (keys anchors))) (some #{anchor} (vals anchors))
                (not-any? (comp outside? :default-source val) local))
@@ -188,7 +188,7 @@
                                     (partial approved? analysis plan operation carrier)) uses)]
         (when (and (every? some? programs) (apply = programs))
           (let [entity-id (Object.)]
-            (map #(vector % (cond-> [anchor entity-id] carrier (conj carrier))) uses)))))))
+            (for [item uses] [item (cond-> [anchor entity-id] carrier (conj carrier))])))))))
 
 
 (def ^:private configure-tool (ids/fn-id "app.mcp" :_mcp-tool-configure-input))

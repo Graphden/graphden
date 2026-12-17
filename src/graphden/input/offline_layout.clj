@@ -373,7 +373,7 @@
         (let [member (descriptor/find-node (:configured-contract node) field-path)]
           (when (and member (seq uses) (nil? binding) (empty? via)
                      (not (contains? member :default)) (nil? (:default-source member))
-                     (not (some #{field-path} (vals (get-in node [:signature-source :argument-paths])))))
+                     (not-any? #{field-path} (vals (get-in node [:signature-source :argument-paths]))))
             (conj path at)))))))
 
 

@@ -117,7 +117,7 @@
                          (if (= :record op)
                            (reduce #(update %1 (second %2) (fnil conj #{}) address) m fields) m)) {} expressions)
    :arguments (into #{} (mapcat (fn [[scope {:keys [argument-paths]}]]
-                                  (map #(vector scope %) (vals argument-paths)))) scopes)
+                                  (for [item (vals argument-paths)] [scope item]))) scopes)
    :captures (into #{} (mapcat (fn [[_ {:keys [external-addresses capture-sources]}]]
                                  (concat external-addresses (keys capture-sources) (vals capture-sources)))) closures)
    :returns (reduce-kv (fn [m address {:keys [op scope]}]
@@ -250,7 +250,7 @@
                     reads (nullable-primary-reads expressions @index primary start type)]
                 (if (and (every? some? entries) (contains? reads origin))
                   (-> result (update :entries into entries) (update :reads merge reads)
-                      (update :reads into (map #(vector % (get-in expressions [% :type])) sinks)))
+                      (update :reads into (for [item sinks] [item (get-in expressions [item :type])])))
                   result))
               result))
           result))
@@ -282,7 +282,7 @@
                                                      (let [{:keys [op source default-source]} (expressions target)]
                                                        (or (and (= :read op) (= source address))
                                                            (and (= :supplied op) (= default-source address))))) readers)
-                                           (or (not (= :filter kind)) (and (seq returns) (not= scope (:root-scope analysis)))))}]))
+                                           (or (not= :filter kind) (and (seq returns) (not= scope (:root-scope analysis)))))}]))
         approved (loop [approved #{}]
                    (let [expanded (into approved
                                         (keep (fn [[address {:keys [terminal? targets safe?]}]]

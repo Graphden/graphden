@@ -156,11 +156,11 @@
   (let [scope [:root []]
         address [scope [:row]]
         model (frame {address {:op :supplied :type :any}} {scope {:row [:row]}})
-        json (fn [type value] (doto (PGobject.) (.setType type) (.setValue value)))
+        json (fn [type value] (doto (PGobject.) (PGobject/.setType type) (PGobject/.setValue value)))
         key (fn [row] ((memo/scope-key-reader (assoc model :supplied {address row})) scope))
         value (json "jsonb" "{}")
         original (key {:result value})]
-    (.setValue value "[]")
+    (PGobject/.setValue value "[]")
     (is (= original (key {:result (json "jsonb" "{}")})))
     (is (not= original (key {:result value})))
     (is (not= original (key {:result (json "json" "{}")})))
@@ -227,14 +227,15 @@
   (let [a [:root [:a]] b [:root [:b]] c [:root [:c]]
         addresses (mapv #(vector % [:x]) [a b c])
         entries (vec (range 10001))
-        values [{:items entries} {:items (into [] entries)} {:items (conj entries 10001)}]
+        values [{:items entries} {:items (mapv identity entries)} {:items (conj entries 10001)}]
         type {:items [:list :int]}
-        expressions (zipmap addresses (map #(hash-map :op :literal :value % :type type) values))
+        expressions (zipmap addresses (for [item values] {:op :literal, :value item, :type type}))
         planned (update (frame expressions (zipmap [a b c] (repeat {:x [:x]}))) :ir
                         assoc :stored-record-literals (set addresses))
         first-frame (update planned :ir memo/with-stored-record-keys)
         next-frame (update planned :ir memo/with-stored-record-keys)
         first-keys (memo/scope-keys first-frame)]
+    (is (not (identical? (:items (first values)) (:items (second values)))))
     (is (= (get first-keys a) (get first-keys b)))
     (is (not= (get first-keys a) (get first-keys c)))
     (is (false? (= (get first-keys a) (get (memo/scope-keys next-frame) a))))

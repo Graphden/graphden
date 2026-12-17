@@ -153,7 +153,7 @@
                                                   (when (and (= :request name) (ports (second address))) address))
                                                 call-sites))]
                         (when-let [anchor (first readers)]
-                          (map #(vector % anchor) readers))))))
+                          (for [item readers] [item anchor]))))))
           (vals closures))))
 
 
@@ -170,7 +170,7 @@
                     (let [readers (sort (keep #(when (and (= :request (:name %)) (empty? (:value-path %)))
                                                  (:address %)) call-sites))]
                       (when-let [anchor (first readers)]
-                        (map #(vector % anchor) readers))))))
+                        (for [item readers] [item anchor]))))))
         closures))
 
 
@@ -274,14 +274,14 @@
                  (owned/owned-fn-id? compatibility))
             ;; The compatibility check reads immutable versions before publish.
             ;; The write branch and the panel rendered after it remain outside the read cache.
-            (into #{} (for [[scope {:keys [target-id argument-paths]}] scopes
-                            :when (and (= compatibility target-id)
-                                       (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b}
-                                                            '[:union a b] #{}))
-                            key [:test :then]
-                            :let [address [scope (argument-paths key)]]
-                            :when (list-domain/value-scope analysis expressions address)]
-                        (:scope (expressions address))))))]
+            (set (for [[scope {:keys [target-id argument-paths]}] scopes
+                       :when (and (= compatibility target-id)
+                                  (list-domain/native? analysis scopes scope branch '{:test :any :then a :else b}
+                                                       '[:union a b] #{}))
+                       key [:test :then]
+                       :let [address [scope (argument-paths key)]]
+                       :when (list-domain/value-scope analysis expressions address)]
+                   (:scope (expressions address))))))]
     (when (seq handlers)
       (into #{}
             (keep (fn [[scope {:keys [argument-paths]}]]
@@ -420,7 +420,7 @@
 
 (defn- postgres-json?
   [value]
-  (and (= PGobject (class value)) (contains? #{"json" "jsonb"} (.getType ^PGobject value))))
+  (and (= PGobject (class value)) (contains? #{"json" "jsonb"} (PGobject/.getType ^PGobject value))))
 
 
 (defn- postgres-json-row-key
@@ -429,7 +429,7 @@
     (when (and (map? row) (capture/bounded-value? row (some-fn literal? postgres-json?)))
       (let [json-columns (into {} (keep (fn [[key value]]
                                           (when (postgres-json? value)
-                                            [key [(.getType ^PGobject value) (.getValue ^PGobject value)]]))) row)
+                                            [key [(PGobject/.getType ^PGobject value) (PGobject/.getValue ^PGobject value)]]))) row)
             other-columns (apply dissoc row (keys json-columns))]
         ;; Compare snapshots of direct JDBC columns without using a mutable
         ;; PGobject as a key or admitting opaque values nested in the row.
@@ -541,9 +541,8 @@
                                   [::empty-lookup-fallback binding-id target-id type checks
                                    (get-in ir [:value-obligations address]) (get-in ir [:container-obligations address])
                                    (token memo-value-owner default-address)])
-                                (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
-                                [::writer-cell type (get cells address)]
-                                (and (= :invoke op) projected-root-writer? (nil? invocation-key)) [::writer-cell type (get cells address)]
+                                (or (and (= :invoke op) memo-value-owner (not (inside? anchor memo-value-owner)))
+                                    (and (= :invoke op) projected-root-writer? (nil? invocation-key))) [::writer-cell type (get cells address)]
                                 (= :invoke op)
                                 (if (inside? anchor (first address))
                                   (cond-> [:computation binding-id target-id type (arguments anchor scope)]
@@ -572,9 +571,9 @@
                                            (= 1 (count path)) (uuid? (first path))
                                            (not (get-in ir [:container-obligations address]))
                                            (every? #{type} checks))
-                                    (let [identity-cell (or (.get hosts known)
+                                    (let [identity-cell (or (IdentityHashMap/.get hosts known)
                                                             (let [cell (get cells address)]
-                                                              (.put hosts known cell)
+                                                              (IdentityHashMap/.put hosts known cell)
                                                               cell))]
                                       [::host-input path type checks identity-cell])
                                     [:cell type (get cells address)]))
@@ -588,20 +587,18 @@
                                  known]
                                 ;; Large typed callback inputs keep the key of their checked
                                 ;; invocation cell. Nested readers inherit that same cell.
-                                (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
-                                     (contains? supplied address) (get cells address)
-                                     (or (and (types/list-type? type) (vector? known))
-                                         (and (types/map-type? type) (map? known))))
-                                [:cell type (get cells address)]
-                                ;; Pure native walks can visit route values
-                                ;; containing callables or lazy collections.
-                                (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)
-                                     (get cells address))
-                                [:cell type (get cells address)]
-                                ;; An authenticated dictionary can carry a host service
-                                ;; function. Share its identity only within the call frame.
-                                (and (= :supplied op) (contains? dictionaries address)
-                                     (map? known) (get cells address))
+                                (or (and (= :supplied op) (contains? (:record-parameter-leaves ir) address)
+                                         (contains? supplied address) (get cells address)
+                                         (or (and (types/list-type? type) (vector? known))
+                                             (and (types/map-type? type) (map? known))))
+                                    ;; Pure native walks can visit route values
+                                    ;; containing callables or lazy collections.
+                                    (and (= :supplied op) (contains? (:opaque-walk-arguments ir) address)
+                                         (get cells address))
+                                    ;; An authenticated dictionary can carry a host service
+                                    ;; function. Share its identity only within the call frame.
+                                    (and (= :supplied op) (contains? dictionaries address)
+                                         (map? known) (get cells address)))
                                 [:cell type (get cells address)]
                                 :else (if-let [row-key (when (= :supplied op) (postgres-json-row-key known))]
                                         [::postgres-json-row type row-key]

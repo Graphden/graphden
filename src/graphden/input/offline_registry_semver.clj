@@ -110,9 +110,7 @@
         both (when runs (selected (nth runs 3)))
         choices (into {} (keep (fn [{:keys [reader origin]}]
                                  (when (readers reader)
-                                   [reader (cond
-                                             (identical? spec-marker (:value origin)) :spec
-                                             (identical? version-marker (:value origin)) :pkg-version)]))) both)]
+                                   [reader (condp identical? (:value origin) spec-marker :spec version-marker :pkg-version nil)]))) both)]
     (when (and (= {:spec 3 :pkg-version 1} (frequencies (vals choices)))
                (= readers (marked (nth runs 2) version-marker) (set (keys choices)))
                (every? (fn [[arguments reads]]
@@ -325,7 +323,7 @@
               (get-in plan [:additions :input-binding]))
         removals (into {} (mapcat (fn [[_ rows]]
                                     (when (= (zipmap reader-sites (repeat 1)) (frequencies (map :site rows)))
-                                      (map #(vector (:id %) []) rows))))
+                                      (for [item rows] [(:id item) []]))))
                        (group-by :call candidates))]
     (rebase-readers plan removals)))
 

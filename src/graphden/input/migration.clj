@@ -88,9 +88,9 @@
         sink (proxy [OutputStream] []
                (write
                  ([value] (if (bytes? value)
-                            (.update digest ^bytes value)
-                            (.update digest (unchecked-byte value))))
-                 ([buffer offset length] (.update digest ^bytes buffer (int offset) (int length)))))]
+                            (MessageDigest/.update digest ^bytes value)
+                            (MessageDigest/.update digest (unchecked-byte value))))
+                 ([buffer offset length] (MessageDigest/.update digest ^bytes buffer (int offset) (int length)))))]
     (with-open [writer (BufferedWriter.
                          (OutputStreamWriter. sink StandardCharsets/UTF_8))]
       (binding [*out* writer]

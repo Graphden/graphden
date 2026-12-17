@@ -692,7 +692,7 @@
                                    (= (ids/primitive-fn-id :any) (:type-fn-id slot))
                                    (= "core.collections" (:namespace definition))
                                    (= [:list :any] (:return-type definition))
-                                   (= false (:required slot)) (empty? others) (empty? extra)))
+                                   (false? (:required slot)) (empty? others) (empty? extra)))
     (if (not-any? occupied (mapcat #(map :id %) (vals additions)))
       (update plan :additions #(merge-with into % additions))
       (do
@@ -783,28 +783,28 @@
         source-ids (into #{} (map :id) (concat (:binding source) (:binding-list-item source) (:input-binding source)))
         stamps (filter #(= page (:fn-id %)) (:fn-version source))
         branch (get-in source [:branch 0 :id])]
-    (into #{} (for [[owner writers] local-closed-writers [name {:keys [field reader]}] options
-                    :let [[scope path] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])
-                          id (migration/derived-id :html-closed-reader owner scope path)
-                          expected {:fn-id owner :scope-path scope :target-path path :expression-kind "projection"
-                                    :projection-scope-path [] :projection-path [field] :value-present false}
-                          matches? (fn [r]
-                                     (and (= expected (select-keys r (keys expected)))
-                                          (not-any? some? (map r [:value :type-override-fn-id :resolver-fn-id :required
-                                                                  :ref-fn-id :description :public-name :terminal :deleted-at]))))
-                          history (versions id)
-                          originals (stable-writer-versions source branch (get writers name))
-                          stamp-fields [:branch-id :change-id :change-revision :created-at :author-id :author-label]
-                          expected-versions (into {} (map (fn [s]
-                                                            [(migration/derived-id :forwarded-input-version id (:id s))
-                                                             (select-keys s stamp-fields)])) originals)]]
-                (do
-                  (require-option-evidence!
-                    (and (not (source-ids id)) (matches? (rows id)) (seq originals) (every? matches? history)
-                         (= expected-versions (into {} (map (fn [v] [(:id v) (select-keys v stamp-fields)])) history))
-                         (every? (fn [v] (and (= branch (:branch-id v)) (some #(<= (:change-revision %) (:change-revision v)) stamps))) history)
-                         (= id (get-in plan [:mapping :binding-origins (address (rows id))]))))
-                  id)))))
+    (set (for [[owner writers] local-closed-writers [name {:keys [field reader]}] options
+               :let [[scope path] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])
+                     id (migration/derived-id :html-closed-reader owner scope path)
+                     expected {:fn-id owner :scope-path scope :target-path path :expression-kind "projection"
+                               :projection-scope-path [] :projection-path [field] :value-present false}
+                     matches? (fn [r]
+                                (and (= expected (select-keys r (keys expected)))
+                                     (not-any? some? (map r [:value :type-override-fn-id :resolver-fn-id :required
+                                                             :ref-fn-id :description :public-name :terminal :deleted-at]))))
+                     history (versions id)
+                     originals (stable-writer-versions source branch (get writers name))
+                     stamp-fields [:branch-id :change-id :change-revision :created-at :author-id :author-label]
+                     expected-versions (into {} (map (fn [s]
+                                                       [(migration/derived-id :forwarded-input-version id (:id s))
+                                                        (select-keys s stamp-fields)])) originals)]]
+           (do
+             (require-option-evidence!
+               (and (not (source-ids id)) (matches? (rows id)) (seq originals) (every? matches? history)
+                    (= expected-versions (into {} (map (fn [v] [(:id v) (select-keys v stamp-fields)])) history))
+                    (every? (fn [v] (and (= branch (:branch-id v)) (some #(<= (:change-revision %) (:change-revision v)) stamps))) history)
+                    (= id (get-in plan [:mapping :binding-origins (address (rows id))]))))
+             id)))))
 
 
 (defn- public-operand-rows

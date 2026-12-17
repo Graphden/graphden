@@ -58,7 +58,7 @@
   "Only the offline trusted-package loader binds the identity index. It
    lives for one load, including evaluation of every implementation module."
   [v calls]
-  (.put *implementation-calls* (var-get v) calls)
+  (IdentityHashMap/.put *implementation-calls* (var-get v) calls)
   v)
 
 
@@ -71,5 +71,5 @@
                                (when (and (vector? shape) (= :fn (first shape)) (map? (second shape))
                                           (= #{(set (keys (second shape)))} shapes))
                                  [field shape]))))
-                     (when *implementation-calls* (.get *implementation-calls* impl)))]
+                     (when *implementation-calls* (IdentityHashMap/.get *implementation-calls* impl)))]
     (cond-> signature (seq proven) (vary-meta assoc ::call-maps proven))))

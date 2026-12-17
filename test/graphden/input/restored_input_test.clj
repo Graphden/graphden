@@ -42,7 +42,7 @@
             staged-text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))
             staged (execution/compile-staged-module
                      (:package result) root signatures impls
-                     {:legacy-module legacy-module :bytes (.getBytes ^String staged-text "UTF-8")
+                     {:legacy-module legacy-module :bytes (String/.getBytes ^String staged-text "UTF-8")
                       :sha256 (ids/digest-hex "SHA-256" staged-text) :visible-fn-ids (set (keys (:declarations (:package result))))})
             built (execution/compile-package (:package result) root signatures impls)
             frozen (:context (snapshot/freeze-invocation (:package result) root signatures))

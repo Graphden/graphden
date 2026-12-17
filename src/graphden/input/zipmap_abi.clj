@@ -283,12 +283,12 @@
                                             (types/subtype? result expected)))
                (native-zipmap? analysis scopes zip))
       (cond
-        (and (types/map-type? expected) (= :text (types/map-key result) (types/map-key expected))
-             (types/record-type? (types/map-val result))
-             (every? #(or (validator/shallow-type? %)
-                          (and (types/refine-type? %) (types/primitive? (types/refine-base %))))
-                     (vals (types/map-val result)))) result
-        (every? #(or (= :any %) (validator/shallow-type? %)) [(types/map-key result) (types/map-val result)]) result
+        (or (and (types/map-type? expected) (= :text (types/map-key result) (types/map-key expected))
+                 (types/record-type? (types/map-val result))
+                 (every? #(or (validator/shallow-type? %)
+                              (and (types/refine-type? %) (types/primitive? (types/refine-base %))))
+                         (vals (types/map-val result))))
+            (every? #(or (= :any %) (validator/shallow-type? %)) [(types/map-key result) (types/map-val result)])) result
         ;; Reading keys or one untyped lookup must not force every value.
         (and (= [:list :any] (types/map-key result))
              (key-only-consumer? analysis scopes address expected result)) [:map [:list :any] :any]))))

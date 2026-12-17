@@ -76,7 +76,7 @@
         name-slot (ids/slot-id (ids/fn-id "web.crud" :query-param) :param-name)
         writer {:id binding :fn-id child :slot-id name-slot :value-present true :value "version"}
         request-reader {:name :request :slot-id (random-uuid)}
-        readers (into #{} (repeatedly 4 #(hash-map :name :param-name :slot-id (random-uuid) :callbacks [])))
+        readers (set (repeatedly 4 #(hash-map :name :param-name :slot-id (random-uuid) :callbacks [])))
         context {:graph {:fn-map {child {:id child :parent-ids []}}
                          :binding-by-fn-slot {[child name-slot] writer}}
                  :root branch :history {child 1}

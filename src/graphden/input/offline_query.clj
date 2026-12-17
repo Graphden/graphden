@@ -103,7 +103,7 @@
                                    [(into prefix (map :id) trail) (conj (into #{} (remove projected?) native) slot-id)])))
                              readers)]
     (when (every? some? read-addresses)
-      (into #{} (mapcat (fn [[scope ports]] (map #(vector scope [%]) ports))) read-addresses))))
+      (into #{} (mapcat (fn [[scope ports]] (for [item ports] [scope [item]]))) read-addresses))))
 
 
 (defn- inherited-request

@@ -68,7 +68,7 @@
             (let [[a b :as rows] (sort-by :id (map second entries))]
               (prove! (and (= 2 (count rows))
                            (every? #(callback/exact-projection-fallback? [] [exec] %) rows)
-                           (= targets (set (map #(vector (subvec (:scope-path %) (count prefix)) (:target-path %)) rows)))))
+                           (= targets (set (for [item rows] [(subvec (:scope-path item) (count prefix)) (:target-path item)])))))
               {:move [a (assoc a :scope-path prefix :target-path [exec])] :drop [b]}))
           (sort-by key groups))))
 

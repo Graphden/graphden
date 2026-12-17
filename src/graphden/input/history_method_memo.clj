@@ -68,7 +68,7 @@
   (let [[effect & others] (filter #(seq (get-in scopes [% :root-entry :effects])) local)
         physical (get-in scopes [effect :root-entry :physical-abi :arguments])]
     (and effect (empty? others) (not-any? #(indirect (get-in scopes [% :base-fn-id])) local)
-         (every? #(= false (:required %)) (vals physical))
+         (every? #(false? (:required %)) (vals physical))
          (= (set (keys args)) (set (keys physical)))
          (domain/native? analysis scopes effect native args :jsonb #{:db}))))
 

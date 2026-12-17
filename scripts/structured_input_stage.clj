@@ -157,9 +157,9 @@
   [{:keys [artifact-format report modules]} repositories]
   (let [manifest (inventory/inventory repositories)
         identities (mapv #(select-keys % [:label :source-identity]) (:repositories manifest))
-        expected (into #{} (for [{:keys [label source-identity]} identities
-                                 path (keys (:file-checksums source-identity))
-                                 :when (= "fns.edn" (str (fs/file-name path)))] [label path]))
+        expected (set (for [{:keys [label source-identity]} identities
+                            path (keys (:file-checksums source-identity))
+                            :when (= "fns.edn" (str (fs/file-name path)))] [label path]))
         actual (mapv (juxt :repository :path) modules)
         definitions (mapcat :definitions (:packages report))
         owner-ids (mapv :identity definitions)
@@ -172,7 +172,7 @@
                    (= (input-identities identities) (input-identities (:source-identities report))))
       (refuse :source-identity-mismatch))
     (when-not (and (true? (:coverage-complete? report))
-                   (= 0 (get-in report [:counts :blocked])) (empty? (:blockers report))
+                   (zero? (get-in report [:counts :blocked])) (empty? (:blockers report))
                    (= total (get-in report [:counts :supported])
                       (get-in report [:inventory-totals :definitions])
                       (get-in report [:verification :authored-source-equivalence :verified-definitions])

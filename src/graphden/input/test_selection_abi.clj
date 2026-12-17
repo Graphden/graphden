@@ -48,17 +48,16 @@
    original error on a scalar that cannot be read as a sequence."
   [analysis expressions scopes [scope :as address] expected]
   (when (= [:union :null [:list :text]] expected (get-in expressions [address :type]))
-    (let [role (cond
-                 (domain/native? analysis scopes scope empty-id
-                                 '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool #{}) :coll
-                 (domain/native? analysis scopes scope coalesce-id
-                                 '{:value [:union :null a] :default b} '[:union a b] #{}) :value)]
-      (when role
-        (let [[reads terminal] (projection-chain analysis expressions [scope (get-in scopes [scope :argument-paths role])])
-              fallback (when terminal (raw-ring/callback-field-fallback analysis expressions scopes terminal))
-              raw (if fallback (second (projection-chain analysis expressions fallback)) terminal)
-              target (:target-id (expressions raw))]
-          (when (and (or (contains? reads address) (and fallback (= terminal address)))
-                     (getters target) (package/known? target)
-                     (request-field-read? analysis expressions scopes raw :fn-ids))
-            :any))))))
+    (when-let [role (cond
+                      (domain/native? analysis scopes scope empty-id
+                                      '{:coll [:union :null :text [:list :any] [:map a :any]]} :bool #{}) :coll
+                      (domain/native? analysis scopes scope coalesce-id
+                                      '{:value [:union :null a] :default b} '[:union a b] #{}) :value)]
+      (let [[reads terminal] (projection-chain analysis expressions [scope (get-in scopes [scope :argument-paths role])])
+            fallback (when terminal (raw-ring/callback-field-fallback analysis expressions scopes terminal))
+            raw (if fallback (second (projection-chain analysis expressions fallback)) terminal)
+            target (:target-id (expressions raw))]
+        (when (and (or (contains? reads address) (and fallback (= terminal address)))
+                   (getters target) (package/known? target)
+                   (request-field-read? analysis expressions scopes raw :fn-ids))
+          :any)))))

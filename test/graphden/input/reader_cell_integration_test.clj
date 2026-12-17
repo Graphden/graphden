@@ -51,7 +51,7 @@
           staged-text (pr-str (assoc legacy :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))
           programs [(execution/compile-package package owner signatures impls)
                     (execution/compile-staged-module package owner signatures impls
-                                                     {:legacy-module legacy :bytes (.getBytes staged-text "UTF-8")
+                                                     {:legacy-module legacy :bytes (String/.getBytes staged-text "UTF-8")
                                                       :sha256 (ids/digest-hex "SHA-256" staged-text)
                                                       :visible-fn-ids (set (keys (:declarations package)))})
                     (compiled/compile-stored (stored/collect records owner (constantly nil)) owner trusted)]

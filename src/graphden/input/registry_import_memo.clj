@@ -57,14 +57,14 @@
          (every? #(contains? #{#{} #{:db}} (get-in scopes [% :root-entry :effects])) local)
          (every? (fn [scope]
                    (let [{:keys [fn-id args return]} (get-in scopes [scope :root-entry])]
-                     (cond
-                       (= create-branch fn-id) (branch-create? analysis scopes scope)
-                       (= verified-adoption fn-id)
+                     (condp = fn-id
+                       create-branch (branch-create? analysis scopes scope)
+                       verified-adoption
                        (domain/native? analysis scopes scope verified-adoption
                                        {:branch-id :uuid :fn-defs [:list [:map :keyword :any]]
                                         :source-fn-defs [:list [:map :keyword :any]]}
                                        [:list :text] #{:db})
-                       :else (domain/native? analysis scopes scope fn-id args return #{:db})))) db))))
+                       (domain/native? analysis scopes scope fn-id args return #{:db})))) db))))
 
 
 (defn- request-ports

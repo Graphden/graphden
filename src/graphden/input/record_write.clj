@@ -14,14 +14,14 @@
 (defn- literal-write?
   [analysis expressions scopes producer expected actual]
   (let [base (get-in scopes [producer :base-fn-id])]
-    (cond
-      (= assoc-id base)
+    (condp = base
+      assoc-id
       (let [key-expression (get expressions [producer [(ids/slot-id assoc-id :key)]])]
         (and (= :literal (:op key-expression)) (contains? expected (:value key-expression))
              (domain/native? analysis scopes producer assoc-id
                              '{:map [:union :null [:map a :any]] :key :any :value :any} :any #{})))
 
-      (= assoc-in-id base)
+      assoc-in-id
       (let [{:keys [op value]} (get expressions [producer [(ids/slot-id assoc-in-id :path)]])]
         (and (= :literal op) (vector? value) (= 2 (count value))
              (keyword? (first value)) (or (string? (second value)) (keyword? (second value)))
@@ -29,7 +29,8 @@
              (= [:map :any :any] (get actual (first value)))
              (domain/native? analysis scopes producer assoc-in-id
                              '{:m [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :v :any}
-                             :any #{}))))))
+                             :any #{})))
+      nil)))
 
 
 (defn materialized?

@@ -35,10 +35,10 @@
   (when (>= depth 64) (throw (ex-info "Nominal type expansion exceeds its budget" {:type :types/nominal-reference :code :type-expansion-budget})))
   (let [walk #(walk-type % leaf consume! (inc depth))]
     (cond
-      (nominal-id value) (leaf value)
-      (variable-symbol value) (leaf value)
-      (shapes/type-var? value) (leaf value)
-      (keyword? value) (leaf value)
+      (or (nominal-id value)
+          (variable-symbol value)
+          (shapes/type-var? value)
+          (keyword? value)) (leaf value)
       (map? value) (update-vals value walk)
       (vector? value)
       (case (first value)

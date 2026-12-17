@@ -64,7 +64,7 @@
             legacy-module {:namespace "public-restored" :fns [(dissoc (:source entry) :namespace :source-file)]}
             text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))
             staged (execution/compile-staged-module package root signatures impls
-                                                    {:legacy-module legacy-module :bytes (.getBytes ^String text "UTF-8")
+                                                    {:legacy-module legacy-module :bytes (String/.getBytes ^String text "UTF-8")
                                                      :sha256 (ids/digest-hex "SHA-256" text)
                                                      :visible-fn-ids (set (keys (:declarations package)))})]
         (let [replayed (cert/verify-plan prepared forms {:definitions [] :baselines (:closure-baselines package) :legacy-graph graph} signatures)

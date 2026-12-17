@@ -386,11 +386,11 @@
   [{local-parser-transport :parser-transport local-query-transport :query-transport :as layout} {:keys [origin reader]}]
   (when (and (uuid? (:value origin)) (empty? (:callbacks reader)))
     (let [source (:value origin)
-          [address _ wrapper] (cond
-                                (= (:field local-parser-transport) source) [((:reader local-parser-transport) reader)]
-                                (= (:field local-query-transport) source) ((:reader local-query-transport) reader)
-                                :else (when-let [fields (reader-field layout reader)]
-                                        [[(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]]))]
+          [address _ wrapper] (condp = source
+                                (:field local-parser-transport) [((:reader local-parser-transport) reader)]
+                                (:field local-query-transport) ((:reader local-query-transport) reader)
+                                (when-let [fields (reader-field layout reader)]
+                                  [[(:uses reader) [(:slot-id reader)] (:fn-id reader) fields]]))]
       (when address (cond-> {:source source :address address} wrapper (assoc :wrapper wrapper))))))
 
 

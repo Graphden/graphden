@@ -115,15 +115,15 @@
           source (:proposed entry)
           [initializer] (filter #(= [:ref :test.callable.owner/cb] (get-in source [:bind %])) (keys (:input source)))
           anchor (when initializer (ids/slot-id root initializer))]
-      (cond
-        (= :incompatible variant) (is (some? (get-in result [:blocked root])))
-        (= :conflict variant)
+      (condp = variant
+        :incompatible (is (some? (get-in result [:blocked root])))
+        :conflict
         (let [args {:x "outside" :demand true}
               caller-call #(interface/execute-with-named-args {:compiled-registry (atom old) :graph-cache (atom raw)} (id :caller) args)]
           (is (= ["outside/pos" "outside/pos"] (executor/with-fresh-call-cache #(legacy-call args))))
           (is (= ["physical/pos" "physical/pos"] (executor/with-fresh-call-cache caller-call)))
           (is (some? (get-in result [:blocked root]))))
-        :else (is (empty? (:blocked result)) (:blocked result)))
+        (is (empty? (:blocked result)) (:blocked result)))
       (when generic?
         (let [physical (:slot-id original)
               fk (get-in graph [:slot-map physical :type-fn-id])
@@ -445,7 +445,7 @@
                                              (get (nth xs 5) :closures)))
               run #(apply prove (assoc (vec xs) 5 %))]
           (is (= :value (:parameter site)))
-          (is (= target (first (first address))))
+          (is (= target (ffirst address)))
           (is (seq (:call-sites inner)))
           (is (nil? (run (assoc-in (nth xs 5) [:closures address :call-sites] []))))
           (is (nil? (run (update (nth xs 5) :dependencies

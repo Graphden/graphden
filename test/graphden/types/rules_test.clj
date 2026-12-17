@@ -975,7 +975,7 @@
     (is (= :bool (lookup {:type {:foo :int} :value {:foo 3}} "foo")))
     (is (= :text (lookup {:type {:foo :int} :value {"foo" "actual"} :value-present true} "foo")))
     (is (= :int (lookup {:type {:foo :int} :value {:foo 3} :value-present true} :foo)))
-    (is (= false (get {:foo 3} "foo" false)))))
+    (is (false? (get {:foo 3} "foo" false)))))
 
 
 (deftest get-exact-literal-map-keeps-the-no-default-typo-policy
@@ -995,5 +995,5 @@
         (compute-return-type :get {:coll {:type {:known :int} :value {:known 1}}
                                    :key {:type :keyword :value :missing}
                                    :default {:type :any :value nil}} :any)))
-  (is (= false (get {} :diff false)))
+  (is (false? (get {} :diff false)))
   (is (= {:counts {}} (get {} :diff {:counts {}}))))

@@ -31,7 +31,7 @@
           (map (fn [{:keys [invoke]}] #(invoke % {})))
           [(execution/compile-package package id signatures implementations)
            (execution/compile-staged-module package id signatures implementations
-                                            {:legacy-module module :bytes (.getBytes ^String staged "UTF-8")
+                                            {:legacy-module module :bytes (String/.getBytes ^String staged "UTF-8")
                                              :sha256 (ids/digest-hex "SHA-256" staged)
                                              :visible-fn-ids (set (keys (:declarations package)))})
            (input/compile-stored (context/build-context stored) id trusted)])))

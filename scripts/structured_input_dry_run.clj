@@ -162,10 +162,10 @@
                 :cause-type (:type (ex-data error)) :cause-code (:code (ex-data error))
                 :cause-fn-id (:fn-id (ex-data error))
                 :cause-site (some (fn [frame]
-                                    (when (str/starts-with? (.getClassName ^StackTraceElement frame) "graphden.input.")
-                                      [(.getClassName ^StackTraceElement frame) (.getLineNumber ^StackTraceElement frame)]))
-                                  (.getStackTrace ^Exception error))
-                :cause-class (.getName (class error)))])))
+                                    (when (str/starts-with? (StackTraceElement/.getClassName ^StackTraceElement frame) "graphden.input.")
+                                      [(StackTraceElement/.getClassName ^StackTraceElement frame) (StackTraceElement/.getLineNumber ^StackTraceElement frame)]))
+                                  (Throwable/.getStackTrace ^Exception error))
+                :cause-class (Class/.getName (class error)))])))
 
 
 (defn- summarize-definition

@@ -93,11 +93,11 @@
 
 (defn- original-sites
   [graph list-uses owner readers]
-  (into #{}
-        (for [{:keys [uses slot-id] :as reader} readers
-              port (conj (routes/native-reader-slots graph reader) slot-id)
-              :let [[scope path] (scoped/replay-address list-uses [uses [port]])]]
-          [[owner scope] path])))
+  (set
+    (for [{:keys [uses slot-id] :as reader} readers
+          port (conj (routes/native-reader-slots graph reader) slot-id)
+          :let [[scope path] (scoped/replay-address list-uses [uses [port]])]]
+      [[owner scope] path])))
 
 
 (defn- terminal-reader

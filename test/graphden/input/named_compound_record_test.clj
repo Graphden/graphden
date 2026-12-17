@@ -50,7 +50,7 @@
         path [id :v2 :declaration-records]
         rows (get-in entries path)
         row-sids (mapv :id rows)
-        idx (fn [pred] (.indexOf row-sids (:id (first (filter pred rows)))))
+        idx (fn [pred] (java.util.List/.indexOf row-sids (:id (first (filter pred rows)))))
         nested (idx #(and (= :fn (:kind %)) (:anonymous-hash %) (nil? (:constraint %))))
         fn-row (idx #(types/fn-type? (:constraint %)))
         nested-member (idx #(and (= :fn-slot (:kind %)) (= (:fn-id %) (:id (get rows nested)))))

@@ -19,7 +19,7 @@
         catalog {:branch branch :fn [{:id (random-uuid)}] :slot [] :fn-slot [] :input-binding []}
         receipt {:format :graphden/stock-installation-v1 :catalog catalog :package-names ["core"]}
         config {:storage (vs/->VersionedStorage nil branch) :packages {:packages [{:name "core"}]}
-                :stock-receipt (.getPath file) :stock-digest (stock/installation-digest receipt)}
+                :stock-receipt (File/.getPath file) :stock-digest (stock/installation-digest receipt)}
         calls (atom [])
         owners (atom #{})
         unexpected (fn [& _] (throw (AssertionError. "Unexpected graph write")))]
@@ -51,7 +51,7 @@
               (finally (ig/halt-key! :exec/context ctx)))))
         (spit file " {}" :append true)
         (is (thrown? clojure.lang.ExceptionInfo (ig/init-key :exec/base-fns config))))
-      (finally (.delete file)))))
+      (finally (File/.delete file)))))
 
 
 (deftest only-installed-native-roots-supply-authoring-contracts

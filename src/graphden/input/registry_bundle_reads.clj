@@ -130,20 +130,21 @@
           owner (get-in scopes [scope :target-id])
           producer (domain/value-scope analysis expressions address)]
       (when (and (= owner (:origin-fn-id binding)) (= expected (:expected-type binding)))
-        (cond
-          (= (registry :_import-applied) owner)
+        (condp = owner
+          (registry :_import-applied)
           (when (parsed-graph? analysis expressions scopes producer) expected)
 
-          (= (registry :_imp-adopted) owner)
+          (registry :_imp-adopted)
           (when (and (= (registry :_imp-wanted) (get-in scopes [producer :target-id]))
                      (domain/native? analysis scopes producer (registry :drop-orphan-anon-defs)
                                      {:fn-defs [:union :null definitions]} definitions #{}))
             expected)
 
-          (= (registry :_sync-pull-applied) owner)
+          (registry :_sync-pull-applied)
           ;; The import normalizes an omitted :fns before calling its writers.
           (when (fetched-graph? analysis expressions scopes producer)
-            nullable-definitions))))
+            nullable-definitions)
+          nil)))
 
     (= nullable-definitions expected)
     (when (pulled-definitions? analysis expressions scopes address) expected)))

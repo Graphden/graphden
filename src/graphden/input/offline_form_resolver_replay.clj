@@ -77,7 +77,7 @@
                (lookup? read-id :type nil) (lookup? depth :depth 0)
                (= [:type :depth] (items graph input zip-id :keys))
                (= 2 (count (items graph input zip-id :vals)))
-               (= 0 (second (items graph input zip-id :vals)))
+               (let [position (second (items graph input zip-id :vals))] (and (integer? position) (zero? position)))
                (= [:kind :type] (items graph leaf zip-id :keys))
                (= [:leaf type-reader] (items graph leaf zip-id :vals))
                (= ["input" "self"] (get-in graph [:fn-map step :lambda-params]))

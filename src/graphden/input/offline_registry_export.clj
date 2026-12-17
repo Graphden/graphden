@@ -302,29 +302,28 @@
     (when (and member (empty? others) event (empty? later)
                (= root-field (:slot-id member) (:slot-id event)) (= branch (:branch-id event))
                (= export (:fn-id event)) (= (first cuts) (:change-revision event)) (nil? (:deleted-at event)))
-      (let [completed (if (contains? (:fn-map graph) panel-bundle)
-                        (restore-panel-request context plan cuts target-at)
-                        plan)]
-        (when completed
-          (let [at (revisions/structured-target-at source completed)
-                compatible? (fn [cut]
-                              (let [original ((:graph history) cut)
-                                    index (ordinary/index-target (at cut) {})
-                                    heirs (filter #(some #{export} (lookups/inheritance-chain* % original))
-                                                  (keys (:fn-map original)))]
-                                (every? (fn [owner]
-                                          (let [accepted (with-original #(:accepted (surface/surface-names owner original)))
-                                                {:keys [analysis]} (compile/compile-stored (view/collect-frozen owner index)
-                                                                                           owner trusted)]
-                                            (and (= accepted (into #{} (map :name) (get-in analysis [:public-input :root :fields])))
-                                                 (not-any? (comp seq :external-captures) (vals (:closures analysis))))))
-                                        heirs)))]
-            (when (every? compatible? cuts)
-              (-> completed
-                  (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:id member))
-                  (update :exceptions #(filterv (fn [e]
-                                                  (not= [:rename-projection-required :fn export]
-                                                        ((juxt :code :entity :id) e))) %))))))))))
+      (when-let [completed (if (contains? (:fn-map graph) panel-bundle)
+                             (restore-panel-request context plan cuts target-at)
+                             plan)]
+        (let [at (revisions/structured-target-at source completed)
+              compatible? (fn [cut]
+                            (let [original ((:graph history) cut)
+                                  index (ordinary/index-target (at cut) {})
+                                  heirs (filter #(some #{export} (lookups/inheritance-chain* % original))
+                                                (keys (:fn-map original)))]
+                              (every? (fn [owner]
+                                        (let [accepted (with-original #(:accepted (surface/surface-names owner original)))
+                                              {:keys [analysis]} (compile/compile-stored (view/collect-frozen owner index)
+                                                                                         owner trusted)]
+                                          (and (= accepted (into #{} (map :name) (get-in analysis [:public-input :root :fields])))
+                                               (not-any? (comp seq :external-captures) (vals (:closures analysis))))))
+                                      heirs)))]
+          (when (every? compatible? cuts)
+            (-> completed
+                (update-in [:mapping :proved-rename-memberships] (fnil conj #{}) (:id member))
+                (update :exceptions #(filterv (fn [e]
+                                                (not= [:rename-projection-required :fn export]
+                                                      ((juxt :code :entity :id) e))) %)))))))))
 
 
 (defn- finish-replay
@@ -386,7 +385,8 @@
                [(subvec (:scope-path r) 0 (inc n)) (dissoc r :author-id :author-label)])
         via (one (set (map first rows)))
         copies (sort-by :id (map second rows))
-        targets (set (map #(vector [panel-bundle (subvec (:scope-path %) (count via))] (:target-path %)) copies))]
+        targets (set (for [item copies]
+                       [[panel-bundle (subvec (:scope-path item) (count via))] (:target-path item)]))]
     (prove! (and (= 3 (count copies) (count targets))
                  (= targets (panel-request-sites graph idx lists))
                  (= ["request"] (get-in idx [:fns handler :lambda-params]))

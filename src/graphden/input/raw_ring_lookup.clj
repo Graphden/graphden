@@ -54,12 +54,12 @@
 
 (defn dictionary-carriers
   [expressions closures]
-  (into #{}
-        (for [closure (vals closures)
-              :when (seq (:raw-envelope-parameters closure))
-              {:keys [address name]} (:call-sites closure)
-              :when (and (= :arg name) (= :supplied (get-in expressions [address :op])))]
-          address)))
+  (set
+    (for [closure (vals closures)
+          :when (seq (:raw-envelope-parameters closure))
+          {:keys [address name]} (:call-sites closure)
+          :when (and (= :arg name) (= :supplied (get-in expressions [address :op])))]
+      address)))
 
 
 (defn- call

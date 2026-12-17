@@ -40,9 +40,9 @@
   (let [{:keys [owner body edge helpers context]} (fixture)
         graph (analysis/analyze-effective-input context owner)
         closure (get-in graph [:closures [[owner []] [body]]])
-        expected (into #{} (for [helper helpers parameter [:x :y]]
-                             {:target [[owner [edge (:edge helper)]] [(get helper parameter)]]
-                              :value-path [] :parameter parameter}))]
+        expected (set (for [helper helpers parameter [:x :y]]
+                        {:target [[owner [edge (:edge helper)]] [(get helper parameter)]]
+                         :value-path [] :parameter parameter}))]
     (is (= [:x :y] (:parameters closure)))
     (is (= expected (set (:call-sites closure))))
     (is (= 4 (count (:call-sites closure))))

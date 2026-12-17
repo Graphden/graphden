@@ -620,7 +620,7 @@
                                     (fn [args _]
                                       (let [pair (mapv #(runtime/resolve-arg args %) [:part :suffix])]
                                         (swap! calls conj pair)
-                                        (apply str pair))))
+                                        (str/join pair))))
           natives (native-registry apply-base join-base)
           callback-port (record-ids/slot-id apply-id :transform)
           suffix-port (record-ids/slot-id join-id :suffix)
@@ -1445,7 +1445,7 @@
       (is (= ["caller|caller" "local|local"] (first old)))
       (is (empty? (get-in artifact [:plan :exceptions])) (pr-str (get-in artifact [:plan :exceptions])))
       (is (= 2 (count (set (map :id projected)))))
-      (is (= (set (map #(vector (:id %) relay) edges)) (set (map :scope-path projected))))
+      (is (= (set (for [item edges] [(:id item) relay])) (set (map :scope-path projected))))
       (doseq [r projected]
         (is (= [native] (:target-path r)))
         (is (= born (mapv #(select-keys % stamps)

@@ -328,10 +328,10 @@
                                                     (= #{input-alias} (verified/aliases g owner))
                                                     (= [parent] (get-in g [:fn-map owner :parent-ids])))
                                            sites))))
-            installed (into #{} (for [r (get-in index [:bindings parent])
-                                      :when (and (= "projection" (:expression-kind r)) (= [] (:projection-scope-path r))
-                                                 (= [source] (:projection-path r)))]
-                                  [(:scope-path r) (:target-path r)]))]
+            installed (set (for [r (get-in index [:bindings parent])
+                                 :when (and (= "projection" (:expression-kind r)) (= [] (:projection-scope-path r))
+                                            (= [source] (:projection-path r)))]
+                             [(:scope-path r) (:target-path r)]))]
         (when (and (seq observed)
                    (= installed (into #{} (map #(paths/alias-source index (read-address list-uses %))) observed)))
           {:owner owner :writer (:id row) :stamp stamp :membership (:id input-alias)

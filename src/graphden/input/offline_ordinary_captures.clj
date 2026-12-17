@@ -374,10 +374,10 @@
 (defn- independent-claims
   [source plan claims]
   (let [kinds [:fn-slot :fn-slot-version :input-binding :input-binding-version]
-        existing (into #{} (for [kind kinds
-                                 row (concat (source kind) (get-in plan [:additions kind])
-                                             (get-in plan [:changes kind]))]
-                             [kind (:id row)]))
+        existing (set (for [kind kinds
+                            row (concat (source kind) (get-in plan [:additions kind])
+                                        (get-in plan [:changes kind]))]
+                        [kind (:id row)]))
         ids (frequencies (mapcat new-ids claims))
         ports (frequencies (map address (mapcat :reads claims)))
         names (frequencies (map (juxt (comp :fn-id :member) :name) claims))]
@@ -493,7 +493,7 @@
   [target graph reader-rows]
   (let [read-id (juxt :fn-id :slot-id :uses :item-id :item-owner :list-slot-id :item-position)
         sites (into #{} (mapcat (fn [{:keys [uses slot-id]}]
-                                  (map #(vector (subvec uses 0 %) slot-id) (range 1 (count uses))))) reader-rows)]
+                                  (for [item (range 1 (count uses))] [(subvec uses 0 item) slot-id]))) reader-rows)]
     (reduce
       (fn [current [prefix slot-id]]
         (let [callee (get-in target [:by-id (peek prefix) :ref-fn-id])
@@ -1276,7 +1276,7 @@
                                                     (= [] (:projection-scope-path %))) (bindings child)))
                     matches (for [[field rows] sources
                                   :when (and (= 1 (count field)) (= (count rows) (count reads))
-                                             (= addresses (set (map #(vector (into prefix (:scope-path %)) (:target-path %)) rows))))]
+                                             (= addresses (set (for [item rows] [(into prefix (:scope-path item)) (:target-path item)]))))]
                               field)]
                 (when (= 1 (count matches))
                   (let [field (first matches)]

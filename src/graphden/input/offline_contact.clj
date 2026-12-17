@@ -85,7 +85,7 @@
         [[owner slot target edge]] (:callbacks reader)
         row (get-in index [:by-id edge])
         uses (:uses reader)
-        n (.indexOf ^java.util.List uses edge)]
+        n (java.util.List/.indexOf ^java.util.List uses edge)]
     (prove! (and (:complete? trace) (= :absent (:kind origin)) (= 1 (count (:callbacks reader)))
                  (pos? n) (= handler target (:ref-fn-id row)) (= owner (:fn-id row))
                  (= [slot] (:target-path row)) (= "ref" (:expression-kind row))

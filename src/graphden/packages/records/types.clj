@@ -421,6 +421,6 @@
       (and (vector? c) (= :variant (first c))) :variant
       (and (vector? c) (= :fn (first c)))      :fn-type
       (and (vector? c) (= :marker-def (first c))) :marker
-      (and (= {} c) (nil? (:input-type-fn-id fn-row))) :record
-      has-slots?                          :record
+      (or (and (= {} c) (nil? (:input-type-fn-id fn-row)))
+          has-slots?)                          :record
       :else                               :primitive)))

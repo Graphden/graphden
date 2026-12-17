@@ -143,9 +143,10 @@
         origins (get-in plan [:mapping :binding-origins])
         rows (conj (:input-binding extra) moved)
         change (fn [id row]
-                 (cond (= key-id (id row)) (assoc row :ref-fn-id callback)
-                       (= (:id old) (id row)) (merge row (select-keys moved [:fn-id :scope-path :projection-scope-path]))
-                       :else row))
+                 (condp = (id row)
+                   key-id (assoc row :ref-fn-id callback)
+                   (:id old) (merge row (select-keys moved [:fn-id :scope-path :projection-scope-path]))
+                   row))
         changed #{key-id (:id old)}
         versions (filter #(changed (:input-binding-id %)) (get-in plan [:additions :input-binding-version]))]
     (when (and record (= (:id old) (origins (address old)))
@@ -272,7 +273,7 @@
                (= [true "code"] ((juxt :value-present :value) child-tag))
                (nil? (get-in graph [:binding-by-fn-slot [child attrs]]))
                (= #{:item} (:accepted (surface/surface-names owner graph)))
-               (= 0 (:position local-item)) (uuid? (:id local-item))
+               (let [position (:position local-item)] (and (integer? position) (zero? position))) (uuid? (:id local-item))
                (every? read? [{} {:item nil} {:item false} {:item marker}]))
       {:child child :item (:id local-item) :attrs attrs})))
 

@@ -31,13 +31,13 @@
   [^Writer writer value]
   (letfn [(items!
             [open close values]
-            (.write writer ^String open)
+            (Writer/.write writer ^String open)
             (loop [xs (seq values)]
               (when xs
                 (emit! (first xs))
-                (when (next xs) (.write writer " "))
+                (when (next xs) (Writer/.write writer " "))
                 (recur (next xs))))
-            (.write writer ^String close))
+            (Writer/.write writer ^String close))
           (emit!
             [v]
             (cond

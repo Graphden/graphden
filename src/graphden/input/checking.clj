@@ -171,8 +171,8 @@
                  (not (types/type-any? #{variable} broad)))
         (cond
           ;; An empty literal contributes no element evidence.
-          (= [:list :never] narrow) [variable broad]
-          (some #{narrow} (types/union-members broad)) [variable broad]
+          (or (= [:list :never] narrow)
+              (some #{narrow} (types/union-members broad))) [variable broad]
           (and (= :null broad) (types/primitive? narrow) (not= :null narrow)
                (= :ref (get-in by-mode [:value :expression :kind]))
                (= :value (get-in by-mode [:literal :expression :kind]))

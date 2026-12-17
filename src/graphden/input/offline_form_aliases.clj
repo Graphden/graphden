@@ -179,7 +179,7 @@
       (let [{:keys [analysis]} (compile/analyze-stored (view/collect-frozen owner index) owner trusted)
             fields (filter #(contains? (set names) (:name %)) (get-in analysis [:public-input :root :fields]))]
         (and (= :checked (:status analysis))
-             (= (set (map #(vector % :any false) names))
+             (= (set (for [item names] [item :any false]))
                 (set (map (juxt :name :type :required) fields)))))
       (catch clojure.lang.ExceptionInfo error
         (when-not (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))

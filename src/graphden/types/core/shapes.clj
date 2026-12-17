@@ -111,7 +111,7 @@
            :fn-ref       uuid?
            :any          (constantly true)
            :never        (constantly false)
-           :hiccup-raw-string (fn [v] (@raw-string-predicate v))
+           :hiccup-raw-string (fn [v] (let [predicate @raw-string-predicate] (predicate v)))
            :input-stream (fn [v] (instance? java.io.InputStream v))
            ;; Structural-class additions beyond `primitives`:
            :map          map?

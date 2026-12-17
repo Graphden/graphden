@@ -156,7 +156,7 @@
 
 (deftest original-list-items-are-value-invocations-even-when-the-result-is-callable
   (doseq [[module element-type result] [["test.list.scalar" :text "value"]
-                                        ["test.list.callable" [:fn {:x :int} :int] (fn [x] (inc x))]]]
+                                        ["test.list.callable" [:fn {:x :int} :int] inc]]]
     (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
               registry/*per-org-rich-override* (atom {})
               eager/*always-fresh-fn-ids* (atom #{})]

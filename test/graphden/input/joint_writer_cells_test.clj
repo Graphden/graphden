@@ -82,7 +82,7 @@
         original {:namespace (get-in entry [:source :namespace]) :fns [(dissoc (:source entry) :namespace :source-file)]}
         text (pr-str (assoc original :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))
         staged (execution/compile-staged-module (:package result) root signatures impls
-                                                {:legacy-module original :bytes (.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                {:legacy-module original :bytes (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
                                                  :sha256 (ids/digest-hex "SHA-256" text)
                                                  :visible-fn-ids (set (keys (get-in result [:package :declarations])))})]
     {:all [normal cold staged] :frozen frozen}))

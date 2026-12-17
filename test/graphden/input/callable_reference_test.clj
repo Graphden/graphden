@@ -50,7 +50,7 @@
                                                  :fns [(dissoc proposed :namespace)]})]
                  (execution/compile-staged-module
                    package owner signatures impls
-                   {:bytes (.getBytes body java.nio.charset.StandardCharsets/UTF_8)
+                   {:bytes (String/.getBytes body java.nio.charset.StandardCharsets/UTF_8)
                     :sha256 (ids/digest-hex "SHA-256" body)
                     :legacy-module {:namespace "callable-pin" :fns [(dissoc host :namespace)]}
                     :visible-fn-ids (set (map #(ids/fn-id "callable-pin" (:name %)) forms))})))}))

@@ -138,7 +138,7 @@
   (when-let [edge (writer graph resolver mapper)]
     (when-let [stamp (writer-stamp data edge)]
       (when-let [readers (phase-readers history (:change-revision stamp) #(supplied % resolver inputs))]
-        (let [aliases (into {} (map #(vector (keyword (:name %)) %) claims))
+        (let [aliases (into {} (for [item claims] [(keyword (:name item)) item]))
               fields (sort (remove aliases inputs))]
           (when (and (= inputs (set (keys readers)))
                      (every? #(= 1 (count (readers %))) fields)
@@ -188,7 +188,7 @@
                 (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
                   false
                   (throw error)))))
-          (cons [resolver inputs] (map #(vector % #{:identities :branch-chain}) wrappers))))
+          (cons [resolver inputs] (for [item wrappers] [item #{:branch-chain :identities}]))))
 
 
 (defn replay

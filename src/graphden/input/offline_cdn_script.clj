@@ -79,7 +79,7 @@
                  (= {page 2 editor 4} (update-vals defaults count))
                  (every? #(= fallback (:slot-id %)) (mapcat val defaults))))
     (assoc asset :public public :defaults defaults
-           :writers (mapcat #((:bindings-by-fn graph) %) [page editor example]))))
+           :writers (mapcat (:bindings-by-fn graph) [page editor example]))))
 
 
 (defn- mirror

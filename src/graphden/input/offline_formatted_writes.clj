@@ -59,7 +59,7 @@
         targets (set [owner child])
         [call & other-calls] (filter #(targets (:ref-fn-id %)) (:binding source))
         alternative (into {} (mapcat (fn [{:keys [id slot-id]}]
-                                       (map #(vector % id) (keys (alternate-reads slot-id)))))
+                                       (for [item (keys (alternate-reads slot-id))] [item id])))
                           writers)]
     (when (and child (empty? others) (empty? (get-in graph [:children-by-fn child]))
                call (empty? other-calls) (= child (:ref-fn-id call))

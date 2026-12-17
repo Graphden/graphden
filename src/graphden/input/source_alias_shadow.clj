@@ -231,9 +231,9 @@
                                                                                     (if (get-in after [:fields cid :required]) t {:type t :required false}))]))
                      :else (some #(when (= fk (val %)) (key %)) (ids/primitive-fn-ids)))))
         draft (assoc draft :input (into {} (for [{:keys [slot-id]} members] [(name-of slot-id) {:type (domain slot-id) :required false}])))
-        local-added (into [] (concat (for [[id row] (:fns after) :when (not (contains? (:fns before) id))] row)
-                                     (for [[id row] (:fields after) :when (not (contains? (:fields before) id))] row)
-                                     (for [[id ms] (:members after) :when (not (contains? (:members before) id)) m ms] m)))
+        local-added (vec (concat (for [[id row] (:fns after) :when (not (contains? (:fns before) id))] row)
+                                 (for [[id row] (:fields after) :when (not (contains? (:fields before) id))] row)
+                                 (for [[id ms] (:members after) :when (not (contains? (:members before) id)) m ms] m)))
         parent-fields (into {} (map (juxt :id identity)) (get-in parent-entry [:v2 :contract :fields]))
         build-field (fn build-field
                       [f decl]

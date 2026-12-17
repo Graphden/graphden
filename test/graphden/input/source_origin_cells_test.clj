@@ -81,7 +81,8 @@
         writer-id (copied-id "binding" (ids/binding-id root (:slot-id writer)))
         cell (first (filter #(= writer-id (:binding-id %)) (:origins index)))]
     (is (:complete? index))
-    (is (= (set (map #(vector (copied-id "binding" (ids/binding-id root (ids/slot-id pair %)))) [:left :third]))
+    (is (= (set (for [item [:left :third]]
+                  [(copied-id "binding" (ids/binding-id root (ids/slot-id pair item)))]))
            a-paths))
     (is (= [variation []] ((juxt :fn-id :uses) cell)))
     (is (= #{[writer-id]} (set (map #(get-in % [:frame :uses]) (get-in index [:invocations cell])))))))

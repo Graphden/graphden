@@ -255,7 +255,7 @@
         outer (one (filter #(and (= lookup (get-in idx [:by-id (peek (:scope-path %)) :ref-fn-id]))
                                  (= (:target-path writer) (:target-path %))) (get-in idx [:bindings selector])))]
     (prove! (and (= [:present-names :item] (:names (surface/surface-names lookup graph)))
-                 (= 0 (:position key)) (= 1 (:position names))
+                 (let [position (:position key)] (and (integer? position) (zero? position))) (= 1 (:position names))
                  (= (:id writer) (get-in graph [:binding-by-fn-slot [lookup (one (:target-path writer))] :id]))
                  (nil? (:expression-kind writer)) (not (:value-present writer))
                  (= ["projection" (:scope-path outer) [present] false]

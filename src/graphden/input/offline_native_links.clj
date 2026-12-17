@@ -127,7 +127,7 @@
                (nil? (:input-default port)) (nil? (:input-default member))
                (= org (:org-id field) (:org-id target) (:org-id member) (:org-id port)
                   (get-in graph [:fn-map owner :org-id]))
-               (not-any? versions (map #(vector % native) lineage)))
+               (not-any? versions (for [item lineage] [item native])))
       (try
         (let [[reader & others] (:readers (routes/supplied-reader-ownership graph owner name))]
           (when (or (and reader (empty? others) (= [] (:uses reader) (:callbacks reader))

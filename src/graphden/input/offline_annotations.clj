@@ -462,9 +462,8 @@
             occupied (into []
                            (mapcat (fn [from]
                                      (let [owners (set (lineage (:ref-fn-id (nth steps (dec from)))))]
-                                       (map #(vector from %)
-                                            (filter (comp owners :fn-id)
-                                                    (at-path [(subvec scope from) field]))))))
+                                       (for [item (filter (comp owners :fn-id) (at-path [(subvec scope from) field]))]
+                                         [from item]))))
                            (range 1 (inc (count steps))))
             [[from row] & extra] occupied]
         (cond
@@ -1181,7 +1180,7 @@
                                  (if-let [proof (when (= [fn-id [] [slot-id] nil type-override-fn-id description]
                                                          (mapv emission [:fn-id :scope-path :target-path :expression-kind :type-override-fn-id :description]))
                                                   (claim ctx row))]
-                                   (if-let [scopes (transfers ctx (into [] (installed rows paths :id)) proof emission)]
+                                   (if-let [scopes (transfers ctx (vec (installed rows paths :id)) proof emission)]
                                      (assoc paths id scopes)
                                      paths)
                                    paths)))

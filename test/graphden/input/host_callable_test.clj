@@ -87,7 +87,7 @@
       (is (= {:type :execution-error/type-mismatch :errors [{:path [] :code :callable-parameters}]}
              (error-data #(guarded args)))))
     (is (= 1 @calls)))
-  (is (= false (((host/build-check [:fn {} :bool :any :unknown]) (fn [] false))))))
+  (is (false? (((host/build-check [:fn {} :bool :any :unknown]) (fn [] false))))))
 
 
 (deftest host-callables-never-prove-purity-portability-or-callable-data

@@ -36,7 +36,7 @@
 
 (defn- call
   [ctx operation arguments]
-  ((impls/impl-of operation) (update-vals arguments (fn [value] (delay value))) ctx))
+  ((impls/impl-of operation) (into {} (for [[field value] arguments] [field (delay value)])) ctx))
 
 
 (defn- published

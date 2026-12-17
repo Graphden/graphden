@@ -117,7 +117,7 @@
                                          (= (:type-fn-id info) (:type-fn-id input-alias))
                                          (= expected (historical-readers history preview stamp input #{:command :request})))
                                 (projection preview [writer-id] target-field (:id input-alias)))))
-                          (map #(vector % (ids/slot-id target %)) [:command :request]))]
+                          (for [item [:command :request]] [item (ids/slot-id target item)]))]
         (when (every? some? readers)
           (ordinary/install-group source plan
                                   [{:owner preview :writer writer-id :member (dissoc membership :position)

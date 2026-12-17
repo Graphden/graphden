@@ -327,8 +327,6 @@
   "Compare the complete set of supplied package compositions before they
    can be skipped. Both the resolved view and the installer are independent
    of the incoming definitions. This function never installs stock rows."
-  ([catalog frozen paths definitions]
-   (verify-stock! catalog [[frozen paths]] definitions))
   ([catalog views definitions]
    (let [expected (stock-closure-bodies catalog views)
          order #(sort-by (juxt :namespace :name) %)]
@@ -336,4 +334,6 @@
                     (every? #(and (map? %) (string? (:namespace %)) (simple-keyword? (:name %))) definitions)
                     (migration/same-edn? (order expected) (order definitions)))
        (reject! :stock-body-mismatch))
-     true)))
+     true))
+  ([catalog frozen paths definitions]
+   (verify-stock! catalog [[frozen paths]] definitions)))

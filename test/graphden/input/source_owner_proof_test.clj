@@ -290,7 +290,7 @@
         compiled (execution/compile-package checked owner roots impls)
         invoke #(executor/execute {:compiled-registry (atom {owner (:invoke compiled)})} owner %)]
     (is (= :authored-source-equivalent (get-in checked [:closure-baselines owner :verification])))
-    (is (= 0 @calls))
+    (is (zero? @calls))
     (is (= {:nested {:trim "Mixed" :json "null"} :upper "  MIXED  "}
            (invoke {:string "  Mixed  "})))
     (is (= 1 @calls))

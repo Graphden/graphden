@@ -3,6 +3,7 @@
    staging/LABEL is published for every --repo together only on full success."
   (:require
     [babashka.fs :as fs]
+    [clojure.string :as str]
     [structured-input-dry-run :as dry]
     [structured-input-inventory :as inventory]
     [structured-input-stage :as stage])
@@ -20,7 +21,7 @@
     (if-let [arg (first remaining)]
       (case arg
         "--output" (let [[_ path & more] remaining]
-                     (when (or output (nil? path) (.startsWith ^String path "--"))
+                     (when (or output (nil? path) (str/starts-with? ^String path "--"))
                        (throw (ex-info "Expected one --output NEWDIR" {:code :invalid-output})))
                      (recur more path checked))
         "--artifact" (throw (ex-info "Artifact belongs to the output bundle" {:code :managed-artifact-path}))

@@ -14,7 +14,7 @@
           keys-by-field (into {} (map (fn [[field marker]]
                                         [field (set (keys (surface/translate-arguments entries {field marker})))]))
                               markers)
-          checks (into {} (mapcat (fn [[field sites]] (map #(vector % field) sites))) readers)
+          checks (into {} (mapcat (fn [[field sites]] (for [item sites] [item field]))) readers)
           valid? (fn [[supplied translated]]
                    (let [{:keys [complete? reads]} (routes/forwarding-origin-index graph owner translated)
                          observed (filter #(contains? checks (:reader %))

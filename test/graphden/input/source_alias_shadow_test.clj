@@ -68,7 +68,7 @@
                        [(execution/compile-package package id sigs impl) (compiled/compile-stored (context/build-context tables) id trusted)]))]
       (is (empty? (:blocked result)))
       (is (= :authored-source-equivalent (:verification child)))
-      (is (= false (:ambient-fallback? (resolve-occurrences occurrences))))
+      (is (false? (:ambient-fallback? (resolve-occurrences occurrences))))
       (is (nil? (resolve-occurrences (pop occurrences))))
       (let [candidate (fn [model entry native-roots freeze]
                         (shadow/prepare model (id :child) entry parent native-roots freeze))
@@ -90,7 +90,7 @@
                              (let [module {:namespace "shadow" :fns [(dissoc (:source child) :namespace)]}
                                    payload (pr-str (assoc module :input-format 2 :fns [proposed]))]
                                (execution/compile-staged-module package (id :child) sigs impl
-                                                                {:legacy-module module :bytes (.getBytes ^String payload "UTF-8")
+                                                                {:legacy-module module :bytes (String/.getBytes ^String payload "UTF-8")
                                                                  :sha256 (ids/digest-hex "SHA-256" payload)
                                                                  :visible-fn-ids (set (keys (:declarations package)))})))]
         (is (= :unverified-staged-declaration

@@ -441,8 +441,8 @@
   (let [current (existing-origin context owner address)
         original (original-writer-address context writer owner fallback)]
     (cond
-      (= binding-id (:writer current)) []
-      (and original (= original (:address current))) []
+      (or (= binding-id (:writer current))
+          (and original (= original (:address current)))) []
       :else
       (when-let [target (and original (open-address context owner [scope path]))]
         (when-not (= original target)
@@ -536,8 +536,8 @@
             [scope seen]
             (let [node (frame-at context root scope)]
               (cond
-                (= handler-owner node) []
-                (or (seen node) (>= (count scope) 8)) []
+                (or (= handler-owner node)
+                    (seen node) (>= (count scope) 8)) []
                 :else
                 (into []
                       (mapcat (fn [from]
@@ -1721,11 +1721,11 @@
 (defn- exclusive-nullary-targets
   [source targets]
   (let [references (group-by :ref-fn-id (concat (:binding source) (:binding-version source)))
-        other-uses (into #{}
-                         (concat (mapcat (juxt :ref-fn-id :resolver-fn-id)
-                                         (concat (:binding-list-item source) (:binding-list-item-version source)))
-                                 (keep :resolver-fn-id (concat (:binding source) (:binding-version source)))
-                                 (mapcat :parent-ids (concat (:fn source) (:fn-version source)))))]
+        other-uses (set
+                     (concat (mapcat (juxt :ref-fn-id :resolver-fn-id)
+                                     (concat (:binding-list-item source) (:binding-list-item-version source)))
+                             (keep :resolver-fn-id (concat (:binding source) (:binding-version source)))
+                             (mapcat :parent-ids (concat (:fn source) (:fn-version source)))))]
     (into #{} (keep (fn [[writer {:keys [target inferred-nullary?]}]]
                       (when (and inferred-nullary? (not (other-uses target))
                                  (= #{writer} (into #{} (map #(or (:binding-id %) (:id %))) (references target))))

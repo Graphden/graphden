@@ -127,7 +127,7 @@
     (let [reader (only (remove :item-id readers))
           step (only (filter :item-id readers))]
       (when (and reader step (= result-reader (:fn-id reader)) (empty? (:callbacks reader))
-                 (empty? (:callbacks step)) (empty? (:uses step)) (= 0 (:item-position step))
+                 (empty? (:callbacks step)) (empty? (:uses step)) (let [position (:item-position step)] (and (integer? position) (zero? position)))
                  (= (:slot-id writer) (:slot-id step))
                  (= #{json-data} (routes/native-reader-slots ((:graph history) (:latest history)) reader)))
         {:stamp stamp :rows [(project ctx owner (:slot-id writer) (assoc reader :slot-id json-data))]}))))

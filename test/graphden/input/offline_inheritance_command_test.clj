@@ -33,7 +33,7 @@
         ctx {:fns {parser {:lambda-params ["body"]}} :bindings (zipmap edges (map row edges))}
         additional (random-uuid)]
     (with-redefs [owned/owned-fn-id? #{owner parser}]
-      (is (= (set (map #(vector scope %) edges)) (partitions/partitions ctx owner)))
+      (is (= (set (for [item edges] [scope item])) (partitions/partitions ctx owner)))
       (is (nil? (partitions/partitions (assoc-in ctx [:bindings additional] (row additional)) owner)))
       (is (nil? (partitions/partitions (assoc-in ctx [:fns parser :lambda-params] ["item"]) owner))))
     (with-redefs [owned/owned-fn-id? #{owner}]

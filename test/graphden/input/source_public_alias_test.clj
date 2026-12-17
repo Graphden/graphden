@@ -55,7 +55,7 @@
                        (let [legacy-module {:namespace n :fns [(dissoc (:source entry) :namespace :source-file)]}
                              text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))]
                          (execution/compile-staged-module result owner signatures impls
-                                                          {:legacy-module legacy-module :bytes (.getBytes ^String text "UTF-8")
+                                                          {:legacy-module legacy-module :bytes (String/.getBytes ^String text "UTF-8")
                                                            :sha256 (ids/digest-hex "SHA-256" text)
                                                            :visible-fn-ids (set (keys (:declarations result)))}))
                        (input/compile-stored (context/build-context frozen) owner trusted)]
@@ -84,7 +84,7 @@
           impls {(uuid :mark) (fn [_ _] (swap! calls inc) :unexpected)
                  (uuid :take) (fn [args _] (rt/resolve-arg args :value))
                  (uuid :pair) (fn [args _] [(rt/resolve-arg args :left) (rt/resolve-arg args :right)])}
-          _ (doseq [form (filter #(not (:parent %)) forms)] (registry/record-rich-types! (uuid (:name form)) (:name form) form))
+          _ (doseq [form (remove :parent forms)] (registry/record-rich-types! (uuid (:name form)) (:name form) form))
           grouped (group-by :kind rows)
           raw (lookups/build-lookups {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
                                       :bindings (:binding grouped) :list-items (:binding-list-item grouped)})
@@ -117,7 +117,7 @@
                              text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed entry) :namespace :source-file)]))]
                          (execution/compile-staged-module
                            result owner signatures impls
-                           {:legacy-module legacy-module :bytes (.getBytes ^String text "UTF-8")
+                           {:legacy-module legacy-module :bytes (String/.getBytes ^String text "UTF-8")
                             :sha256 (ids/digest-hex "SHA-256" text) :visible-fn-ids (set (keys (:declarations result)))}))
                        (input/compile-stored (context/build-context frozen) owner trusted)]
               args [{} {:item nil} {:item false} {:item "hello"} {:item {:a 1}}]]

@@ -75,10 +75,10 @@
   (let [native (ids/fn-id "test.record-default" :consumer)
         original-id fixture/id]
     (with-redefs [fixture/id (fn [value]
-                               (cond
-                                 (= :root value) native
-                                 (= [:root [:record]] value) (ids/slot-id native :record)
-                                 :else (original-id value)))]
+                               (condp = value
+                                 :root native
+                                 [:root [:record]] (ids/slot-id native :record)
+                                 (original-id value)))]
       (let [definitions {:root {:input {:record {:required :text :spare :text} :value source-type}
                                 :optional #{[:record]} :return :any
                                 :bindings {[:value] {:ref :producer}}}

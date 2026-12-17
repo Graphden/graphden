@@ -367,12 +367,11 @@
       (when (= (:type-override-fn-id writer) (get-in graph [:slot-map (:slot-id writer) :type-fn-id]))
         plan)
 
-      (and (= store (:fn-id writer)) (= maybe-store (:fn-id reader))
-           (= (ids/slot-id maybe-store :when?) (:slot-id writer) (:slot-id reader)))
-      plan
+      (or (and (= store (:fn-id writer)) (= maybe-store (:fn-id reader))
+               (= (ids/slot-id maybe-store :when?) (:slot-id writer) (:slot-id reader)))
 
-      (and (= immutable (:fn-id writer)) (= response-headers (:fn-id reader))
-           (= response-slot (:slot-id writer) (:slot-id reader)))
+          (and (= immutable (:fn-id writer)) (= response-headers (:fn-id reader))
+               (= response-slot (:slot-id writer) (:slot-id reader))))
       plan)))
 
 

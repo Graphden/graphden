@@ -66,7 +66,7 @@
           programs [(execution/compile-package package owner roots functions-by-id)
                     (execution/compile-staged-module package owner roots functions-by-id
                                                      {:legacy-module {:namespace module :fns [(dissoc (:source entry) :namespace :source-file)]}
-                                                      :bytes (.getBytes ^String text "UTF-8") :sha256 (ids/digest-hex "SHA-256" text)
+                                                      :bytes (String/.getBytes ^String text "UTF-8") :sha256 (ids/digest-hex "SHA-256" text)
                                                       :visible-fn-ids (set (keys (:declarations package)))})
                     (compiled/compile-stored (context/build-context (select-keys frozen [:fns :fields :members :bindings])) owner trusted)]
           public #(interface/execute-with-named-args {:compiled-registry (atom original) :graph-cache (atom raw)} owner %)]

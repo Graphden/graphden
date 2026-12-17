@@ -1,5 +1,6 @@
 (ns ^:serial graphden.input.stored-list-constructor-test
   (:require
+    [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.registry.core :as registry]
@@ -85,8 +86,8 @@
     (doseq [changed [(assoc-in rows [:fns builder :constraint 1] (str (random-uuid)))
                      (assoc-in rows [:fns builder :constraint 6] "[:list :text]")
                      (assoc-in rows [:fns builder :constraint 6] "[:list :any] :trailing")
-                     (assoc-in rows [:fns builder :constraint 6] (str (apply str (repeat 10000 "["))
-                                                                      (apply str (repeat 10000 "]"))))
+                     (assoc-in rows [:fns builder :constraint 6] (str (str/join (repeat 10000 "["))
+                                                                      (str/join (repeat 10000 "]"))))
                      (assoc-in rows [:fields field :id] (random-uuid))
                      (assoc-in rows [:fields field :type-fn-id] (ids/primitive-fn-id :text))
                      (assoc-in rows [:fields (ids/slot-id builder :tail) :required] true)

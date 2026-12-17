@@ -25,7 +25,7 @@
 (defn- rebuild!
   [state]
   (let [^ReentrantLock lock (:lock @state)]
-    (.lock lock)
+    (ReentrantLock/.lock lock)
     (try
       (loop []
         (let [{:keys [build pending handler] :as before} @state]
@@ -42,7 +42,7 @@
                   fresh
                   (recur))))
             handler)))
-      (finally (.unlock lock)))))
+      (finally (ReentrantLock/.unlock lock)))))
 
 
 (defn current!
@@ -65,7 +65,7 @@
    visible to invalidations by the time its first snapshot is opened."
   [state build]
   (reset! state {:lock (ReentrantLock.) :build build :pending (Object.)})
-  (fn [request] ((current! state) request)))
+  (fn [request] (let [handler (current! state)] (handler request))))
 
 
 (defn heal!

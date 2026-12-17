@@ -118,8 +118,8 @@
         readers (:readers (routes/supplied-reader-ownership graph preview-handler :request))
         sites (filterv (fn [{:keys [uses]}]
                          (let [targets (mapv #(:ref-fn-id (by-id %)) uses)
-                               query (.indexOf targets private-query)
-                               gallery (.indexOf targets cards-raw)]
+                               query (java.util.List/.indexOf targets private-query)
+                               gallery (java.util.List/.indexOf targets cards-raw)]
                            (and (< -1 gallery query)
                                 (= scope (first (scoped/replay-address lists [(subvec uses 0 (inc query)) []]))))))
                        readers)]

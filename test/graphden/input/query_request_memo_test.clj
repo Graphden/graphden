@@ -63,7 +63,7 @@
         branches (mapv location (vals cases))
         entity-path (get-in query-entry [:argument-paths :entity-type])
         input (fn [key] [check (get-in branch-entry [:argument-paths key])])
-        expr (into (zipmap (map #(vector % entity-path) branches) (repeat {:op :literal :value "package-version"}))
+        expr (into (zipmap (for [item branches] [item entity-path]) (repeat {:op :literal :value "package-version"}))
                    (map (fn [[key id]] [(input key) {:op :invoke :scope (location id) :binding-id id :target-id query}])) cases)
         scopes (assoc (zipmap branches (repeat query-entry)) check branch-entry)
         bindings (into {} (map (fn [[key id]]

@@ -1,6 +1,7 @@
 (ns graphden.input.callback-map
   "Carry a dictionary only at an authenticated migrated callback occurrence."
   (:require
+    [clojure.string :as str]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.host-callable :as host]
@@ -174,7 +175,7 @@
      :contract (if-let [[_ _ carrier] active]
                  (let [{t :type [arg :as fields] :fields} (descriptor/resolve-descriptor ctx carrier)]
                    (when-not (and (= {:arg domain} t) (= 1 (count fields)) (= :arg (:name arg))
-                                  (not (some #(= :arg (:name %)) (:fields contract))))
+                                  (not-any? #(= :arg (:name %)) (:fields contract)))
                      (context/reject! :invalid-callback-envelope {:fn-id target}))
                    (-> contract (update :fields conj arg) (assoc-in [:type :arg] domain)))
                  contract)}))
@@ -411,7 +412,7 @@
   [{:keys [bindings fields]} {:keys [id fn-id scope-path target-path] :as row}]
   (when-let [[source] (forwarding-source row)]
     (let [name (get-in fields [source :name])
-          lexical-writer (when (and (string? name) (.startsWith ^String name "$lexical-"))
+          lexical-writer (when (and (string? name) (str/starts-with? ^String name "$lexical-"))
                            (canonical-id (subs name (count "$lexical-"))))
           writer-id (or lexical-writer (first scope-path))
           writer (when writer-id (some-> (get bindings writer-id) rows/normalize))

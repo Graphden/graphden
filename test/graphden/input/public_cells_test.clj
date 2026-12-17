@@ -33,7 +33,7 @@
         legacy-module {:namespace (get-in entry [:source :namespace]) :fns [(dissoc (:source entry) :namespace :source-file)]}
         staged-text (pr-str (assoc legacy-module :input-format 2 :fns [(dissoc (:proposed checked) :namespace :source-file)]))
         staged (execution/compile-staged-module package root signatures impls
-                                                {:legacy-module legacy-module :bytes (.getBytes ^String staged-text "UTF-8")
+                                                {:legacy-module legacy-module :bytes (String/.getBytes ^String staged-text "UTF-8")
                                                  :sha256 (ids/digest-hex "SHA-256" staged-text) :visible-fn-ids (set (keys (:declarations package)))})
         original-package (update (:package result) :closure-baselines dissoc root)
         scoped (#'snapshot/scoped-analysis original-package root signatures (#'snapshot/plan-entry original-package root))

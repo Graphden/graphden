@@ -20,7 +20,7 @@
         {:keys [builder-id binding-id tail-id]} (lists/origin owner vals-field)
         child [root (conj uses binding-id)]
         operands [:item-0 :item-1]
-        paths (assoc (into {} (map #(vector % [(ids/slot-id builder-id %)]) operands)) :tail [tail-id])
+        paths (assoc (into {} (for [item operands] [item [(ids/slot-id builder-id item)]])) :tail [tail-id])
         builder {:base-fn-id builder-id :root-entry {:fn-id builder-id :args '{:item-0 operand-0 :item-1 operand-1 :tail [:list v]}
                                                      :return '[:list v] :effects #{}}
                  :argument-paths paths :generated-list {:owner-id owner :infer-return? true :operands operands}}
@@ -99,7 +99,7 @@
                                     {:address address :expected-type expected :trigger :container-materialization}))
         check (materialized/build-check (proof model))]
     (is (= expected (:type (proof model))))
-    (is (= false (:active (check {:active false :payload nil}))))
+    (is (false? (:active (check {:active false :payload nil}))))
     (is (thrown? clojure.lang.ExceptionInfo (:active (check {:active "false" :payload nil}))))
     (is (nil? (proof (assoc-in model [:expressions keys-path :value] [:active :alternate]))))
     (is (nil? (proof (assoc-in model [:analysis :scopes [reference] :bindings keys-path :reference :mode] :projection))))))

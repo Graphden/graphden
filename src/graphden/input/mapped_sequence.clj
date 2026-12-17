@@ -163,8 +163,8 @@
         (cond
           (and (:nullable? receipt) (nil? value)) nil
           compare-items (compare-items value [])
-          (instance? LazySeq value) (checked-items value 0 element-check)
-          (and whole (seq? value) (not (list? value))) (checked-items value 0 element-check)
+          (or (instance? LazySeq value)
+              (and whole (seq? value) (not (list? value)))) (checked-items value 0 element-check)
           whole (whole value)
           :else (throw (ex-info "Value does not match the required type"
                                 {:type :execution-error/type-mismatch :errors [{:path [] :code :type-mismatch}]})))))))

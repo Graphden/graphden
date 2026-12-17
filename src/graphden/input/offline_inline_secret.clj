@@ -128,7 +128,7 @@
   [{:keys [by-id bindings]} {:keys [attempt writer data ports journal guarded]}]
   (let [call (only (filter #(= attempt (:ref-fn-id %)) (vals by-id)))
         downstream (filter #(= writer (peek (:scope-path %))) (vals by-id))
-        annotations (filter (complement :expression-kind) downstream)
+        annotations (remove :expression-kind downstream)
         supplied (filter #(= data (:fn-id %)) downstream)
         log-read (only (filter #(= [journal] (:projection-path %)) downstream))
         body (remove (set annotations) (bindings attempt))
@@ -283,7 +283,7 @@
                       [owner input-read field])))
         call-sites (concat (capture shape {:item item :fn-row row-field :storage-query backend})
                            (capture predicate {:item pred-row})
-                           (map #(vector predicate % leaf) refs))
+                           (for [reference refs] [predicate reference leaf]))
         items (filter #(= item (last %)) call-sites)]
     (prove! (and (= leaf-writer (:id source)) (:complete? trace)
                  (#{3 4} (count items))

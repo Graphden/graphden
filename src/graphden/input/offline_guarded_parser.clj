@@ -28,7 +28,7 @@
   [g owner port]
   (let [row (arg g owner port)
         xs (get-in g [:items-by-binding (:id row)])]
-    (when (and (= true (:list-append row)) (nil? (:ref-fn-id row)) (seq xs)
+    (when (and (true? (:list-append row)) (nil? (:ref-fn-id row)) (seq xs)
                (= (range (count xs)) (map :position xs))
                (every? #(= (:id row) (:binding-id %)) xs))
       xs)))
@@ -53,7 +53,7 @@
     (let [row (arg g target :value)] (and (bindings/value-binding? row) (false? (:ok (:value row)))))
     (ids/fn-id "core.collections" :zipmap)
     (let [field-keys (items g target :keys) values (items g target :vals)
-          names (mapv :value field-keys) tag (.indexOf names :ok)]
+          names (mapv :value field-keys) tag (java.util.List/.indexOf names :ok)]
       (and (seq field-keys) (= (count field-keys) (count values))
            (every? #(and (nil? (:ref-fn-id %)) (keyword? (:value %))) field-keys)
            (= (count field-keys) (count (set names))) (<= 0 tag)
@@ -144,7 +144,7 @@
     (let [[_ field-keys] (list-ports analysis owner path :keys)
           [_ field-values] (list-ports analysis owner path :vals)
           names (mapv #(get-in % [:expression :value]) field-keys)
-          index (.indexOf names :ok)]
+          index (java.util.List/.indexOf names :ok)]
       (and (seq field-keys) (= (count field-keys) (count field-values) (count (set names)))
            (every? keyword? names) (every? true? (map checked-literal? field-keys names))
            (<= 0 index) (checked-literal? (nth field-values index) false)))

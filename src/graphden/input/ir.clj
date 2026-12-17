@@ -347,24 +347,22 @@
                (validatable-type? expected))
           (mapped-records/->ComputedElements (types/list-elem expected))
 
-          (and (= [:map :uuid :any] expected (:expected-type binding))
-               (types/map-type? actual) (types/list-type? (types/map-val actual))
-               (list-domain/native? analysis scopes source (ids/fn-id "core.hof" :group-by)
-                                    '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
-                                    '[:map b [:list a]] #{})
-               (validatable-type? expected))
-          expected
+          (or (and (= [:map :uuid :any] expected (:expected-type binding))
+                   (types/map-type? actual) (types/list-type? (types/map-val actual))
+                   (list-domain/native? analysis scopes source (ids/fn-id "core.hof" :group-by)
+                                        '{:key-fn [:fn {:item a} b #{} :unknown] :coll [:union :null [:list a]]}
+                                        '[:map b [:list a]] #{})
+                   (validatable-type? expected))
 
-          ;; Preserve the key check when a general map feeds a text-keyed port.
-          (and (= [:map :text :any] expected (:expected-type binding))
-               (= [:map :any :any] actual))
-          expected
+              ;; Preserve the key check when a general map feeds a text-keyed port.
+              (and (= [:map :text :any] expected (:expected-type binding))
+                   (= [:map :any :any] actual))
 
-          ;; These checks inspect keys without realizing any dictionary values.
-          (and (= expected (:expected-type binding))
-               (or (= actual expected) (= #{:null actual} (set (types/union-members expected))))
-               (= [:map :text :any] (types/strip-null actual))
-               (validatable-type? expected))
+              ;; These checks inspect keys without realizing any dictionary values.
+              (and (= expected (:expected-type binding))
+                   (or (= actual expected) (= #{:null actual} (set (types/union-members expected))))
+                   (= [:map :text :any] (types/strip-null actual))
+                   (validatable-type? expected)))
           expected
 
           (and (= expected (:expected-type binding)) (types/list-type? actual) (types/list-type? expected)
@@ -828,8 +826,8 @@
             (and (types/union-type? expected) (seq (types/union-members expected))
                  (every? #{:null :bool :text :int :float :numeric :keyword :uuid :hiccup-raw-string [:list :any]}
                          (types/union-members expected)))
-            (and (types/list-type? expected) (= expected (hiccup-children-type analysis address)))) expected
-        (or (and (= [:union :null [:map [:union :keyword :text] :any]] expected)
+            (and (types/list-type? expected) (= expected (hiccup-children-type analysis address)))
+            (and (= [:union :null [:map [:union :keyword :text] :any]] expected)
                  (native-argument? analysis address "web.html" :hiccup :attrs))
             (and (= :supplied op)
                  (contains? #{[:list [:union :null [:map :any :any]]]
@@ -854,8 +852,8 @@
           (when (#{[:invoke :value] [:literal :literal]} [op mode])
             (let [arm (cond
                         (= :null actual-type) :null
-                        (= [:map :keyword :any] actual-type) actual-type
-                        (= [:list [:map :keyword :any]] actual-type) actual-type
+                        (or (= [:map :keyword :any] actual-type)
+                            (= [:list [:map :keyword :any]] actual-type)) actual-type
                         (types/list-type? actual-type) [:list :any]
                         (types/set-type? actual-type) [:set :any])]
               (or (when (some #{arm} (types/union-members expected)) arm)
@@ -2240,15 +2238,15 @@
   "An internal record view can remain in the graph even when its native
    invocation reads individual inputs. Its unused fields need no read check."
   [analysis expressions scopes closures]
-  (let [direct (into #{}
-                     (concat (mapcat (fn [[scope {:keys [argument-paths]}]]
-                                       (map #(vector scope %) (vals argument-paths))) scopes)
-                             (mapcat (juxt :address :result-address) (vals (get-in analysis [:public-input :routes])))
-                             (mapcat (fn [{:keys [external-addresses capture-sources call-sites literal-addresses record-addresses] :as closure}]
-                                       (concat external-addresses (keys capture-sources) (vals capture-sources)
-                                               (map :address call-sites) literal-addresses record-addresses
-                                               [(::callback-input/entry-cell closure)])) (vals closures))
-                             (mapcat (juxt :source :default-source) (vals expressions))))
+  (let [direct (set
+                 (concat (mapcat (fn [[scope {:keys [argument-paths]}]]
+                                   (for [item (vals argument-paths)] [scope item])) scopes)
+                         (mapcat (juxt :address :result-address) (vals (get-in analysis [:public-input :routes])))
+                         (mapcat (fn [{:keys [external-addresses capture-sources call-sites literal-addresses record-addresses] :as closure}]
+                                   (concat external-addresses (keys capture-sources) (vals capture-sources)
+                                           (map :address call-sites) literal-addresses record-addresses
+                                           [(::callback-input/entry-cell closure)])) (vals closures))
+                         (mapcat (juxt :source :default-source) (vals expressions))))
         records (reduce-kv (fn [by-member address {:keys [op fields]}]
                              (if (= :record op)
                                (reduce (fn [out [_ member]] (update out member (fnil conj []) address)) by-member fields)
@@ -2373,18 +2371,16 @@
                      (empty? additional-types) (projected-union-arm? expressions address expected-type))
                 (assoc-in plan [:value-obligations address] [expected-type])
 
-                (and (= [:value-type :field-read] [kind trigger]) (contains? unconsumed address))
+                (or (and (= [:value-type :field-read] [kind trigger]) (contains? unconsumed address))
+
+                    (raw-ring/opaque-obligation? raw-ring-reads entry))
                 plan
 
-                (raw-ring/opaque-obligation? raw-ring-reads entry)
-                plan
+                (or (when-let [host (or (host-reads address) (host-inputs address))]
+                      (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
+                           (= expected-type (:declared host))))
 
-                (when-let [host (or (host-reads address) (host-inputs address))]
-                  (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types)
-                       (= expected-type (:declared host))))
-                (assoc-in plan [:value-obligations address] [])
-
-                (and (= [:value-type :field-read] [kind trigger]) (contains? inherited address))
+                    (and (= [:value-type :field-read] [kind trigger]) (contains? inherited address)))
                 (assoc-in plan [:value-obligations address] [])
 
                 (and (= [:value-type :field-read] [kind trigger]) (types/list-type? (sources address)) (empty? additional-types))
@@ -2450,12 +2446,11 @@
                             (when-let [type (wire-export-payload analysis expressions scopes scope expected-type)]
                               (= expected-type type)))))
                 (assoc-in plan [:value-obligations address] [expected-type])
-                (and (= [:container-type :container-materialization] [kind trigger])
-                     (#{[[:map :keyword :any]] [[:union :null [:map :keyword :any]]]} additional-types)
-                     (native-argument? analysis address "core.collections" :assoc :map)
-                     (lookup-abi/closure-record? analysis expressions scopes closures address expected-type))
-                (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
-                (and (= :container-type kind) (wire-export-container? analysis expressions scopes entry))
+                (or (and (= [:container-type :container-materialization] [kind trigger])
+                         (#{[[:map :keyword :any]] [[:union :null [:map :keyword :any]]]} additional-types)
+                         (native-argument? analysis address "core.collections" :assoc :map)
+                         (lookup-abi/closure-record? analysis expressions scopes closures address expected-type))
+                    (and (= :container-type kind) (wire-export-container? analysis expressions scopes entry)))
                 (assoc-in plan [:container-obligations address] {:required (vec (sort (keys expected-type))) :key-type :keyword})
                 (= :container-type kind)
                 (let [{:keys [source key-type] :as proof} (if-let [record (or (whole-record-lookup-source analysis expressions scopes entry)
@@ -3406,11 +3401,11 @@
                (list-domain/native-source? signature id args result #{:process})
                (or (= key :beat) (= root owner)))
       (let [inside? #(or (= scope %) (ancestor-scope? scope %))
-            foreign (into #{} (for [[[at] {:keys [source default-source]}] expressions
-                                    :when (inside? at)
-                                    dep [source default-source]
-                                    :when (and dep (not (inside? (first dep))))]
-                                dep))]
+            foreign (set (for [[[at] {:keys [source default-source]}] expressions
+                               :when (inside? at)
+                               dep [source default-source]
+                               :when (and dep (not (inside? (first dep))))]
+                           dep))]
         (when (every? (fn [[at :as address]]
                         (let [{:keys [op default-source]} (get expressions address)]
                           (and (not default-source)

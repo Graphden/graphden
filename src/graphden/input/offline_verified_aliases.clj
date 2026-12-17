@@ -30,10 +30,10 @@
 
 (defn- readers
   [idx owner slot]
-  (into #{} (for [r (get-in idx [:bindings owner])
-                  :when (and (= "projection" (:expression-kind r)) (= [] (:projection-scope-path r))
-                             (= [slot] (:projection-path r)))]
-              [(:scope-path r) (:target-path r)])))
+  (set (for [r (get-in idx [:bindings owner])
+             :when (and (= "projection" (:expression-kind r)) (= [] (:projection-scope-path r))
+                        (= [slot] (:projection-path r)))]
+         [(:scope-path r) (:target-path r)])))
 
 
 (defn- matches?

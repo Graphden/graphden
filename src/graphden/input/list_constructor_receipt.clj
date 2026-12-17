@@ -25,7 +25,7 @@
 (defn receipt
   [{:keys [owner-id target-id binding-id items tail resolved-identity?]} element-id return-id type]
   (let [element (types/list-elem type)
-        schema (if (and (keyword? element) (not (some #{element} (conj ids/primitive-names :never))))
+        schema (if (and (keyword? element) (not-any? #{element} (conj ids/primitive-names :never)))
                  [:list [:graphden.input/nominal (str element-id)]] type)]
     (cond-> [(if (= :append-only tail) append-only-tag tag)
              (str owner-id) (str target-id) (str element-id) (str return-id)
@@ -69,7 +69,7 @@
                      (context/reject! :invalid-list-constructor {}))
                    parsed)
                  (catch Error error
-                   (if (= "java.lang.StackOverflowError" (.getName (class error)))
+                   (if (= "java.lang.StackOverflowError" (Class/.getName (class error)))
                      (context/reject! :invalid-list-constructor {})
                      (throw error)))
                  (catch Exception _ (context/reject! :invalid-list-constructor {})))]

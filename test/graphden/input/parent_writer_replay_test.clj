@@ -1,5 +1,6 @@
 (ns ^:serial graphden.input.parent-writer-replay-test
   (:require
+    [clojure.string :as str]
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as executor]
@@ -26,10 +27,10 @@
 (defn- load-callback-host
   []
   (implementation/evaluate
-    (apply str (map pr-str
-                    '[(ns graphden.test.fixed-map-host (:require [graphden.executor.defbase :refer [defbase]]))
-                      (defbase pair [left right demand func] (if demand [left right (func {:x nil :y false})] []))
-                      (def impls {:both pair})]))
+    (str/join (map pr-str
+                   '[(ns graphden.test.fixed-map-host (:require [graphden.executor.defbase :refer [defbase]]))
+                     (defbase pair [left right demand func] (if demand [left right (func {:x nil :y false})] []))
+                     (def impls {:both pair})]))
     false))
 
 
@@ -122,7 +123,7 @@
             stage (fn [proposed]
                     (let [text (pr-str (assoc legacy :input-format 2 :fns [(dissoc proposed :namespace :source-file)]))]
                       (execution/compile-staged-module package root signatures impls
-                                                       {:legacy-module legacy :bytes (.getBytes ^String text "UTF-8") :sha256 (ids/digest-hex "SHA-256" text)
+                                                       {:legacy-module legacy :bytes (String/.getBytes ^String text "UTF-8") :sha256 (ids/digest-hex "SHA-256" text)
                                                         :visible-fn-ids (set (keys (:declarations package)))})))
             programs [(execution/compile-package package root signatures impls)
                       (stage (:proposed entry))

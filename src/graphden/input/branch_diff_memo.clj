@@ -34,7 +34,7 @@
                 (let [[scope field] address
                       {:keys [op type value source nil-when-absent? resolver-call? presence-source]} (expressions address)
                       bound (get-in analysis [:scopes (second scope) :bindings address])
-                      signature (fn [type] (variables/canonical-value-binders type))
+                      signature variables/canonical-value-binders
                       checks [(signature type) (mapv signature (get value-obligations address))
                               (get container-obligations address)]
                       recur-at #(visit % (dec budget))]

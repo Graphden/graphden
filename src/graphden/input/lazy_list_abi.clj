@@ -102,6 +102,11 @@
                       (and (types/refine-type? %) (= :int (types/refine-base %)))) (vals result)))))
 
 
+(defn- delayed-step
+  [value]
+  (delay value))
+
+
 (defn supplied-steps
   "A renamed, unbound list carries values like an open list tail. Wrap each
    once so forcing the step cannot execute a delay supplied as data."
@@ -114,7 +119,7 @@
                (= :read op) (= consumer (first source)) (= [:list :any] type)
                (= {:op :supplied :type type} (select-keys (get expressions source) [:op :type])))
       (fn [args ctx]
-        ((:impl native) (assoc args :steps (delay (map (fn [value] (delay value)) (runtime/resolve-arg args :steps)))) ctx)))))
+        ((:impl native) (assoc args :steps (delay (map delayed-step (runtime/resolve-arg args :steps)))) ctx)))))
 
 
 (defn- producer

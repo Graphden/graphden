@@ -64,7 +64,7 @@
         members (get-in target [:members supplied])
         name (get-in target [:fields slot-id :name])
         physical (when (and stamp (uuid? supplied) (contains? (:fns target) supplied) (string? name)
-                            (= false value-present) (nil? ref-fn-id) effective
+                            (false? value-present) (nil? ref-fn-id) effective
                             (not-any? some? (map writer [:resolver-fn-id :required :terminal :type-override-fn-id
                                                          :org-id :list-append :list-closed]))
                             (= [id fn-id [] [slot-id] nil]

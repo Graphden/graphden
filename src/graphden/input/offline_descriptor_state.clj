@@ -39,7 +39,7 @@
                  (every? #(callback/exact-projection-fallback? [] [state] %) copies)
                  (= 2 (count rows))
                  (= (set (map (juxt :scope-path :target-path) copies))
-                    (set (map #(vector (into prefix (:scope-path %)) (:target-path %)) rows)))))
+                    (set (for [item rows] [(into prefix (:scope-path item)) (:target-path item)])))))
     [{:changes [{:member {:fn-id input :slot-id state :position 2 :id (ids/fn-slot-id input state)}
                  :rows rows}]
       :moves [{:move [direct (assoc direct :scope-path prefix)] :drop [nested]}]

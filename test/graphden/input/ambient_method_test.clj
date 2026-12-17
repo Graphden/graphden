@@ -1,5 +1,6 @@
 (ns graphden.input.ambient-method-test
   (:require
+    [clojure.string :as str]
     [clojure.test :refer [deftest is]]
     [graphden.input.ambient-method :as method]
     [graphden.packages.records.ids :as ids]))
@@ -13,7 +14,7 @@
         field (ids/slot-id decoder :request)
         scope [(random-uuid)]
         reads [[(random-uuid)] [(random-uuid)]]
-        seal (apply str (repeat 64 "a"))
+        seal (str/join (repeat 64 "a"))
         issue #(method/receipt {:id owner :constraint %})
         value (method/constraint allocation scope handler decoder field reads seal)
         receipt (issue value)

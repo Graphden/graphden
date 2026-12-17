@@ -218,12 +218,12 @@
 
 (defn- users
   [{:keys [graph query-users rows]} owner [scope [field]]]
-  (into #{} (for [n (range (inc (count scope)))
-                  :let [prefix (subvec scope 0 n) relative (subvec scope n)
-                        frame (if-let [edge (peek prefix)] (:ref-fn-id (rows edge)) owner)]
-                  ancestor (lookups/inheritance-chain* frame graph)
-                  row (query-users [ancestor relative field])]
-              [(into prefix (:scope-path row)) (:id row)])))
+  (set (for [n (range (inc (count scope)))
+             :let [prefix (subvec scope 0 n) relative (subvec scope n)
+                   frame (if-let [edge (peek prefix)] (:ref-fn-id (rows edge)) owner)]
+             ancestor (lookups/inheritance-chain* frame graph)
+             row (query-users [ancestor relative field])]
+         [(into prefix (:scope-path row)) (:id row)])))
 
 
 (defn- complete-readers?

@@ -34,9 +34,9 @@
   (let [marker (Object.)
         trace (routes/origin-cell-index graph owner {key marker})]
     (paths/prove! (:complete? trace))
-    (into #{} (for [{:keys [reader origin]} (:reads trace)
-                    :when (identical? marker (:value origin))]
-                (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])))))
+    (set (for [{:keys [reader origin]} (:reads trace)
+               :when (identical? marker (:value origin))]
+           (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])))))
 
 
 (defn- backend

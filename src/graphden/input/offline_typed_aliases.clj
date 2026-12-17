@@ -60,8 +60,8 @@
     (prove! (and (= "projection" (:expression-kind row)) (false? (:value-present row))
                  (= projection-scope-path (subvec scope-path 0 n))))
     (cond
-      (and (empty? suffix) (= [field] projection-path)) [:drop row]
-      (and nested (seq suffix) (some #(same? nested suffix [] %) rows)) [:drop row]
+      (or (and (empty? suffix) (= [field] projection-path))
+          (and nested (seq suffix) (some #(same? nested suffix [] %) rows))) [:drop row]
       (= target-path [field]) nil
       (some #(and (= [field] (:target-path %)) (same? fn-id scope-path projection-scope-path %)) rows) [:drop row]
       :else [:move [row (assoc row :target-path [field])]])))

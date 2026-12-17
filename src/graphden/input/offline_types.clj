@@ -726,8 +726,8 @@
                                                 (not-any? row [:base-fn-id :element-fn-id :input-type-fn-id :return-type-fn-id :org-id])
                                                 (seq (record-versions id))
                                                 (every? #(= constraint (:constraint %)) (record-versions id)))
-                                       (map #(vector (:membership-id %) (assoc % :record id))
-                                            (receipt/entries constraint)))))
+                                       (for [item (receipt/entries constraint)]
+                                         [(:membership-id item) (assoc item :record id)]))))
                            (:fn changes))
             candidates
             (into {}

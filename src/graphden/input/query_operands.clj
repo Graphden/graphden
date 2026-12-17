@@ -52,13 +52,14 @@
 (defn read-type
   "Retain the typed record and list checks on the subselect used by native vec."
   [analysis expressions scopes [scope :as address] expected]
-  (cond
-    (= predicate-type expected)
+  (condp = expected
+    predicate-type
     (when (operands analysis expressions scopes address) expected)
 
-    (= subselect-type expected)
+    subselect-type
     (let [[root usage] scope
           parent [root (when (seq usage) (pop usage))]
           predicate [parent [(ids/slot-id vec-id :coll)]]]
       (when (= address (:subselect (operands analysis expressions scopes predicate)))
-        expected))))
+        expected))
+    nil))

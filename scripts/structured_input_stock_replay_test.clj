@@ -63,3 +63,12 @@
     (is (= :derived-record-drift (:reason (check (assoc-in graph [:bindings edge :value] "Bea")))))
     (is (= :derived-record-coverage (:reason (check (assoc-in graph [:bindings extra] {:id extra :fn-id child})))))
     (is (= :derived-record-coverage (:reason (check (update graph :members dissoc (:fn-id (member child)))))))))
+
+
+(deftest declaration-references-exclude-field-names-and-literals
+  (let [types #'replay/declared-types]
+    (is (= #{:external/entry} (types {:type {:key [:list :external/entry] :value :text}})))
+    (is (= #{:request :reply} (types {:configure {[:callback] {:type [:fn {:arg :request} :reply]}}})))
+    (is (= #{:external/name}
+           (types {:input {:field {:type :external/name :default :literal :required false}} :return-type :int})))
+    (is (= #{} (types {:parent :base :input {:name {:type :text}} :bind {:name [:value :literal]}})))))

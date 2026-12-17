@@ -164,12 +164,19 @@
                             (when (= 1 (count matches)) [label (val (first matches))]))) groups)))
 
 
-(defn- asserted-types
-  "Collect nominal leaves inside an assertion without treating argument
-   names, effect labels, predicates or literals as module references."
-  [{:keys [type]}]
-  (let [labels (volatile! #{})]
-    (rebase/rewrite-type-references type (fn [label] (vswap! labels conj label) label))
+(defn- declared-types
+  "Collect external type names needed to resolve local declarations
+   before linking. Skip literal, argument-name and predicate positions."
+  [{:keys [configure input parent parents] :as definition}]
+  (let [labels (volatile! #{})
+        remember (fn [label]
+                   (when-not (some #{label} ids/primitive-names) (vswap! labels conj label))
+                   label)]
+    (rebase/rewrite-references (select-keys definition [:type :list :map :union :tuple :refine :variant :fn-type]) remember)
+    (doseq [{:keys [type]} (vals configure)]
+      (rebase/rewrite-type-references type remember))
+    (when-not (or parent parents)
+      (doseq [spec (vals input)] (rebase/rewrite-type-references spec remember)))
     @labels))
 
 
@@ -181,7 +188,7 @@
         local (into (set (map :name definitions)) (map #(keyword ns-name (name (:name %)))) definitions)
         parents (into #{} (comp (mapcat #(or (:parents %) (when-let [parent (:parent %)] [parent]))) (remove local)
                                 (map #(or (refs %) (reject! :external-parent-required)))) definitions)
-        types (into #{} (comp (mapcat (comp vals :configure)) (mapcat asserted-types) (remove local) (keep refs)) definitions)
+        types (into #{} (comp (mapcat declared-types) (remove local) (keep refs)) definitions)
         deps (reduce (partial merge-with merge) {} (map dependency-for (into parents types)))]
     (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))
     [(context/build-context deps) refs]))

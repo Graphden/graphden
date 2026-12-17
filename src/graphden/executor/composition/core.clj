@@ -358,13 +358,10 @@
      :defs-by-name (faithful-defs-by-name records)}))
 
 
-(defn fn-defs->records
-  "The records a sync of `fn-defs` writes — validated, dependency-sorted,
-   parsed — without touching storage. `extra-name->id` /
-   `extra-defs-by-name` are the already-known names and fn-def shapes
-   (base-fns, prior syncs) the slot resolver reaches, as in
-   `sync-fns-to-storage!`, which writes exactly these records. Also the
-   no-DB view of a package corpus (`packages.corpus-seals-test`)."
+(defn prepare-compositions
+  "Prepare identities, inline definitions and qualified references once.
+   Keep the authored expansion order for the checker and emit records in
+   dependency order for the writer."
   [fn-defs extra-name->id extra-defs-by-name]
   (validation/validate-all-defs! fn-defs)
   (let [{:keys [fn-defs name->id defs-by-name] :as prepared}
@@ -373,7 +370,19 @@
         ;; fn-ref bindings do not order the sync. Slot lookup is normalized too.
         identity-arg? (fn [fd arg] (slot-res/fn-ref-arg? fd arg defs-by-name))
         sorted (deps/topological-sort fn-defs identity-arg? name->id)]
-    (record-parse/parse-prepared-module (assoc prepared :fn-defs sorted))))
+    {:prepared prepared
+     :records (record-parse/parse-prepared-module (assoc prepared :fn-defs sorted))}))
+
+
+(defn fn-defs->records
+  "The records a sync of `fn-defs` writes — validated, dependency-sorted,
+   parsed — without touching storage. `extra-name->id` /
+   `extra-defs-by-name` are the already-known names and fn-def shapes
+   (base-fns, prior syncs) the slot resolver reaches, as in
+   `sync-fns-to-storage!`, which writes exactly these records. Also the
+   no-DB view of a package corpus (`packages.corpus-seals-test`)."
+  [fn-defs extra-name->id extra-defs-by-name]
+  (:records (prepare-compositions fn-defs extra-name->id extra-defs-by-name)))
 
 
 (defn prepare-sync

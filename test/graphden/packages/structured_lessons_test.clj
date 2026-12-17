@@ -6,6 +6,7 @@
     [graphden.input.stock-catalog :as stock]
     [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
+    [graphden.packages.records.parse :as parse]
     [graphden.packages.structured-lessons :as lessons]
     [graphden.packages.sync :as sync]
     [graphden.storage.protocol.core :as sp]
@@ -56,7 +57,15 @@
         (is (thrown? clojure.lang.ExceptionInfo (install original)))
         (spit file (pr-str extended))
         (is (thrown? clojure.lang.ExceptionInfo (boot original)))
-        (is (= roots (set (keys (::owned/primitive-input-types (meta (:base-fns (boot digest))))))))
+        (let [registered (boot digest)
+              prepare parse/prepare-module
+              calls (atom 0)]
+          (is (= roots (set (keys (::owned/primitive-input-types (meta (:base-fns registered)))))))
+          (with-redefs [parse/prepare-module (fn [& args]
+                                               (swap! calls inc)
+                                               (apply prepare args))]
+            (is (= [] (ig/init-key :exec/fn-entities {:storage storage :packages packages :base-fns registered})))
+            (is (= 1 @calls))))
         (let [altered (assoc extended :module-digest "wrong")]
           (spit file (pr-str altered))
           (is (thrown? clojure.lang.ExceptionInfo (boot (stock/installation-digest altered)))))

@@ -1279,7 +1279,7 @@
 
 
 (defn- check-compositions!
-  [storage {:keys [fn-defs extra-name->id extra-defs]} fns
+  [storage {:keys [fn-defs extra-name->id extra-defs prepared]} fns
    {:keys [skip-type-check? skip-allowlist-gate?]}]
   ;; Snapshot composed fn-defs into the in-memory rich-type registry
   ;; so the editor's `:effects` strip and arg-type hints can resolve
@@ -1317,21 +1317,10 @@
   ;; runtime behaviour is correct, the editor just doesn't get a
   ;; computed return-type for those slots). DEBUG keeps the signal
   ;; available; the summary count makes regressions visible.
-  ;; Inline `{:parent :X :args …}` anon fn-defs appear in arg-binding
-  ;; position throughout `branches/`, `secrets/`, and `execution/`
-  ;; packages. The parser's storage-sync pass lifts each into a
-  ;; synthetic named `_anon-<hash>` fn-def — so storage / runtime
-  ;; see the expanded form — but the type-check sweep reads the
-  ;; ORIGINAL EDN, which still carries the literal map. Without
-  ;; pre-expansion the sweep classifies each inline anon as a
-  ;; record-type literal and fails 20+ bindings against slots that
-  ;; expect the parent's structural return type (eg. `:ref` against
-  ;; `[:union :null :text]`, `:string` against predicates).
-  ;;
-  ;; Run the same `expand-inline-anons-in-module` pass on the
-  ;; type-check input so the sweep sees the synthetic refs.
+  ;; The writer and checker must agree on anonymous identities. The
+  ;; sync override used in tests can skip the writer preparation.
   (let [{expanded-fn-defs :fn-defs :as prepared}
-        (records-parse/prepare-module fn-defs extra-name->id extra-defs)]
+        (or prepared (records-parse/prepare-module fn-defs extra-name->id extra-defs))]
     ;; Include synthetic anons, then guard callable declarations before
     ;; the compiler can mistake a callable producer for a callback body.
     ;; Ordinary sweep warnings and its allowlist are unchanged.
@@ -1382,7 +1371,7 @@
   [storage packages {:keys [stock-catalog] :as base-fns-info} skip-allowlist-gate?]
   (let [{:keys [fn-defs extra-name->id extra-defs] :as input} (composition-input packages base-fns-info)]
     (when (seq fn-defs)
-      (let [records (fn-core/fn-defs->records fn-defs extra-name->id extra-defs)
+      (let [{:keys [records prepared]} (fn-core/prepare-compositions fn-defs extra-name->id extra-defs)
             ns-ids (into {} (map (fn [[id path]] [path id])) (ns-path-index storage))
             installed (into {} (map (juxt :id identity)) (:fn stock-catalog))
             returns (into {} (map (juxt :fn-id :return-type)) fn-defs)
@@ -1390,7 +1379,7 @@
             graph (update (fn-core/expected-record-graph records ns-ids) :fns #(mapv attach %))
             canonical (expected-source/canonical-graph storage graph)
             fingerprints (when canonical (source-contract/fingerprints canonical))]
-        (check-compositions! storage input (with-meta {} {::fn-core/source-fingerprints fingerprints})
+        (check-compositions! storage (assoc input :prepared prepared) (with-meta {} {::fn-core/source-fingerprints fingerprints})
                              {:skip-allowlist-gate? skip-allowlist-gate?})))))
 
 
@@ -1439,8 +1428,9 @@
          ;; the graph to an unrelated fn).
          ;; Skipped when the reconciler itself is seam-mocked (unit
          ;; tests hand a keyword mock-storage that can't answer reads).
-         parsed-records (when-not fn-composition/*sync-fns-override*
-                          (fn-core/fn-defs->records fn-defs extra-name->id extra-defs))
+         {parsed-records :records prepared :prepared}
+         (when-not fn-composition/*sync-fns-override*
+           (fn-core/prepare-compositions fn-defs extra-name->id extra-defs))
          fns (writer/with-write [storage :graph]
                                 (res/call-with-fresh-memos
                                   (fn []
@@ -1459,7 +1449,7 @@
 
      (owned/record-owned-ids! (::fn-core/written-fn-ids (meta fns)))
 
-     (check-compositions! storage input fns opts)
+     (check-compositions! storage (assoc input :prepared prepared) fns opts)
      ;; Every bump the sync made is applied by construction — the
      ;; registry is compiled AFTER this returns. Un-noted, they read as
      ;; aborted 45 s into every boot and cost one spurious heal.

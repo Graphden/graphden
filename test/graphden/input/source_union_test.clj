@@ -42,7 +42,7 @@
 (deftest frozen-unions-keep-declaration-and-member-order
   (doseq [[ns-name name input owner members]
           [["core.refinements" :nullable-text :string (ids/fn-id "core.strings" :str-contains?) [:null :text]]
-           ["web.html" :hiccup-node :hiccup (ids/fn-id "web.html" :render-hiccup) [:null :text :int :float :bool [:list :any]]]]]
+           ["web.html" :hiccup-node :hiccup (ids/fn-id "web.html" :render-hiccup) [:null :text :int :float :bool [:list :any] :hiccup-raw-string]]]]
     (let [id (ids/fn-id ns-name name)
           {:keys [context options]} (freeze originals owner)
           desc (context/call-with-types context #(descriptor/resolve-descriptor context id))
@@ -73,7 +73,7 @@
         target (ids/slot-id (ids/fn-id "web.html" :hiccup) :children)
         {:keys [binding-id builder-id]} (list-builder/origin id target)
         item (some #(when (= :item-0 (:name %)) %) (get-in valid [:scopes [binding-id] :configured-contract :fields]))
-        union (types/make-union [:null :text :int :float :bool [:list :any]])]
+        union (types/make-union [:null :text :int :float :bool [:list :any] :hiccup-raw-string])]
     (is (= :checked (:status valid)) (pr-str (:diagnostics valid)))
     (is (= (ids/slot-id builder-id :item-0) (:id item)))
     (is (= (ids/fn-id "web.html" :hiccup-node) (:type-id item)))

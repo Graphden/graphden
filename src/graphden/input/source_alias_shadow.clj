@@ -23,7 +23,7 @@
 (def ^:private donors
   {["core.logic" :if] ['{:test :any :then a :else b} '[:union a b]]
    ["core.collections" :contains?] ['{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any} :bool]
-   ["core.collections" :get] ['{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any]})
+   ["core.collections" :get] ['{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]})
 
 
 (def donor-ids (mapv (partial apply ids/fn-id) (keys donors)))
@@ -39,7 +39,7 @@
      (row usage [(ids/slot-id get-id :coll)] {:expression-kind "value" :value-present true :value {}})
      (row usage [(ids/slot-id get-id :key)] {:expression-kind "value" :value-present true :value :missing})
      (row usage [(ids/slot-id get-id :default)] {:expression-kind "projection"
-                                               :projection-scope-path [] :projection-path [field]})]))
+                                                 :projection-scope-path [] :projection-path [field]})]))
 
 
 (defn empty-list-default-rows
@@ -50,7 +50,7 @@
         usage (conj scope (:id input))]
     [input
      (row usage [(ids/slot-id coalesce :value)] {:expression-kind "projection"
-                                               :projection-scope-path [] :projection-path [field]})
+                                                 :projection-scope-path [] :projection-path [field]})
      (row usage [(ids/slot-id coalesce :default)] {:expression-kind "value" :value-present true :value []})]))
 
 

@@ -1664,7 +1664,10 @@
    The original metadata binding becomes the primary read; additional reads
    have derived IDs. The frozen original dispatcher proves the complete set."
   [{:keys [prepared declarations] :as package} owner field roots]
-  (let [definition (get declarations owner)
+  ;; Reconstruct this owner from its original declaration. An earlier
+  ;; projection has already consumed the reader paths we need to prove.
+  (let [package (update package :closure-baselines dissoc owner)
+        definition (get declarations owner)
         spec (get-in definition [:args field])
         exposed (:as spec)
         entry (plan-entry package owner)

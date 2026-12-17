@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.query-lookup-package :as query]
     [graphden.input.source :as source-plan]
+    [graphden.input.source-context :as source-context]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-origins :as origins]
     [graphden.input.source-snapshot :as snapshot]
@@ -149,7 +150,14 @@
                   (keys baselines))
       ;; These include the child's original retained binding UUID. Replanning
       ;; the expanded source alone would assign its native-slot binding UUID.
-      (assoc normalized :closure-baselines baselines))))
+      (reduce (fn [package entry]
+                (-> package
+                    (update :prepared source-plan/with-forwarded-parent entry)
+                    (update :prepared source-context/with-scoped-references entry)))
+              (-> normalized
+                  (assoc :closure-baselines baselines)
+                  (assoc-in [:prepared ::readers/frozen-roots] (get-in child-package [:prepared ::readers/frozen-roots])))
+              (filter #(some :forwarded-certificates (get-in % [:legacy :arguments])) (vals baselines))))))
 
 
 (defn- enclosing-expansion

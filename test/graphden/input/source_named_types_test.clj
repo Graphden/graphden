@@ -42,10 +42,10 @@
         types (context/call-with-types (context/build-context frozen) #(types/resolve-alias :ring-response-shape))
         status-id (ids/fn-id "core.refinements" :http-status)
         shape-id (ids/fn-id "core.system" :ring-response-shape)]
-    (is (= #{:ring-response-shape :http-status :text-map} (set (keys aliases))))
+    (is (= #{:ring-response-shape :http-status} (set (keys aliases))))
     (is (= status-id (:http-status alias-ids)))
     (is (= shape-id (:ring-response-shape alias-ids)))
-    (is (= {:status [:refine :int [:and [:>= 100] [:<= 599]]] :headers [:map :text :text] :body :any} types))
+    (is (= {:status [:refine :int [:and [:>= 100] [:<= 599]]] :headers [:union :null [:map :any :any]] :body :any} types))
     (let [changed (assoc-in entries [status-id :v2 :declaration-records 0 :constraint] [:>= 0])]
       (is (thrown? clojure.lang.ExceptionInfo (named-types/evidence roots (named-types/lookup package changed)))))))
 

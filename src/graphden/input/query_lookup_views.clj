@@ -8,7 +8,7 @@
 (def ^:private signatures
   (let [portable #{:jvm-server :browser-main}
         server #{:jvm-server}]
-    [["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any portable]
+    [["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any portable]
      ["core.collections" :get-in '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any server]
      ["core.strings" :str-to-keyword {:string [:union :null :text]} [:union :keyword :null] server]
      ["web.crud" :_query-param-raw {:query-string [:union :null :text] :param-name :text} [:union :null :text] server]

@@ -73,7 +73,7 @@
                  ["core.logic" :coalesce '{:value [:union :null a] :default b} '[:union a b]]
                  ["core.logic" :assert-eq '{:actual a :expected a} 'a]
                  ["core.collections" :vec '{:coll [:list a]} '[:list a]]
-                 ["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any]
+                 ["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]
                  ["core.collections" :get-in '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any]]
         ids (mapv (fn [[module name args result]]
                     (let [id (ids/fn-id module name)

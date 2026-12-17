@@ -1694,7 +1694,14 @@
                                  :id (migration/derived-id :forwarded-field owner uses (first fields))
                                  :scope-path uses :target-path fields :expression-kind "projection" :value-present false
                                  :projection-scope-path [] :projection-path (:target-path writer)})]
-        (when-not (and (empty? uses) (some? (:org-id row)))
+        ;; A literal for one physical field may only be the fallback
+        ;; for another optional reader with the same spelling. A direct
+        ;; projection would discard that reader's explicit caller value.
+        (when-not (or (and (empty? uses) (some? (:org-id row)))
+                      (and (true? (get-in original [:binding :value-present]))
+                           (false? (:required route)) (empty? (:callbacks reader))
+                           (= (:name reader) (peek (:source-path original)))
+                           (not= (:slot-id reader) (get-in original [:binding :slot-id]))))
           (merge certificate
                  {:snapshot-id (:snapshot-id snapshot) :source-path (:source-path original)
                   :owner-parents (get-in snapshot [:fns owner :parent-ids])

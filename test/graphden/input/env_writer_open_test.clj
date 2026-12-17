@@ -174,7 +174,7 @@
     (is (= :capture-replay-mismatch (get-in result [:blocked root :code])))))
 
 
-(deftest mixed-literal-and-reference-owners-decline-before-producer-analysis
+(deftest mixed-owners-decline-single-writer-analysis-and-replay-together
   (let [analyzed (atom [])
         captures (atom [])
         owner-value-input scope/owner-value-input
@@ -191,4 +191,8 @@
     (is (= [[[nil] [nil] [nil] "literal"]] ((:legacy sample) {})))
     (is (= [{:paths [[:args :state] [:args :cache]] :result nil}] @captures))
     (is (not-any? nil? @analyzed))
-    (is (= :scope-replay-mismatch (get-in sample [:result :blocked (:root sample) :code])))))
+    (let [{:keys [normal cold legacy entry]} (runtimes sample)]
+      (is (= :authored-source-equivalent (:verification entry)))
+      (is (some? (get-in entry [:captured-inputs :joint-writers])))
+      (doseq [raw [{} {:seed nil} {:seed false} {:seed 17}]]
+        (is (= (legacy raw) (vec (normal raw {})) (vec (cold raw {}))))))))

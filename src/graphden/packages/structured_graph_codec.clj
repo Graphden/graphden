@@ -420,7 +420,14 @@
   [{:keys [owner contract bindings by-owner] :as ctx} [caller edges enclosing] prefix link]
   (let [{origin :fn-id via :target-path child :ref-fn-id :as row} (some-> (bindings link) rows/normalize)
         lineage (inheritance/declaration-order ctx caller)
-        candidates (into enclosing (mapcat by-owner) lineage)
+        ;; Public projections belong to their declaring root. Keep its
+        ;; enclosing writers, but never import root-only readers from a
+        ;; nested invocation or an inherited template (see input.analysis).
+        candidates (into enclosing
+                         (comp (mapcat by-owner)
+                               (remove #(and (:public-root %)
+                                             (or (seq prefix) (not= owner (:fn-id %))))))
+                         lineage)
         writers (for [candidate candidates
                       :when (and (empty? (:scope-path candidate)) (= via (:target-path candidate))
                                  (:expression-kind candidate))]

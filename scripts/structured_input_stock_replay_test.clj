@@ -178,3 +178,14 @@
                   (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
       (is (not (fs/exists? (path "output"))))
       (finally (fs/delete-tree temp)))))
+
+
+(deftest incomplete-closure-identifies-failing-sources-without-copying-bodies
+  (let [owner {:id (random-uuid) :code :original-declaration-drift :proposed {:value "private"}}
+        blocked {:path "demo/fns.edn" :status :blocked :reason :generated-body-drift :patch "private"}
+        failure (try (#'replay/check-closure! (repeat 11 owner) [blocked {:status :preview}])
+                     (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+    (is (= {:code :incomplete-closure :blocked-owners 11 :blocked-modules 1
+            :owners (vec (repeat 10 (dissoc owner :proposed)))
+            :modules [(select-keys blocked [:path :reason])]}
+           failure))))

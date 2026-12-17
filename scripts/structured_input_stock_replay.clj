@@ -385,6 +385,19 @@
       signatures)))
 
 
+(defn- check-closure!
+  [results modules]
+  (let [owners (filter #(or (:code %) (:private-error %)) results)
+        blocked (remove (comp #{:preview :unchanged} :status) modules)]
+    (when (or (seq owners) (seq blocked))
+      (throw (ex-info "Cannot publish incomplete package inputs"
+                      {:code :incomplete-closure
+                       :blocked-owners (count owners)
+                       :blocked-modules (count blocked)
+                       :owners (mapv #(select-keys % [:id :definition :code :private-error]) (take 10 owners))
+                       :modules (mapv #(select-keys % [:repository :path :reason]) (take 10 blocked))})))))
+
+
 (defn compile-closure
   "Compile the complete authorized package set for a cold V2 load. A separate
    installation digest admits the receipt. Original input is used only here,
@@ -401,9 +414,7 @@
       (reject! :source-package-mismatch))
     (let [results (candidates source frozen paths (mapcat packages package-names))
           modules (previews repositories pinned names results (structured-module/reader frozen paths))]
-      (when-not (and (not-any? :code results)
-                     (every? (comp #{:preview :unchanged} :status) modules))
-        (reject! :incomplete-closure))
+      (check-closure! results modules)
       (let [signatures (check-original! pinned source catalog package-names frozen)
             {:keys [payload sha256]} (layout/pack frozen paths modules signatures)
             files (into (sorted-map) (for [{:keys [path patch]} modules]

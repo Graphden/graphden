@@ -90,6 +90,9 @@
         (print (inventory/report-text result))
         (System/exit (:exit-code result)))
       (catch Exception error
-        (binding [*out* *err*] (prn {:status :failed :staged-repositories 0 :exit-code 2
-                                     :code (or (:code (ex-data error)) :migration-failed)}))
+        (binding [*out* *err*] (let [{:keys [code] :as data} (ex-data error)]
+                                 (prn (cond-> {:status :failed :staged-repositories 0 :exit-code 2
+                                               :code (or code :migration-failed)}
+                                        (= :incomplete-closure code)
+                                        (merge (select-keys data [:blocked-owners :blocked-modules :owners :modules]))))))
         (System/exit 2)))))

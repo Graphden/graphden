@@ -1638,3 +1638,23 @@
     (let [analyze #(analysis/analyze-input snapshot consumer {:scope %})]
       (is (= #{(:id reader) (:id label)} (set (map :id (:scoped-rows (analyze [consumer []]))))))
       (is (empty? (:scoped-rows (analyze [(random-uuid) [(random-uuid)]])))))))
+
+
+(deftest nested-use-preserves-only-the-enclosing-public-readers
+  (let [data (graph)
+        snapshot (frozen data)
+        reader {:id (random-uuid) :scope-path [link] :target-path [field]
+                :projection-scope-path [(random-uuid)] :projection-path [field]
+                :expression-kind "projection" :public-root true :value-present false}
+        local (assoc reader :fn-id consumer)
+        inherited (assoc reader :id (random-uuid) :fn-id root)
+        regular (dissoc (assoc reader :id (random-uuid) :fn-id consumer) :public-root)
+        ctx (assoc snapshot :owner consumer
+                   :by-owner (group-by :fn-id (into (:input-binding data) [local inherited regular])))
+        step (fn [prefix enclosing]
+               (let [context (assoc ctx :owner (if (seq prefix) (random-uuid) consumer))
+                     context (assoc context :contract (#'codec/call-contract context consumer [field]))]
+                 (last (#'codec/checked-step context [consumer [] enclosing] prefix link))))]
+    (is (= [(:id local) (:id regular)] (mapv :id (step [] []))))
+    (let [outer (assoc reader :id (random-uuid) :fn-id (random-uuid))]
+      (is (= [(:id outer) (:id regular)] (mapv :id (step [(random-uuid)] [outer])))))))

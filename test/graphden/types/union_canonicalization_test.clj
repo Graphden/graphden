@@ -87,3 +87,18 @@
             (is (= [:union :alias :numeric] (types/make-union members))))))
       (types/call-with-union-cache
         #(is (= [:union :alias :numeric] (types/make-union members)))))))
+
+
+(deftest nested-unions-respect-the-comparison-budget
+  (binding [types/*type-aliases-override* (atom {:alias :int})
+            shapes/*marker-registry-override* (atom {})]
+    (types/call-with-union-cache
+      (fn []
+        (let [members [:alias :numeric]]
+          (binding [types/*type-compare-depth* 1]
+            (is (= :numeric (types/make-union members)))
+            (binding [types/*type-aliases-override* (atom {:alias :text})]
+              (is (= [:union :alias :numeric] (types/make-union members)))))
+          (binding [types/*type-compare-depth* 513]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"recursion limit exceeded"
+                  (types/make-union members)))))))))

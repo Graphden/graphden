@@ -383,16 +383,17 @@
    the rest of the system can rely on the canonical shape."
   [members]
   ;; Record order, metadata and type variables can carry more information
-  ;; than equality of the cache key. Keep those on the full path, along
-  ;; with comparisons nested under the recursion guard.
-  (if (and *union-cache* (zero? *type-compare-depth*)
+  ;; than equality of the cache key. Partition nested comparisons by depth
+  ;; so a hit never bypasses the remaining recursion budget.
+  (if (and *union-cache*
            (vector? members) (<= 2 (count members) 16) (every? simple-member? members)
            *type-aliases-override* (identical? (:aliases *union-cache*) @*type-aliases-override*)
            shapes/*marker-registry-override* (identical? (:markers *union-cache*) (shapes/markers-snapshot)))
-    (let [entries (:entries *union-cache*)]
-      (or (get @entries members)
+    (let [entries (:entries *union-cache*)
+          cache-key [*type-compare-depth* members]]
+      (or (get @entries cache-key)
           (let [result (canonical-union members)]
-            (swap! entries #(if (< (count %) 256) (assoc % members result) %))
+            (swap! entries #(if (< (count %) 256) (assoc % cache-key result) %))
             result)))
     (canonical-union members)))
 

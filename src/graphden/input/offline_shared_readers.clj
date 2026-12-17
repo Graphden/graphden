@@ -11,6 +11,7 @@
     [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
     [graphden.input.offline-request-aliases :as request]
     [graphden.input.offline-revisions :as revisions]
+    [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-verified-aliases :as aliases]
     [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
@@ -243,3 +244,85 @@
                         frozen (view/collect-frozen owner current)]
                     (prove! (= :checked (with-schema #(:status (:analysis (compile/compile-stored frozen owner trusted))))))))))
             candidate))))))
+
+
+(defn- returned-port
+  [idx graph uses handler selector]
+  (let [{:keys [id target-path scope-path ref-fn-id]} selector
+        [entry _ _ locals claims] (one (callback/entries (get-in idx [:fns handler])))
+        [_ preferred secondary fallback] (one (filter #(= (str id) (first %)) (get-in idx [:fns handler :constraint 2])))
+        [_ field] fallback
+        [edge builder item] scope-path
+        owner (get-in idx [:by-id edge :ref-fn-id])
+        child (get-in idx [:by-id item :ref-fn-id])
+        _ (prove! (string? field))
+        source (parse-uuid field)
+        _ (prove! (uuid? source))
+        via [builder item]
+        target (one target-path)
+        writer (paths/local-row idx owner source)
+        reader (one (filter #(= [via target-path] (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
+                            (paths/original-reads graph writer)))
+        port (assoc (paths/project owner source [via target-path])
+                    :id (migration/derived-id :forwarded-field owner via target))]
+    (prove! (and entry (locals id) (not (contains? claims id))
+                 (= callback/selector-id ref-fn-id)
+                 (= id (migration/derived-id :callback-envelope-lookup handler scope-path target-path))
+                 (= ["uuid" (str target)] preferred) (nil? secondary)
+                 (= [1 (str source)] fallback)
+                 (= [edge builder item] scope-path)
+                 (= [handler [] "ref"] (mapv (get-in idx [:by-id edge]) [:fn-id :scope-path :expression-kind]))
+                 (= [(ids/fn-id "core.logic" :cond)] (get-in idx [:fns owner :parent-ids]))
+                 (= [(ids/fn-id "core.logic" :const)] (get-in idx [:fns child :parent-ids]))
+                 (= child (:fn-id reader)) (empty? (:callbacks reader))
+                 (= (name (:name reader)) (get-in idx [:fields target :name]) (get-in idx [:fields source :name]))
+                 (= "ref" (:expression-kind writer))))
+    {:rows [port] :claim [[handler id (:id port)]]}))
+
+
+(defn- returned-selectors
+  [{:keys [fns by-id bindings]}]
+  (let [constant (ids/fn-id "core.logic" :const)]
+    (for [[handler f] fns :when (callback/packed? f)
+          {:keys [scope-path ref-fn-id] :as row} (bindings handler)
+          :when (and (= callback/selector-id ref-fn-id) (= 3 (count scope-path))
+                     (= [constant] (:parent-ids (fns (:ref-fn-id (by-id (peek scope-path)))))))]
+      row)))
+
+
+(defn replay-returned
+  "Restore the cond writer read by a const arm outside a callback.
+   Inside the callback the exact selector keeps its priority over the same fallback."
+  [source plan {:keys [graph latest cuts births] :as history} original trusted]
+  (if-not (and history (= 1 (count (:branch source))))
+    plan
+    (let [idx (ordinary/index-target source plan)
+          uses (delay (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
+                                        (get-in source [:branch 0 :id])))]
+      (reduce
+        (fn [p {:keys [id fn-id]}]
+          (try
+            (let [observe (fn [index cut]
+                            (original #(returned-port index (graph cut) @uses fn-id (get-in index [:by-id id]))))
+                  {:keys [rows] :as edits} (observe idx latest)
+                  port (one rows)
+                  owner (:fn-id port)
+                  birth (births owner)
+                  _ (prove! (and (contains? cuts birth) (= birth (births fn-id))))
+                  candidate (install source p idx owner edits)
+                  before (revisions/structured-target-at source p)
+                  after (revisions/structured-target-at source candidate)]
+              (doseq [cut (subseq cuts >= birth)]
+                (let [prior (ordinary/index-target (before cut) {})
+                      current (ordinary/index-target (after cut) {})
+                      stored (get-in current [:by-id (:id port)])]
+                  (prove! (= edits (observe prior cut)))
+                  (prove! (= port (select-keys stored (keys port))))
+                  (inputs/validate-row! (assoc current :bindings (:by-id current)) stored)
+                  (doseq [root [owner fn-id (second (one (callback/entries (get-in current [:fns fn-id]))))]]
+                    (prove! (= :checked (get-in (compile/compile-stored (view/collect-frozen root current) root trusted)
+                                                [:analysis :status]))))))
+              candidate)
+            (catch clojure.lang.ExceptionInfo error
+              (if (= ::paths/unsupported (:type (ex-data error))) p (throw error)))))
+        plan (sort-by :id (returned-selectors idx))))))

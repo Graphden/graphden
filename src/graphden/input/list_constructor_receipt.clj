@@ -23,14 +23,14 @@
 
 
 (defn receipt
-  [{:keys [owner-id target-id binding-id items tail resolved-identity?]} element-id return-id type]
+  [{:keys [owner-id target-id binding-id items tail resolved-identity? explicit-binding?]} element-id return-id type]
   (let [element (types/list-elem type)
         schema (if (and (keyword? element) (not-any? #{element} (conj ids/primitive-names :never)))
                  [:list [:graphden.input/nominal (str element-id)]] type)]
     (cond-> [(if (= :append-only tail) append-only-tag tag)
              (str owner-id) (str target-id) (str element-id) (str return-id)
              (mapv #(not= :projection (:kind %)) items) (migration/stable-edn schema)]
-      resolved-identity? (conj (str binding-id)))))
+      (or resolved-identity? explicit-binding?) (conj (str binding-id)))))
 
 
 (defn- identities

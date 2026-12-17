@@ -97,7 +97,10 @@
   ([trace form name->id inline-at]
    (let [fragment (peek (:fragments trace))]
      (when-not (and fragment
-                    (migration/same-edn? (dissoc fragment :owner-id :target-id)
+                    (or (not (contains? fragment :explicit-binding?))
+                        (and (true? (:explicit-binding? fragment))
+                             (= (:binding-id fragment) (ids/binding-id (:owner-id fragment) (:target-id fragment)))))
+                    (migration/same-edn? (dissoc fragment :owner-id :target-id :explicit-binding?)
                                          (parse-fragment (:binding-id fragment) form name->id (:owner-id fragment) inline-at)))
        (reject! :list-fragment-mismatch))
      {:kind :ref :fn-id (:builder-id fragment)})))

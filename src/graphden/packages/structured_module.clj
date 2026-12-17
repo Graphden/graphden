@@ -4,6 +4,7 @@
   (:require
     [graphden.input.descriptor :as descriptor]
     [graphden.input.format :as format]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
@@ -105,12 +106,27 @@
           (sort (remove base (keys input))))))
 
 
+(defn- inherited-origin
+  "Locate the ancestor that introduced the membership. Descendants copy
+   that first identity even when several generations share the same slot."
+  [base lineage {:keys [id fn-id slot-id]}]
+  (or (some (fn [ancestor]
+              (let [original (ids/fn-slot-id ancestor slot-id)]
+                (when (= id (migration/derived-id :membership base original)) original)))
+            lineage)
+      (when (= id (ids/fn-slot-id fn-id slot-id)) id)
+      (reject! :unknown-derived-membership)))
+
+
 (defn- derived-members
-  [owner inherited aliases]
-  (let [extra (map-indexed (fn [position field] {:slot-id (:id field) :position position}) aliases)]
+  [dependencies owner base inherited aliases]
+  (let [lineage (inheritance/declaration-order dependencies base)
+        extra (map-indexed (fn [position field] {:slot-id (:id field) :position position}) aliases)]
     (mapv (fn [{:keys [slot-id] :as member}]
-            (let [row (assoc (select-keys member [:slot-id :position :input-default])
-                             :id (ids/fn-slot-id (:id owner) slot-id))]
+            (let [origin (if (:id member)
+                           (inherited-origin base lineage member)
+                           (ids/fn-slot-id (:id owner) slot-id))
+                  row (assoc (select-keys member [:slot-id :position :input-default]) :id origin)]
               (assoc (migration/input-membership-record owner row) :kind :fn-slot)))
           (concat inherited extra))))
 
@@ -149,7 +165,7 @@
     (let [inherited (descriptor/resolve-contract dependencies base)
           aliases (alias-fields dependencies id source inherited)
           owner (assoc (records/composed-declaration-record source [base] nil) :namespace-id namespace-id)
-          members (derived-members owner (get-in dependencies [:members base-input]) aliases)
+          members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
           record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
           callable (assoc owner :input-type-fn-id (:id record))
           contract (descriptor/resolve-contract
@@ -166,7 +182,7 @@
       {:fn-id id :scope [id []] :input-type-id (:id record)
        :contract (-> contract (assoc :type-id (:id record))
                      (update :fields #(mapv (partial constructor-input (:bind source)) %)))
-       :name->id names :origin-ledger {}
+       :name->id names :origin-ledger {} :explicit-list-binding? true
        :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
        :binding-id (fn [scope path]
                      (when-not (= scope [id []]) (reject! :unsupported-derived-scope))

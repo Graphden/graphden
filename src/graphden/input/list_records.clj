@@ -253,11 +253,16 @@
         declarations (concat constructors
                              (filter #(contains? field-ids (:id %)) (:slot rows-by-kind))
                              memberships (remove #(= seal-id (:id %)) own))
+        ;; Preserve the explicit link spelling only for this derived edge.
+        ;; Item UUIDs must still match their canonical binding and position.
+        descriptor (some #(when (= builder-id (:id %)) (:constraint %)) constructors)
+        explicit? (and (vector? descriptor) (= 8 (count descriptor))
+                       (= (str (:binding-id origin)) (peek descriptor)))
         tail (cond
                (some #(= seal-id (:id %)) own) :closed
                (some #(receipt/append-only? (:constraint %)) constructors) :append-only
                :else :open)]
-    (recover (assoc origin :tail tail) field name->id declarations use-path)))
+    (recover (cond-> (assoc origin :tail tail) explicit? (assoc :explicit-binding? true)) field name->id declarations use-path)))
 
 
 (defn recover-chain
@@ -277,14 +282,15 @@
 (defn parse-contribution
   "Read the current fragment against frozen list ancestry. Reconstruct the
    complete chain before exporting this contribution's own declarations."
-  [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at declaration-records origin-ledger]} field form]
+  [{:keys [fn-id scope binding-id name->id list-history list-type-names contract list-inline-at declaration-records origin-ledger explicit-list-binding?]} field form]
   (let [target (:id field)
         path [target]
         prior (get list-history path)
         origin (builder/origin fn-id target)]
     (when-not (vector? prior) (reject! :list-history-required))
     (when-not (= (:binding-id origin) (binding-id scope path)) (reject! :list-binding-origin-mismatch))
-    (let [fragment (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path)))
+    (let [fragment (cond-> (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path)))
+                     explicit-list-binding? (assoc :explicit-binding? true))
           names (or list-type-names name->id)
           original (get-in origin-ledger [:precise-fields target :original-row])
           logical-id (when original

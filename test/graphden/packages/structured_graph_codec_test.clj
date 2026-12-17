@@ -693,6 +693,7 @@
         builder-id (:builder-id (builder/origin source field))]
     (is (= builder-id (get-in rows [source-binding :ref-fn-id])))
     (is (= "[:list :any]" (get-in rows [builder-id :constraint 6])))
+    (is (= (str source-binding) (get-in rows [builder-id :constraint 7])))
     (is (= [1 2] (mapv #(get-in rows [(ids/binding-list-item-id source-binding %) :value]) [0 1])))))
 
 

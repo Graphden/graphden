@@ -82,6 +82,7 @@
     [graphden.input.offline-preview-pages :as preview-pages]
     [graphden.input.offline-preview-route :as preview-route]
     [graphden.input.offline-public-aliases :as public-aliases]
+    [graphden.input.offline-public-inputs :as public-inputs]
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-parser :as query-parser]
     [graphden.input.offline-queue :as queue]
@@ -561,6 +562,10 @@
                      (component-entries/replay source children original with-schema trusted (:prepared field-domains))))
                  plan)
           plan (scoped/relay-shared-reads plan)
+          plan (if (and field-domains @reader-history (empty? (:exceptions plan)))
+                 ((scoped/original-schema packages)
+                  #(public-inputs/replay source plan @reader-history (native-links/stored-native-roots packages)))
+                 plan)
           collisions (for [[entity rows] (sort-by key (:additions plan))
                            [id _] (sort-by key (filter #(< 1 (val %)) (frequencies (map :id rows))))]
                        {:code :duplicate-migration-addition :entity entity :id id})]

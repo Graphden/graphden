@@ -134,12 +134,16 @@
    (`HikariPool marked broken / Socket closed`, a non-deterministic
    slice of the run erroring). A per-ns bump of a few connections costs
    negligibly against a single storage's footprint and removes the
-   contention; the suite-wide default stays 2."
+   contention; the suite-wide default stays 2.
+
+   Use :package-capture? only for an isolated source migration fixture."
   ([] (create-versioned-test-storage nil))
-  ([pool-size]
+  ([pool-size] (create-versioned-test-storage pool-size {}))
+  ([pool-size {:keys [package-capture?]}]
    (pth/clean-database-fast! *container*)
    (let [cfg (cond-> (pth/get-container-config *container*)
-               pool-size (assoc :pool-size pool-size))
+               pool-size (assoc :pool-size pool-size)
+               package-capture? (assoc :package-capture? true))
          storage (sc/register-storage! (pg/create-storage cfg))]
      (sp/initialize storage (full-schema))
      (sp/upsert-entities storage :fn

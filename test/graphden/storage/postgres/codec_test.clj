@@ -430,3 +430,17 @@
              (sp/decode-value test-codec
                               (sp/encode-value test-codec {:headers {"content-type" "application/json"}} legacy-field)
                               spec))))))
+
+
+(deftest package-capture-preserves-source-literals-in-current-and-history-tables
+  (let [tables [:binding :binding-version :binding-list-item :binding-list-item-version]
+        fields (into {} (map #(vector % {:entity % :field :value :type :jsonb})) (conj tables :unrelated))
+        index #(#'postgres/build-entity-fields-index {:fields fields} %)
+        literal {"Content-Type" "text/plain" :id (random-uuid)}
+        roundtrip (fn [metadata table]
+                    (let [field (get-in metadata [table :value])]
+                      (sp/decode-value test-codec (sp/encode-value test-codec literal field) field)))]
+    (doseq [table tables]
+      (is (= literal (roundtrip (index true) table)))
+      (is (= {:Content-Type "text/plain" :id (str (:id literal))} (roundtrip (index false) table))))
+    (is (= (roundtrip (index false) :unrelated) (roundtrip (index true) :unrelated)))))

@@ -205,34 +205,43 @@
       (:contract (inheritance/declared-view ctx child)))))
 
 
+(defn- checked-step
+  [{:keys [owner contract bindings by-owner] :as ctx} [caller edges enclosing] prefix link]
+  (let [{origin :fn-id via :target-path child :ref-fn-id :as row} (some-> (bindings link) rows/normalize)
+        lineage (inheritance/declaration-order ctx caller)
+        candidates (into enclosing (mapcat by-owner) lineage)
+        writers (for [candidate candidates
+                      :when (and (empty? (:scope-path candidate)) (= via (:target-path candidate))
+                                 (:expression-kind candidate))]
+                  (:id candidate))]
+    (when-not (and (= link (:id row)) (= "ref" (:expression-kind row))
+                   (uuid? child) (= 1 (count via)) (= [link] (vec writers))
+                   (not (some #{link} prefix)))
+      (reject! :unsupported-export-scope))
+    (let [input (if (and (empty? prefix) (= owner origin)) contract (call-contract ctx caller via))
+          [through] (field-path input via)
+          edge {:name through :from [[owner prefix] via] :origin-fn-id origin :binding-id link :target-fn-id child}
+          nested (into [] (keep (fn [{:keys [scope-path] :as candidate}]
+                                  (when (= link (first scope-path))
+                                    (assoc candidate :scope-path (subvec scope-path 1))))) candidates)]
+      [child (conj edges (reference-edge ctx (peek edges) edge)) nested])))
+
+
 (defn- reference-chain
-  "An enclosing declaration can supply the next call. Carry its remaining
-   scope only along the exact stored links. Both inherited and enclosing
-   writers participate in the uniqueness check at each occurrence."
-  [{:keys [owner contract bindings by-owner] :as ctx} scope-path]
-  (loop [caller owner edges [] prefix [] enclosing []]
+  "Reuse the checked prefix of a nested call within one immutable owner.
+   Keep the enclosing writers in the cache so the full uniqueness check
+   still runs when two paths diverge."
+  [{:keys [owner checked-prefixes] :as ctx} scope-path]
+  (loop [state [owner [] []] prefix []]
     (if (= prefix scope-path)
-      edges
+      (second state)
       (let [link (nth scope-path (count prefix))
-            {origin :fn-id via :target-path child :ref-fn-id :as row} (some-> (bindings link) rows/normalize)
-            lineage (inheritance/declaration-order ctx caller)
-            candidates (into enclosing (mapcat by-owner) lineage)
-            writers (for [candidate candidates
-                          :when (and (empty? (:scope-path candidate)) (= via (:target-path candidate))
-                                     (:expression-kind candidate))]
-                      (:id candidate))]
-        (when-not (and (= link (:id row)) (= "ref" (:expression-kind row))
-                       (uuid? child) (= 1 (count via)) (= [link] (vec writers))
-                       (not (some #{link} prefix)))
-          (reject! :unsupported-export-scope))
-        (let [input (if (and (empty? prefix) (= owner origin)) contract (call-contract ctx caller via))
-              [through] (field-path input via)
-              edge {:name through :from [[owner prefix] via] :origin-fn-id origin :binding-id link :target-fn-id child}
-              nested (into [] (keep (fn [{:keys [scope-path] :as candidate}]
-                                      (when (= link (first scope-path))
-                                        (assoc candidate :scope-path (subvec scope-path 1))))) candidates)]
-          (recur child (conj edges (reference-edge ctx (peek edges) edge))
-                 (conj prefix link) nested))))))
+            path (conj prefix link)
+            step (or (get @checked-prefixes path)
+                     (let [result (checked-step ctx state prefix link)]
+                       (vswap! checked-prefixes assoc path result)
+                       result))]
+        (recur step path)))))
 
 
 (defn- check-disclosure!
@@ -433,7 +442,7 @@
   (let [owned (by-owner owner)
         callback (callback-storage/installed-source frozen owner)
         contract (authored-contract frozen owner owned)
-        ctx (assoc frozen :owner owner :contract contract :paths paths :by-owner by-owner)
+        ctx (assoc frozen :owner owner :contract contract :paths paths :by-owner by-owner :checked-prefixes (volatile! {}))
         _ (rows/state owned)
         _ (check-disclosure! frozen contract owned)
         uses (context/call-with-types frozen #(list-uses ctx owned))

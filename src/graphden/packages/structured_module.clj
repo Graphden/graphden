@@ -384,6 +384,7 @@
         (reject! :derived-source-drift))
       (let [[public private] (split-at (- (count fns) (count private-ids)) (:definitions parsed))]
         (assoc parsed :definitions (vec public)
+               :external-ids (view/external-ids (:records parsed))
                :private-definitions (into {} (map (juxt :fn-id identity)) private))))))
 
 
@@ -394,14 +395,9 @@
             (assoc by-id id (dissoc row :kind))) index records))
 
 
-(defn load-derived
-  "Build a public entry point for a checksum-pinned module. Each lookup
-   projects the executable closure from source rows and explicitly supplied
-   dependencies. No prior installation, registry changes or native code
-   loading. Supply the returned context to compile-boot-stored."
-  [dependencies names payload pin]
-  (let [{:keys [records definitions]} (parse-derived dependencies names payload pin)
-        groups (group-by :kind records)
+(defn- link-derived
+  [dependencies {:keys [records definitions]}]
+  (let [groups (group-by :kind records)
         by-owner #(group-by :fn-id (vals %))
         graph {:fns (extend-index (:fns dependencies) (:fn groups))
                :fields (extend-index (:fields dependencies) (:slot groups))
@@ -413,3 +409,32 @@
      :resolve (fn [label]
                 (let [id (or (public label) (reject! :unknown-public-declaration))]
                   {:fn-id id :context (view/collect-frozen id graph)}))}))
+
+
+(defn- same-dependency
+  [existing supplied]
+  (when-not (migration/same-edn? existing supplied)
+    (reject! :derived-dependency-collision))
+  existing)
+
+
+(defn load-derived
+  "Resolve public names into executable closures for compile-boot-stored.
+   The optional lookup supplies authorized dependency contexts by UUID
+   after parsing. It cannot replace a declared row or a known dependency.
+   No prior installation, registry changes or native code loading."
+  ([dependencies names payload pin]
+   (link-derived dependencies (parse-derived dependencies names payload pin)))
+  ([dependencies names payload pin lookup]
+   (let [parsed (parse-derived dependencies names payload pin)
+         graph (reduce (fn [graph id]
+                         (if (contains? (:fns graph) id)
+                           graph
+                           (let [extra (lookup id)]
+                             (when-not (= id (get-in extra [:fns id :id]))
+                               (reject! :missing-derived-dependency))
+                             (merge-with (partial merge-with same-dependency) graph
+                                         (select-keys extra [:fns :fields :members :bindings])))))
+                       (select-keys dependencies [:fns :fields :members :bindings])
+                       (sort-by str (:external-ids parsed)))]
+     (link-derived graph parsed))))

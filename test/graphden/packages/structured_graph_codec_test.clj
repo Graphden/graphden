@@ -732,13 +732,22 @@
                                  (assoc :input-binding [])))
         input {:value {:type :text :required true}}
         text (pr-str (wire/encode-unreadable-kws {:input-format 2 :namespace module-path
-                                                  :fns [{:name :consumer :parent :root :input input :bind {:value [:ref (keyword module-path "source")]}}]
+                                                  :fns [{:name :consumer :parent :root :return-type :text :input input :bind {:value [:ref (keyword module-path "source")]}}]
                                                   :private-fns [{:name :source :parent :root :input input :bind {:value [:value "Ada"]}}]}))
         load-source #(installed-module/load-derived % {:root root}
                                                     (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
                                                     {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
         loaded (load-source dependencies)
         entry ((:resolve loaded) :consumer)]
+    (let [base (update dependencies :fns dissoc primitive)
+          lookup (fn [id] (is (= primitive id)) {:fns {id {:id id :name "text"}}})
+          pin {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)}
+          payload (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+          reread #(installed-module/load-derived base {:root root} payload pin %)]
+      (is (= "Ada" (get-in ((:resolve (reread lookup)) :consumer) [:context :bindings source-binding :value])))
+      (is (thrown? clojure.lang.ExceptionInfo (reread (constantly {}))))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (reread #(assoc-in (lookup %) [:fns root] {:id root :name "collision"})))))
     (is (= {:consumer consumer} (:public loaded)))
     (is (= consumer (:fn-id entry)))
     (is (= source (get-in entry [:context :bindings link :ref-fn-id])))

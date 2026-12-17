@@ -121,6 +121,16 @@
                 (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id) bindings))))
 
 
+(defn external-ids
+  "IDs required by authored rows and supplied outside their module.
+   Use the same edges as execution, including nominal types and constructors.
+   Literal keywords and UUID values never become package dependencies."
+  [records]
+  (let [groups (group-by :kind records)]
+    (reduce disj (dependencies (:fn groups) (:slot groups) (:input-binding groups))
+            (map :id (:fn groups)))))
+
+
 (defn installation-batches
   "Keep catalog digests aligned with bounded physical verification reads."
   [owners]

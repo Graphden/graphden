@@ -694,3 +694,46 @@
     (is (= builder-id (get-in rows [source-binding :ref-fn-id])))
     (is (= "[:list :any]" (get-in rows [builder-id :constraint 6])))
     (is (= [1 2] (mapv #(get-in rows [(ids/binding-list-item-id source-binding %) :value]) [0 1])))))
+
+
+(deftest derived-alias-preserves-field-origin-and-explicit-purity
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc :input-binding [])))
+        text (pr-str {:input-format 2 :namespace module-path
+                      :fns [{:name :source :parent :root :expects-effects #{}
+                             :input {:value {:type :text :required true}
+                                     :arg {:type :text :required false :description nil}}
+                             :bind {:value [:project [:arg]]}}]})
+        parsed (installed-module/parse-derived dependencies {:root root}
+                                               (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                               {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
+        rows (into {} (map (juxt :id identity)) (:records parsed))
+        alias-id (ids/slot-id source :arg)]
+    (is (= [] (get-in rows [source :expects-effects])))
+    (is (= field (get-in rows [alias-id :source-slot-id])))
+    (is (= [alias-id] (get-in rows [source-binding :projection-path])))))
+
+
+(deftest derived-list-retains-its-precise-element-schema
+  (let [base (graph)
+        parent-member (get-in base [:fn-slot 0 :id])
+        seq-id (ids/primitive-fn-id :sequence)
+        value [:list :text]
+        entry [(str field) (str seq-id) (str parent-member) 0 value]
+        dependencies (frozen (-> base
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:fn 1 :constraint] [:graphden.input/field-types-v1 [entry]])
+                                 (assoc-in [:slot 0 :type-fn-id] seq-id)
+                                 (assoc :input-binding [])))
+        text (pr-str {:input-format 2 :namespace module-path
+                      :fns [{:name :source :parent :root :input {:value {:type value :required true}} :bind {}}]})
+        parsed (installed-module/parse-derived dependencies {:root root}
+                                               (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                               {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})
+        rows (group-by :kind (:records parsed))
+        id (:id (first (:fn-slot rows)))
+        input (some :constraint (:fn rows))]
+    (is (uuid? id))
+    (is (not= parent-member id))
+    (is (= [:graphden.input/field-types-v1 [(assoc entry 2 (str id))]] input))))

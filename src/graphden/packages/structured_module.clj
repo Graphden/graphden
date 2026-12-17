@@ -9,7 +9,9 @@
     [graphden.input.native-declaration :as native]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.ids :as ids]
-    [graphden.packages.structured-graph-codec :as codec]))
+    [graphden.packages.records.parse :as records]
+    [graphden.packages.structured-graph-codec :as codec]
+    [graphden.types.field-receipt :as receipt]))
 
 
 (defn- reject!
@@ -88,26 +90,75 @@
     field))
 
 
+(defn- alias-fields
+  "A new input name can supply an inherited field through a projection.
+   Its source pointer and type come from that exact parent field."
+  [dependencies id {:keys [input bind]} contract]
+  (let [base (into {} (map (juxt :name identity)) (:fields contract))]
+    (mapv (fn [label]
+            (let [[field & more] (keep (fn [[k v]] (when (= [:project [label]] v) (base k))) bind)
+                  slot (ids/slot-id id label)]
+              (when-not (and field (empty? more) (not (get-in dependencies [:fields slot])))
+                (reject! :derived-input-mismatch))
+              {:kind :slot :name (name label) :id slot :source-slot-id (:id field)
+               :type-fn-id (:type-id field) :required false :description nil}))
+          (sort (remove base (keys input))))))
+
+
+(defn- derived-members
+  [owner inherited aliases]
+  (let [extra (map-indexed (fn [position field] {:slot-id (:id field) :position position}) aliases)]
+    (mapv (fn [{:keys [slot-id] :as member}]
+            (let [row (assoc (select-keys member [:slot-id :position :input-default])
+                             :id (ids/fn-slot-id (:id owner) slot-id))]
+              (assoc (migration/input-membership-record owner row) :kind :fn-slot)))
+          (concat inherited extra))))
+
+
+(defn- inherited-input
+  "Rebind the checked parent field types to the new membership identities.
+   Binding-specific assertions remain local to the parent."
+  [owner constraint members]
+  (let [record (migration/input-type-record owner)
+        fields (receipt/entries constraint)
+        slots (into {} (map (juxt :slot-id identity)) members)]
+    (if (seq fields)
+      (assoc record :constraint
+             [receipt/tag
+              (mapv (fn [{:keys [field-id type-id type position]}]
+                      (let [member (slots field-id)]
+                        (when-not (= position (:position member)) (reject! :derived-input-mismatch))
+                        [(str field-id) (str type-id) (str (:id member)) position type])) fields)])
+      record)))
+
+
 (defn- derived-context
-  [dependencies namespace-id names {module-ns :namespace :keys [name parent input description] :as source}]
+  [dependencies namespace-id names {module-ns :namespace :keys [name parent input description expects-effects lambda-params] :as source}]
   (let [id (ids/fn-id module-ns name)
         base (names parent)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :input :bind} (keys source))
+    (when-not (and (every? #{:namespace :name :description :parent :input :bind :expects-effects :lambda-params :branch-local?} (keys source))
                    (simple-keyword? name) (keyword? parent) (uuid? base-input)
+                   (map? input) (every? simple-keyword? (keys input))
+                   (or (not (contains? source :expects-effects)) (and (set? expects-effects) (every? simple-keyword? expects-effects)))
+                   (or (not (contains? source :lambda-params)) (and (vector? lambda-params) (every? simple-keyword? lambda-params)))
+                   (or (not (contains? source :branch-local?)) (boolean? (:branch-local? source)))
                    (or (nil? description) (string? description))
                    (not (get-in dependencies [:fns id])))
       (reject! :unsupported-derived-declaration))
-    (let [contract (descriptor/resolve-contract dependencies base)
-          declared (into {} (map (fn [field] [(:name field) (select-keys field [:type :description :required :default])])) (:fields contract))
-          owner (cond-> {:kind :fn :id id :namespace-id namespace-id :name (clojure.core/name name) :parent-ids [base]}
-                  description (assoc :description description))
-          record (migration/input-type-record owner)
-          members (mapv (fn [{:keys [slot-id] :as member}]
-                          (let [row (assoc (select-keys member [:slot-id :position :input-default])
-                                           :id (ids/fn-slot-id id slot-id))]
-                            (assoc (migration/input-membership-record owner row) :kind :fn-slot)))
-                        (get-in dependencies [:members base-input]))]
+    (let [inherited (descriptor/resolve-contract dependencies base)
+          aliases (alias-fields dependencies id source inherited)
+          owner (assoc (records/composed-declaration-record source [base] nil) :namespace-id namespace-id)
+          members (derived-members owner (get-in dependencies [:members base-input]) aliases)
+          record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
+          callable (assoc owner :input-type-fn-id (:id record))
+          contract (descriptor/resolve-contract
+                     (-> dependencies
+                         (assoc-in [:fns id] callable)
+                         (assoc-in [:fns (:id record)] record)
+                         (assoc-in [:members (:id record)] members)
+                         (update :fields into (map (juxt :id identity) aliases))) id)
+          declared (into {} (map (fn [field] [(:name field) (select-keys field [:type :description :required :default])])) (:fields contract))]
       (when-not (and (migration/same-edn? declared input)
                      (= (count declared) (count (:fields contract)) (count members))
                      (not (get-in dependencies [:fns (:id record)])))
@@ -120,7 +171,7 @@
        :binding-id (fn [scope path]
                      (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
                      (reduce ids/binding-id id path))
-       :declaration-records (into [(assoc owner :input-type-fn-id (:id record)) (assoc record :kind :fn)] members)})))
+       :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases))})))
 
 
 (defn parse-derived

@@ -479,7 +479,9 @@
 
 (deftest nested-values-and-references-keep-their-occurrence
   (let [input (migration/input-type-record {:id source})
-        prefix (ids/slot-id source :prefix)
+        ;; A shared input member keeps its stored UUID, even when it
+        ;; predates the function that now consumes the record.
+        prefix (random-uuid)
         base (-> (graph)
                  (assoc-in [:fn 1 :input-type-fn-id] (:id input))
                  (update :fn conj input)
@@ -501,5 +503,6 @@
       (is (= :concealed-export-binding
              (try (codec/checked-body snapshot paths consumer)
                   (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))
+    (is (thrown? clojure.lang.ExceptionInfo (body (assoc literal :target-path [(random-uuid)]))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc literal :scope-path [source-binding]))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc reference :ref-fn-id (random-uuid)))))))

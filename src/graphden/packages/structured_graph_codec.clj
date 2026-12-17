@@ -260,7 +260,6 @@
         input (descriptor/resolve-contract ctx child)
         field (first target-path)
         [leaf] (field-path input target-path)
-        [origin & others] (filter #(= field (ids/slot-id % leaf)) (inheritance/declaration-order ctx child))
         path (conj (mapv :name edges) leaf)
         nested? (boolean (next edges))
         expression (case expression-kind
@@ -275,9 +274,9 @@
              (ids/binding-id owner field))
         pin (when (= "ref" expression-kind)
               (get (binding-types (assoc ctx :contract input) [row]) [leaf]))]
-    (when-not (and expression origin (empty? others)) (reject! :unsupported-export-scope))
+    (when-not expression (reject! :unsupported-export-scope))
     (check-disclosure! ctx (descriptor/node-at input target-path) [row])
-    [path (cond-> {:public-path path :edges edges :field-owner origin :owner-parents (:parent-ids (fns owner))
+    [path (cond-> {:public-path path :edges edges :field-owner child :owner-parents (:parent-ids (fns owner))
                    :address [[owner scope-path] target-path] :snapshot-id snapshot-id
                    :expression expression :nested-reader? nested? :row (assoc (binding-record row) :id id)}
             projection? (assoc :source-names (field-path contract projection-path))
@@ -285,7 +284,7 @@
 
 
 (defn- context-for
-  [{:keys [owner fns contract by-owner bindings]} uses routes references]
+  [{:keys [owner fns contract by-owner bindings snapshot-id] :as ctx} uses routes references]
   (let [row (fns owner)
         ;; Replayed field paths may have kept a pre-migration UUID. Only
         ;; the exact local occurrence in the frozen view supplies that ID.
@@ -303,6 +302,9 @@
      :name->id (into {} (map (fn [[id ref]] [ref id])) references)
      :list-type-names (into {} (mapcat :type-names) (vals uses))
      :list-history (update-vals uses (constantly [])) :scoped-inputs routes
+     ::scoped/installed-contract (fn [snapshot child]
+                                   (when-not (= snapshot snapshot-id) (reject! :export-binding-drift))
+                                   (descriptor/resolve-contract ctx child))
      :inherited-scoped-refs (into {}
                                   (keep (fn [{:keys [edges]}]
                                           (let [{:keys [origin-fn-id binding-id target-fn-id from]} (first edges)]

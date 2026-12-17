@@ -113,8 +113,15 @@
                    (= owner-parents parents) (edge-path? owner edges (:verified-lexical-edges ctx) (:binding-id ctx)) (root-link? ctx local-state (first edges)))
       (reject! :unverified-scoped-input public-path))
     (let [use-path (mapv :binding-id edges)
-          field-id (ids/slot-id field-owner (peek public-path))]
-      (when-not (and (every? uuid? use-path) (= address [[owner use-path] [field-id]]))
+          ;; Installed graphs can share a physical slot across unrelated
+          ;; callers. Only the trusted snapshot can resolve such a member.
+          field-id (if-let [resolve-installed (::installed-contract ctx)]
+                     (let [child (:target-fn-id (peek edges))
+                           contract (resolve-installed snapshot-id child)]
+                       (when-not (= field-owner child) (reject! :scoped-origin-mismatch public-path))
+                       (first (:path (input/resolve-address contract [owner use-path] [(peek public-path)]))))
+                     (ids/slot-id field-owner (peek public-path)))]
+      (when-not (and (uuid? field-id) (every? uuid? use-path) (= address [[owner use-path] [field-id]]))
         (reject! :scoped-origin-mismatch public-path))
       (assoc certificate :owner owner :use-path use-path :field-id field-id))))
 

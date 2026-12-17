@@ -15,8 +15,10 @@
     [graphden.input.module :as module]
     [graphden.input.rows :as rows]
     [graphden.input.scoped-source :as scoped]
+    [graphden.input.source-rich-types :as rich]
     [graphden.input.stock-source :as stock]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as records]
     [graphden.types.core :as types]
     [graphden.types.nominal :as nominal]))
 
@@ -276,6 +278,37 @@
       :else (reject! :unsupported-export-reference))))
 
 
+(defn- callable-rows
+  "Check every anonymous declaration against the frozen rows. Expand SQL
+   provenance only outside this comparison, never inside the authored shape."
+  [{:keys [fns]} type]
+  (mapv (fn [{:keys [id] :as expected}]
+          (let [row (get fns id)]
+            (when-not (and row (not-any? some? (vals (apply dissoc row :author-id :author-label (keys expected)))))
+              (reject! :unsupported-export-reference))
+            (assoc (select-keys row (keys expected)) :kind :fn)))
+        (records/inline-fn-type-rows-from-form type)))
+
+
+(defn- callable-type
+  "Only the original structural form reproduces the anonymous UUID.
+   Short names must map one-to-one to independently checked nominal IDs."
+  [{:keys [fns] :as ctx} id]
+  (let [row (fns id)
+        refs (into {} (map (fn [target] [target (qualified-name ctx target)])) (nominal/references row))
+        local (update-vals refs #(keyword (name %)))]
+    (or (some (fn [labels]
+                (let [type (nominal/decode (:constraint row) labels (constantly nil))
+                      names (into {} (map (fn [[k v]] [v k])) labels)]
+                  (when (and (= (count labels) (count names)) (or (rich/callable-shape? type) (rich/closed-callable-shape? type))
+                             (= id (:id (first (records/inline-fn-type-rows-from-form type)))))
+                    (let [rows (callable-rows ctx type)]
+                      (when (rich/callable-field? (group-by :id rows) id type names)
+                        {:type type ::rows rows ::names names})))))
+              (distinct [refs local]))
+        (reject! :unsupported-export-reference))))
+
+
 (defn- binding-types
   "Resolve type assertions from the frozen declaration only. A projection
    must additionally match the physical identity of the source field."
@@ -296,7 +329,11 @@
                                                             (types/contains-hide-result-marker? type)))
                       (reject! :concealed-export-binding)))
                   [(field-path contract target-path)
-                   {:type (configured-type ctx id) :type-override-fn-id id}])))
+                   (let [row (fns id)]
+                     (assoc (if (and (:anonymous-hash row) (= :fn (first (:constraint row))))
+                              (callable-type ctx id)
+                              {:type (configured-type ctx id)})
+                            :type-override-fn-id id))])))
         local))
 
 
@@ -423,6 +460,35 @@
         local))
 
 
+(defn- callable-context
+  "Supply the same declaration evidence as a source parse. Only local
+   pins can contribute a reference assertion or a physical alias slot."
+  [options {:keys [fields contract]} pins local]
+  (reduce
+    (fn [options {:keys [target-path expression-kind projection-path ref-fn-id id]}]
+      (let [path (field-path contract target-path)
+            {::keys [rows names] :as spec} (get pins path)]
+        (if-not rows
+          options
+          (let [alias-slot (when (= "projection" expression-kind) (fields (first projection-path)))
+                evidence (cond-> rows alias-slot (conj (assoc alias-slot :kind :slot)))]
+            (when (some (fn [[k v]] (not= v (get-in options [:type-name->id k] v))) names)
+              (reject! :unsupported-export-reference))
+            (cond-> (-> options
+                        (update :declaration-records into evidence)
+                        (update :type-name->id merge names)
+                        (update :named-projection-type-id merge names))
+              ;; Restore the exact signature on this alias only. The resolved
+              ;; descriptor expands nominal names and implicit effects.
+              alias-slot
+              (update-in [:contract :fields]
+                         (fn [nodes] (mapv #(if (= (:id alias-slot) (:id %)) (assoc % :type (:type spec)) %) nodes)))
+              (= "ref" expression-kind)
+              (assoc-in [:callable-reference-pins path]
+                        (assoc spec :target-path target-path :ref-fn-id ref-fn-id :binding-id id)))))))
+    options local))
+
+
 (defn- authored-contract
   "Local targets and projection sources can live in an ancestor. Resolve
    them in the effective declaration only when a local address needs it.
@@ -474,6 +540,7 @@
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
                        :origin-ledger {:installed-defaults defaults}
                        :binding-descriptions descriptions :callback-input callback)
+        options (callable-context options ctx pins local)
         records (verify-module! parsed options uses owned)]
     {:definition parsed :records records :covered (into operands (map :id) owned)}))
 

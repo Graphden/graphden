@@ -14,6 +14,7 @@
     [graphden.packages.export :as export]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as records]
     [graphden.packages.records.wire :as wire]
     [graphden.packages.structured-bundle :as structured]
     [graphden.packages.structured-graph-codec :as codec]
@@ -337,6 +338,23 @@
         (assoc-in [:input-binding 1] {:id link :fn-id consumer :scope-path [] :target-path [field]
                                       :expression-kind "projection" :value-present false
                                       :projection-scope-path [] :projection-path [item] :type-override-fn-id type-id}))))
+
+
+(deftest callable-pins-need-the-original-anonymous-declaration
+  (let [type [:fn {:arg :text} :text]
+        [row] (records/inline-fn-type-rows-from-form type)
+        id (:id row)
+        projection (-> (projected-record id)
+                       (assoc-in [:slot 1 :source-slot-id] field)
+                       (update :fn conj (dissoc row :kind)))
+        reference (assoc-in projection [:input-binding 1] (assoc (second (:input-binding (graph))) :type-override-fn-id id))
+        body #(codec/checked-body % paths consumer)]
+    (doseq [snapshot (map frozen [projection reference])]
+      (is (= type (get-in (body snapshot) [:configure [:value] :type])))
+      (is (thrown? clojure.lang.ExceptionInfo (body (assoc-in snapshot [:fns id :anonymous-hash] "different"))))
+      (is (thrown? clojure.lang.ExceptionInfo (body (assoc-in snapshot [:fns id :constraint] [:fn {:arg :int} :text])))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (body (frozen (update-in projection [:slot 1] dissoc :source-slot-id)))))))
 
 
 (deftest literal-and-reference-pins-are-part-of-the-installed-body

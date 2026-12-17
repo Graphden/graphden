@@ -41,6 +41,27 @@ installation. For example, a receipt without mathx cannot authorize a boot
 with the default mathx manifest. Additional primitive modules require their
 own input admissions and a matching combined installation receipt.
 
+### Public input names in staged packages
+
+A staged definition may expose a field from a referenced function at its
+own call boundary. In this example a caller supplies `:display` once.
+
+```clojure
+{:public-names {[:left :value] :display
+                [:right :value] [:project [:left :value]]}}
+```
+
+The two occurrences keep separate reference paths and the same target field
+UUID. The reader at `[:right :value]` takes its value from the explicitly
+named occurrence. An enclosing function can still bind the occurrences
+independently. The editor keeps the public path when a value is bound.
+If the value is a reference, its remaining inputs appear under that path.
+
+The offline converter joins repeated reads only after tracing the original
+argument to the full set of checked addresses. The pinned layout records
+each address. The module supplies the projection expression. Removing it
+or redirecting it to a different occurrence fails cold loading.
+
 ## Preventing source regressions
 
 The JVM suite runs `graphden.packages.input-source-guard-test` over the

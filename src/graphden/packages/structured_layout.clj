@@ -119,6 +119,9 @@
         parent (edges (peek scope-path))
         adapter (locations (peek scope-path))]
     (cond
+      (:public-root row)
+      (let [path (conj (mapv #(label index (first (get-in locations [% :target-path]))) scope-path) port)]
+        (get-in index [:definitions fn-id :public-names path]))
       (edges id) (source-form index row)
       (constructors fn-id) (item-form index (constructors fn-id) port)
       (and parent (= fn-id (:owner-id parent)))

@@ -1548,16 +1548,19 @@
       (is (thrown? clojure.lang.ExceptionInfo (parse changed))))))
 
 
+(defn- module-file
+  [form]
+  (let [text (pr-str (wire/encode-unreadable-kws form))]
+    {:path "demo/fns.edn"
+     :payload (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+     :admission {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []}}))
+
+
 (deftest cold-layout-links-only-pinned-source-expressions
   (let [base (frozen (graph))
         body #(dissoc (codec/checked-body base paths %) :namespace)
         module {:namespace module-path :input-format 2 :fns (mapv body [source consumer])}
-        file (fn [form]
-               (let [text (pr-str (wire/encode-unreadable-kws form))]
-                 {:path "demo/fns.edn"
-                  :payload (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
-                  :admission {:sha256 (ids/digest-hex "SHA-256" text) :generated-ids []}}))
-        entry (file module)
+        entry (module-file module)
         files {(:path entry) (:payload entry)}
         physical (layout/capture base paths)
         {:keys [payload sha256]} (layout/pack base paths [entry])
@@ -1569,11 +1572,11 @@
                      (assoc-in physical [:locations link :ref-fn-id] source)
                      (assoc-in physical [:locations link :id] source-binding)]]
       (is (thrown? clojure.lang.ExceptionInfo (layout/link changed [entry]))))
-    (doseq [entries [[] [entry entry] [(file (update module :fns pop))]]]
+    (doseq [entries [[] [entry entry] [(module-file (update module :fns pop))]]]
       (is (thrown? clojure.lang.ExceptionInfo (layout/link physical entries))))
     (is (thrown? clojure.lang.ExceptionInfo (layout/load-pinned payload "wrong" files)))
     (is (thrown? clojure.lang.ExceptionInfo (layout/load-pinned payload sha256 {})))
-    (let [changed (file (assoc-in module [:fns 0 :bind :value] [:value "Bea"]))
+    (let [changed (module-file (assoc-in module [:fns 0 :bind :value] [:value "Bea"]))
           altered {(:path changed) (:payload changed)}
           repacked (layout/pack base paths [changed])]
       (is (= "Bea" (get-in (layout/link physical [changed]) [:bindings source-binding :value])))
@@ -1619,6 +1622,14 @@
         read-body (codec/installed-body-reader snapshot paths)
         records (:records (read-body consumer body))]
     (is (= {[:value :value] :display [:other :value] [:project [:value :value]]} (:public-names body)))
+    (let [definition #(dissoc (codec/checked-body snapshot paths %) :namespace)
+          module {:namespace module-path :input-format 2 :fns (mapv definition [source consumer])}
+          physical (layout/capture snapshot paths)
+          load-file! #(layout/link physical [(module-file %)])]
+      (is (= (:bindings snapshot) (:bindings (load-file! module))))
+      (doseq [changed [(update-in module [:fns 1 :public-names] dissoc [:other :value])
+                       (assoc-in module [:fns 1 :public-names [:other :value]] [:project [:other :value]])]]
+        (is (thrown? clojure.lang.ExceptionInfo (load-file! changed)))))
     (is (= #{label reader} (set (map #(dissoc % :kind) (filter :public-root records)))))
     (is (= snapshot (inputs/validate-view! snapshot)))
     (is (thrown? clojure.lang.ExceptionInfo (inputs/validate-view! (update snapshot :bindings dissoc (:id label)))))

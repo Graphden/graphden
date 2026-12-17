@@ -12,6 +12,7 @@
     [graphden.input.rows :as rows]
     [graphden.input.staged-module :as staged]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.wire :as wire]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-module :as module]
     [graphden.util.hex :as hex])
@@ -190,16 +191,21 @@
 (defn pack
   "Offline compiler output. Store the returned digest separately in the
    installation admission. Module contents stay in their individual files."
-  [frozen paths modules]
-  (let [pins (into {} (map (juxt :path :admission)) modules)
-        data (assoc (capture frozen paths) :modules pins :graph-sha256 (graph-digest frozen))
-        buffer (ByteArrayOutputStream.)]
-    (when-not (and (seq pins) (= (count pins) (count modules)) (every? string? (keys pins)))
-      (reject! :module-paths))
-    (with-open [writer (io/writer (GZIPOutputStream. buffer) :encoding "UTF-8")]
-      (artifact/write-one! writer data))
-    (let [payload (ByteArrayOutputStream/.toByteArray buffer)]
-      {:payload payload :sha256 (digest payload)})))
+  ([frozen paths modules] (pack frozen paths modules nil))
+  ([frozen paths modules signatures]
+   (let [pins (into {} (map (juxt :path :admission)) modules)
+         data (cond-> (assoc (capture frozen paths) :modules pins :graph-sha256 (graph-digest frozen))
+                signatures (assoc :signature-source
+                                  (let [text (binding [*print-length* nil *print-level* nil *print-namespace-maps* false]
+                                               (pr-str (wire/encode-unreadable-kws signatures)))]
+                                    {:text text :sha256 (ids/digest-hex "SHA-256" text)})))
+         buffer (ByteArrayOutputStream.)]
+     (when-not (and (seq pins) (= (count pins) (count modules)) (every? string? (keys pins)))
+       (reject! :module-paths))
+     (with-open [writer (io/writer (GZIPOutputStream. buffer) :encoding "UTF-8")]
+       (artifact/write-one! writer data))
+     (let [payload (ByteArrayOutputStream/.toByteArray buffer)]
+       {:payload payload :sha256 (digest payload)}))))
 
 
 (defn load-sources
@@ -216,7 +222,10 @@
         (reject! :module-paths))
       (let [{:keys [graph] :as result} (link-sources data (mapv (fn [[path admission]] {:path path :payload (get files path) :admission admission}) modules))]
         (when-not (= graph-sha256 (graph-digest graph)) (reject! :graph-mismatch))
-        result))))
+        (if-let [{:keys [text sha256]} (:signature-source data)]
+          (let [content (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)]
+            (assoc result :signatures (staged/read-pinned-package content sha256)))
+          result)))))
 
 
 (defn load-pinned

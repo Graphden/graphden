@@ -1,8 +1,13 @@
 (ns graphden.system.installed-packages-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.stock-catalog :as stock]
+    [graphden.packages.loader :as loader]
     [graphden.packages.owned :as owned]
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-layout :as layout]
+    [graphden.packages.structured-types :as structured-types]
     [graphden.packages.sync :as sync]
     [graphden.system.init.exec]
     [graphden.system.init.packages :as packages]
@@ -84,3 +89,51 @@
                      (assoc-in graph [:fns (random-uuid)] function)]]
       (is (thrown? clojure.lang.ExceptionInfo (stock/verify-linked! catalog changed))))
     (is (thrown? clojure.lang.ExceptionInfo (stock/verify-linked! (update catalog :fn conj function) graph)))))
+
+
+(deftest structured-package-selection-cannot-fall-back-to-classpath-modules
+  (let [pin (apply str (repeat 64 "a"))
+        selection {:structured-directory "release" :structured-sha256 pin}
+        names ["core"]
+        reads (atom [])
+        load-set (fn [config opts] (#'packages/load-package-set names config opts))]
+    (with-redefs [loader/load-packages (fn [& _] (throw (AssertionError. "Unexpected classpath fallback")))
+                  layout/read-directory (fn [path] (swap! reads conj path) {:payload :bytes :files :files})
+                  loader/load-structured-packages vector]
+      (doseq [[config opts] [[(dissoc selection :structured-directory) {}]
+                             [(dissoc selection :structured-sha256) {}]
+                             [(assoc selection :structured-sha256 "invalid") {}]
+                             [selection {:primitive-inputs []}]]]
+        (is (thrown? clojure.lang.ExceptionInfo (load-set config opts))))
+      (is (empty? @reads))
+      (is (= [names :bytes pin :files {}] (load-set selection {})))
+      (is (= ["release"] @reads)))))
+
+
+(deftest linked-types-never-reenter-the-original-composition-parser
+  (let [id (ids/fn-id "app.example" :child)
+        helper (ids/fn-id "app.example" :_private)
+        entry {:namespace "app.example" :name :child :args {:x :text} :return :text :execution :unknown
+               :effects #{} :resolved-bindings {:password {:value "private"}}}
+        signature (structured-types/project entry)
+        graph {:fns {id {:name "child" :parent-ids [(random-uuid)]}
+                     helper {:name "_private" :parent-ids [(random-uuid)]}}}
+        signatures {id signature helper (assoc signature :name :_private)}
+        packages {:fn-defs [{:namespace "app.example" :name :child}]
+                  :structured-graph graph :structured-signatures signatures}
+        config {:base-fns {:stock-catalog {:fn []}} :packages packages}
+        calls (atom {})]
+    (is (not (contains? signature :resolved-bindings)))
+    (is (not (contains? signature :args)))
+    (with-redefs [registry/record-rich-types-raw! (fn [owner label info] (swap! calls assoc owner [label info]))
+                  sync/check-installed-compositions! (fn [& _] (throw (AssertionError. "Unexpected parser")))]
+      (doseq [changed [(dissoc signatures id) (dissoc signatures helper)
+                       (assoc-in signatures [id :resolved-bindings] {})
+                       (assoc-in signatures [id :namespace] "other")
+                       (assoc-in signatures [id :return] nil)]]
+        (is (thrown? clojure.lang.ExceptionInfo
+              (ig/init-key :exec/fn-entities (assoc-in config [:packages :structured-signatures] changed)))))
+      (is (empty? @calls))
+      (is (= [] (ig/init-key :exec/fn-entities config)))
+      (is (= #{id helper} (set (keys @calls))))
+      (is (= [:child (dissoc entry :resolved-bindings)] (get @calls id))))))

@@ -43,6 +43,7 @@
     [graphden.packages.records.slot-resolution :as slot-res]
     [graphden.packages.records.types :as record-types]
     [graphden.packages.structured-bundle :as structured-bundle]
+    [graphden.packages.structured-types :as structured-types]
     [graphden.packages.type-declaration :as type-declaration]
     [graphden.packages.type-seed :as type-seed]
     [graphden.services.port-check :as port-check]
@@ -1363,6 +1364,16 @@
            (empty? (:parent-ids descriptor)) (nil? (:return-type-fn-id descriptor))
            (= (:element-fn-id descriptor) (record-types/resolve-type-ref element names)))
       (assoc :return-type-fn-id result-id))))
+
+
+(defn register-linked-types!
+  "Install the static output of the strict offline sweep. The compiled
+   signatures do not grant any checker cache hits or storage authority."
+  [{:keys [structured-graph structured-signatures fn-defs]}]
+  (structured-types/verify! structured-graph (remove primitive/literal-descendant? fn-defs) structured-signatures)
+  (doseq [[id {:keys [input-types] label :name :as signature}] structured-signatures]
+    (registry-core/record-rich-types-raw!
+      id label (assoc (dissoc signature :input-types) :args input-types))))
 
 
 (defn check-installed-compositions!

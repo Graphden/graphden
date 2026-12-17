@@ -15,10 +15,27 @@
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
     [graphden.packages.owned :as owned]
+    [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-lessons :as lessons]
     [graphden.packages.sync :as sync]
     [graphden.versioning.storage.core :as vs]
     [integrant.core :as ig]))
+
+
+(defn- load-package-set
+  [names {:keys [structured-directory structured-sha256]} opts]
+  (cond
+    (or (some? structured-directory) (some? structured-sha256))
+    (do
+      (when-not (and (string? structured-directory) (seq structured-directory)
+                     (string? structured-sha256) (re-matches #"[0-9a-f]{64}" structured-sha256)
+                     (or (empty? opts) (seq (:primitive-inputs opts)) (:primitive-input opts)))
+        (throw (ex-info "Structured packages require a directory and an independent layout pin"
+                        {:type :package-error/structured-modules})))
+      (let [{:keys [payload files]} (layout/read-directory structured-directory)]
+        (pkg/load-structured-packages names payload structured-sha256 files opts)))
+    (seq opts) (pkg/load-packages names opts)
+    :else (pkg/load-packages names)))
 
 
 (defmethod ig/init-key :app/packages [_ {:keys [package-names extra-package-names] :as config}]
@@ -30,7 +47,7 @@
                            (manifest/package-names (manifest/read-manifest))))
         opts (into {} (remove (comp nil? val)) (select-keys config [:primitive-input :primitive-inputs]))]
     (log/info "Loading packages:" names)
-    (let [packages (if (seq opts) (pkg/load-packages names opts) (pkg/load-packages names))]
+    (let [packages (load-package-set names config opts)]
       (log/info "Packages loaded:" (count (:packages packages)) "packages,"
                 (count (:base-fn-defs packages)) "base-fns,"
                 (count (:fn-defs packages)) "fn-defs")
@@ -104,7 +121,9 @@
     ;; The installer already published the versioned graph. Replaying package
     ;; declarations here would replace the installed bindings on restart.
     (do
-      (sync/check-installed-compositions! storage packages base-fns skip-allowlist-gate?)
+      (if (contains? packages :structured-graph)
+        (sync/register-linked-types! packages)
+        (sync/check-installed-compositions! storage packages base-fns skip-allowlist-gate?))
       (:fn catalog))
     (do
       (log/info "Creating fn entities...")

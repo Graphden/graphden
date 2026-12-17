@@ -58,6 +58,7 @@
     [graphden.packages.records.wire :as wire]
     [graphden.packages.semver :as semver]
     [graphden.packages.structured-layout :as layout]
+    [graphden.packages.structured-types :as structured-types]
     [graphden.storage.protocol.core :as sp]))
 
 
@@ -662,18 +663,22 @@
 
 
 (defn- structured-sources
-  [ordered metas modules]
+  [ordered metas modules admissions]
   (let [by-pair (into {} (for [[path source] modules
                                :let [[_ package module] (re-matches #"(?:external-packages/[^/]+/)?resources/packages/([^/]+)/([^/]+(?:/[^/]+)*)/fns\.edn" path)]]
                            [[package module] {:ns-path (:namespace source) :ns-description (:description source)
                                               :fns (:fns source)}]))
         required (for [package ordered module (:modules (metas package))] [package module])]
-    (when-not (and (= (count required) (count modules) (count by-pair))
-                   (= (set required) (set (keys by-pair))))
+    (when-not (and (= (count modules) (count by-pair))
+                   (= (count required) (+ (count modules) (count admissions)))
+                   (= (set required) (into (set (keys by-pair)) (keys admissions)))
+                   (not-any? #(contains? % :in-place-abi) (vals admissions)))
       (throw (ex-info "Structured source set differs from package manifests" {:type :package-error/structured-modules})))
     (mapv (fn [package]
             {:package-name package :meta (metas package)
-             :modules (mapv (fn [module] [module (by-pair [package module])]) (:modules (metas package)))}) ordered)))
+             :modules (mapv (fn [module]
+                              [module (or (by-pair [package module])
+                                          (primitive/read-module package module (admissions [package module])))]) (:modules (metas package)))}) ordered)))
 
 
 (defn- load-packages*
@@ -683,7 +688,7 @@
         ;; Eager preflight of the complete resolved closure. In particular a
         ;; late v2/unknown-format module cannot follow an earlier impl effect.
         sources (if structured
-                  (structured-sources ordered metas (:modules structured))
+                  (structured-sources ordered metas (:modules structured) admissions)
                   (mapv #(snapshot-package-source % (get metas %) admissions) ordered))
         _ (when (seq admissions)
             (let [admitted-modules (set (for [{:keys [package-name modules]} sources
@@ -692,6 +697,14 @@
                                           [package-name module]))]
               (when-not (= (set (keys admissions)) admitted-modules)
                 (throw (ex-info "Admitted primitive module missing" {:type :package-error/primitive-admission})))))
+        _ (when structured
+            (structured-types/verify!
+              (:graph structured)
+              (for [{:keys [modules]} sources [_ {:keys [ns-path fns primitive]}] modules
+                    :when (nil? primitive)
+                    definition fns :when (not (base-fn? definition))]
+                (assoc definition :namespace ns-path))
+              (or (:signatures structured) {})))
         results (mapv load-single-package sources)
         ;; Single pass over results to build all aggregations
         combined (reduce (fn [acc result]
@@ -749,15 +762,19 @@
     (loaded/install! combined)
     (log/info "Loaded" (count (:base-fn-defs combined)) "base functions,"
               (count (:fn-defs combined)) "fn-defs")
-    (cond-> combined structured (assoc :structured-graph (:graph structured)))))
+    (cond-> combined
+      structured (assoc :structured-graph (:graph structured))
+      (:signatures structured) (assoc :structured-signatures (:signatures structured)))))
 
 
 (defn load-structured-packages
   "Link and validate the resolved V2 closure before evaluating implementations.
    Only public definitions enter the package registry. Private compositions
    remain available through graph identities."
-  [package-names payload expected-sha256 files]
-  (load-packages* package-names {} (layout/load-sources payload expected-sha256 files)))
+  ([package-names payload expected-sha256 files]
+   (load-structured-packages package-names payload expected-sha256 files {}))
+  ([package-names payload expected-sha256 files opts]
+   (load-packages* package-names (primitive-admissions opts) (layout/load-sources payload expected-sha256 files))))
 
 
 (defn load-packages

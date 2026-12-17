@@ -5,17 +5,23 @@
   (:require
     [babashka.fs :as fs]
     [clojure.java.io :as io]
+    [graphden.executor.registry.core :as registry]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.stock-catalog :as stock]
+    [graphden.packages.loader :as loader]
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-module :as structured-module]
     [graphden.packages.structured-shared :as shared]
+    [graphden.packages.structured-types :as structured-types]
+    [graphden.packages.sync :as sync]
+    [graphden.storage.remote.core :as remote]
     [graphden.util.ns-path :as ns-path]
+    [graphden.versioning.storage.core :as versioned]
     [structured-input-cst :as cst]
     [structured-input-dry-run :as dry]
     [structured-input-inventory :as inventory])
@@ -318,6 +324,38 @@
        :previews (check-derived frozen paths (previews repositories pinned names declarations (structured-module/reader frozen paths)))})))
 
 
+(defn- verify-resources!
+  [pinned package-names]
+  (doseq [{:keys [source-identity packages]} (:repositories pinned)
+          {:keys [name path listed]} packages
+          :when (contains? package-names name)
+          file (cons path listed)]
+    (let [[_ relative] (re-matches #"(?:external-packages/[^/]+/)?resources/(packages/.+)" file)
+          resource (when relative (io/resource relative))]
+      (when-not (and resource (= (get-in source-identity [:file-checksums file])
+                                 (ids/digest-hex "SHA-256" (slurp resource :encoding "UTF-8"))))
+        (reject! :classpath-source-drift)))))
+
+
+(defn- check-original!
+  "Offline only, in a fresh compiler JVM with the approved packages on
+   its classpath. Run the existing strict type and effects sweep. Never
+   transfer the checker's opaque process-local authorization metadata."
+  [pinned source catalog package-names frozen]
+  (verify-resources! pinned (set package-names))
+  (let [packages (loader/load-packages package-names)
+        storage (versioned/->VersionedStorage (remote/from-bundle (select-keys source [:ns])) (:branch catalog))
+        base (sync/prepare-base-fns-from-packages! packages)
+        before (:by-id @(registry/active-rich-types-atom))]
+    (when-not (= package-names (mapv :name (:packages packages))) (reject! :source-package-mismatch))
+    (sync/check-installed-compositions! storage packages (assoc base :stock-catalog catalog) false)
+    (verify-resources! pinned (set package-names))
+    (let [compiled (apply dissoc (:by-id @(registry/active-rich-types-atom)) (keys before))
+          signatures (update-vals compiled structured-types/project)]
+      (structured-types/verify! frozen (:fn-defs packages) signatures)
+      signatures)))
+
+
 (defn compile-closure
   "Compile the complete authorized package set for a cold V2 load. A separate
    installation digest admits the receipt. Original input is used only here,
@@ -337,10 +375,14 @@
       (when-not (and (not-any? :code results)
                      (every? (comp #{:preview :unchanged} :status) modules))
         (reject! :incomplete-closure))
-      (let [{:keys [payload sha256]} (layout/pack frozen paths modules)
+      (let [signatures (check-original! pinned source catalog package-names frozen)
+            {:keys [payload sha256]} (layout/pack frozen paths modules signatures)
             files (into (sorted-map) (for [{:keys [path patch]} modules]
                                        [path (String/.getBytes (:target-text patch) StandardCharsets/UTF_8)]))]
-        (layout/load-pinned payload sha256 files)
+        (let [loaded (layout/load-sources payload sha256 files)]
+          (when-not (migration/same-edn? signatures (:signatures loaded))
+            (reject! :signature-drift))
+          (stock/verify-linked! catalog (:graph loaded)))
         {:files files :payload payload :sha256 sha256 :installation-digest installation-digest}))))
 
 

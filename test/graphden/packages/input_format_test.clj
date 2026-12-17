@@ -298,3 +298,36 @@
             (is (= {:x {:type :int :required true}} (get-in packages [:base-fn-defs :echo :args])))
             (is (= graph (select-keys (:structured-graph packages) (keys graph))))
             (is (not-any? #(str/ends-with? % "/fns.edn") @reads))))))))
+
+
+(deftest pinned-lesson-and-compiled-package-have-disjoint-ownership
+  (let [text (fn [label]
+               (pr-str {:input-format 2 :namespace "format.fixture"
+                        :fns [{:name label :input {:x :int} :return-type :int}]}))
+        original (text :echo)
+        lesson (text :checked-echo)
+        path "resources/packages/format-fixture-main/early/fns.edn"
+        files {path (String/.getBytes original java.nio.charset.StandardCharsets/UTF_8)}
+        graph {:fns {} :fields {} :members {} :bindings {}}
+        entry {:path path :admission {:sha256 (ids/digest-hex "SHA-256" original) :generated-ids []}}
+        {:keys [payload sha256]} (layout/pack graph {} [entry])
+        admission {:module ["format-fixture-main" "checked"]
+                   :fn-id (ids/fn-id "format.fixture" :checked-echo)
+                   :abi-fn-id (ids/fn-id "format.fixture" :echo)
+                   :sha256 (ids/digest-hex "SHA-256" lesson)}
+        effects (atom [])
+        impl (fn [args _ctx] (:x args))
+        run (fn [pins] (loader/load-structured-packages ["format-fixture-main"] payload sha256 files {:primitive-inputs pins}))]
+    (with-sources {"packages/format-fixture-main/package.edn" (package-source ["early" "checked"] [])
+                   "packages/format-fixture-main/checked/fns.edn" lesson}
+      (fn [_]
+        (with-redefs-fn {#'loader/load-module-impls (fn [_ module]
+                                                      (swap! effects conj module)
+                                                      (case module "early" {:echo impl} "checked" {:checked-echo impl}))}
+          (fn []
+            (doseq [pins [[] [(assoc admission :sha256 "wrong")]
+                          [(assoc admission :module ["format-fixture-main" "early"])]]]
+              (is (thrown? clojure.lang.ExceptionInfo (run pins))))
+            (is (empty? @effects))
+            (is (= #{:checked-echo} (set (keys (primitive/declarations (:base-fn-defs (run [admission])))))))
+            (is (= ["early" "checked"] @effects))))))))

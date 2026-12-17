@@ -56,9 +56,18 @@ org is on a **paid tier** — the byo flip is tier-gated (`network` /
 The BYO entrypoint lives in the standard executor image/jar — it is the
 same artifact with a different main class.
 
+Use the production release matching the hub and the executor's native
+implementations. Mount its `modules` directory read-only and supply the
+independently approved layout digest. The hub serves the org's branch
+rows, including visible structured bindings. The executor compiles its
+handler against one snapshot and replaces that closure on refresh.
+Declare the handler's `request` input with the Ring request shape.
+
 From the jar / a checkout:
 
 ```bash
+GRAPHDEN_STRUCTURED_DIRECTORY=/opt/graphden/modules \
+GRAPHDEN_STRUCTURED_SHA256="$LAYOUT_SHA256" \
 GRAPHDEN_HUB_URL=https://hub.example.com \
 GRAPHDEN_SSE_URL=https://sse.hub.example.com \
 GRAPHDEN_EXECUTOR_TOKEN=<the minted bearer> \
@@ -78,7 +87,11 @@ services:
     image: graphden-executor:latest
     command: ["java", "-cp", "executor-server.jar", "clojure.main", "-m", "graphden.byo"]
     ports: ["8080:8080"]
+    volumes:
+      - "${GRAPHDEN_RELEASE_DIR:?}/modules:/opt/graphden/modules:ro"
     environment:
+      GRAPHDEN_STRUCTURED_DIRECTORY: /opt/graphden/modules
+      GRAPHDEN_STRUCTURED_SHA256: ${LAYOUT_SHA256:?}
       GRAPHDEN_HUB_URL: https://hub.example.com
       GRAPHDEN_SSE_URL: https://sse.hub.example.com
       GRAPHDEN_EXECUTOR_TOKEN: ${BYO_TOKEN}
@@ -88,8 +101,8 @@ services:
     mem_limit: 2g
 ```
 
-No Postgres, no vault, no volumes — the whole state is the in-memory graph
-snapshot, refetched from the hub.
+The executor needs no local PostgreSQL or vault. It refreshes its in-memory
+graph from the hub.
 
 Environment reference: [DEPLOYMENT.md § BYO entrypoint](DEPLOYMENT.md).
 If the hub offers no SSE relay, set `GRAPHDEN_REFRESH_POLL_MS` (e.g.

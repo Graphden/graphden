@@ -421,6 +421,17 @@
     (build)))
 
 
+(defn prepare-remote-application
+  "Use the same checked route topology for a shipped Ring entry point on
+   an immutable remote bundle. The caller supplies its disclosure guard."
+  [ctx storage authorize! handler]
+  (when-let [{:keys [router] :as options} (stock-applications handler)]
+    (let [build (prepare-application-in-snapshot ctx storage authorize! handler
+                                                 (assoc options :mount-binding (ids/binding-id router mounts-port)))
+          serve (build)]
+      (runtime/named-input-closure (fn [{:keys [request]} _] (serve request)) [:request]))))
+
+
 (defn prepare-stock-application
   "Prepare a shipped Ring application or one of its installed fall-through routers."
   [ctx handler]

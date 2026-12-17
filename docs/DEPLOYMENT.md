@@ -318,6 +318,8 @@ Set on hosted pods that participate in the dynamic fleet. The Helm chart wires a
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `GRAPHDEN_STRUCTURED_DIRECTORY` | *(required)* | Local production release modules, mounted read-only |
+| `GRAPHDEN_STRUCTURED_SHA256` | *(required)* | Independently approved digest of that layout |
 | `GRAPHDEN_HUB_URL` | *(required)* | Hub base URL serving `GET /api/export/graph-rows` |
 | `GRAPHDEN_SSE_URL` | *(empty)* | Hub SSE-relay URL (its `GRAPHDEN_SSE_PORT`). Unset ⇒ no live push — pair with the poll below |
 | `GRAPHDEN_REFRESH_POLL_MS` | *(empty)* | Poll the hub for graph changes every N ms when there is no SSE relay. With NEITHER this nor `GRAPHDEN_SSE_URL` set the graph freezes at the bootstrap snapshot (start-byo! warns loudly) |

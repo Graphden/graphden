@@ -211,3 +211,13 @@
                  (:type (ex-data (try (byo/resolve-handler-fn-id storage "nope") nil
                                       (catch clojure.lang.ExceptionInfo e e))))))))
       (finally (sp/close storage)))))
+
+
+(deftest packaged-executor-requires-a-local-release-before-contacting-the-hub
+  (let [config {:hub-url "http://127.0.0.1:1" :token "test" :org "acme" :handler-fn "handler" :port 0}
+        rejection (fn [options]
+                    (try (byo/start-byo! (merge config options)) nil
+                         (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))]
+    (is (= :package-error/structured-modules (rejection {})))
+    (is (= :package-error/structured-modules (rejection {:structured-directory "modules"})))
+    (is (= :byo/unpinned-implementation (rejection {:extra-base-fns {:override identity}})))))

@@ -5,6 +5,7 @@
     [clojure.java.io :as io]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.byo :as byo]
     [graphden.crud.entities.list :as entity-list]
     [graphden.crud.structured-input-bind :as bind-command]
     [graphden.crud.structured-run :as structured-run]
@@ -53,6 +54,7 @@
     [graphden.versioning.storage.input :as input-storage]
     [graphden.versioning.storage.resolution :as resolution]
     [next.jdbc :as jdbc]
+    [org.httpkit.client :as http]
     [org.httpkit.server :as hk]))
 
 
@@ -1949,4 +1951,57 @@
           (is (= (:id row) (:id (first (sp/query-entities replica :input-binding {:fn-id owner})))))
           (is (= "Alice" (invoke {:user {:email "alice@example.test"}}
                                  (exec-context/create-context {:storage replica :base-fns natives})))))
+        (finally (hub :timeout 100))))))
+
+
+(deftest remote-handler-refreshes-structured-arguments
+  (with-storage [base (base-storage)]
+    (let [storage (vs/wrap-with-versioning base)
+          type! (fn [k] (:id (sp/create-entity storage :fn {:id (k (record-ids/primitive-fn-ids)) :name (name k)})))
+          any-id (type! :any)
+          text-id (type! :text)
+          input (:id (sp/create-entity storage :fn {:name "handler-input"}))
+          shape {:request-method :keyword :uri :text :query-string :any
+                 :body :any :headers :any :async-channel :any}
+          fields (assoc {:any any-id :text text-id} :keyword (type! :keyword))
+          ring (:id (sp/create-entity storage :fn {:name "incoming-request"}))
+          _ (doseq [[position [k kind]] (map-indexed vector shape)]
+              (let [field (sp/create-entity storage :slot {:name (name k) :type-fn-id (fields kind)})]
+                (sp/create-entity storage :fn-slot {:fn-id ring :slot-id (:id field) :position position})))
+          request (:id (sp/create-entity storage :slot {:name "request" :type-fn-id ring}))
+          body (:id (sp/create-entity storage :slot {:name "body" :type-fn-id text-id}))
+          _ (sp/create-entities storage :fn-slot [{:fn-id input :slot-id request :position 0}
+                                                  {:fn-id input :slot-id body :position 1}])
+          owner (:id (sp/create-entity storage :fn {:name "byo-input-handler" :input-type-fn-id input
+                                                    :return-type-fn-id any-id}))
+          row (sp/create-entity storage :input-binding (literal {:owner owner} [body] "first"))
+          natives (trusted-native owner :byo-input-handler {:request shape :body :text} :any
+                                  (fn [args _]
+                                    {:status 200 :body (str (:uri (runtime/resolve-arg args :request))
+                                                            (runtime/resolve-arg args :body))}))
+          concealed? (atom false)
+          bundle (fn []
+                   (let [graph (entity-list/concealed-export-rows (export/read-graph storage))]
+                     (if @concealed?
+                       (-> graph
+                           (assoc :input-bindings [])
+                           (update :fns #(mapv (fn [f] (cond-> f (= owner (:id f)) (assoc :concealed? true))) %)))
+                       graph)))
+          hub (hk/run-server (fn [_] {:status 200 :body (pr-str (bundle))}) {:port 0})]
+      (try
+        (let [handle (byo/start-byo! {:hub-url (str "http://localhost:" (:local-port (meta hub)))
+                                      :port 0 :handler-fn (str owner) :packages [] :extra-base-fns natives
+                                      :token "test" :org "acme"})
+              get-body #(-> @(http/get (str "http://localhost:" (:local-port (meta (:server handle))) "/bound/")
+                                       {:as :text :timeout 5000}) :body)]
+          (try
+            (is (= "/bound/first" (get-body)))
+            (sp/update-entity storage :input-binding (:id row) {:value "second"})
+            (is (= "/bound/first" (get-body)))
+            (remote/refresh! (:storage handle))
+            (is (= "/bound/second" (get-body)))
+            (reset! concealed? true)
+            (remote/refresh! (:storage handle))
+            (is (= "Application error." (get-body)))
+            (finally (byo/stop-byo! handle))))
         (finally (hub :timeout 100))))))

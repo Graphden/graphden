@@ -26,7 +26,11 @@
     [graphden.executor.compile-runtime :as cr]
     [graphden.executor.context :as ectx]
     [graphden.executor.interface :as exec]
-    [graphden.executor.registry.core :as registry]
+    [graphden.input.ambient-method :as ambient]
+    [graphden.input.compile :as input]
+    [graphden.input.read-view :as view]
+    [graphden.input.route-mounts :as mounts]
+    [graphden.input.stored-implementations :as implementations]
     [graphden.packages.loader :as pkg]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.protocol.core :as sp]
@@ -39,7 +43,7 @@
 (def default-packages
   "The packages a BYO executor loads for their base-fn impls — the same set a
    hosted pod runs."
-  ["core" "storage" "web" "app"])
+  ["core" "storage" "web" "app-base" "app" "registry" "mcp" "mathx"])
 
 
 (def default-timeout-ms
@@ -52,18 +56,49 @@
 
 
 (defn- register-impls-in-memory!
-  "Register the packages' base-fn impls + type-aliases in the process registry
-   WITHOUT any DB sync (unlike `:exec/base-fns`, which writes to storage). The
-   graph itself is fetched from the hub, so only the Clojure impls are needed
-   locally. `extra-base-fns` is merged on top (mirrors the system seam).
-   Returns the `{fn-name → impl}` map for the ctx."
-  [packages extra-base-fns]
-  (let [base-fns-map (merge (registry/compute-base-fns-map (:base-fn-defs packages))
-                            extra-base-fns)]
-    (pkg-sync/register-type-aliases! (:fn-defs packages))
-    (doseq [[fn-name impl] base-fns-map]
-      (exec/register-base-fn! fn-name impl))
-    base-fns-map))
+  [packages config extra]
+  (if (seq packages)
+    (do
+      (when (seq extra)
+        (throw (ex-info "Cannot override pinned package implementations" {:type :byo/unpinned-implementation})))
+      (-> (pkg/load-structured-directory packages config {})
+          pkg-sync/prepare-base-fns-from-packages!
+          :base-fns))
+    (do
+      (doseq [[name impl] extra] (exec/register-base-fn! name impl))
+      (or extra {}))))
+
+
+(defn- prepare-handler
+  [ctx owner]
+  (let [storage (:storage ctx)
+        policy (tc/browser-source-policy storage)
+        authorize! (fn [row]
+                     (when (:concealed? row)
+                       (throw (ex-info "Cannot run concealed composition" {:type :execution-error/fn-concealed})))
+                     (policy row))
+        invoke (or (mounts/prepare-remote-application ctx storage authorize! owner)
+                   (let [frozen (view/collect storage owner authorize!)
+                         trusted (implementations/boot-native-roots (:base-fns ctx) frozen)]
+                     (:invoke (input/compile-stored frozen owner trusted))))]
+    (assoc ctx ::cr/named-root [owner invoke])))
+
+
+(defn- handler-context
+  "Keep a request on the exact immutable bundle used for its compilation.
+   A successful remote refresh replaces the bundle, invalidating the closure."
+  [ctx owner]
+  (let [rows (:rows (:storage ctx))
+        prepared (atom nil)]
+    (fn []
+      (let [snapshot @rows
+            [previous cached] @prepared]
+        (if (identical? snapshot previous)
+          cached
+          (let [storage (assoc (:storage ctx) :rows (atom snapshot))
+                handler (prepare-handler (assoc ctx :storage storage) owner)]
+            (reset! prepared [snapshot handler])
+            handler))))))
 
 
 (defn- app-handler
@@ -80,7 +115,7 @@
    protect, and clamping would break the core BYO case of an app that calls
    external APIs. So `:allowed-effects` is left unset (nil ⇒ the gate is a
    no-op, `compile-runtime/*allowed-effects*`)."
-  [ctx org handler-fn-id]
+  [current-context org handler-fn-id]
   (fn [request]
     (let [result
           (tc/with-org org
@@ -94,9 +129,14 @@
                            (binding [cr/*cancel-check*
                                      #(when (Thread/.isInterrupted (Thread/currentThread))
                                         (throw (InterruptedException. "app handler cancelled")))]
-                             (cr/execute (assoc ctx :execute-guard nil)
-                                         handler-fn-id
-                                         {:request request})))))]
+                             (let [ctx (current-context)
+                                   payload (if (::cr/named-root ctx)
+                                             (merge {:body nil :query-string nil :async-channel nil}
+                                                    (select-keys request ambient/request-keys))
+                                             request)]
+                               (cr/execute (assoc ctx :execute-guard nil)
+                                           handler-fn-id
+                                           {:request payload}))))))]
       (cond
         (identical? result ::cr/timeout)
         {:status 504 :headers {"Content-Type" "text/plain"} :body "Application timed out."}
@@ -173,13 +213,14 @@
                      (or its fn id, when several namespaces define that name)
    - `:port`         HTTP port to serve on
    - `:packages`     package set to load impls from (default `default-packages`)
-   - `:extra-base-fns` optional `{fn-name → impl}` merged over the package impls
+   - `:structured-directory`, `:structured-sha256` pinned local release
+   - `:extra-base-fns` explicit implementations for a package-free embedding
 
    The hub-side prep: create the org, mint this token, point the org at its
    handler, and flip it byo (`POST /api/orgs/execution-mode`)."
   [{:keys [hub-url sse-url token org branch handler-fn port packages
            extra-base-fns refresh-poll-ms]
-    :or {packages default-packages}}]
+    :or {packages default-packages} :as config}]
   ;; Preflight so a forgotten env var is a clear message, not a confusing
   ;; "bootstrap GET failed" or NPE deeper in.
   (doseq [[k v] {:hub-url hub-url :token token :org org :handler-fn handler-fn :port port}]
@@ -187,22 +228,26 @@
       (throw (ex-info (str "BYO executor missing required config: " k)
                       {:type :byo/missing-config :key k}))))
   (log/info "Starting BYO executor" {:hub hub-url :org org :branch branch :port port})
-  (let [loaded (when (seq packages) (pkg/load-packages packages))
-        base-fns (register-impls-in-memory! loaded extra-base-fns)
+  (let [base-fns (register-impls-in-memory! packages config extra-base-fns)
         storage (remote/create-remote-storage hub-url token branch org)
         sql-manager (sql-pool/create-manager)
         ;; No `:executor-orgs`: RemoteStorage already holds ONLY this org's +
         ;; public rows (the hub scoped the bundle server-side), so re-filtering
         ;; in `read-graph` is redundant — and `#{org}` would wrongly drop any
         ;; shared row that happened to carry a non-nil org-id ≠ org.
-        ctx (ectx/create-context {:storage storage
-                                  :base-fns base-fns
-                                  :sql-pool-manager sql-manager
-                                  :sql-pool-scope (fn [_] {:org org :principal :byo-system})
-                                  :byo-executor? true})
+        base-ctx (ectx/create-context {:storage storage
+                                       :base-fns base-fns
+                                       :sql-pool-manager sql-manager
+                                       :sql-pool-scope (fn [_] {:org org :principal :byo-system})
+                                       :byo-executor? true})
+        ctx (assoc base-ctx ::cr/remote-inputs? true)
         _ (cr/rebuild! ctx)
         handler-fn-id (resolve-handler-fn-id storage handler-fn)
-        server (hk/run-server (app-handler ctx org handler-fn-id) {:port port})
+        current-context (if (or (seq packages) (:input-type-fn-id (sp/read-entity storage :fn handler-fn-id)))
+                          (handler-context ctx handler-fn-id)
+                          (constantly ctx))
+        _ (tc/with-org org (current-context))
+        server (hk/run-server (app-handler current-context org handler-fn-id) {:port port})
         ;; Stay fresh WITHOUT blocking the SSE reader thread. Each fn-invalidate
         ;; the hub pushes marks the graph dirty and submits a refetch+recompile
         ;; to a single-thread executor; the reader returns immediately and keeps
@@ -271,6 +316,8 @@
   [& _args]
   (let [handle (start-byo!
                  {:hub-url (System/getenv "GRAPHDEN_HUB_URL")
+                  :structured-directory (System/getenv "GRAPHDEN_STRUCTURED_DIRECTORY")
+                  :structured-sha256 (System/getenv "GRAPHDEN_STRUCTURED_SHA256")
                   :sse-url (System/getenv "GRAPHDEN_SSE_URL")
                   :token (System/getenv "GRAPHDEN_EXECUTOR_TOKEN")
                   :org (System/getenv "GRAPHDEN_EXECUTOR_ORG")

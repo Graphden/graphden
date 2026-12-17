@@ -230,13 +230,13 @@ Restores the type registry without writing graph rows on a pinned restart. The l
 :PROPERTIES:
 :CUSTOM_ID: packages/prepare-stock-application
 :FILE: src/graphden/input/route_mounts.clj
-:LINE: 424
+:LINE: 435
 :MINS: 1.0
 :END:
 
 Selects the installed application's router and its mount binding. The prepared route factories can be reused across branches that share the same verified installation. Each mounted handler keeps its own branch storage and each request gets its own invocation cache.
 
-- source :: [[file:../../../src/graphden/input/route_mounts.clj::(defn prepare-stock-application][src/graphden/input/route_mounts.clj:424]]
+- source :: [[file:../../../src/graphden/input/route_mounts.clj::(defn prepare-stock-application][src/graphden/input/route_mounts.clj:435]]
 - see also :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]], [[file:crud.org::#crud/operations-for-request][operations-for-request]]
 
 * 18. sync-fn-entities-from-packages!

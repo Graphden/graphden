@@ -208,7 +208,8 @@
     (let [cut (view/collect-for-removal storage owner allocation authorize!)
           raw (:detached-binding cut)
           factory-view (dissoc cut :detached-binding)]
-      (when-not (and (= row (some-> raw rows/normalize)) (= factory-hash (ambient/factory-hash factory-view owner)))
+      (when-not (and (= row (some-> raw rows/normalize)) (ambient/matches-factory? factory-view owner factory-hash
+                                                                                   (::ambient/public-labels (meta (:base-fns ctx)))))
         (reject! owner))
       (let [{factory :invoke declaration :analysis} (compile/compile-boot-stored (:base-fns ctx) factory-view owner)
             [port & more] (for [[path info] (get-in declaration [:public-input :routes])

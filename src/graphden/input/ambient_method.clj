@@ -67,7 +67,26 @@
        :fn-slot (columns [:id :fn-id :slot-id :position :input-default :org-id] (mapcat val members))
        :input-binding (columns [:id :fn-id :scope-path :target-path :expression-kind :value :value-present :ref-fn-id
                                 :projection-path :projection-scope-path :resolver-fn-id :type-override-fn-id
-                                :required :terminal :public-name :org-id] (vals bindings))})))
+                                :required :terminal :public-name :public-root :org-id] (vals bindings))})))
+
+
+(defn public-labels
+  "Index nested public names added by the final package admission pass."
+  [bindings]
+  (group-by :fn-id (filter #(and (:public-root %) (:public-name %) (nil? (:expression-kind %))) bindings)))
+
+
+(defn matches-factory?
+  "Check nested root labels against the installed package independently of
+   the earlier executable seal. A label on the method itself, a projection
+   or any other executable change still participates in the method seal."
+  [{:keys [fns bindings] :as view} owner seal installed]
+  (let [expected (mapcat #(get installed %) (remove #{owner} (keys fns)))
+        actual (mapcat val (dissoc (public-labels (vals bindings)) owner))
+        digest #(migration/fingerprint {:input-binding %})]
+    (and (= (count actual) (count expected))
+         (= (digest actual) (digest expected))
+         (= seal (factory-hash (update view :bindings #(reduce dissoc % (map :id actual))) owner)))))
 
 
 (defn request-paths

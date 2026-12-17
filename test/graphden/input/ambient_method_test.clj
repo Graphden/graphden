@@ -58,3 +58,24 @@
     (is (= (seal view) (seal (assoc-in view [:fns primitive] {:id primitive}))))
     (is (not= (seal view) (seal (assoc-in view [:fns primitive :constraint] "changed type"))))
     (is (not= (seal view) (seal (assoc-in view [:fns primitive] {:id (random-uuid)}))))))
+
+
+(deftest nested-labels-require-the-independent-package-declaration
+  (let [owner (random-uuid) nested (random-uuid) id (random-uuid)
+        row {:id id :fn-id nested :scope-path [(random-uuid)] :target-path [(random-uuid)]
+             :value-present false :public-name "display" :public-root true}
+        base {:fns {owner {:id owner} nested {:id nested}} :bindings {}}
+        sealed (method/factory-hash base owner)
+        installed (method/public-labels [row])
+        matches? (fn [value labels]
+                   (method/matches-factory? (assoc-in base [:bindings id] value) owner sealed labels))]
+    (is (matches? row installed))
+    (is (not (matches? row {})))
+    (is (not (method/matches-factory? base owner sealed installed)))
+    (is (not (matches? (assoc row :public-name "changed") installed)))
+    (is (not (matches? (assoc row :scope-path []) installed)))
+    (is (not (matches? (assoc row :expression-kind "ref" :ref-fn-id owner) installed)))
+    (let [local (assoc row :fn-id owner)]
+      (is (not (matches? local (method/public-labels [local])))))
+    (let [projection (-> row (dissoc :public-name) (assoc :expression-kind "projection" :projection-path (:target-path row) :projection-scope-path [(random-uuid)]))]
+      (is (not (matches? projection (method/public-labels [projection])))))))

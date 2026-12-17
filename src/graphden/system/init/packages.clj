@@ -9,6 +9,7 @@
   (:require
     [clojure.java.io :as io]
     [clojure.tools.logging :as log]
+    [graphden.input.ambient-method :as ambient]
     [graphden.input.artifact-edn :as artifact-edn]
     [graphden.input.stock-catalog :as stock-catalog]
     [graphden.input.stored-route-scopes :as route-scopes]
@@ -87,6 +88,7 @@
     (owned/record-owned-ids! (map :id (:fn catalog)))
     (-> prepared
         (update :base-fns installed-inputs catalog)
+        (update :base-fns vary-meta assoc ::ambient/public-labels (ambient/public-labels (:input-binding catalog)))
         (update :base-fns vary-meta assoc ::route-scopes/fragments
                 (route-scopes/installed-fragments (:structured-graph packages)))
         (assoc :stock-catalog (vary-meta catalog assoc :graphden.input.stock-source/browser-inputs

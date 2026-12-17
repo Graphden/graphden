@@ -1465,7 +1465,8 @@
         indent (str line-break (apply str (repeat (dec column) " ")))
         nodes (tree-seq node/inner? node/children (z/node target))
         comments (keep #(when (= :comment (node/tag %)) (str/trim-newline (node/string %))) nodes)
-        blocks (for [key [:bind :configure :alias-order :alias-sources :callback-input] :when (contains? proposal key)]
+        blocks (for [key [:bind :configure :alias-order :alias-sources :callback-input :lambda-params]
+                     :when (and (contains? proposal key) (not (and (= key :lambda-params) (key-loc loc key))))]
                  (str key " " (migration/stable-edn (proposal key))))
         text (str/join indent (concat comments [(migration/stable-edn (:input proposal))] blocks))]
     (when (some #(= :uneval (node/tag %)) nodes) (refuse :unsupported-reader-discard {}))
@@ -1502,7 +1503,9 @@
         (when-not (and (= label (:name body)) (= module-ns (:namespace body))
                        (map? (:input body)) (map? (:bind body)))
           (refuse :whole-module-proof-required {}))
-        {:target (merge (dissoc original :args) (select-keys body [:input :bind :configure :alias-order :alias-sources :callback-input]))
+        (when (and (contains? original :lambda-params) (not= (:lambda-params original) (:lambda-params body)))
+          (refuse :lambda-parameter-drift {}))
+        {:target (merge (dissoc original :args) (select-keys body [:input :bind :configure :alias-order :alias-sources :callback-input :lambda-params]))
          :edits (installed-input-edits source starts loc body)})
       :base-declaration (native-preview source starts loc module-ns original)
       (if (contains? original :args)

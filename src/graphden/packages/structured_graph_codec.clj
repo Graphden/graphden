@@ -329,6 +329,24 @@
   (into {} (map (fn [[k id]] [id k])) (ids/primitive-fn-ids)))
 
 
+(defn- physical-type
+  "Recover the shape of an anonymous stored list or record. Keep the
+   nominal identity of each leaf and never erase optional field semantics."
+  [{:keys [members] :as ctx} {:keys [id element-fn-id] :as row}]
+  (let [leaf #(or (primitive-names %) (qualified-name ctx %))
+        fields (:fields (descriptor/resolve-descriptor ctx id))]
+    (when (or (:anonymous-hash row) (:constraint row) (:base-fn-id row)
+              (:return-type-fn-id row) (seq (:parent-ids row)))
+      (reject! :unsupported-export-reference))
+    (cond
+      (and element-fn-id (empty? (members id))) [:list (leaf element-fn-id)]
+      (and (nil? element-fn-id) (seq fields)
+           (= (count fields) (count (members id)) (count (set (map :name fields))))
+           (every? #(and (:required %) (not (contains? % :default))) fields))
+      (into {} (map (fn [{:keys [name type-id]}] [name (leaf type-id)])) fields)
+      :else (reject! :unsupported-export-reference))))
+
+
 (defn- configured-type
   "Keep nominal references inside anonymous collections. An expanded
    descriptor would lose the distinction between two equal named records."
@@ -344,6 +362,7 @@
         (when-not (format/collection-type? #(or (types/primitive? %) (some #{%} (vals references))) type)
           (reject! :unsupported-export-reference))
         type)
+      (= id (:id row)) (physical-type ctx row)
       :else (reject! :unsupported-export-reference))))
 
 
@@ -457,14 +476,18 @@
                                     {:kind :projection})
                      nil)
         projection? (= :projection (:kind expression))
-        pin (when (and type-override-fn-id (= "ref" expression-kind))
+        pin (when (and type-override-fn-id (or (nil? expression-kind) (= "ref" expression-kind)))
               (let [input (call-contract ctx field-owner target-path)]
-                (get (binding-types (assoc ctx :contract input) [row]) [(peek path)])))]
-    (when-not (and expression (not= (:address donor) (:address target))) (reject! :unsupported-export-scope))
-    [path (cond-> (assoc target :expression expression :nested-reader? nested? :row (binding-record row))
+                (cond-> (get (binding-types (assoc ctx :contract input) [row]) [(peek path)])
+                  (and (nil? expression-kind) (string? (:description row))) (assoc :description (:description row)))))]
+    (when-not (and (or expression (and pin (nil? expression-kind) (nil? projection-path)))
+                   (not= (:address donor) (:address target)))
+      (reject! :unsupported-export-scope))
+    [path (cond-> (assoc target :nested-reader? nested? :row (cond-> (binding-record row) (nil? expression-kind) (assoc :expression-kind nil)))
+            expression (assoc :expression expression)
             projection? (assoc :source-names (or (:public-path donor) (field-path contract projection-path)))
             donor (assoc :installed-donor donor)
-            pin (assoc :configuration (select-keys pin [:type]) :pin pin))]))
+            pin (assoc :configuration (select-keys pin [:type :description]) :pin pin))]))
 
 
 (defn- context-for
@@ -606,6 +629,27 @@
       own)))
 
 
+(defn- shared-sources
+  "When a public slot fans out to distinct same-name targets, preserve the
+   route to the slot itself. Other targets are consumers of that slot."
+  [{:keys [owner members fns fields]} routes]
+  (let [paths (group-by (comp first :projection-path :row val)
+                        (filter (fn [[path {:keys [row]}]]
+                                  (and (= [] (:projection-scope-path row))
+                                       (= 1 (count (:projection-path row)))
+                                       (= (name (peek path)) (get-in fields [(first (:projection-path row)) :name]))))
+                                routes))]
+    (into {}
+          (for [{:keys [slot-id id fn-id]} (members (:input-type-fn-id (fns owner)))
+                :let [uses (paths slot-id)]
+                :when (and (next uses) (= id (ids/fn-slot-id fn-id slot-id))
+                           (some #(not= [slot-id] (get-in % [1 :row :target-path])) uses))
+                :let [path (first (sort (keep (fn [[path {:keys [row]}]]
+                                                (when (= [slot-id] (:target-path row)) path)) uses)))]
+                :when path]
+            [(peek path) {:path path :shared true}]))))
+
+
 (defn- alias-sources
   "An alias can feed several independent occurrences of the same name.
    Preserve its declaring path, with the original nominal type when known."
@@ -621,14 +665,20 @@
                                                          (= label (name (peek path))))]
                                           path))))]
               :when path
-              :let [type (fns type-fn-id)
+              :let [{:keys [id scope-path target-path]} (get-in routes [path :row])
+                    member (ids/fn-slot-id owner slot-id)
+                    via (cond
+                          (and (= 1 (count scope-path))
+                               (= id (migration/derived-id :forwarded-input member (first scope-path)))) :direct
+                          (= id (migration/derived-id :forwarded-input member [scope-path target-path])) :membership)
+                    type (fns type-fn-id)
                     declared (cond
                                (primitive-names type-fn-id) (primitive-names type-fn-id)
                                (:namespace-id type) (qualified-name ctx type-fn-id)
                                (and (:anonymous-hash type) (= :fn (first (:constraint type))))
                                (:type (callable-type ctx type-fn-id)))]
               :when declared]
-          [(keyword label) {:path path :type declared}])))
+          [(keyword label) (cond-> {:path path :type declared} via (assoc :via via))])))
 
 
 (defn- replay-body
@@ -655,10 +705,10 @@
         policies (merge-with merge pins annotations descriptions)
         types (into {} (map (juxt :type identity)) (vals pins))
         declaration-ctx (cond-> ctx callback (update-in [:fns owner] dissoc :constraint))
-        sources (alias-sources ctx routes)
+        sources (merge (shared-sources ctx routes) (alias-sources ctx routes))
         aliases (mapv #(keyword (get-in frozen [:fields (:slot-id %) :name]))
                       (sort-by :position (get-in frozen [:members owner])))
-        definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind routes refs))
+        definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind (into {} (filter (comp :expression val)) routes) refs))
                      (seq sources) (assoc :alias-sources sources)
                      (next aliases) (assoc :alias-order aliases)
                      callback (assoc :callback-input callback)

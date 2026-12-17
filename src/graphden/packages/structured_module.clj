@@ -180,10 +180,14 @@
   (when (contains? source :alias-sources)
     (when-not (and (map? alias-sources) (seq alias-sources)) (reject! :invalid-alias-source))
     (doseq [[label {:keys [path type] :as spec}] alias-sources]
-      (when-not (and (contains? input label) (map? spec) (= #{:path :type} (set (keys spec)))
+      (when-not (and (contains? input label) (map? spec)
                      (vector? path) (= label (peek path)) (get routes path)
                      (= [:project [label]] (get bind path))
-                     (or (keyword? type) (rich/closed-callable-shape? type)))
+                     (or (= spec {:path path :shared true})
+                         (and (= #{:path :type} (set (keys (dissoc spec :via))))
+                              (or (not (contains? spec :via)) (= :membership (:via spec))
+                                  (and (= :direct (:via spec)) (= 2 (count path))))
+                              (or (keyword? type) (rich/closed-callable-shape? type)))))
         (reject! :invalid-alias-source)))
     (let [result (shared/resolve-fields graph contract (select-keys routes (map :path (vals alias-sources))))]
       (when-not (= (set (keys result)) (set (keys alias-sources))) (reject! :invalid-alias-source))
@@ -399,8 +403,11 @@
           reserved (into (set (concat (:alias-order source) (keys (:alias-sources source)))) (map (comp keyword :name)) projected)
           routes (get-in dependencies [::candidates id])
           candidates (remove (comp reserved peek key) routes)
-          forwarded (forwarded-fields dependencies inherited source routes)
-          borrowed (when-not capture (shared/resolve-fields dependencies inherited (into {} candidates)))
+          explicit (forwarded-fields dependencies inherited source routes)
+          shared-labels (keep (fn [[label spec]] (when (:shared spec) label)) (:alias-sources source))
+          forwarded (apply dissoc explicit shared-labels)
+          borrowed (merge (select-keys explicit shared-labels)
+                          (when-not capture (shared/resolve-fields dependencies inherited (into {} candidates))))
           shared-fields (merge (select-keys carried (keys input)) borrowed)
           public (assoc (update visible :input #(apply dissoc % (keys borrowed))) ::forwarded forwarded)
           narrowed (narrowed-fields id source inherited)
@@ -414,7 +421,9 @@
           inherited-members (into (derived-members dependencies owner base base-members aliases) (:members capture))
           input-id (:id (migration/input-type-record owner))
           start (inc (reduce max -1 (map :position inherited-members)))
-          members (into inherited-members (shared/members input-id start (concat (map :id projected) (sort (vals shared-fields)))))
+          positions (zipmap lambda-params (range))
+          shared-slots (sort-by (fn [[label slot]] [(get positions label Long/MAX_VALUE) slot]) shared-fields)
+          members (into inherited-members (shared/members input-id start (concat (map :id projected) (map val shared-slots))))
           inherited-record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
           record (alias-domains inherited-record members aliases input names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))
@@ -578,11 +587,22 @@
       (rows/state (map #(assoc % :fn-id fn-id) (mapcat groups (inheritance/declaration-order graph fn-id)))))))
 
 
+(defn- same-inline-type?
+  "Independent declarations can intern the same anonymous callable. Preserve
+   the installed row and require identical content apart from provenance."
+  [existing {:keys [kind id anonymous-hash constraint] :as incoming}]
+  (let [content #(into {} (remove (comp nil? val)) (dissoc % :kind :author-id :author-label))]
+    (and (= :fn kind) (string? anonymous-hash) (= id (ids/anonymous-fn-id anonymous-hash))
+         (vector? constraint) (= :fn (first constraint))
+         (migration/same-edn? (content existing) (content incoming)))))
+
+
 (defn- extend-index
   [index records]
   (reduce (fn [by-id {:keys [id] :as row}]
-            (when (contains? by-id id) (reject! :derived-dependency-collision))
-            (assoc by-id id (dissoc row :kind))) index records))
+            (if (contains? by-id id)
+              (if (same-inline-type? (by-id id) row) by-id (reject! :derived-dependency-collision))
+              (assoc by-id id (dissoc row :kind)))) index records))
 
 
 (defn- record-graph
@@ -665,8 +685,14 @@
           (callback-projection graph route row payload)
           (let [source (:path (input/resolve-address contract scope payload))
                 writer (get (::origins graph) [owner (first source)])
-                id (if writer (migration/derived-id :lexical-read writer prefix target)
-                       (migration/derived-id :inherited-reader owner prefix target))]
+                alias-spec (get-in ctx [:alias-sources (first payload)])
+                via (when (= path (:path alias-spec)) (:via alias-spec))
+                member (ids/fn-slot-id owner (first source))
+                id (cond
+                     writer (migration/derived-id :lexical-read writer prefix target)
+                     (= via :direct) (migration/derived-id :forwarded-input member (first prefix))
+                     (= via :membership) (migration/derived-id :forwarded-input member [prefix target])
+                     :else (migration/derived-id :inherited-reader owner prefix target))]
             (assoc route :source-names payload
                    :row (rows/normalize
                           (assoc row :id id
@@ -687,9 +713,10 @@
                         (vals routes))
         origins (into {} (map (juxt :address #(get-in % [:row :id]))) (vals routes))]
     (doseq [[path {:keys [source-names row]}] routes
-            :when (and (= [(peek path)] source-names) (get (::borrowed ctx) (peek path)))]
+            :when (and (= [(peek path)] source-names) (get (::borrowed ctx) (peek path))
+                       (not (get-in ctx [:alias-sources (peek path) :shared])))]
       (when-not (= (:projection-path row) (:target-path row)) (reject! :derived-input-mismatch)))
-    (doseq [[label field] (::forwarded ctx)]
+    (doseq [[label field] (merge (::forwarded ctx) (select-keys (::borrowed ctx) (keys (:alias-sources ctx))))]
       (let [route (get routes (get-in ctx [:alias-sources label :path]))]
         (when-not (and (= [label] (:source-names route)) (= [field] (get-in route [:row :target-path])))
           (reject! :derived-input-mismatch))))

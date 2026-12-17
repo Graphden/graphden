@@ -1301,11 +1301,15 @@
         entries (mapv (fn [k bind]
                         {:definition ["demo" k] :proposed {:namespace "demo" :name k :input {} :bind bind}})
                       [:a :b] [{:x [:value 1]} {}])
+        entries (assoc-in entries [0 :proposed :lambda-params] [:input :self])
         entries (assoc-in entries [0 :proposed :callback-input] {:writer (random-uuid)})
         plan (cst/preview-installed-module source entries)
         target (:target-text plan)]
     (is (str/includes? target ";; module comment\r\n"))
     (is (str/includes? target ";; inside\r\n"))
+    (is (= [:input :self] (get-in (edn/read-string target) [:fns 0 :lambda-params])))
+    (is (= :lambda-parameter-drift
+           (reason #(cst/preview-installed-module (str/replace source ":name :a" ":name :a :lambda-params [:other]") entries))))
     (is (= (get-in entries [0 :proposed :callback-input]) (get-in (edn/read-string target) [:fns 0 :callback-input])))
     (is (str/includes? target ":name :a :parent :base"))
     (is (= {:x [:value 1]} (get-in (edn/read-string target) [:fns 0 :bind])))

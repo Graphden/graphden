@@ -195,7 +195,7 @@
                    (when-not (some #{label} ids/primitive-names) (vswap! labels conj label))
                    label)]
     (rebase/rewrite-references (select-keys definition [:type :list :map :union :tuple :refine :variant :fn-type]) remember)
-    (doseq [{:keys [type]} (concat (vals configure) (vals (:alias-sources definition)))]
+    (doseq [{:keys [type]} (concat (vals configure) (vals (:alias-sources definition))) :when type]
       (rebase/rewrite-type-references type remember))
     (when-not (or parent parents)
       (doseq [spec (vals input)] (rebase/rewrite-type-references spec remember)))

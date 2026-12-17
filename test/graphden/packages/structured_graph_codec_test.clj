@@ -591,6 +591,23 @@
         literal (assoc route :expression-kind "value" :value-present true :value "")
         reference (assoc route :expression-kind "ref" :value-present false :ref-fn-id root)
         path [:value :prefix]]
+    (let [policy (assoc route :value-present false :type-override-fn-id (ids/primitive-fn-id :text))
+          definition (body policy)]
+      (is (= {:type :text} (get-in definition [:configure path])))
+      (is (not (contains? (:bind definition) path)))
+      (is (= {:type :text :description "Help"}
+             (get-in (body (assoc policy :description "Help")) [:configure path])))
+      (let [id (random-uuid)
+            text (ids/primitive-fn-id :text)
+            typed (update base :input-binding conj (assoc policy :type-override-fn-id id))
+            configured #(get-in (codec/checked-body (frozen %) paths consumer) [:configure path :type])
+            record (-> typed
+                       (update :fn conj {:id id :parent-ids []})
+                       (update :fn-slot conj (member id prefix 0)))]
+        (is (= [:list :text] (configured (update typed :fn conj {:id id :parent-ids [] :element-fn-id text}))))
+        (is (= {:prefix :text} (configured record)))
+        (is (thrown? clojure.lang.ExceptionInfo (configured (update record :slot #(mapv (fn [s] (assoc s :required false)) %))))))
+      (is (thrown? clojure.lang.ExceptionInfo (body (assoc policy :terminal true)))))
     (is (= [:value ""] (get-in (body literal) [:bind path])))
     (is (= [:ref (keyword module-path "root")] (get-in (body reference) [:bind path])))
     (is (= {:type :text} (get-in (body (assoc reference :type-override-fn-id (ids/primitive-fn-id :text)))
@@ -828,6 +845,17 @@
     (is (= "List or set to sort." (:description (read-field :text))))))
 
 
+(deftest derived-module-keeps-an-identical-interned-callable
+  (let [row (first (records/inline-fn-type-rows-from-form '[:fn {} a]))
+        prior (assoc (dissoc row :kind) :author-id "installer" :org-id nil)
+        existing {(:id row) prior}
+        extend-index #'installed-module/extend-index]
+    (is (= existing (extend-index existing [row])))
+    (doseq [changed [(assoc row :constraint [:fn {} :bool]) (assoc row :name "named")
+                     (assoc row :kind :slot) (assoc row :anonymous-hash "other")]]
+      (is (thrown? clojure.lang.ExceptionInfo (extend-index existing [changed]))))))
+
+
 (deftest derived-module-rebuilds-owners-and-forward-references-from-parents-alone
   (let [dependencies (frozen (-> (graph)
                                  (update :fn #(vector (first %) (last %)))
@@ -857,6 +885,18 @@
                      (assoc-in [:fns 0 :bind path] [:project [:argument]]))
             rows (:records (parse call))
             slot (some #(when (= alias-id (:id %)) %) rows)]
+        (let [shared (-> call
+                         (assoc-in [:fns 0 :input :argument] port)
+                         (assoc-in [:fns 0 :alias-sources :argument] {:path path :shared true}))
+              shared-rows (:records (parse shared))]
+          (is (not-any? #(= alias-id (:id %)) shared-rows))
+          (is (some #(= [(ids/slot-id source :argument)] (:projection-path %)) shared-rows))
+          (doseq [changed [{:path path :shared false} {:path path :shared true :type :text}]]
+            (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in shared [:fns 0 :alias-sources :argument] changed))))))
+        (doseq [[via origin] [[:direct link] [:membership [[link] [(ids/slot-id source :argument)]]]]]
+          (let [pinned (parse (assoc-in call [:fns 0 :alias-sources :argument :via] via))
+                expected (migration/derived-id :forwarded-input (ids/fn-slot-id consumer alias-id) origin)]
+            (is (some #(= expected (:id %)) (:records pinned)))))
         (is (= (ids/slot-id source :argument) (:source-slot-id slot)))
         (is (true? (:required slot)))
         (doseq [changed [{:path [:value :value] :type :text} {:path path :type :bool} {:path path :type :text :id alias-id}]]

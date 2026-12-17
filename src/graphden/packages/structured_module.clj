@@ -9,6 +9,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.module :as module]
     [graphden.input.native-declaration :as native]
+    [graphden.input.persisted-type :as persisted]
     [graphden.input.precise-storage :as precise]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
@@ -119,6 +120,27 @@
   [projection [kind options]]
   (and (= :list-builder kind) (vector? (:items options))
        (some #{projection} (:items options))))
+
+
+(defn- projected-records
+  "An expanded public record can name a single local type. Never choose
+   between two declarations with the same structural schema."
+  [graph id {:keys [input bind]} contract]
+  (let [base (set (map :name (:fields contract)))]
+    (into []
+          (for [label (sort (remove base (keys input)))
+                :let [{:keys [type required description]} (input label)]
+                :when (and (map? type)
+                           (some (fn [[path form]] (and (vector? path) (= [:project [label]] form))) bind)
+                           (not-any? (fn [[path form]] (and (keyword? path) (= [:project [label]] form))) bind))
+                :let [[match & more] (filter #(migration/same-edn? type (:type (descriptor/resolve-descriptor graph %)))
+                                             (get (::local-records graph) (set (keys type))))
+                      slot (ids/slot-id id label)]]
+            (do
+              (when-not (and match (empty? more) (not (get-in graph [:fields slot])))
+                (reject! :derived-input-mismatch))
+              (cond-> {:kind :slot :name (name label) :id slot :type-fn-id match :required required}
+                description (assoc :description description)))))))
 
 
 (defn- alias-fields
@@ -256,10 +278,18 @@
                    (not (get-in dependencies [:fns id])))
       (reject! :unsupported-derived-declaration))
     (let [inherited (descriptor/resolve-contract dependencies base)
-          aliases (alias-fields dependencies names id source inherited)
+          projected (projected-records dependencies id source inherited)
+          aliases (alias-fields dependencies names id (update source :input #(apply dissoc % (map (comp keyword :name) projected))) inherited)
+          fields (into aliases projected)
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
-          members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
+          inherited-members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
+          input-id (:id (migration/input-type-record owner))
+          start (inc (reduce max -1 (map :position inherited-members)))
+          members (into inherited-members
+                        (map-indexed (fn [i field]
+                                       {:kind :fn-slot :id (ids/fn-slot-id input-id (:id field)) :fn-id input-id
+                                        :slot-id (:id field) :position (+ start i)})) projected)
           inherited-record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
           record (alias-domains inherited-record members aliases input names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))
@@ -268,7 +298,7 @@
                          (assoc-in [:fns id] callable)
                          (assoc-in [:fns (:id record)] record)
                          (assoc-in [:members (:id record)] members)
-                         (update :fields into (map (juxt :id identity) aliases))) id)
+                         (update :fields into (map (juxt :id identity) fields))) id)
           contract (update contract :fields #(mapv (partial constructor-input source) %))
           declared (into {} (map (fn [field] [(:name field) (select-keys field [:type :description :required :default])])) (:fields contract))]
       ;; A diamond must give the child the same membership origins and
@@ -276,7 +306,7 @@
       (doseq [other (rest parent-ids)]
         (let [other-input (get-in dependencies [:fns other :input-type-fn-id])
               rows (derived-members dependencies owner other (get-in dependencies [:members other-input]) aliases)]
-          (when-not (and (uuid? other-input) (= (set members) (set rows))
+          (when-not (and (uuid? other-input) (= (set inherited-members) (set rows))
                          (migration/same-edn? inherited-record (inherited-input owner (get-in dependencies [:fns other-input :constraint]) rows)))
             (reject! :incompatible-derived-parents))))
       (when-not (and (migration/same-edn? declared input)
@@ -307,7 +337,7 @@
               :binding-id (fn [scope path]
                             (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
                             (reduce ids/binding-id id path))
-              :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases return-rows))}))))
+              :declaration-records (into [callable (assoc record :kind :fn)] (concat members fields return-rows))}))))
 
 
 (defn- declaration-context
@@ -323,7 +353,7 @@
     (cond
       (and (= 1 (count types)) (first (vals types))
            (every? (into #{:namespace :name :description} (keys types)) (keys source)))
-      (let [rows (records/parse-fn-def source names)
+      (let [rows (persisted/encode-rows (records/parse-fn-def source names) names module-ns)
             typed (if (map? (:type source))
                     (:declaration-records (precise/record-declaration source rows names))
                     rows)]
@@ -357,8 +387,10 @@
         parents (update-vals by-id #(into #{} (comp (map targets) (filter by-id)) (parent-labels %)))
         children (reduce-kv (fn [index id deps] (reduce #(update %1 %2 conj id) index deps)) {} parents)
         ;; The queue loads local type declarations before their consumers.
+        local-records (group-by #(set (keys (:type (by-id %))))
+                                (keep (fn [[id d]] (when (map? (:type d)) id)) by-id))
         roots (sort-by #(boolean (seq (parent-labels (by-id %)))) (filter #(empty? (parents %)) (keys by-id)))]
-    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph dependencies contexts {}]
+    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records) contexts {}]
       (if-let [id (peek pending)]
         (let [source (by-id id)
               labels (parent-labels source)
@@ -380,21 +412,39 @@
       (rows/state (map #(assoc % :fn-id fn-id) (mapcat groups (inheritance/declaration-order graph fn-id)))))))
 
 
+(defn- extend-index
+  [index records]
+  (reduce (fn [by-id {:keys [id] :as row}]
+            (when (contains? by-id id) (reject! :derived-dependency-collision))
+            (assoc by-id id (dissoc row :kind))) index records))
+
+
+(defn- record-graph
+  [dependencies records]
+  (let [groups (group-by :kind records)
+        by-owner #(group-by :fn-id (vals %))]
+    {:fns (extend-index (:fns dependencies) (:fn groups))
+     :fields (extend-index (:fields dependencies) (:slot groups))
+     :members (by-owner (extend-index (into {} (map (juxt :id identity)) (mapcat val (:members dependencies)))
+                                      (:fn-slot groups)))
+     :bindings (by-owner (extend-index (:bindings dependencies) (:input-binding groups)))}))
+
+
 (defn- scoped-address
   "Follow one unambiguous named call at each step. An inherited reference
    keeps the binding identity of the ancestor that supplied it."
-  [graph by-owner owner path]
+  [graph owner path]
   (when-not (and (<= 2 (count path) 129) (every? simple-keyword? path))
     (reject! :invalid-derived-scope))
   (loop [caller owner prefix [] edges [] labels path]
     (let [label (first labels)
           scope [owner prefix]
-          own (descriptor/resolve-contract graph caller)
+          own ((::contract graph) caller)
           contract (if (some #(= label (:name %)) (:fields own))
-                     own (:contract (inheritance/declared-view graph caller)))
+                     own ((::inherited graph) caller))
           slot (:path (input/resolve-address contract scope [label]))
           writers (for [ancestor (inheritance/declaration-order graph caller)
-                        row (by-owner ancestor)
+                        row (get-in graph [:bindings ancestor])
                         :when (and (empty? (:scope-path row)) (= slot (:target-path row)) (rows/occupied? row))]
                     row)]
       (if (next labels)
@@ -403,7 +453,8 @@
                          (not (some #{id} prefix)))
             (reject! :unverified-scoped-input))
           (recur ref-fn-id (conj prefix id)
-                 (conj edges {:name label :from [scope slot] :binding-id id :target-fn-id ref-fn-id :origin-fn-id fn-id})
+                 (conj edges (codec/reference-edge graph (peek edges)
+                                                   {:name label :from [scope slot] :binding-id id :target-fn-id ref-fn-id :origin-fn-id fn-id}))
                  (next labels)))
         (do
           (when (seq writers) (reject! :occupied-scoped-input))
@@ -411,23 +462,28 @@
            :owner-parents (get-in graph [:fns owner :parent-ids]) :snapshot-id (:snapshot-id graph)})))))
 
 
-(defn- scoped-row
-  [ctx [[owner prefix] [field :as target]] form]
-  (let [[tag payload] (when (vector? form) form)]
+(defn- scoped-route
+  [graph {:keys [fn-id contract scope] :as ctx} path form]
+  (let [[tag payload] (when (vector? form) form)
+        {[[owner prefix] [field :as target]] :address :as route} (scoped-address graph fn-id path)]
     (when-not (and (vector? form) (= 2 (count form))) (reject! :invalid-derived-scope))
-    (rows/normalize
-      (merge {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix :target-path target}
-             (case tag
-               :value {:expression-kind "value" :value-present true :value payload}
-               :ref {:expression-kind "ref" :value-present false :ref-fn-id (get (:name->id ctx) payload)}
-               (reject! :unverified-scoped-input))))))
+    (let [row {:kind :input-binding :id (ids/binding-id owner field) :fn-id owner :scope-path prefix :target-path target :value-present false}]
+      (case tag
+        :project
+        (let [source (:path (input/resolve-address contract scope payload))]
+          (assoc route :source-names payload
+                 :row (rows/normalize
+                        (assoc row :id (migration/derived-id :inherited-reader owner prefix target)
+                               :expression-kind "projection" :projection-scope-path [] :projection-path source))))
+        :value (assoc route :row (rows/normalize (assoc row :expression-kind "value" :value-present true :value payload)))
+        :ref (assoc route :row (rows/normalize (assoc row :expression-kind "ref" :ref-fn-id (get (:name->id ctx) payload))))
+        (reject! :unverified-scoped-input)))))
 
 
 (defn- add-scoped-context
-  [graph by-owner {:keys [fn-id binding-id] :as ctx} entries]
+  [graph {:keys [fn-id binding-id] :as ctx} entries]
   (let [routes (into {} (map (fn [[path form]]
-                               (let [route (scoped-address graph by-owner fn-id path)]
-                                 [path (assoc route :row (scoped-row ctx (:address route) form))]))) entries)
+                               [path (scoped-route graph ctx path form)])) entries)
         inherited (into {} (keep (fn [{:keys [edges]}]
                                    (let [{:keys [origin-fn-id binding-id target-fn-id from]} (first edges)]
                                      (when (not= fn-id origin-fn-id)
@@ -438,22 +494,25 @@
            ::scoped/snapshot-id (:snapshot-id graph)
            ::scoped/installed-contract (fn [snapshot caller target]
                                          (when-not (= snapshot (:snapshot-id graph)) (reject! :invalid-derived-scope))
-                                         (let [own (descriptor/resolve-contract graph caller)]
+                                         (let [own ((::contract graph) caller)]
                                            (if (descriptor/find-node own target) own
-                                               (:contract (inheritance/declared-view graph caller)))))
+                                               ((::inherited graph) caller))))
            :binding-id (fn [scope path] (or (origins [scope path]) (binding-id scope path))))))
 
 
 (defn- scoped-options
-  [graph source {:keys [context-for] :as options}]
+  [dependencies source {:keys [context-for] :as options}]
   (let [entries (fn [d] (when (map? (:bind d)) (filter (comp vector? key) (:bind d))))]
     (if-not (some (comp seq entries) (:fns source))
       options
       (let [local (update source :fns #(mapv (fn [d] (if (seq (entries d)) (update d :bind scoped/local-form) d)) %))
             parsed (module/parse-module-v2 local options)
-            by-owner (group-by :fn-id (concat (vals (:bindings graph)) (filter #(= :input-binding (:kind %)) (:records parsed))))
+            linked (record-graph dependencies (:records parsed))
+            graph (assoc linked :snapshot-id (:snapshot-id dependencies)
+                         ::contract (memoize #(descriptor/resolve-contract linked %))
+                         ::inherited (memoize #(:contract (inheritance/declared-view linked %))))
             contexts (into {} (for [d (:fns source) :let [paths (entries d)] :when (seq paths)]
-                                [(:name d) (add-scoped-context graph by-owner (context-for d) paths)]))]
+                                [(:name d) (add-scoped-context graph (context-for d) paths)]))]
         {:context-for (fn [definition] (or (contexts (:name definition)) (context-for definition)))}))))
 
 
@@ -482,7 +541,7 @@
           options {:context-for (fn [definition]
                                   (or (contexts (ids/fn-id module-ns (:name definition)))
                                       (reject! :unknown-derived-declaration)))}
-          options (scoped-options graph source options)
+          options (scoped-options dependencies source options)
           parsed (module/parse-module-v2 source options)]
       (check-occupancy! graph parsed)
       (when-not (migration/same-edn? source (module/emit-module-v2 parsed options))
@@ -493,22 +552,9 @@
                :private-definitions (into {} (map (juxt :fn-id identity)) private))))))
 
 
-(defn- extend-index
-  [index records]
-  (reduce (fn [by-id {:keys [id] :as row}]
-            (when (contains? by-id id) (reject! :derived-dependency-collision))
-            (assoc by-id id (dissoc row :kind))) index records))
-
-
 (defn- link-derived
   [dependencies {:keys [records definitions]}]
-  (let [groups (group-by :kind records)
-        by-owner #(group-by :fn-id (vals %))
-        graph {:fns (extend-index (:fns dependencies) (:fn groups))
-               :fields (extend-index (:fields dependencies) (:slot groups))
-               :members (by-owner (extend-index (into {} (map (juxt :id identity)) (mapcat val (:members dependencies)))
-                                                (:fn-slot groups)))
-               :bindings (by-owner (extend-index (:bindings dependencies) (:input-binding groups)))}
+  (let [graph (record-graph dependencies records)
         public (into {} (map (juxt (comp :name :source) :fn-id)) definitions)]
     {:public public
      :resolve (fn [label]

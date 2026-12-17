@@ -177,7 +177,7 @@
         (reject! :export-list-drift)))))
 
 
-(defn- reference-edge
+(defn reference-edge
   "List operands keep the original item UUID. Only attach the item proof
    after checking the preceding constructor, its receipt and the position."
   [ctx prior {:keys [binding-id target-fn-id origin-fn-id from] label :name :as edge}]

@@ -798,6 +798,33 @@
     (is (thrown? clojure.lang.ExceptionInfo (parse dependencies (assoc entry :bind {[:value :unknown] [:value "Ada"]}))))))
 
 
+(deftest fresh-scopes-project-a-unique-local-record
+  (let [base (graph)
+        dependencies (frozen (-> base (assoc :input-binding [(second (:input-binding base))])
+                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :any))))
+        label {:name :label :type {:text :text}}
+        labels {:name :labels :list :label}
+        schema {:name :profile :type {:labels :labels}}
+        entry {:name :child :parent :consumer
+               :input {:value {:type :any :required true}
+                       :person {:type {:labels [:list {:text :text}]} :required true}}
+               :bind {[:value :value] [:project [:person]]}}
+        parse (fn [defs]
+                (let [text (pr-str {:input-format 2 :namespace module-path :fns (into defs [labels label])})]
+                  (installed-module/parse-derived dependencies {:consumer consumer}
+                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
+        child (ids/fn-id module-path :child)
+        slot (ids/slot-id child :person)
+        records (into {} (map (juxt :id identity)) (:records (parse [entry schema])))
+        row (records (migration/derived-id :inherited-reader child [link] [field]))]
+    (is (= [[link] [field] [] [slot]] ((juxt :scope-path :target-path :projection-scope-path :projection-path) row)))
+    (is (= (ids/fn-id module-path :profile) (get-in records [slot :type-fn-id])))
+    (is (= 1 (get-in records [(ids/fn-slot-id (get-in records [child :input-type-fn-id]) slot) :position])))
+    (is (thrown? clojure.lang.ExceptionInfo (parse [entry schema (assoc schema :name :duplicate)])))
+    (is (thrown? clojure.lang.ExceptionInfo (parse [entry])))))
+
+
 (deftest source-entry-resolves-private-dependencies-without-exporting-them
   (let [primitive (ids/primitive-fn-id :text)
         dependencies (frozen (-> (graph)

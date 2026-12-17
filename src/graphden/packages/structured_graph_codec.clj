@@ -235,7 +235,7 @@
                     id :type-override-fn-id}]
                 (when id
                   (when-not (and (nil? (get-in fns [id :input-type-fn-id]))
-                                 (or (contains? #{"ref" "value"} expression-kind)
+                                 (or (nil? expression-kind) (contains? #{"ref" "value"} expression-kind)
                                      (and (= "projection" expression-kind) (= [] projection-scope-path)
                                           (= 1 (count projection-path) (count target-path))
                                           (= id (:type-id (descriptor/node-at contract projection-path))
@@ -337,6 +337,23 @@
                                                      (= (:fn-id context) (:fn-id %))) (:records parsed))))))
 
 
+(defn- field-annotations
+  "An unbound occurrence can still carry a type or description. Rebuild
+   only that policy and let the record comparison reject any extra data."
+  [{:keys [owner contract]} pins local]
+  (into {}
+        (keep (fn [{:keys [expression-kind target-path id description]}]
+                (when-not expression-kind
+                  (when-not (= 1 (count target-path)) (reject! :unsupported-export-binding))
+                  (let [path (field-path contract target-path)
+                        spec (cond-> (get pins path {}) description (assoc :description description))
+                        row (merge {:kind :input-binding :id id :fn-id owner :scope-path [] :target-path target-path
+                                    :expression-kind nil :value-present false}
+                                   (select-keys spec [:type-override-fn-id :description]))]
+                    [path (assoc spec :target-path target-path :row row)]))))
+        local))
+
+
 (defn- recover-body
   [frozen paths by-owner owner]
   (let [contract (descriptor/resolve-contract frozen owner)
@@ -351,13 +368,15 @@
         refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :ref-fn-id (concat local scoped)))
         refs (into refs (mapcat :refs) (vals uses))
         bind (reduce (fn [result row]
-                       (assoc-in result (field-path contract (:target-path row)) (local-value ctx row))) {} local)
+                       (assoc-in result (field-path contract (:target-path row)) (local-value ctx row))) {} (filter :expression-kind local))
         bind (reduce-kv (fn [result path usage] (assoc-in result (field-path contract path) (:form usage))) bind uses)
         pins (into (binding-types ctx local) (keep (fn [[path {:keys [pin]}]] (when pin [path pin]))) routes)
+        annotations (field-annotations ctx pins local)
+        policies (merge pins annotations)
         types (into {} (map (juxt :type identity)) (vals pins))
         definition (cond-> (assoc (declaration ctx uses) :bind (scoped/emit-bindings bind routes refs))
-                     (seq pins) (assoc :configure (update-vals pins #(select-keys % [:type]))))]
-    (verify-module! definition (assoc (context-for ctx uses routes refs) :resolve-config-type types) uses owned)
+                     (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description]))))]
+    (verify-module! definition (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations) uses owned)
     {:definition definition :covered (into operands (map :id) owned)}))
 
 

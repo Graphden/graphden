@@ -105,7 +105,7 @@
 (deftest require-explicit-representation-of-every-row
   (let [resolved (frozen (graph))]
     (doseq [mutation [{:terminal true} {:resolver-fn-id (random-uuid)}
-                      {:expression-kind nil :value-present false :value nil}
+                      {:expression-kind nil :value-present false :value nil :required true}
                       {:scope-path [(random-uuid)]}]]
       (is (thrown? clojure.lang.ExceptionInfo
             (codec/checked-body (update-in resolved [:bindings source-binding] merge mutation) paths source))))))
@@ -506,3 +506,19 @@
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc literal :target-path [(random-uuid)]))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc literal :scope-path [source-binding]))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc reference :ref-fn-id (random-uuid)))))))
+
+
+(deftest free-field-policies-do-not-become-bindings
+  (let [policy {:id source-binding :fn-id source :scope-path [] :target-path [field]
+                :expression-kind nil :value-present false}
+        body #(codec/checked-body (frozen (assoc-in (graph) [:input-binding 0] %)) paths source)
+        typed (assoc policy :type-override-fn-id (ids/primitive-fn-id :text) :description "Prompt")]
+    (is (= {} (:bind (body typed))))
+    (is (= {[:value] {:type :text :description "Prompt"}} (:configure (body typed))))
+    (is (= {[:value] {}} (:configure (body policy))))
+    (let [data (assoc-in (graph) [:input-binding 0] policy)
+          snapshot (frozen data)
+          verify #(codec/verify-stock! (catalog data) snapshot paths [% (codec/checked-body snapshot paths consumer)])]
+      (is (true? (verify (body policy))))
+      (is (thrown? clojure.lang.ExceptionInfo (verify (dissoc (body policy) :configure)))))
+    (is (thrown? clojure.lang.ExceptionInfo (body (assoc typed :terminal true))))))

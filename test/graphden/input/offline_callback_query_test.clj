@@ -106,7 +106,7 @@
                :expression-kind "projection" :value-present false
                :projection-path [branch] :projection-scope-path []}
         selection {:id selector-id :fn-id callback :scope-path [nested usage] :target-path [field]
-                  :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
+                   :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
         fallback {:id fallback-id :fn-id callback :scope-path [nested usage selector-id]
                   :target-path [(ids/slot-id callback-map/selector-id :fallback)]
                   :expression-kind "projection" :value-present false
@@ -169,8 +169,8 @@
         fallback {:expression-kind "projection" :value-present false
                   :projection-path [outward] :projection-scope-path [caller]}
         reader (assoc fallback :id (migration/derived-id :archived-version-resolver-callback-input mapper [usage] [local])
-                               :fn-id mapper :scope-path [usage] :target-path [local]
-                               :projection-path [local] :projection-scope-path [])
+                      :fn-id mapper :scope-path [usage] :target-path [local]
+                      :projection-path [local] :projection-scope-path [])
         link-id (migration/derived-id :archived-version-resolver-input resolver [edge] [local])
         link (assoc fallback :id link-id :fn-id resolver :scope-path [edge] :target-path [local] :projection-scope-path [])
         source {:id edge :fn-id resolver :scope-path [] :target-path [(random-uuid)]
@@ -199,7 +199,7 @@
           fields {field {:id field :name "param-name"}}
           split (fn [original selected]
                   (#'maps/split-forwarded-selection {:rows {previous-id original} :stored-fields fields :query-label field}
-                                                   callback carrier #{} [selected]))
+                                                    callback carrier #{} [selected]))
           {:keys [rows forwarded]} (split previous claim)
           [selection _ preferred secondary] rows
           handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
@@ -315,9 +315,9 @@
         replacement (migration/derived-id :callback-query-key owner prefix)
         redirect (ref owner replacement prefix (ids/slot-id choice :value) nullable)
         selection (fn [arg field]
-                   (let [scope (conj prefix replacement (ids/binding-id nullable (ids/slot-id getter arg)))]
-                     (ref owner (migration/derived-id :callback-envelope-lookup owner scope [field])
-                          scope field callback-map/selector-id)))
+                    (let [scope (conj prefix replacement (ids/binding-id nullable (ids/slot-id getter arg)))]
+                      (ref owner (migration/derived-id :callback-envelope-lookup owner scope [field])
+                           scope field callback-map/selector-id)))
         coll (selection :coll request)
         kw (selection :key string)
         claims {replacement old (:id coll) (:id req) (:id kw) (:id key)}

@@ -11,6 +11,8 @@
 
 
 (def ^:private labels [:request :default :limit])
+
+
 (def ^:private operations
   {(ids/fn-id "app.editor" :_history-restore-commit-loaded) [6 67]
    (ids/fn-id "app.editor" :_history-restore-preview-loaded) [5 18]})

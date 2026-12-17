@@ -102,7 +102,7 @@
       (is (= (:id (first writes)) (origins [[owner []] [(ids/slot-id (id :const) :value)]])))
       (is (not (contains? origins [[owner []] [(:slot-id (first writes))]]))))
     (doseq [[kind version foreign] [[:fn-slot :fn-slot-version :fn-slot-id]
-                                     [:input-binding :input-binding-version :input-binding-id]]]
+                                    [:input-binding :input-binding-version :input-binding-id]]]
       (is (= (frequencies (map :id (added kind))) (frequencies (map foreign (added version)))))
       (is (= #{1} (set (map :change-revision (added version))))))
     (is (= after (transport/replay source after history trusted)))
@@ -119,8 +119,9 @@
                             (last (get-in candidate [:additions :input-binding-version])))
         edge (first (filter #(= (id :_enc-final) (:fn-id %)) (:binding source)))
         previous (update source :binding-version
-                         (fn [versions] (mapv #(cond-> % (= (:id edge) (:binding-id %))
-                                                  (assoc :ref-fn-id (id :_call-base-handler))) versions)))
+                         (fn [versions]
+                           (mapv #(cond-> % (= (:id edge) (:binding-id %))
+                                          (assoc :ref-fn-id (id :_call-base-handler))) versions)))
         old ((:graph (revisions/reader-history previous #{})) 1)
         changed (assoc history :cuts (sorted-set 1 2) :latest 2 :graph {1 old 2 ((:graph history) 1)})]
     (is (uuid? (:id row)))
@@ -168,7 +169,7 @@
     (is (= [(:fn-id response) [(:id edge)] field [] field]
            ((juxt :fn-id :scope-path :target-path :projection-scope-path :projection-path) input-read)))
     (is (= [1] (mapv :change-revision (filter #(= (:id input-read) (:input-binding-id %))
-                                             (get-in after [:additions :input-binding-version])))))
+                                              (get-in after [:additions :input-binding-version])))))
     (is (= after (transport/replay source after history trusted)))
     (testing "Only the fresh response input remains public"
       (let [owner (:fn-id response)
@@ -226,8 +227,9 @@
 (deftest store-relays-both-encoder-invocations-and-retains-key-readers
   (let [{:keys [source history trusted owner request when-row plan]} (store-fixture)
         after (transport/replay source plan history trusted)
-        projections (fn [p] (filter #(and (= owner (:fn-id %)) (= [request] (:projection-path %)))
-                                     (get-in p [:additions :input-binding])))
+        projections (fn [p]
+                      (filter #(and (= owner (:fn-id %)) (= [request] (:projection-path %)))
+                              (get-in p [:additions :input-binding])))
         old (projections plan)
         kept (filter (set old) (projections after))
         changed (remove (set old) (projections after))]

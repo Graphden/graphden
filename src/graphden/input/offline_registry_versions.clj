@@ -14,6 +14,8 @@
 (def ^:private registry (partial ids/fn-id "app.registry"))
 (def ^:private resolved (registry :_pkgv-resolved))
 (def ^:private pin (registry :_upd-pin))
+
+
 (def ^:private labels
   {pin [:pkg-name :pkg-version :spec]
    (registry :_inst-i-missing) [:input]
@@ -24,8 +26,9 @@
 (defn- check-readers!
   [idx graph uses a id leaves]
   (let [links (into {} (map (juxt :from :source)) (:projections a))
-        reads (fn [k] (into #{} (map (partial paths/terminal links uses id))
-                            (:readers (routes/supplied-reader-ownership graph id k))))
+        reads (fn [k]
+                (into #{} (map (partial paths/terminal links uses id))
+                      (:readers (routes/supplied-reader-ownership graph id k))))
         exposed (fn [k] (set (map :address (leaves k))))]
     (prove! (and (= {:names (labels id) :accepted (set (labels id))} (surface/surface-names id graph))
                  (= (set (labels id)) (set (keys leaves)))
@@ -130,8 +133,9 @@
         spec (argument idx pin input leaves :spec 3)
         spec-id (get-in spec [:member :slot-id])
         public-version (get-in (read-at :pkg-version) [1 0])
-        label (fn [id value] {:id (migration/derived-id :pin-label pin id) :fn-id pin :scope-path []
-                              :target-path [id] :value-present false :public-name value})
+        label (fn [id value]
+                {:id (migration/derived-id :pin-label pin id) :fn-id pin :scope-path []
+                 :target-path [id] :value-present false :public-name value})
         pairs (for [r (vals (:by-id idx))
                     [n edge] (map-indexed vector (:scope-path r))
                     :when (= pin (get-in idx [:by-id edge :ref-fn-id]))]

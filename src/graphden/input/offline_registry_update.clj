@@ -260,7 +260,8 @@
                                       (= :checked (get-in (compile/compile-stored (view/collect-frozen id idx) id trusted)
                                                           [:analysis :status]))) inheritors))))]
         (if (every? valid? (subseq cuts >= birth))
-          (update candidate :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn materialized]
-                                                                 ((juxt :code :entity :id) e))) %))
+          (update candidate :exceptions #(filterv (fn [e]
+                                                    (not= [:rename-projection-required :fn materialized]
+                                                          ((juxt :code :entity :id) e))) %))
           plan))
       plan)))

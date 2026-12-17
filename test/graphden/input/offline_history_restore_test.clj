@@ -15,4 +15,4 @@
     (is (= [[fn-edge] [request]] ((juxt :scope-path :target-path) (second move))))
     (doseq [changed [{:projection-scope-path [a]} {:projection-path [b]} {:expression-kind "value"}]]
       (is (thrown? clojure.lang.ExceptionInfo
-                   (#'history/move-input {:request request} [[owner [fn-edge] :request] [row (merge copy changed)]]))))))
+            (#'history/move-input {:request request} [[owner [fn-edge] :request] [row (merge copy changed)]]))))))

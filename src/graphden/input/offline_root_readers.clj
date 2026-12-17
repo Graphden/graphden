@@ -34,7 +34,7 @@
                        (= [fn-id [] [slot-id] "ref" ref-fn-id]
                           (mapv row [:fn-id :scope-path :target-path :expression-kind :ref-fn-id]))
                        (not-any? some? (map writer [:org-id :resolver-fn-id :required :terminal
-                                                   :type-override-fn-id :list-append :list-closed]))
+                                                    :type-override-fn-id :list-append :list-closed]))
                        (ordinary/archived-writer-stamp stamps writer)
                        (= id (:id previous))))
     (let [sites (trace g fn-id previous)

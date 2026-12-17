@@ -194,7 +194,7 @@
                         target (ordinary/index-target (after cut) {})]
                     (doseq [parent (distinct (map :parent claims))]
                       (prove! (aliases/verified? target (graph cut) uses parent (aliases/aliases (graph cut) parent)
-                                               #{} original trusted)))
+                                                 #{} original trusted)))
                     (doseq [{:keys [owner] :as proof} claims]
                       (prove! (= proof (original #(check-claim prior (graph cut) owner))))
                       (verify! target trusted proof))))

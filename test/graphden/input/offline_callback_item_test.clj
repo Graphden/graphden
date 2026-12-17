@@ -116,7 +116,7 @@
                    :expression-kind "projection" :value-present false
                    :projection-scope-path [] :projection-path [input]}
         selection {:id selector-id :fn-id callback :scope-path [reader usage] :target-path [field]
-                  :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
+                   :expression-kind "ref" :ref-fn-id callback-map/selector-id :value-present false}
         handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
                  :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
         constraint (callback-map/declaration edge parent carrier #{selector-id} {selector-id previous-id})
@@ -139,7 +139,7 @@
 (deftest stored-callback-selector-evaluates-before-host-invocation
   (let [[parent callback edge usage field carrier envelope] (repeatedly 7 random-uuid)
         selection (#'maps/ordered-lookup callback envelope [[usage] [field]] [:storage-query field]
-                                        {:expression-kind "value" :value-present true :value nil})
+                                         {:expression-kind "value" :value-present true :value nil})
         id (:id (first selection))
         fallback (:id (peek selection))
         handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
@@ -190,7 +190,7 @@
         projection {:id old :fn-id action :scope-path [step] :target-path [field] :value-present false
                     :expression-kind "projection" :projection-scope-path [] :projection-path [result]}
         selection {:id id :fn-id callback :scope-path [step] :target-path [field] :value-present false
-                  :expression-kind "ref" :ref-fn-id callback-map/selector-id}
+                   :expression-kind "ref" :ref-fn-id callback-map/selector-id}
         handler {:id edge :fn-id parent :scope-path [] :ref-fn-id callback :expression-kind "ref"
                  :target-path [(ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler)]}
         ctx {:bindings {edge handler old projection id selection}

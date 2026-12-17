@@ -7,10 +7,14 @@
 
 (def ^:private tag "graphden.input/ambient-ring-method/1")
 (def method-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
+
+
 (def ^:private application-methods
   {(ids/fn-id "app.routes" :layout-api)
    [(ids/fn-id "app.layout" :_layout-api-handler)
     (ids/fn-id "app.layout" :_layout-read-json-body)]})
+
+
 (def request-keys #{:request-method :uri :query-string :headers :body :async-channel})
 (def ^:private primitive-rows (into {} (map (juxt :id identity)) (ids/boot-primitive-records)))
 
@@ -21,13 +25,15 @@
    (mapv #(mapv str %) (sort paths)) factory-hash])
 
 
-(defn- canonical-id [s]
+(defn- canonical-id
+  [s]
   (when (string? s)
     (let [id (parse-uuid s)]
       (when (= s (str id)) id))))
 
 
-(defn- path [s]
+(defn- path
+  [s]
   (when (and (vector? s) (seq s))
     (let [ids (mapv canonical-id s)]
       (when (every? uuid? ids) ids))))

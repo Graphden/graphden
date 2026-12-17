@@ -95,7 +95,7 @@
                :fields {person {:id person :name "person" :type-fn-id record :required true}
                         name {:id name :name "name" :type-fn-id (ids/primitive-fn-id :text) :required true}}
                :bindings {input-alias {:id input-alias :fn-id owner :scope-path [] :target-path [person name]
-                                 :public-name "nickname" :value-present false}}})
+                                       :public-name "nickname" :value-present false}}})
         graph (analysis/analyze-effective-input ctx owner)
         public (:public-input graph)
         state (surface/bind-input ctx public {:person [:value {:nickname "Ada"}]} options)]

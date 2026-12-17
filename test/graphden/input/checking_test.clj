@@ -149,7 +149,7 @@
                                                             :a {:type observed :address other}}}}
         run (fn [node]
               (let [graph (checking/check-graph {:fn-id root :scopes {[] node}}
-                                               (fn [{:keys [substitution]}] {:status :checked :substitution substitution}))]
+                                                (fn [{:keys [substitution]}] {:status :checked :substitution substitution}))]
                 (mapv #(get-in graph [:scopes [] :bindings % :expected-type]) [literal other input-alias])))]
     (is (= [observed observed observed] (run node)))
     (doseq [changed [(assoc-in node [:declared-contract :fields 2 :type] :keyword)
@@ -200,8 +200,8 @@
         step [scope (paths :func)]
         expected [:fn {:pair [:list :numeric]} :numeric #{} :unknown]
         node (assoc call :substitution {a :int}
-                         :bindings {step {:reference {:mode :graph-callable :capture-resolved? true :callable-type expected}}
-                                    [scope (paths :init)] {:reference {:mode :literal} :expression {:kind :value :value 0}}})
+                    :bindings {step {:reference {:mode :graph-callable :capture-resolved? true :callable-type expected}}
+                               [scope (paths :init)] {:reference {:mode :literal} :expression {:kind :value :value 0}}})
         prepare #(#'checking/numeric-fold root [] %)]
     (is (= {a :numeric b :numeric} (:substitution (prepare node))))
     (is (= (assoc expected 2 a) (get-in (prepare node) [:bindings step :expected-type])))
@@ -222,9 +222,9 @@
         paths (get-in call [:signature-source :argument-paths])
         input-alias [(:id (last (get-in call [:configured-contract :fields])))]
         node (assoc call :substitution {a :numeric}
-                         :bindings {[scope (paths :func)] {:reference {:mode :projection}
-                                                           :expression {:kind :projection :scope scope :path input-alias}}
-                                    [scope (paths :arg)] {:reference {:mode :value}}})
+                    :bindings {[scope (paths :func)] {:reference {:mode :projection}
+                                                      :expression {:kind :projection :scope scope :path input-alias}}
+                               [scope (paths :arg)] {:reference {:mode :value}}})
         prepare #(#'checking/open-invocation-result root %1 %2)]
     (is (= {a :numeric b :any} (:substitution (prepare [] node))))
     (is (= node (prepare [(random-uuid)] node)))
@@ -260,8 +260,8 @@
         step [scope (paths :reducer)]
         actual [:fn {:item [:list :numeric]} :numeric #{} :unknown]
         node (assoc call :substitution {a :int b :text}
-                         :bindings {step {:reference {:mode :graph-callable :capture-resolved? true :callable-type actual}}
-                                    [scope (paths :init)] {:reference {:mode :literal} :expression {:kind :value :value 0}}})
+                    :bindings {step {:reference {:mode :graph-callable :capture-resolved? true :callable-type actual}}
+                               [scope (paths :init)] {:reference {:mode :literal} :expression {:kind :value :value 0}}})
         prepare #(#'checking/numeric-fold root [] %)]
     (is (= {a :numeric b :text} (:substitution (prepare node))))
     (is (= [:fn {:pair [:list :numeric]} a #{} :unknown] (get-in (prepare node) [:bindings step :expected-type])))

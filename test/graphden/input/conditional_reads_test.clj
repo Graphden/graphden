@@ -179,7 +179,7 @@
         proof #(conditional/selected-read-type % nil [branch-edge] selected)]
     (is (= dictionary (proof graph)))
     (is (nil? (proof (assoc-in graph [:scopes [] :bindings right-alias]
-                              (projection [[root []] [(random-uuid)]])))))
+                               (projection [[root []] [(random-uuid)]])))))
     (is (nil? (proof (update-in graph [:scopes [] :bindings] dissoc then-port))))
     (is (nil? (proof (assoc-in graph [:scopes [test-edge test-read] :signature-source :root-entry :effects] #{:db}))))
     (is (nil? (proof (assoc-in graph [:scopes [] :bindings right-alias :reference :nil-when-absent?] true))))))
@@ -194,7 +194,8 @@
         read-cell (fn [[scope path :as address]]
                     {:expression {:kind :projection :scope scope :path path}
                      :reference {:mode :projection :source address :actual-type :any}})]
-    (letfn [(call! [path id impl args]
+    (letfn [(call!
+              [path id impl args]
               (swap! graph assoc-in [:scopes path] {:fn-id id :declaration-order [(:base-fn-id impl) id]
                                                     :signature-source impl})
               (doseq [[key operand] args]
@@ -209,7 +210,8 @@
                              operand)]
                   (swap! graph assoc-in [:scopes path :bindings address] (assoc data :address address))))
               id)
-            (native [name args]
+            (native
+              [name args]
               (fn [path & _]
                 (let [[module fields result] (@#'conditional/selector-contracts name)
                       base (ids/fn-id module name)
@@ -217,7 +219,8 @@
                                                           :args fields :return result :effects #{}}
                             :argument-paths (into {} (map #(vector % [(ids/slot-id base %)])) (keys fields))}]
                   (call! path (if (empty? path) root (random-uuid)) impl args))))
-            (pair [a b]
+            (pair
+              [a b]
               (fn [path owner field edge]
                 (let [{:keys [builder-id tail-id]} (lists/origin owner field edge)]
                   (call! path builder-id

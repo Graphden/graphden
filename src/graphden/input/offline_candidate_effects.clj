@@ -64,8 +64,9 @@
                  (= via (:uses item)) (= 2 (count via) (count callers))
                  (= [mapper "projection" [] [(:slot-id snapshot)] (into prefix via)]
                     ((juxt :fn-id :expression-kind :projection-scope-path :projection-path :scope-path) prior))
-                 (some (fn [[r _]] (= [mapper prefix [(:slot-id allowed)] [(paths/slot idx mapper "allowed-effects")]]
-                                       ((juxt :fn-id :scope-path :target-path :projection-path) r))) callers)))
+                 (some (fn [[r _]]
+                         (= [mapper prefix [(:slot-id allowed)] [(paths/slot idx mapper "allowed-effects")]]
+                            ((juxt :fn-id :scope-path :target-path :projection-path) r))) callers)))
     [{:changes [(share 2 snapshot) (share 3 item)]
       :moves [{:move [prior (assoc prior :scope-path prefix)]}]
       :callers [(crud :_types-candidates-effects-ok?) (crud :_types-candidates-row-ok?) mapper result

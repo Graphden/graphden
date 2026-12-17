@@ -374,7 +374,7 @@
     (if (and declared (some #(= request-record (:id %)) (:fn additions))
              (not-any? #(#{name-slot field} (:slot-id %)) existing))
       (let [descendant-ids (filterv #(and (not= owner %) (some #{owner} (lookups/inheritance-chain* % graph)))
-                                 (keys (:fn-map graph)))]
+                                    (keys (:fn-map graph)))]
         (if-let [{:keys [path stamp request-paths name-paths pin]} (when (seq descendant-ids) (prove context owner descendant-ids))]
           (let [position (inc (reduce max -1 (map :position existing)))
                 slot {:id field :name "request" :type-fn-id request-record :required false}
@@ -463,9 +463,9 @@
                                (:binding source))
             owners (into #{query} (map :fn-id) candidates)
             descendant-ids (reduce (fn [result {:keys [id]}]
-                                  (reduce #(update %1 %2 (fnil conj #{}) id)
-                                          result (filter owners (lookups/inheritance-chain* id graph))))
-                                {} (:fn source))
+                                     (reduce #(update %1 %2 (fnil conj #{}) id)
+                                             result (filter owners (lookups/inheritance-chain* id graph))))
+                                   {} (:fn source))
             rows (get-in plan [:additions :input-binding])
             emitted (into {} (map (juxt :id identity)) rows)
             root (:id (first (:branch source)))

@@ -110,8 +110,14 @@
      :uses uses :sources sources}))
 
 
-(defn- local [id] (migration/derived-id :service-index-instance id))
-(defn- copy-id [id] (migration/derived-id :service-index-edge id))
+(defn- local
+  [id]
+  (migration/derived-id :service-index-instance id))
+
+
+(defn- copy-id
+  [id]
+  (migration/derived-id :service-index-edge id))
 
 
 (defn- projection
@@ -174,7 +180,7 @@
                      (do (prove! (= fields [storage]))
                          (if (some #{prefix} prefixes)
                            (into [(:id writer)] (map #(if (#{resolver versions zip list-id} (get-in index [:by-id % :fn-id]))
-                                                      (copy-id %) %)) (drop 3 path))
+                                                        (copy-id %) %)) (drop 3 path))
                            path)))
         storage-paths (frequencies translated)]
     (prove! (and (= indexes (mapv :ref-fn-id consumers))
@@ -214,8 +220,9 @@
   [source plan index paths spec]
   (let [lists (scoped/list-uses source (:by-id index) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
                                 (get-in source [:branch 0 :id]))
-        running-edges (mapv (fn [p] (let [[via target] (scoped/replay-address lists p)]
-                                      (projection running via target service-id))) (sort (paths running)))
+        running-edges (mapv (fn [p]
+                              (let [[via target] (scoped/replay-address lists p)]
+                                (projection running via target service-id))) (sort (paths running)))
         rows (merge-with into (private-query index spec)
                          (service-inputs index lists paths spec data)
                          (service-inputs index lists paths spec services)

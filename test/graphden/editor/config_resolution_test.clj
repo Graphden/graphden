@@ -51,5 +51,5 @@
       (is (nil? (resolution/assert-protected-root-source! snapshot)))
       (doseq [bad [nil (random-uuid) (get-in graph [:fns 1 :input-type-fn-id])]]
         (is (thrown? clojure.lang.ExceptionInfo
-                     (resolution/assert-protected-root-source!
-                       (assoc-in snapshot [:graph :fns 0 :input-type-fn-id] bad))))))))
+              (resolution/assert-protected-root-source!
+                (assoc-in snapshot [:graph :fns 0 :input-type-fn-id] bad))))))))

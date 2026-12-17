@@ -69,7 +69,8 @@
           (->ElementCheck element))))))
 
 
-(defn read-check [analysis expressions scopes closures address expected]
+(defn read-check
+  [analysis expressions scopes closures address expected]
   (read-domain-check analysis expressions scopes closures address expected expected))
 
 

@@ -102,8 +102,9 @@
         key [root keys-path]
         vals-address [root vals-path]
         operand [list-scope [:item-0]]
-        reference (fn [id fn-id type] {:binding-id id :expression {:kind :ref :fn-id fn-id}
-                                 :reference {:mode :value :actual-type type}})
+        reference (fn [id fn-id type]
+                    {:binding-id id :expression {:kind :ref :fn-id fn-id}
+                     :reference {:mode :value :actual-type type}})
         native {:base-fn-id zip :argument-paths {:keys keys-path :vals vals-path}
                 :root-entry {:fn-id zip :namespace "core.collections" :name :zipmap
                              :args '{:keys [:list k] :vals [:list v]} :return '[:map k v] :effects #{}}}

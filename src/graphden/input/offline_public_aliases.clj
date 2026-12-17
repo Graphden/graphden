@@ -287,7 +287,7 @@
             parents (set (mapcat :parent-ids (vals (:fns idx))))
             consumers (callers idx pending)
             uses (scoped/list-uses source (:by-id idx) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
-                                  (get-in source [:branch 0 :id]))
+                                   (get-in source [:branch 0 :id]))
             proved (get-in plan [:mapping :proved-rename-memberships] #{})
             versions (group-by :fn-id (:fn-version source))
             g (graph latest)
@@ -357,7 +357,7 @@
                            remaining))
                        writers (rseq cuts))]
         (update plan :exceptions #(filterv (fn [{:keys [code id]}]
-                                              (not (and (= :rename-projection-required code) (contains? verified id)))) %)))
+                                             (not (and (= :rename-projection-required code) (contains? verified id)))) %)))
       plan)))
 
 

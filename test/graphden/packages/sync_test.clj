@@ -291,8 +291,8 @@
         row {:id owner :return-type-fn-id (records/primitive-fn-id :sequence)}
         resolve-row (fn [t]
                       (#'sync/installed-declaration
-                        {owner {:return-type-fn-id descriptor}
-                         descriptor {:element-fn-id (records/primitive-fn-id t)}}
-                        {owner [:list :text]} {} row))]
+                       {owner {:return-type-fn-id descriptor}
+                        descriptor {:element-fn-id (records/primitive-fn-id t)}}
+                       {owner [:list :text]} {} row))]
     (is (= descriptor (:return-type-fn-id (resolve-row :text))))
     (is (= row (resolve-row :int)))))

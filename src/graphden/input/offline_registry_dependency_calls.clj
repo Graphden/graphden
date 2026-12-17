@@ -64,7 +64,7 @@
                                    (dissoc type-row :parent-ids))
                             :fn-id id :id (migration/derived-id :archived-registry-dependency-list-version id (:id stamp)))
         replacement (fn [ids id-key k rows]
-                  (mapv #(cond-> % (ids (id-key %)) (assoc k id)) rows))
+                      (mapv #(cond-> % (ids (id-key %)) (assoc k id)) rows))
         unique (fn [rows key ids]
                  (= (zipmap ids (repeat 1)) (frequencies (filter ids (map key rows)))))]
     (when (and (= 2 (count getters) (count versions) (count bindings))

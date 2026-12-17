@@ -572,8 +572,8 @@
                                           descriptor/update-node (second address) #(assoc % :type type)))
                            g))
                        (if-let [type (when test
-                                         (or (guarded-type evidence path node test binding)
-                                             (when (unreachable-text-read? evidence implementations path test binding) :never)))]
+                                       (or (guarded-type evidence path node test binding)
+                                           (when (unreachable-text-read? evidence implementations path test binding) :never)))]
                          (assoc-in g [:scopes path :bindings address :guarded-read-type] type)
                          g)))
                    graph (:bindings node)))

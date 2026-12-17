@@ -15,6 +15,8 @@
 
 (def ^:private account (partial ids/fn-id "app.ui-account-menu"))
 (def ^:private catalog (partial ids/fn-id "app.ui-tutorial-catalog"))
+
+
 (def ^:private views
   {(ids/fn-id "app.ui-recents" :root-view) #{"state" "inputs"}
    (catalog :root-view) #{"inputs"}

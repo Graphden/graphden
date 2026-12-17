@@ -13,9 +13,13 @@
 (def ^:private clear (ids/fn-id "app.branches" :_set-branch-review-state))
 (def ^:private setter (ids/fn-id "app.branches" :set-review-state!))
 (def ^:private skipped (ids/fn-id "app.branches" :_merge-skipped-facts))
+
+
 (def ^:private operations
   {(ids/fn-id "app.branches" :_merge-clear-review-state) clear
    (ids/fn-id "app.branches" :_merge-skipped-rows) skipped})
+
+
 (def ^:private indirect
   #{(ids/fn-id "core.system" :call) (ids/fn-id "core.system" :invoke)})
 

@@ -18,11 +18,15 @@
 
 
 (def ^:private handler (ids/fn-id "app.layout" :_layout-api-handler))
+
+
 (def ^:private stages
   (mapv (fn [[owner target]] [(ids/fn-id "app.layout" owner) (ids/fn-id "app.layout" target)])
         [[:_layout-elements-with-strips :_layout-build-elements]
          [:_layout-elements-with-reprs :_layout-elements-with-strips]
          [:_compute-layout :_layout-elements-with-reprs]]))
+
+
 (def ^:private native-build (ids/fn-id "app.layout" :_layout-build-apply))
 (def ^:private constant (ids/fn-id "core.logic" :const))
 (def ^:private elements (ids/fn-id "app.layout" :_layout-elements-shape))
@@ -52,35 +56,35 @@
         public (group-by (comp :address val) (get-in analysis [:public-input :routes]))
         accepts? (fn [id reader] (some #{reader} (:declaration-order (inheritance/declared-view frozen id))))
         resolve-target (fn [[reader source]]
-                  (let [[scope field] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])
-                        [from donor] (scoped/replay-address uses [(:uses source) [(:slot-id writer)]])
-                        address [[handler scope] field] supply [[handler from] donor]
-                        [target & more] (filter #(and (= :input-field (:kind (val %))) (:whole-bindable? (val %))) (public address))
-                        entry (some-> target val)
-                        field-row (get-in index [:fields (first field)])
-                        typed? (= elements (:type-fn-id field-row))
-                        map-type (types/strip-null (:type entry))
-                        dictionary? (and (= (:source-slot-id field-row) (ids/slot-id (ids/fn-id "core.collections" :assoc) :map))
-                                         (types/map-type? map-type) (types/type-var? (second map-type))
-                                         (= :any (nth map-type 2)) (= #{:null map-type} (set (types/union-members (:type entry)))))
-                        bound (get-in analysis [:scopes from :bindings supply])
-                        id (migration/derived-id :layout-elements-checked-origin handler scope field)
-                        row {:id id :fn-id handler :scope-path scope :target-path field :expression-kind "projection"
-                             :projection-scope-path from :projection-path donor :value-present false}]
-                    (when (and target (empty? more) (= (first field) (:origin-field-id entry))
-                               (or (= (if typed? domain :any) (:type entry)) dictionary?)
-                               (= (:id writer) (:binding-id bound)) (= :value (get-in bound [:reference :mode]))
-                               (= {:kind :ref :fn-id (:ref-fn-id writer)} (:expression bound))
-                               (accepts? (get-in analysis [:scopes scope :fn-id]) (:fn-id reader))
-                               (nil? (get-in analysis [:scopes scope :bindings address])))
-                      {:source supply :typed (when (or typed? dictionary?) scope)
-                       :rows (if typed?
-                               [(-> row (dissoc :projection-scope-path :projection-path)
-                                    (assoc :expression-kind "ref" :ref-fn-id constant :type-override-fn-id elements))
-                                (-> row (assoc :id (migration/derived-id :layout-elements-typed-source id)
-                                               :target-path [(ids/slot-id constant :value)])
-                                    (update :scope-path conj id))]
-                               [row])})))
+                         (let [[scope field] (scoped/replay-address uses [(:uses reader) [(:slot-id reader)]])
+                               [from donor] (scoped/replay-address uses [(:uses source) [(:slot-id writer)]])
+                               address [[handler scope] field] supply [[handler from] donor]
+                               [target & more] (filter #(and (= :input-field (:kind (val %))) (:whole-bindable? (val %))) (public address))
+                               entry (some-> target val)
+                               field-row (get-in index [:fields (first field)])
+                               typed? (= elements (:type-fn-id field-row))
+                               map-type (types/strip-null (:type entry))
+                               dictionary? (and (= (:source-slot-id field-row) (ids/slot-id (ids/fn-id "core.collections" :assoc) :map))
+                                                (types/map-type? map-type) (types/type-var? (second map-type))
+                                                (= :any (nth map-type 2)) (= #{:null map-type} (set (types/union-members (:type entry)))))
+                               bound (get-in analysis [:scopes from :bindings supply])
+                               id (migration/derived-id :layout-elements-checked-origin handler scope field)
+                               row {:id id :fn-id handler :scope-path scope :target-path field :expression-kind "projection"
+                                    :projection-scope-path from :projection-path donor :value-present false}]
+                           (when (and target (empty? more) (= (first field) (:origin-field-id entry))
+                                      (or (= (if typed? domain :any) (:type entry)) dictionary?)
+                                      (= (:id writer) (:binding-id bound)) (= :value (get-in bound [:reference :mode]))
+                                      (= {:kind :ref :fn-id (:ref-fn-id writer)} (:expression bound))
+                                      (accepts? (get-in analysis [:scopes scope :fn-id]) (:fn-id reader))
+                                      (nil? (get-in analysis [:scopes scope :bindings address])))
+                             {:source supply :typed (when (or typed? dictionary?) scope)
+                              :rows (if typed?
+                                      [(-> row (dissoc :projection-scope-path :projection-path)
+                                           (assoc :expression-kind "ref" :ref-fn-id constant :type-override-fn-id elements))
+                                       (-> row (assoc :id (migration/derived-id :layout-elements-typed-source id)
+                                                      :target-path [(ids/slot-id constant :value)])
+                                           (update :scope-path conj id))]
+                                      [row])})))
         joins (mapv resolve-target observations)
         [source & other-sources] (distinct (map :source joins))]
     (when (and source (empty? other-sources) (every? some? joins))

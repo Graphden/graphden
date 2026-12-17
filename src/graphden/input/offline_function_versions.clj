@@ -15,8 +15,11 @@
 (def ^:private versions (ids/fn-id "app.branches" :list-fn-versions))
 (def ^:private panel (ids/fn-id "app.editor" :_partial-fn-versions-data))
 (def ^:private labels {versions [:fn-id :storage-query] panel [:storage-query :request]})
-(def ^:private handlers {versions (ids/fn-id "app.branches" :list-fn-versions-handler)
-                         panel (ids/fn-id "app.editor" :_partial-fn-versions-handler)})
+
+
+(def ^:private handlers
+  {versions (ids/fn-id "app.branches" :list-fn-versions-handler)
+   panel (ids/fn-id "app.editor" :_partial-fn-versions-handler)})
 
 
 (defn- sites

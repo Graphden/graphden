@@ -62,7 +62,8 @@
 (defn- request-rows
   [idx graph owner port]
   (let [budget (volatile! 512)]
-    (letfn [(visit [id via]
+    (letfn [(visit
+              [id via]
               (prove! (and (pos? (vswap! budget dec)) (<= (count via) 64)))
               (let [parents (get-in idx [:fns id :parent-ids])
                     request (if (= [param] parents)

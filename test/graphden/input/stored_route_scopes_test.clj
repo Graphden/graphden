@@ -158,6 +158,6 @@
             (is (= ["first"] (read! {} {:item "first"})))
             (is (= ["second"] (read! {} {:item "second"}))))
           (is (nil? (marketplace/prepare (assoc-in frozen [:bindings (random-uuid)]
-                                                  {:scope-path [(:id (first edges))]})
+                                                   {:scope-path [(:id (first edges))]})
                                          owner {} compile!)))
           (is (= [cards] @calls)))))))

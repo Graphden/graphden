@@ -36,7 +36,7 @@
                 :fn-id owner :scope-path [usage] :target-path [field]
                 :expression-kind "value" :value-present true :value nil}
         selection {:fn-id handler :id id :scope-path [edge usage] :target-path [field]
-                  :expression-kind "ref" :ref-fn-id callback/selector-id :value-present false}
+                   :expression-kind "ref" :ref-fn-id callback/selector-id :value-present false}
         operand (fn [port value]
                   {:id (migration/derived-id :callback-envelope-operand id port)
                    :fn-id handler :scope-path [edge usage id] :target-path [(ids/slot-id callback/selector-id port)]
@@ -44,8 +44,8 @@
         proof (fn [row fallback key]
                 (let [rows [selection (operand :preferred field) (operand :secondary key) (operand :fallback fallback)]]
                   (#'callback/preview-fallback? {:bindings (into {} (map (juxt :id identity)) rows)}
-                                               (assoc selection :origin-use-path [mount] :origin-fn-id handler)
-                                               {:origin-use-path [mount edge]} row)))]
+                                                (assoc selection :origin-use-path [mount] :origin-fn-id handler)
+                                                {:origin-use-path [mount edge]} row)))]
     (is (proof stored nil :default))
     (is (not (proof stored false :default)))
     (is (not (proof stored nil :other)))

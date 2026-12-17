@@ -25,15 +25,26 @@
         storage (reify
                   sp/StorageCRUD
                   (create-entity [_ _ _] (unexpected :create-entity))
+
                   (read-entity [_ _ _] (unexpected :read-entity))
+
                   (update-entity [_ _ _ _] (unexpected :update-entity))
+
                   (delete-entity [_ _ _] (unexpected :delete-entity))
+
                   (query-entities [_ _ _ _] (unexpected :query-entities))
+
                   (query-latest-per-group [_ _ _ _] (unexpected :query-latest-per-group))
+
                   (query-entities [_ entity _] (case entity :fn fns :slot slots []))
+
+
                   sp/StorageBoundedQuery
+
                   (query-identity-candidates [_ _ _ _ _] (unexpected :query-identity-candidates))
-                  (query-bounded-entities [_ entity where _]
+
+                  (query-bounded-entities
+                    [_ entity where _]
                     (is (= :input-binding entity))
                     (swap! reads conj (set (:fn-id where)))
                     (for [id (:fn-id where)
@@ -43,8 +54,8 @@
                       (assoc link :fn-id id :target-path [(str (random-uuid)) (str field)]))))
         cache (atom snapshot)
         acquire #(types/types-usages-facts {:root-id visible :target-id %}
-                                            {:storage storage :graph-cache cache}
-                                            (fn [graph] (listing/strip-impl-of graph #{hidden})))
+                                           {:storage storage :graph-cache cache}
+                                           (fn [graph] (listing/strip-impl-of graph #{hidden})))
         graph (types/usage-graph {:storage storage} identity snapshot)]
     (is (empty? @reads) "filters without a dependency axis need no physical inputs")
     (is (seq (types/usage-edges graph)))

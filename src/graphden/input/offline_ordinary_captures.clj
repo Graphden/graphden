@@ -143,7 +143,7 @@
       (let [marker (Object.)
             trace (routes/origin-cell-index graph owner (surface/translate-arguments entries {field marker}))
             reader-rows (into #{} (keep #(when (identical? marker (get-in % [:origin :value])) (:reader %)))
-                          (:reads trace))]
+                              (:reads trace))]
         (when (and (:complete? trace) (seq reader-rows)
                    (every? (fn [reader]
                              (and (seq (:uses reader)) (empty? (:callbacks reader)) (nil? (:item-id reader))
@@ -187,7 +187,7 @@
     (let [original (graph latest)
           branch (get-in source [:branch 0 :id])
           revision-stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
-                  :functions (group-by :fn-id (:fn-version source))}
+                           :functions (group-by :fn-id (:fn-version source))}
           lists (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))
           occupied (into #{} (map address) (vals (:by-id target)))
           list-uses (scoped/list-uses source (:by-id target) lists branch)
@@ -693,7 +693,7 @@
     (if (and (:graph history) (= 1 (count (:branch source))) (seq candidates))
       (let [idx (index-target source plan)
             revision-stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
-                    :functions (group-by :fn-id (:fn-version source))}]
+                             :functions (group-by :fn-id (:fn-version source))}]
         (reduce
           (fn [result {:keys [id fn-id ref-fn-id] :as writer}]
             (let [value (ids/slot-id fn-id :value)
@@ -962,10 +962,10 @@
             [claim] (inherited-capture-claims source target history (partial mcp-result-reader target envelope field) [writer])
             rows (filterv #(= [field] (:target-path %)) (get-in target [:bindings dispatch]))
             local-bases (fn [{:keys [scope-path projection-scope-path projection-path expression-kind]}]
-                    (when (and (>= (count scope-path) 2) (= "projection" expression-kind)
-                               (= (pop scope-path) projection-scope-path) (= [field] projection-path)
-                               (= envelope (get-in target [:by-id (peek scope-path) :ref-fn-id])))
-                      (get-in target [:by-id (peek projection-scope-path) :ref-fn-id])))]
+                          (when (and (>= (count scope-path) 2) (= "projection" expression-kind)
+                                     (= (pop scope-path) projection-scope-path) (= [field] projection-path)
+                                     (= envelope (get-in target [:by-id (peek scope-path) :ref-fn-id])))
+                            (get-in target [:by-id (peek projection-scope-path) :ref-fn-id])))]
         (if (and claim (= 12 (count rows) (count (:heirs claim)))
                  (= (:heirs claim) (into #{} (map local-bases) rows)))
           (or (install-group
@@ -1063,7 +1063,7 @@
           trace (routes/reference-initializer-index graph owner writer
                                                     (surface/translate-arguments entries {:fn-id marker}))
           reader-rows (into #{} (keep (fn [{:keys [reader origin]}]
-                                    (when (identical? marker (:value origin)) reader))) (:reads trace))
+                                        (when (identical? marker (:value origin)) reader))) (:reads trace))
           facts (ids/fn-id "web.crud" :_free-arg-facts)
           field (ids/slot-id facts :fn-id)]
       (when (and (:complete? trace) (= 2 (count reader-rows))
@@ -1236,7 +1236,7 @@
   (let [pending (into #{} (keep #(when (= :cross-reference-input (:code %)) (:id %))) (:exceptions plan))]
     (if (and graph (seq pending) (= 1 (count (:branch source))))
       (let [revision-stamps {:branch (get-in source [:branch 0 :id]) :writers (group-by :binding-id (:binding-version source))
-                    :functions (group-by :fn-id (:fn-version source))}
+                             :functions (group-by :fn-id (:fn-version source))}
             idx (index-target source plan)
             g (graph latest)
             claims (original #(into [] (comp (filter (comp pending :id)) (keep (partial empty-capture idx g revision-stamps)))

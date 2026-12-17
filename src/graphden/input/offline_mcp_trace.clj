@@ -53,7 +53,7 @@
                  (= 8 (count ports) (count claims) (count (set (map first claims))))
                  (= (set (vals by-address)) (set (map second claims)))))
     [{:changes [{:member {:fn-id input :slot-id query :position 4 :id (ids/fn-slot-id input query)}
-                :rows ports}]
+                 :rows ports}]
       :claims {dispatch (into {} claims)}
       :callers [(ids/fn-id "app.mcp" :_mcp-exec-run-traced)]}]))
 

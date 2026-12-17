@@ -56,8 +56,8 @@
                                     #'surface/surface-entries (constantly entries)
                                     #'paths/observations observe}
                      #(seq (#'paths/reader-observations
-                             {:graph {} :nested-receiver {:source source :native native}}
-                             owner input-alias source :envelope true))))]
+                            {:graph {} :nested-receiver {:source source :native native}}
+                            owner input-alias source :envelope true))))]
     (is (checked? [input]))
     (is (nil? (checked? [(assoc input :slot-id (random-uuid))])))
     (is (nil? (checked? [input (assoc input :ext-name :other)])))))

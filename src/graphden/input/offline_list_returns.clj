@@ -10,8 +10,12 @@
 
 (def ^:private sequence-id (ids/primitive-fn-id :sequence))
 (def ^:private stamps [:branch-id :change-id :change-revision :created-at :deleted-at :author-id :author-label])
+
+
 (def ^:private descriptor-keys
   [:name :base-fn-id :element-fn-id :return-type-fn-id :anonymous-hash :constraint])
+
+
 (def ^:private annotation-keys (into descriptor-keys [:expects-effects :lambda-params]))
 
 

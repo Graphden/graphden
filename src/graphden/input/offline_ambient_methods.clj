@@ -26,15 +26,18 @@
 (def ^:private field (ids/slot-id decoder :request))
 
 
-(defn- only [xs]
+(defn- only
+  [xs]
   (when (= 1 (count xs)) (first xs)))
 
 
-(defn- direct-edge [g owner child]
+(defn- direct-edge
+  [g owner child]
   (:id (only (filter #(= child (:ref-fn-id %)) (get-in g [:bindings-by-fn owner])))))
 
 
-(defn- method-paths [g owner seen]
+(defn- method-paths
+  [g owner seen]
   (cond
     (= owner method-root) [[]]
     (or (seen owner) (not= [list-id] (get-in g [:fn-map owner :parent-ids]))) []
@@ -47,7 +50,8 @@
       (into [(:id item)] tail))))
 
 
-(defn- archived-method [g]
+(defn- archived-method
+  [g]
   (let [allocation (only (filter #(= handler (:ref-id %)) (bindings/collect-env-bindings method-root g)))
         raw (get-in g [:binding-by-fn-slot [method-root method/method-port]])
         first-edge (direct-edge g app router) second-edge (direct-edge g router mounts)
@@ -83,7 +87,8 @@
                  value))
 
 
-(defn- binding-shape [b]
+(defn- binding-shape
+  [b]
   [(mapv b [:id :fn-id :slot-id :ref-fn-id :type-override-fn-id :resolver-fn-id :required]) (literal-key-form (:value b))
    (mapv #(boolean (b %)) [:value-present :list-append :list-closed :terminal])])
 

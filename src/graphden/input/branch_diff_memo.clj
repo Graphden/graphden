@@ -13,6 +13,8 @@
 (def ^:private query (ids/fn-id "app.branches" :_diff-view-input))
 (def ^:private arguments {:source-branch-id :uuid :target-branch-id :uuid})
 (def ^:private selector (ids/fn-id "core.collections" :_callback-envelope-value))
+
+
 (def ^:private comparisons
   #{selector (ids/fn-id "core.logic" :assert-some) (ids/fn-id "core.collections" :get)})
 
@@ -26,7 +28,8 @@
   [analysis {:keys [expressions scopes value-obligations container-obligations closures]} inputs request address]
   (let [root (first request)
         depth (inc (count (second root)))]
-    (letfn [(visit [address budget]
+    (letfn [(visit
+              [address budget]
               (when (pos? budget)
                 (let [[scope field] address
                       {:keys [op type value source nil-when-absent? resolver-call? presence-source]} (expressions address)
@@ -42,11 +45,11 @@
                       [:shared-cell address checks]
                       (= :literal op) [:literal value checks]
                       (= :read op) (when (and (nil? presence-source)
-                                               (or (inputs [address source :dependency-input (peek (second scope))])
-                                                   (and (= [:projection source] ((juxt :mode :source) (:reference bound)))
-                                                        (= {:kind :projection :scope (first source) :path (second source)} (:expression bound)))))
-                                      (when-let [input (recur-at source)]
-                                        [:read field nil-when-absent? checks input]))
+                                              (or (inputs [address source :dependency-input (peek (second scope))])
+                                                  (and (= [:projection source] ((juxt :mode :source) (:reference bound)))
+                                                       (= {:kind :projection :scope (first source) :path (second source)} (:expression bound)))))
+                                     (when-let [input (recur-at source)]
+                                       [:read field nil-when-absent? checks input]))
                       (and (= :invoke op) (not resolver-call?))
                       (when-let [child (domain/value-scope analysis expressions address)]
                         (let [{:keys [root-entry argument-paths impl]} (scopes child)

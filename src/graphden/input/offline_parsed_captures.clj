@@ -13,6 +13,7 @@
                       #(update % :namespace-id (fn [id] (get namespace-paths id id))))]
     (assoc named ::writers/incoming (delay (writers/incoming-uses named)))))
 
+
 (defn list-entry-readers
   "Index a lexical owner's original reads only when all its named callers
    preserve their origins through the same single list-value occurrence."
@@ -36,6 +37,7 @@
                 (let [profiles (mapv #(routes/named-allocation-profiles graph owner [%]) frames)]
                   (when (every? seq profiles)
                     {:origins origins :profiles (into [] cat profiles)}))))))))))
+
 
 (defn stable-list-writer-readers
   "Check the writer's exact reader identities in the owning frame and every

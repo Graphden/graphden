@@ -7,8 +7,11 @@
     [graphden.packages.records.ids :as ids]))
 
 
-(def ^:private getters #{(ids/fn-id "app.test-api" :_tests-run-fn-ids)
-                        (ids/fn-id "app.mcp" :_mcp-run-tests-fn-ids)})
+(def ^:private getters
+  #{(ids/fn-id "app.test-api" :_tests-run-fn-ids)
+    (ids/fn-id "app.mcp" :_mcp-run-tests-fn-ids)})
+
+
 (def ^:private empty-id (ids/fn-id "core.collections" :empty?))
 (def ^:private coalesce-id (ids/fn-id "core.logic" :coalesce))
 (def ^:private get-id (ids/fn-id "core.collections" :get))
@@ -23,7 +26,7 @@
             {:keys [expression reference]} (get-in analysis [:scopes (second scope) :bindings at])]
         (case op
           :read (when (and (= [:projection source] ((juxt :mode :source) reference))
-                            (= {:kind :projection :scope (first source) :path (second source)} expression))
+                           (= {:kind :projection :scope (first source) :path (second source)} expression))
                   (recur source (conj reads at)))
           :invoke [reads at]
           nil)))))

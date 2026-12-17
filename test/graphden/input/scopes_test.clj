@@ -38,8 +38,9 @@
 
 (deftest assembled-methods-retain-their-own-analysis-bound
   (let [bindings (fn [target entries]
-                   (into {} (map (fn [id] [id {:binding-id id :expression {:kind :ref :fn-id target}
-                                               :reference {:mode :value}}])) entries))
+                   (into {} (map (fn [id]
+                                   [id {:binding-id id :expression {:kind :ref :fn-id target}
+                                        :reference {:mode :value}}])) entries))
         inspect (fn [target _ _ _]
                   {:bindings (case target
                                :route (bindings :method [:get :put])

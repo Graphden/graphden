@@ -235,7 +235,7 @@
                                                 (assoc (dissoc m old) (address original) (:id original) (address copy) (:id copy)))
                                               % claims))
                           (update :exceptions #(filterv (fn [{:keys [code id]}]
-                                                         (not (and (= :cross-reference-input code) (claimed id)))) %)))
-                     plan)]
+                                                          (not (and (= :cross-reference-input code) (claimed id)))) %)))
+                      plan)]
         (if evidenced? (attach-computed source updated context refs with-schema) updated))
       plan)))

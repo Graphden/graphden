@@ -112,8 +112,9 @@
                             :bindings {[:callback] {:ref :child :id :callback-use} [:suffix] {:value "!"}}}
                      :child {:input {:request :text :suffix :text} :return :text :lambda-params [:request]}}
         functions {:root (fn [args _] (runtime/resolve-arg args :callback))
-                   :child (fn [args _] (str (runtime/resolve-arg args :request)
-                                           (runtime/resolve-arg args :suffix)))}
+                   :child (fn [args _]
+                            (str (runtime/resolve-arg args :request)
+                                 (runtime/resolve-arg args :suffix)))}
         {:keys [context]} (fixture/model definitions :root)
         root (fixture/id :root)
         id (fixture/id :suffix-projection)

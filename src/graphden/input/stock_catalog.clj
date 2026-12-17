@@ -51,7 +51,7 @@
   (let [bindings (sp/query-bounded-entities storage :binding {:fn-id (vec owners)} 8192)]
     (when (seq bindings)
       (archive-digest bindings (sp/query-bounded-entities storage :binding-list-item
-                                                         {:binding-id (mapv :id bindings)} 8192)))))
+                                                          {:binding-id (mapv :id bindings)} 8192)))))
 
 
 (defn- archive-index
@@ -173,4 +173,4 @@
   ;; The graph fingerprint excludes the installation-specific branch UUID.
   ;; Carry it only on the in-process result of deployment pin verification.
   (with-meta catalog {::graph-fingerprint (migration/fingerprint
-                                           (select-keys catalog [:fn :slot :fn-slot :input-binding]))}))
+                                            (select-keys catalog [:fn :slot :fn-slot :input-binding]))}))

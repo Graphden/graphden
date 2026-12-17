@@ -256,8 +256,8 @@
                 (into {} (keep (fn [k] (when (some #{id} (k binding)) [k (rebase (k binding))])))
                       [:scope-path :projection-scope-path]))
         descendant-ids (into {} (keep (fn [binding]
-                                     (when-let [changed (not-empty (paths binding))]
-                                       [(:id binding) changed]))) (vals (:by-id index)))]
+                                        (when-let [changed (not-empty (paths binding))]
+                                          [(:id binding) changed]))) (vals (:by-id index)))]
     (require-proof! (and (= [owner [field] "ref"] ((juxt :fn-id :target-path :expression-kind) row))
                          (nil? (:type-override-fn-id row))))
     {:edits (assoc descendant-ids id {:scope-path [outer] :target-path [(ids/slot-id ensure-id :value)]})
@@ -452,8 +452,9 @@
         input (input-id owner)
         rows (get-in index [:bindings owner])
         domain (get-in trusted [writer :signature :return])
-        policies (into {} (map (fn [r] [(:id r) {:row r :type domain :address (addr r)
-                                                 :target-path (:target-path r) :type-override-fn-id sequence-id}])) rows)
+        policies (into {} (map (fn [r]
+                                 [(:id r) {:row r :type domain :address (addr r)
+                                           :target-path (:target-path r) :type-override-fn-id sequence-id}])) rows)
         proof [receipt/binding-tag [] (domains/authored owner rows policies identity)]
         attach (fn [key entries]
                  (require-proof! (nil? (:constraint (indexed entries key input))))

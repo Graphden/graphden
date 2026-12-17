@@ -198,7 +198,7 @@
     (and (or (and (= ns-label "core.logic") (#{:nil? :some? :equal? :coalesce} name))
              (and (= ns-label "core.strings") (= :pr-str name))
              (and (= ns-label "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?
-                                              :closed-enum-of :fn-type-bound-effects} name)))
+                                             :closed-enum-of :fn-type-bound-effects} name)))
          (= #{} effects)
          (some #{path} (vals (get-in scopes [scope :argument-paths])))
          (domain/native? analysis scopes scope (ids/fn-id ns-label name) args return #{}))))

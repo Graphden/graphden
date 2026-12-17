@@ -688,7 +688,7 @@
           (let [{:keys [fns fields members by-id] :as target} (ordinary/index-target source current)
                 input (get-in fns [fn-id :input-type-fn-id])
                 [input-alias & duplicates] (filter #(= slot-id (:source-slot-id %))
-                                             (map (comp fields :slot-id) (members input)))
+                                                   (map (comp fields :slot-id) (members input)))
                 row (by-id id)
                 stamp (ordinary/archived-writer-stamp stamps writer)]
             (if (and stamp input-alias (empty? duplicates) (= type-id (:type-fn-id input-alias)) (false? (:required input-alias))

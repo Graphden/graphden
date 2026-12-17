@@ -16,7 +16,7 @@
                       :projection-scope-path [edge] :projection-path [spec]}))
         copies (fn [rows]
                  (#'remote/copies {:by-id (into {a {:ref-fn-id install} b {:ref-fn-id install}}
-                                                 (map (juxt :id identity)) rows)} spec reads))]
+                                                (map (juxt :id identity)) rows)} spec reads))]
     (is (= (set calls) (set (copies calls))))
     (is (thrown? clojure.lang.ExceptionInfo (copies (pop calls))))
     (is (thrown? clojure.lang.ExceptionInfo (copies (assoc-in calls [0 :projection-scope-path] [b]))))

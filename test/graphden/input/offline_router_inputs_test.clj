@@ -20,7 +20,7 @@
         plan {:additions {:fn-slot [original] :fn-slot-version [version]}}
         branch (random-uuid)
         source {:branch [{:id branch}] :fn-version [{:id (random-uuid) :fn-id owner :branch-id branch
-                                                    :change-id (random-uuid) :change-revision 7}]}
+                                                     :change-id (random-uuid) :change-revision 7}]}
         install #(changes/install source % index proposal [owner] :router-member-version)
         result (:additions (install plan))]
     (is (= fields (mapv :slot-id (sort-by :position (:fn-slot result)))))

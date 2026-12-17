@@ -9,8 +9,9 @@
         direct {:scope-path [test-edge] :target-path [source]}
         nested (fn [id] {:scope-path [edge id] :target-path [leaf]})
         claim {:owner owner :member {:slot-id source} :reads [direct (nested a) (nested b)]}
-        relay (fn [id] {:scope-path [id] :target-path [leaf] :expression-kind "projection"
-                        :projection-scope-path [] :projection-path [envelope]})
+        relay (fn [id]
+                {:scope-path [id] :target-path [leaf] :expression-kind "projection"
+                 :projection-scope-path [] :projection-path [envelope]})
         forward #(:reads (#'uninstall/forward claim edge input-alias envelope %))
         [predicate error] (forward [(relay a) (relay b)])]
     (is (= direct predicate))

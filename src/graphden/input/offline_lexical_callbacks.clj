@@ -12,27 +12,32 @@
     [graphden.input.source-env-routes :as routes]))
 
 
-(defn- index-rows [rows]
+(defn- index-rows
+  [rows]
   (into {} (map (juxt :id identity)) rows))
 
 
-(defn- index-target [target]
+(defn- index-target
+  [target]
   {:fns (index-rows (:fn target))
    :fields (index-rows (:slot target))
    :members (group-by :fn-id (:fn-slot target))
    :bindings (group-by :fn-id (:input-binding target))})
 
 
-(defn- prefix? [prefix path]
+(defn- prefix?
+  [prefix path]
   (and (vector? prefix) (vector? path)
        (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
 
 
-(defn- bound-node [analysis [[_ path] :as address]]
+(defn- bound-node
+  [analysis [[_ path] :as address]]
   (get-in analysis [:scopes path :bindings address]))
 
 
-(defn- terminal-reader [analysis from]
+(defn- terminal-reader
+  [analysis from]
   (loop [address from seen #{}]
     (when-not (seen address)
       (let [{:keys [kind scope path]} (:expression (bound-node analysis address))]
@@ -41,12 +46,14 @@
           address)))))
 
 
-(defn- target-address [root handler-path list-uses uses fields]
+(defn- target-address
+  [root handler-path list-uses uses fields]
   (let [[steps fields] (scoped/replay-address list-uses [uses fields])]
     [[root (into handler-path steps)] fields]))
 
 
-(defn- request-reads [graph handler]
+(defn- request-reads
+  [graph handler]
   (let [surface (surface/surface-entries handler graph)
         trace #(routes/origin-cell-index graph handler (surface/translate-arguments surface %))
         [present & other :as traces] (mapv trace [{:request (Object.)} {} {:request nil}])
@@ -62,7 +69,8 @@
               reads)))))
 
 
-(defn- relative-reader [{:keys [origin reader]}]
+(defn- relative-reader
+  [{:keys [origin reader]}]
   (when (and (prefix? (:uses origin) (:uses reader))
              (prefix? (:callbacks origin) (:callbacks reader)))
     (-> reader
@@ -70,7 +78,8 @@
         (update :callbacks subvec (count (:callbacks origin))))))
 
 
-(defn- local-readers [graph owner writer]
+(defn- local-readers
+  [graph owner writer]
   (let [entries (surface/surface-entries owner graph)
         accepted (:accepted (surface/surface-names owner graph))
         trace (fn [inputs]
@@ -86,7 +95,7 @@
                     readers)))
         absent (trace {})]
     (when (and absent (= absent (trace (zipmap (sort accepted) (repeatedly #(Object.))))
-                        (trace (zipmap (sort accepted) (repeat nil)))))
+                         (trace (zipmap (sort accepted) (repeat nil)))))
       absent)))
 
 
@@ -141,7 +150,8 @@
         terminal))))
 
 
-(defn- projection [writer [path fields]]
+(defn- projection
+  [writer [path fields]]
   {:id (migration/derived-id :archived-ordinary-lexical-reader (:id writer) path fields)
    :fn-id (:fn-id writer) :scope-path path :target-path fields :expression-kind "projection"
    :projection-scope-path [] :projection-path [(:slot-id writer)] :value-present false})
@@ -187,26 +197,30 @@
       {:original original :from from :to to :external-captures (:external-captures closure)})))
 
 
-(defn- group-claims [context root analysis {:keys [original from to external-captures]}]
+(defn- group-claims
+  [context root analysis {:keys [original from to external-captures]}]
   (let [slices (handler-history (:history context) root original)
         reads (mapv #(request-reads % (:ref-fn-id original)) slices)]
     (when (and (seq reads) (every? some? reads))
       (let [edges (set (map (juxt :binding-id :target-fn-id :to) (:dependencies analysis)))
             match (assoc context :root root :handler-path (second to) :slices reads
-                                 :analysis analysis :edges edges :external (set (map :target external-captures)))]
+                         :analysis analysis :edges edges :external (set (map :target external-captures)))]
         (when-let [claims (seq (keep (partial claim match) (last reads)))]
           {:address from :claims claims :external-captures external-captures})))))
 
 
-(defn- edge-identities [analysis]
+(defn- edge-identities
+  [analysis]
   (into #{} (map (juxt :from :to :target-fn-id :mode :binding-id)) (:dependencies analysis)))
 
 
-(defn- callback-abis [analysis]
+(defn- callback-abis
+  [analysis]
   (update-vals (:closures analysis) #(select-keys % [:parameters :call-sites :callable-type])))
 
 
-(defn- leaf-routes [analysis]
+(defn- leaf-routes
+  [analysis]
   (let [routes (get-in analysis [:public-input :routes])
         containers (into #{} (mapcat (fn [[path]] (map #(subvec path 0 %) (range 1 (count path))))) routes)]
     (into {} (filter (fn [[path route]]
@@ -227,11 +241,13 @@
          (surviving-leaves-match? before after removed))))
 
 
-(defn- writer-expression [analysis address]
+(defn- writer-expression
+  [analysis address]
   (select-keys (bound-node analysis address) [:binding-id :expression :origin-fn-id :scope :reference]))
 
 
-(defn- projection-source? [analysis {:keys [source targets]}]
+(defn- projection-source?
+  [analysis {:keys [source targets]}]
   (let [[scope path] source]
     (every? #(= {:kind :projection :scope scope :path path} (:expression (bound-node analysis %))) targets)))
 
@@ -257,7 +273,8 @@
                (:closures before))))
 
 
-(defn- checked-remainder [before after groups]
+(defn- checked-remainder
+  [before after groups]
   (let [claims (mapcat :claims groups)
         sources (set (map :source claims))
         targets (set (mapcat :targets claims))
@@ -293,7 +310,8 @@
                                         (not (and (= :cross-reference-input code) (writers id)))) %)))))
 
 
-(defn- independent? [context claims]
+(defn- independent?
+  [context claims]
   (let [rows (mapcat :rows claims)
         versions (mapcat (fn [{:keys [stamp rows]}] (map (partial ordinary/projection-version stamp) rows)) claims)
         addresses (map (juxt :fn-id :scope-path :target-path) rows)
@@ -304,7 +322,8 @@
          (not-any? (:version-ids context) version-ids))))
 
 
-(defn- replay-root [source plan history trusted root]
+(defn- replay-root
+  [source plan history trusted root]
   (let [target (migration/target-snapshot source plan)
         original ((:graph history) (:latest history))
         index (index-target target)

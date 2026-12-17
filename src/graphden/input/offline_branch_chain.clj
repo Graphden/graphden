@@ -98,8 +98,9 @@
                           [id scope])))
                     leaves)]
     (when (and (= 2 (count pairs)) (every? some? pairs) (= default-owners (set (map first pairs))))
-      (mapv (fn [[_ scope]] (row :branch-native-default scope default-path
-                                 {:expression-kind "value" :value-present true :value nil}))
+      (mapv (fn [[_ scope]]
+              (row :branch-native-default scope default-path
+                   {:expression-kind "value" :value-present true :value nil}))
             (sort-by second pairs)))))
 
 

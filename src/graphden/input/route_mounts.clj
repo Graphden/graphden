@@ -32,6 +32,7 @@
 (def ^:private storage-port (ids/slot-id (ids/fn-id "storage.protocol" :storage-query-call) :storage-query))
 (def ^:private method-handler-port (ids/slot-id (ids/fn-id "app.common" :assoc-handler) :handler))
 
+
 (def ^:private stock-applications
   (let [app-root (ids/fn-id "app.routes.groups" :all)
         registry (partial ids/fn-id "app.registry")
@@ -54,10 +55,14 @@
 ;; logical ID from the request's query string.
 (def ^:private method-envelope-parameters
   #{#{:request :storage-query} #{:request :storage-query :fn-id} #{:request :default}})
+
+
 (def ^:private branch-comparison-handlers
   {(ids/fn-id "app.routes" :api-branch-diff) (ids/fn-id "app.branches" :diff-branches-handler)
    (ids/fn-id "app.routes" :api-branch-diff-view) (ids/fn-id "app.branches" :diff-view-handler)
    (ids/fn-id "app.routes" :api-branch-conflicts) (ids/fn-id "app.branches" :preview-conflicts-handler)})
+
+
 (def ^:dynamic ^:private *application-request* nil)
 
 
@@ -91,7 +96,8 @@
     (context/call-with-types
       view
       (fn []
-        (letfn [(visit [group path lineage]
+        (letfn [(visit
+                  [group path lineage]
                   (when (or (contains? lineage group) (> (count path) 64)) (reject! group))
                   (let [{:keys [constructor-binding operands]} (items view by-owner group)
                         lineage (conj lineage group)]
@@ -113,7 +119,8 @@
    caller owns the branch snapshot and supplies one authorized leaf factory
    for each complete occurrence address."
   [tree invoke-leaf]
-  (letfn [(realize-items [[item & more :as local-items]]
+  (letfn [(realize-items
+            [[item & more :as local-items]]
             (lazy-seq
               (when (seq local-items)
                 (cons (cond
@@ -210,9 +217,10 @@
             prepared (compile/compile-boot-stored (:base-fns ctx) (view/collect storage handler authorize!) handler)
             paths (ambient/request-paths (:analysis prepared) proof)
             public (get-in prepared [:analysis :public-input :routes])
-            required (into #{} (keep (fn [[path r]] (when (and (= :input-field (:kind r)) (:required-now? r)
-                                                                (:whole-bindable? r) (= 1 (count (second (:address r)))))
-                                                       path))) public)
+            required (into #{} (keep (fn [[path r]]
+                                       (when (and (= :input-field (:kind r)) (:required-now? r)
+                                                  (:whole-bindable? r) (= 1 (count (second (:address r)))))
+                                         path))) public)
             factory-ctx (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [owner factory])
             method-ctx (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [handler (:invoke prepared)])]
         (when-not (and port (empty? more) (seq paths) (every? (set paths) required)) (reject! owner))
@@ -405,7 +413,7 @@
    snapshot. Enter the compiled handler with the request and its mounted router."
   [{:keys [stock-application-source] :as ctx} handler {:keys [router] :as router-options}]
   (let [compile-entry (fn [storage authorize!]
-                  (prepare-application-in-snapshot ctx storage authorize! handler router-options))
+                        (prepare-application-in-snapshot ctx storage authorize! handler router-options))
         build (if (and stock-application-source (uuid? router) (= router (:router (stock-applications handler))))
                 (stock-source/with-shared-application-snapshot ctx stock-application-source compile-entry)
                 (stock-source/with-snapshot ctx compile-entry))]

@@ -674,7 +674,7 @@
     (when (and (= handler (:origin-fn-id replacement)) (selector? row)
                (< (count prefix) (count site)) (= prefix (subvec site 0 (count prefix)))
                (not-any? some? (map stored [:org-id :type-override-fn-id :required :description
-                                             :terminal :public-name :resolver-fn-id :ref-fn-id :value])))
+                                            :terminal :public-name :resolver-fn-id :ref-fn-id :value])))
       (let [scope (:scope-path stored)
             owner (:fn-id stored)
             field (ids/slot-id (ids/fn-id "core.collections" :get) :default)

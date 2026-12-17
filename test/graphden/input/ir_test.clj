@@ -2329,7 +2329,7 @@
         analysis {:dependencies [{:from [parent maps] :to builder :mode :value}]
                   :scopes {[] {:signature-source {:base-fn-id native :root-entry native-entry :argument-paths {:maps maps}}}
                            [usage] {:signature-source {:generated-list {:operands [:item]} :argument-paths {:item [item]}}
-                                  :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
+                                    :bindings {address {:reference {:mode :value :actual-type :any}}}}}}]
     (is (= [:union :null [:map :any :any]] (#'ir/field-read-type analysis address expected :invoke)))
     (let [record-analysis (assoc-in analysis [:scopes [usage] :bindings address :reference :actual-type]
                                     {:get :any :middleware [:list :any]})

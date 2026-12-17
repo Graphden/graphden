@@ -399,6 +399,8 @@
 
 (def ^:private form-dispatch (ids/fn-id "web.crud" :_create-entity-data-or-error))
 (def ^:private form-attempt (ids/fn-id "web.crud" :_create-entity-data-attempt))
+
+
 (def ^:private form-parsers
   (into #{} (map #(ids/fn-id "web.crud" %))
         [:parse-fn-from-form :parse-ns-from-form :parse-slot-from-form :parse-fn-slot-from-form
@@ -417,7 +419,7 @@
                             (routes/reference-reader-index graph form-dispatch row arguments)]
                         (when complete?
                           (into #{} (comp (filter (fn [[origin]] (= (:id writer) (:binding-id origin))))
-                                         (mapcat val))
+                                          (mapcat val))
                                 readers-by-origin))))
             readers (observe {})]
         (when (and (seq readers) (= readers (observe (supplied (Object.))) (observe (supplied nil))))
@@ -439,9 +441,9 @@
                (not (:value-present original)))
       (let [[scope target] (scoped/replay-address list-uses [path [field]])]
         [local-parser {:id (migration/derived-id :archived-form-dispatch-input form-dispatch scope target)
-                 :fn-id form-dispatch :scope-path scope :target-path target
-                 :expression-kind "projection" :value-present false
-                 :projection-scope-path [] :projection-path [form-port]}]))))
+                       :fn-id form-dispatch :scope-path scope :target-path target
+                       :expression-kind "projection" :value-present false
+                       :projection-scope-path [] :projection-path [form-port]}]))))
 
 
 (defn- install-dispatch
@@ -467,8 +469,8 @@
                    (empty? (:branch-merge source)))
           (let [current (graph latest)
                 [edge & others] (filter #(and (= (ids/fn-id "web.crud" :_create-form-data) (:ref-fn-id %))
-                                               (= "form-data" (get-in current [:slot-map (:slot-id %) :name])))
-                                         (get-in current [:bindings-by-fn form-dispatch]))
+                                              (= "form-data" (get-in current [:slot-map (:slot-id %) :name])))
+                                        (get-in current [:bindings-by-fn form-dispatch]))
                 stamp (ordinary/archived-writer-stamp
                         {:branch (:id branch) :writers (group-by :binding-id (:binding-version source))
                          :functions (group-by :fn-id (:fn-version source))}

@@ -20,8 +20,9 @@
                              :expression-kind "projection" :projection-path [request] :projection-scope-path []}) paths)
         bindings (into {} (map (juxt :id identity)) projections)
         profiles (into {} (for [prefix prefixes]
-                            [prefix {:rows (mapv (fn [path] {:id (random-uuid) :ref-fn-id callback/selector-id
-                                                             :scope-path (into prefix path) :target-path [target]}) paths)}]))
+                            [prefix {:rows (mapv (fn [path]
+                                                   {:id (random-uuid) :ref-fn-id callback/selector-id
+                                                    :scope-path (into prefix path) :target-path [target]}) paths)}]))
         forwarded (into {} (for [{:keys [rows]} (vals profiles) [row projection] (map vector rows projections)]
                              [(:id row) (:id projection)]))
         check #(#'program/covered-projections %1 profiles %2 (set (keys forwarded)))

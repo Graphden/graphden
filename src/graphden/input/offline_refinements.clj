@@ -14,6 +14,8 @@
 
 
 (def ^:private template (ids/fn-id "core.refinements" :_refinement-narrow))
+
+
 (def ^:private results
   {(ids/fn-id "core.refinements" :ensure-non-empty-text) [:refine :text [:not= ""]]
    (ids/fn-id "core.refinements" :ensure-positive-int) [:refine :int [:> 0]]})
@@ -28,10 +30,10 @@
                     (into #{} (comp (filter #(= (:id writer) (:binding-id (key %)))) (mapcat val)) readers-by-origin))))
         sites (trace {})]
     (when (and (= (if (or (= owner (:fn-id writer))
-                           (and (= [(:fn-id writer)] (get-in graph [:fn-map owner :parent-ids]))
-                                (empty? (get-in idx [:bindings owner]))))
-                     #{:value} #{})
-                   (set (keys markers)))
+                          (and (= [(:fn-id writer)] (get-in graph [:fn-map owner :parent-ids]))
+                               (empty? (get-in idx [:bindings owner]))))
+                    #{:value} #{})
+                  (set (keys markers)))
                (seq profiles) (seq sites)
                (every? #(= sites (trace (second %))) profiles)
                (every? #(and (seq (:uses %)) (empty? (:callbacks %))

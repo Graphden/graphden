@@ -118,7 +118,7 @@
                         admission {:source-fingerprint (migration/fingerprint original)
                                    :package-names ["core" "app-base"] :branch-id branch :owner-ids owners}
                         fresh (assoc admission :include-generated-owners? true
-                                               :owner-ids (into #{} (map :id) (:fn original)))
+                                     :owner-ids (into #{} (map :id) (:fn original)))
                         receipt (stock-catalog/installation-receipt (offline/decode (offline/encode artifact)) admission)
                         boot {:receipt (offline/decode (offline/encode receipt))
                               :expected-digest (stock-catalog/installation-digest receipt)

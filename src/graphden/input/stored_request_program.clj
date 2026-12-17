@@ -17,6 +17,7 @@
 (def ^:private extractor-parent (ids/fn-id "web.crud" :extract-entity-params))
 (def ^:private return-type {:type-str :any :id-str :any :entity-type [:union :keyword :null]})
 
+
 (def ^:private routes
   {(ids/fn-id "app.routes" :entity-create) [(ids/fn-id "web.crud" :create-entity-handler) 20]
    (ids/fn-id "app.routes" :entity-update) [(ids/fn-id "web.crud" :update-entity-handler) 58]
@@ -86,10 +87,10 @@
                receipt (empty? extras) member (empty? other-fields) (= "arg" (:name (fields arg)))
                (contains? bindings entry) (seq references))
       (let [by-site (group-by (fn [{:keys [scope-path]}]
-                               (some (fn [size]
-                                       (when (references (nth scope-path (dec size))) (subvec scope-path 0 size)))
-                                     (range 1 (inc (count scope-path)))))
-                             (filter #(= handler (:fn-id %)) (vals bindings)))
+                                (some (fn [size]
+                                        (when (references (nth scope-path (dec size))) (subvec scope-path 0 size)))
+                                      (range 1 (inc (count scope-path)))))
+                              (filter #(= handler (:fn-id %)) (vals bindings)))
             profiles (into {} (map (fn [[prefix rows]] [prefix (selector-profile ctx handler receipt prefix arg rows)]))
                            (dissoc by-site nil))]
         (when (and (= occurrences (count profiles)) (= references (into #{} (map peek) (keys profiles)))

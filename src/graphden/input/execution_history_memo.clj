@@ -9,6 +9,8 @@
 (def ^:private history (ids/fn-id "app.editor" :_partial-exec-hist-rows))
 (def ^:private call (ids/fn-id "core.system" :call))
 (def ^:private assoc-id (ids/fn-id "core.collections" :assoc))
+
+
 (def ^:private read-effects
   #{(ids/fn-id "app.execution" :resolve-fn-version-id)
     (ids/fn-id "app.execution" :viewer-path-trace)

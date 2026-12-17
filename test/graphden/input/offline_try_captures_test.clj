@@ -16,7 +16,7 @@
     (is (#'captures/unchanged? writer stamp row [version]))
     (testing "a literal nil, a type policy, or altered history must retain its diagnostic"
       (is (not (#'captures/unchanged? (assoc writer :value-present true) stamp
-                                     (assoc row :value-present true) [version])))
+                                      (assoc row :value-present true) [version])))
       (is (not (#'captures/unchanged? writer stamp (assoc row :required false) [version])))
       (is (not (#'captures/unchanged? writer stamp row [(assoc version :id (random-uuid))])))
       (is (not (#'captures/unchanged? writer stamp row [version version]))))))

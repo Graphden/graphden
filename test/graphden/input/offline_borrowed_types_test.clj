@@ -50,7 +50,7 @@
         child {:id owner :parent-ids [record-id]}
         stamp (fn [id-key revision row]
                 (assoc row id-key (:id row) :id (random-uuid) :branch-id branch
-                           :change-id (random-uuid) :change-revision revision))
+                       :change-id (random-uuid) :change-revision revision))
         record-version (stamp :fn-id 3 record)
         member-version (stamp :fn-slot-id 3 member)
         source {:branch [{:id branch}]
@@ -183,11 +183,12 @@
         inner [(random-uuid) (random-uuid)]
         field (random-uuid)
         paths (mapv (fn [id] [[outer edge id] [field]]) inner)
-        found (into {} (map (fn [id] [id {:implicit #{field}
-                                         :public #{{:source field :address [[id] [field]]}}}])) inner)
+        found (into {} (map (fn [id]
+                              [id {:implicit #{field}
+                                   :public #{{:source field :address [[id] [field]]}}}])) inner)
         stamp {:id (random-uuid) :branch-id (random-uuid) :change-id (random-uuid) :change-revision 8}
         {:keys [additions]} (scoped/shared-writer found {} {:id writer :fn-id owner}
-                                                 {:paths paths} (ids/primitive-fn-id :uuid) 0 [stamp])
+                                                  {:paths paths} (ids/primitive-fn-id :uuid) 0 [stamp])
         retained (migration/derived-id :lexical-read writer [outer edge (first inner)] [field])]
     (is (= [[retained [outer edge] [field]]] (mapv (juxt :id :scope-path :target-path) (:input-binding additions))))
     (is (= [[retained (:branch-id stamp) (:change-id stamp) (:change-revision stamp)]]
@@ -251,7 +252,7 @@
         check #(#'borrowed/nullable-list-proof %1 %2 {id writer} generated)]
     (is (= {:physical (ids/primitive-fn-id :any) :type [:union :null [:list :any]]} (check context domains)))
     (let [with-rows #(#'borrowed/nullable-list-proof context domains {id writer}
-                      (assoc-in generated [:additions :input-binding] %))
+                                                     (assoc-in generated [:additions :input-binding] %))
           consumers (get-in generated [:additions :input-binding])]
       (is (= (check context domains) (with-rows (conj consumers argument))))
       (is (nil? (with-rows [argument])))

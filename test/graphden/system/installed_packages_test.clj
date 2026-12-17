@@ -29,8 +29,8 @@
                     sync/register-base-fns-from-packages! unexpected
                     sync/sync-fn-entities-from-packages! unexpected
                     sync/prepare-base-fns-from-packages! (fn [packages]
-                                                          (swap! calls conj packages)
-                                                          {:base-fns {}})]
+                                                           (swap! calls conj packages)
+                                                           {:base-fns {}})]
         (doseq [invalid [(dissoc config :stock-digest)
                          (dissoc config :stock-receipt)
                          (assoc config :stock-digest "wrong")
@@ -58,7 +58,7 @@
   (let [[root child missing foreign input result] (repeatedly 6 random-uuid)
         row {:name "transform" :input-type-fn-id input :return-type-fn-id result}
         catalog {:fn [(assoc row :id root) (assoc row :id child :parent-ids [root])
-                       (assoc row :id missing) (assoc row :id foreign)]}
+                      (assoc row :id missing) (assoc row :id foreign)]}
         base (with-meta {:transform identity} {::owned/native-signatures {root {} child {} foreign {}}})]
     (with-redefs [owned/owned-impl? (fn [id impl] (and (not= foreign id) (identical? impl identity)))]
       (let [result (#'packages/installed-inputs base catalog)]

@@ -26,7 +26,7 @@
     (is (= {:value nil} (:input-default member)))
     (is (= [a b c] (:scope-path (first rows))))
     (is (thrown? clojure.lang.ExceptionInfo
-                 (#'commands/editor-input (assoc-in index [:members parent 0 :id] (random-uuid)) sites)))))
+          (#'commands/editor-input (assoc-in index [:members parent 0 :id] (random-uuid)) sites)))))
 
 
 (deftest command-application-keeps-the-seven-parser-limit

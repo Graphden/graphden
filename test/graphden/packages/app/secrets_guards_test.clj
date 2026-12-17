@@ -50,7 +50,7 @@
 (deftest delete-rejects-a-malformed-id-before-reading-the-row
   (let [lookups (atom [])
         response (with-redefs [entities/get-entity
-                                (fn [entity id _] (swap! lookups conj [entity id]) nil)]
+                               (fn [entity id _] (swap! lookups conj [entity id]) nil)]
                    (ga/exec-handler :delete-secret-handler
                                     {:request-method :delete :uri "/api/secrets/invalid-id"
                                      :path-params {:fn-id "invalid-id"} :headers {}}))]

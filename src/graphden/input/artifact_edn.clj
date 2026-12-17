@@ -29,7 +29,8 @@
   "Stream the rows of an artifact or receipt without a second copy of the
    graph. The caller owns the writer. Scalar escaping uses the EDN printer."
   [^Writer writer value]
-  (letfn [(items! [open close values]
+  (letfn [(items!
+            [open close values]
             (.write writer ^String open)
             (loop [xs (seq values)]
               (when xs
@@ -37,7 +38,8 @@
                 (when (next xs) (.write writer " "))
                 (recur (next xs))))
             (.write writer ^String close))
-          (emit! [v]
+          (emit!
+            [v]
             (cond
               (map? v) (items! "{" "}" (mapcat identity v))
               (vector? v) (items! "[" "]" v)

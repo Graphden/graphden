@@ -9,7 +9,7 @@
 
 (deftest materialization-list-needs-the-declaration-and-both-inheritors
   (let [[owner :as ids] (mapv #(ids/fn-id "app.registry" %)
-                               [:package-version-materialized? :_inst-i-materialized? :_upd-materialized?])
+                              [:package-version-materialized? :_inst-i-materialized? :_upd-materialized?])
         field (ids/slot-id owner :fns)
         types (zipmap (repeatedly 3 random-uuid) ids)
         plan {:mapping {:input-types types}
@@ -24,7 +24,7 @@
 
 (deftest partial-archives-retain-their-diagnostics
   (let [plan {:exceptions (mapv #(hash-map :code :rename-projection-required :entity :fn
-                                          :id (ids/fn-id "app.registry" %))
+                                           :id (ids/fn-id "app.registry" %))
                                 [:export-namespace :missing-package-dependencies :package-version-materialized?])}]
     (is (= plan (export/replay-panel {} plan {} identity {})))
     (is (= plan (dependencies/verify-input {} plan {} identity {})))

@@ -1,4 +1,4 @@
-(ns ^:integration ^#:clj-kondo{:config (quote {:lint-as #:graphden.input.storage-test{with-storage clojure.core/let}})} graphden.input.storage-test
+(ns ^:integration ^{:clj-kondo/config (quote {:lint-as {graphden.input.storage-test/with-storage clojure.core/let}})} graphden.input.storage-test
   "Real PostgreSQL checks of offline v2 storage, using the normal decorators."
   (:require
     [clojure.edn :as edn]
@@ -1290,9 +1290,10 @@
                     (trusted-native (record-ids/fn-id collection :list) :list {:items [:list :any]} [:list :any]
                                     (fn [args _] (vec (runtime/resolve-arg args :items))))
                     (trusted-native (record-ids/fn-id collection :assoc) :assoc {:map :any :key :any :value :any} :any
-                                    (fn [args _] (assoc (runtime/resolve-arg args :map)
-                                                       (runtime/resolve-arg args :key)
-                                                       (runtime/resolve-arg args :value)))))
+                                    (fn [args _]
+                                      (assoc (runtime/resolve-arg args :map)
+                                             (runtime/resolve-arg args :key)
+                                             (runtime/resolve-arg args :value)))))
           ctx #(exec-context/create-context {:storage storage :base-fns natives})
           cases [{} {:method nil} {:method "GET"} {:method :post}]]
       (tx/in-transaction storage

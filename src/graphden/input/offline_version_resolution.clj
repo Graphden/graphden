@@ -100,7 +100,7 @@
                (not-any? original [:org-id :value :ref-fn-id :resolver-fn-id :required :description
                                    :terminal :type-override-fn-id :list-append :list-closed]))
       (when-let [readers (phase-readers history (:change-revision stamp)
-                                       #(set (:readers (routes/supplied-reader-ownership % resolve-one name))))]
+                                        #(set (:readers (routes/supplied-reader-ownership % resolve-one name))))]
         (when (every? #(and (= slot-id (:slot-id %)) (seq (:uses %)) (empty? (:callbacks %))) readers)
           {:owner mapper :writer id :stamp stamp :name (clojure.core/name name)
            :member {:id (ids/fn-slot-id declaration slot-id) :fn-id declaration :slot-id slot-id}
@@ -146,7 +146,7 @@
                                (and (every? #(= (:id edge) (first (:uses %))) (readers name))
                                     (= (set (map (juxt :scope-path :target-path) reads))
                                        (into #{} (map (fn [{:keys [uses slot-id]}]
-                                                       (scoped/replay-address (:uses data) [(subvec uses 1) [slot-id]])))
+                                                        (scoped/replay-address (:uses data) [(subvec uses 1) [slot-id]])))
                                              (readers name))))) aliases)
                      (every? #(and (uuid? (descriptor-field index resolver %))
                                    (= (:id edge) (first (:uses (first (readers %)))))) fields))
@@ -169,9 +169,9 @@
         stamp (writer-stamp data edge)]
     (when (and prefixed stamp (uuid? field) (uuid? (:ref-fn-id edge)))
       (when-let [readers (phase-readers history (:change-revision stamp)
-                                       #(when (= #{:identities :branch-chain}
-                                                 (:accepted (surface/surface-names owner %)))
-                                          (set (:readers (routes/supplied-reader-ownership % owner :branch-chain)))))]
+                                        #(when (= #{:identities :branch-chain}
+                                                  (:accepted (surface/surface-names owner %)))
+                                           (set (:readers (routes/supplied-reader-ownership % owner :branch-chain)))))]
         (when-let [{path :uses callbacks :callbacks :as reader}
                    (unique (remove #(= (:id prefixed) (first (:uses %))) readers))]
           (when (and (= (:id edge) (first path)) (empty? callbacks))

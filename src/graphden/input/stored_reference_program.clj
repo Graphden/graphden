@@ -25,9 +25,13 @@
 (def ^:private domain [:map :any :any])
 (def ^:private callback-type [:fn {:arg [:map :any :any]} :numeric :any :unknown])
 (def ^:private pg-query (ids/fn-id "storage.pg" :pg-query))
+
+
 (def ^:private reference-reads
   {pg-query [:hsql]
    (ids/fn-id "storage.pg" :storage-query-identities) [:entity-type :where]})
+
+
 (def ^:private other-read-native-ids
   #{(ids/fn-id "storage.pg" :decode-row) (ids/fn-id "storage.branches" :current-branch-id)})
 
@@ -104,9 +108,9 @@
                  (not-any? #(= total (:resolver-fn-id %)) (vals bindings))
                  (every? #(= "ref" (:expression-kind (bindings %))) refs)) :non-value-use {})
     (check! (not-any? (fn [row]
-                         (and (not (removed (:id row)))
-                              (or (some refs (:projection-scope-path row)) (some refs (:scope-path row)))))
-                       (vals bindings)) :crossing-projection {})
+                        (and (not (removed (:id row)))
+                             (or (some refs (:projection-scope-path row)) (some refs (:scope-path row)))))
+                      (vals bindings)) :crossing-projection {})
     {:receipt receipt :groups groups :via via :source source :arg arg :removed removed
      :parsed (random-uuid) :value (random-uuid) :holder (random-uuid) :body-edge (random-uuid)}))
 
@@ -126,7 +130,7 @@
                                         (= [arg] (callback-map/forwarding-source (bindings (callback-storage/operand-id id :envelope)))))
                                    (callback-map/original-capture? r)) :unproved-local {:id id :path scope-path})
                          [id (migration/derived-id (if selector? :callback-envelope-lookup
-                                                      :callback-envelope-original-read)
+                                                       :callback-envelope-original-read)
                                                    handler (relative scope-path) target-path)])))
         rewrites (into ids (map (fn [[id [s port]]] [id (callback-storage/operand-id (ids s) port)])) operand->port)
         claims (into {} (keep (fn [[k v]] (when-let [new (ids k)] [new v]))) forwarded)
@@ -172,11 +176,11 @@
                  (add-input child-in [(slot value "value" numeric) parsed-slot])
                  (assoc-in [:fns fn-type] {:id fn-type :parent-ids [] :constraint callback-type})
                  (assoc-in [:fns holder] {:id holder :name "prepared-total-holder" :parent-ids []
-                                           :input-type-fn-id holder-in :return-type-fn-id numeric})
+                                          :input-type-fn-id holder-in :return-type-fn-id numeric})
                  (assoc-in [:fns handler] {:id handler :name "prepared-total-reader" :parent-ids []
-                                            :input-type-fn-id child-in :return-type-fn-id numeric
-                                            :lambda-params (:lambda-params (fns handler))
-                                            :constraint (callback-map/declaration edge holder carrier (set (keys rows)) claims)})
+                                           :input-type-fn-id child-in :return-type-fn-id numeric
+                                           :lambda-params (:lambda-params (fns handler))
+                                           :constraint (callback-map/declaration edge holder carrier (set (keys rows)) claims)})
                  (assoc :bindings
                         (assoc (group-by :fn-id (vals bindings))
                                holder [{:id edge :fn-id holder :scope-path [] :target-path [handler-field]
@@ -217,8 +221,9 @@
         (assoc-in trusted [id :impl]
                   (fn [thunks {::keys [read-memo] :as runtime}]
                     (if (and read-memo (identical? (:storage runtime) (:storage read-memo)))
-                      (let [args (into {} (keep (fn [port] (when (contains? thunks port)
-                                                            [port (executor/resolve-arg thunks port)]))) ports)
+                      (let [args (into {} (keep (fn [port]
+                                                  (when (contains? thunks port)
+                                                    [port (executor/resolve-arg thunks port)]))) ports)
                             fixed (into thunks (map (fn [[port value]] [port (executor/thunk (constantly value))])) args)
                             results (:results read-memo)
                             key [id args]]
@@ -246,7 +251,7 @@
                      :expression-kind "projection" :value-present false :projection-path [src]
                      :projection-scope-path path})
         claims (callback-map/declaration edge owner carrier (into (set/difference locals removed) (map :id) projected)
-                               (apply dissoc forwarded removed))
+                                         (apply dissoc forwarded removed))
         kept (remove #(or (removed (:id %)) (= total (:fn-id %))) (vals bindings))]
     (-> ctx
         (add-input combined [(fields arg) (slot parsed "parsed" any-id)])
@@ -279,7 +284,7 @@
                            (vals (:scopes analysis)))
         implementation (fn [thunks runtime]
                          (let [runtime (cond-> runtime read-only?
-                                         (assoc ::read-memo {:storage (:storage runtime) :results (volatile! {})}))]
+                                               (assoc ::read-memo {:storage (:storage runtime) :results (volatile! {})}))]
                            (invoke (input/record-view (update-vals thunks input/field-cell)) runtime)))]
     (check! (and (= :checked (:status analysis)) (= :numeric (:return signature))
                  (= {:arg domain :parsed :any} (:inputs stats))

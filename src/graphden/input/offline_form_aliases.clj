@@ -193,9 +193,9 @@
         type (ids/primitive-fn-id :any)
         legacy (get-in target [:fields slot-id])
         [input-alias & duplicates] (keep (fn [{:keys [slot-id]}]
-                                     (let [member (get-in target [:fields slot-id])]
-                                       (when (= (:id legacy) (:source-slot-id member)) member)))
-                                   (get-in target [:members input]))
+                                           (let [member (get-in target [:fields slot-id])]
+                                             (when (= (:id legacy) (:source-slot-id member)) member)))
+                                         (get-in target [:members input]))
         original (get-in target [:by-id id])]
     (if (and original input-alias (empty? duplicates) (false? (:required input-alias)) (= type type-override-fn-id (:type-fn-id input-alias) (:type-fn-id legacy))
              (not= (:name input-alias) (:name legacy))

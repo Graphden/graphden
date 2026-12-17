@@ -937,9 +937,9 @@
                                              :bindings (:binding source) :list-items (:binding-list-item source)})
                      :namespace-paths (ns-path/path-map (:ns source)))
         descendant-ids (reduce (fn [found {:keys [id]}]
-                              (reduce #(update %1 %2 (fnil conj []) id)
-                                      found (filter owners (lookups/inheritance-chain* id graph))))
-                            {} (:fn source))
+                                 (reduce #(update %1 %2 (fnil conj []) id)
+                                         found (filter owners (lookups/inheritance-chain* id graph))))
+                               {} (:fn source))
         fn-versions (group-by :fn-id (:fn-version source))]
     {:graph graph :root (:id root) :descendants descendant-ids :fn-versions fn-versions
      :declarations (into {} (map (juxt :fn-id identity)) declarations)
@@ -1037,13 +1037,13 @@
         versions (group-by :input-binding-id (filter #(fields (:input-binding-id %)) (get-in plan [:additions :input-binding-version])))
         local-shape (juxt :fn-id :scope-path :target-path :expression-kind :ref-fn-id :value-present)
         local-installed (into #{} (keep (fn [{:keys [id ref-fn-id] :as row}]
-                                    (when-let [field (fields id)]
-                                      (let [[version & later] (versions id)]
-                                        (when (and (uuid? ref-fn-id) version (empty? later) (nil? (:deleted-at version))
-                                                   (= id (get origins [[action-response []] [field]]))
-                                                   (= [action-response [] [field] "ref" ref-fn-id false]
-                                                      (local-shape row) (local-shape version)))
-                                          id))))) rows)]
+                                          (when-let [field (fields id)]
+                                            (let [[version & later] (versions id)]
+                                              (when (and (uuid? ref-fn-id) version (empty? later) (nil? (:deleted-at version))
+                                                         (= id (get origins [[action-response []] [field]]))
+                                                         (= [action-response [] [field] "ref" ref-fn-id false]
+                                                            (local-shape row) (local-shape version)))
+                                                id))))) rows)]
     (update plan :exceptions
             #(filterv (fn [{:keys [id code]}] (not (and (= :cross-reference-input code) (local-installed id)))) %))))
 
@@ -1201,10 +1201,10 @@
         (with-schema
           (fn []
             (let [local-installed (reduce (fn [result {:keys [id] :as row}]
-                                      (if-let [scopes (paths id)]
-                                        (install-root-record ctx result row scopes (emitted id))
-                                        result))
-                                    annotated (sort-by :id candidates))
+                                            (if-let [scopes (paths id)]
+                                              (install-root-record ctx result row scopes (emitted id))
+                                              result))
+                                          annotated (sort-by :id candidates))
                   json-plan (if-let [stamps (when-not (installed-json-request? local-installed)
                                               (published-owner-stamps ctx json-parser))]
                               (if-let [claims (json-request-claims ctx)]

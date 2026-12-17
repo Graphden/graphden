@@ -224,7 +224,7 @@
           (let [[_ _ target original-edge] edge
                 [prefix] (scoped/replay-address list-uses [(conj (subvec uses 1) original-edge) []])
                 [field & others] (filter #(= (name parameter)
-                                            (or (get-in graph [:slot-map % :name]) (:name (stored-fields %))))
+                                             (or (get-in graph [:slot-map % :name]) (:name (stored-fields %))))
                                          (slots-at context target))
                 source [prefix [field]]]
             (when (and field (empty? others) (= original-edge (peek prefix))
@@ -1062,8 +1062,9 @@
               #(let [[after] (reduce
                                (fn [[current context :as state] row]
                                  (let [accepted (candidate @context row)]
-                                   (if (some (fn [r] (= (:id r) (migration/derived-id :closed-query (:fn-id r)
-                                                                                     (:scope-path r) (first (:target-path r)))))
+                                   (if (some (fn [r]
+                                               (= (:id r) (migration/derived-id :closed-query (:fn-id r)
+                                                                                (:scope-path r) (first (:target-path r)))))
                                              (:rows accepted))
                                      (let [updated (install current @context accepted)]
                                        [updated (delay (view updated))])
@@ -1311,8 +1312,8 @@
   (let [relays (filter callback-map/branch-reader? (get-in plan [:additions :input-binding]))]
     (if (seq relays)
       (let [{:keys [rows] :as context} (assoc (route-context source plan (original-branch source))
-                                             :original-callbacks (group-by :ref-fn-id (concat (:binding source) (:binding-list-item source)))
-                                             :input-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
+                                              :original-callbacks (group-by :ref-fn-id (concat (:binding source) (:binding-list-item source)))
+                                              :input-versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version])))
             targets (into #{} (map :target-path) relays)
             ids (into #{} (map :id) relays)
             claims
@@ -1559,7 +1560,7 @@
 (defn- identical-inherited-projection
   [context known? stamp {:keys [fn-id target-path scope-path projection-scope-path projection-path] :as row}]
   (let [[[prefix inherited] & others] (remove (comp #{(:id row)} :id second)
-                                               (local-writers context fn-id [scope-path target-path]))
+                                              (local-writers context fn-id [scope-path target-path]))
         version (stamp (:id row))]
     (and (empty? others) (seq prefix) (= projection-scope-path prefix)
          (not (known? (:id inherited))) (not (callback-map/original-capture? inherited))
@@ -1746,7 +1747,7 @@
             scope-of #(get-in targets [% :scope])
             move (fn [id-key row] (if-let [scope (scope-of (id-key row))] (assoc row :scope-path scope) row))
             declaration-row (fn [id-key items]
-                      (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
+                              (mapv #(if (nullaries (id-key %)) (assoc % :lambda-params []) %) items))]
         (-> plan
             (update :exceptions #(filterv (fn [{:keys [code id]}]
                                             (not (and (= :cross-reference-input code) (targets id)))) %))
@@ -1781,7 +1782,7 @@
         (when (and (= 2 (count direct)) (= 3 (count queries))
                    (not (protected address)) (every? (partial matching-selection? first-read) direct)
                    (every? #(= :request (callback-map/query-reader (:stored-fields context)
-                                                                 (get-in context [:rows (second (first (:steps %)))]))) queries))
+                                                                   (get-in context [:rows (second (first (:steps %)))]))) queries))
           (when-let [parts (split-forwarded-selection context owner envelope protected queries true)]
             (update parts :rows into (ordered-lookup owner envelope address (:keys first-read) (:fallback first-read))))))
 
@@ -1835,7 +1836,7 @@
                 regular (remove #(preview-default context writer owner field %) (:remaining prepared))
                 titles (map #(preview-selection owner field (:address %) (:keys %) (:fallback %) (:projection %)) (:titles prepared))
                 dictionary (forwarded-dictionary-projections context writer owner field regular
-                                                            (partial preview-group context owner field))
+                                                             (partial preview-group context owner field))
                 fixed (fixed-projections context writer owner regular)]
             (when (and (seq absent) (every? #(= 1 (count %)) (vals absent))
                        (= (count absent) (count reads)) (every? (partial read-existed? context (:change-revision stamp)) reads)

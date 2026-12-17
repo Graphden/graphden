@@ -88,5 +88,5 @@
                        (zipmap candidates (repeat nil)) (rseq cuts))
             ids (set (map :id (keys verified)))]
         (update plan :exceptions #(filterv (fn [{:keys [code id]}]
-                                              (not (and (= code :cross-reference-input) (ids id)))) %)))
+                                             (not (and (= code :cross-reference-input) (ids id)))) %)))
       plan)))

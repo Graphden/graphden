@@ -14,10 +14,14 @@
 (def ^:private results (app-test :_tests-results))
 (def ^:private discover (app-test :_tests-discover))
 (def ^:private execute (app-test :_tests-execute-selected))
+
+
 (def ^:private request-fields
   {(app-test :_tests-run-fn-ids) :fn-ids
    (app-test :_tests-run-timeout-ms) :timeout-ms
    (app-test :_tests-run-platform?) :platform?})
+
+
 (def ^:private indirect
   #{(ids/fn-id "core.system" :call) (ids/fn-id "core.system" :invoke)})
 
@@ -60,6 +64,6 @@
                                       (when (= [:invoke results] [op target-id]) scope))) calls)]
           (when (and (= (count fields) (count inputs) (count request-fields)) (next copies))
             (let [programs (mapv #(scoped/program analysis plan % (set (vals inputs)) creators
-                                                 (partial approved? analysis plan)) copies)]
+                                                  (partial approved? analysis plan)) copies)]
               (when (and (every? some? programs) (apply = programs))
                 (zipmap copies (repeat (:fn-ids inputs)))))))))))

@@ -392,8 +392,8 @@
                          :namespace-paths (ns-path/path-map (:ns source)))
             owners (set (map :fn-id candidates))
             descendant-ids (reduce (fn [r {:keys [id]}]
-                                  (reduce #(update %1 %2 (fnil conj []) id)
-                                          r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn source))
+                                     (reduce #(update %1 %2 (fnil conj []) id)
+                                             r (filter owners (lookups/inheritance-chain* id graph)))) {} (:fn source))
             list-rows (into {} (map (juxt :id identity)) (get-in lists [:additions :input-binding]))
             ctx {:graph graph :descendants descendant-ids :list-fields list-fields :list-rows list-rows :scalars scalars
                  :nested-fields nested-fields

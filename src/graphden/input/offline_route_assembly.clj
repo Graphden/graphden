@@ -24,6 +24,7 @@
 (def ^:private app-handler (ids/fn-id "app.server" :_app-ring-response))
 (def ^:private ring-response (ids/fn-id "web.ring-adapter" :router-ring-response))
 
+
 (def ^:private published-mounts
   (let [fall-through (ids/fn-id "web.reitit" :router-or-nil)]
     [[app-router app-mounts error-router]
@@ -211,7 +212,7 @@
         (let [candidate (reduce (fn [plan {:keys [member stamp] input-alias :alias}]
                                   (let [version (when member
                                                   (assoc (merge (select-keys stamp [:branch-id :change-id :change-revision
-                                                                                   :created-at :author-id :author-label]) member)
+                                                                                    :created-at :author-id :author-label]) member)
                                                          :fn-slot-id (:id member)
                                                          :id (migration/derived-id :router-default-member-version (:id member) (:id stamp))))]
                                     (cond-> plan
@@ -287,7 +288,7 @@
                 (if (= [:input-field true [[local-router []] [field]]]
                        ((juxt :kind :whole-bindable? :address) public))
                   (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
-                                                             (not (and (= :cross-reference-input code) (= writer-id id)))) %))
+                                                            (not (and (= :cross-reference-input code) (= writer-id id)))) %))
                   plan))
               (catch clojure.lang.ExceptionInfo error
                 (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))
@@ -473,10 +474,10 @@
                     (mapv (emitted writer-id) [:fn-id :scope-path :target-path :expression-kind :ref-fn-id])))
           (let [declared (append-member plan target input input-field (:stamp request) :archived-request-member-version)
                 connected (positional/install-projections declared target (mapv (partial row ring-response input-field)
-                                                                               (sort-by :uses (:readers request)))
-                                                           [(:stamp request)])
+                                                                                (sort-by :uses (:readers request)))
+                                                          [(:stamp request)])
                 candidate (positional/install-projections connected target [(row app-handler (:field handler) (:reader handler))]
-                                                           [(:stamp handler)])]
+                                                          [(:stamp handler)])]
             (if (and (not= declared plan) (not= connected declared) (not= candidate connected))
               (try
                 (let [region (-> (context-index (migration/target-snapshot source candidate))
@@ -488,7 +489,7 @@
                            (= [:input-field true [[app-handler []] [(:field handler)]]] (read-port :func))
                            (not (contains? public [:m :func])))
                     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]
-                                                               (not (and (= :cross-reference-input code) (= writer-id id)))) %))
+                                                              (not (and (= :cross-reference-input code) (= writer-id id)))) %))
                     plan))
                 (catch clojure.lang.ExceptionInfo error
                   (if (contains? #{"input" "types" "compile"} (some-> error ex-data :type namespace))

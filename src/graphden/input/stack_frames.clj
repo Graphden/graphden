@@ -58,7 +58,7 @@
          (= [:literal :stack] ((juxt :op :value) (expressions (argument stack :get :key))))
          (domain/native? analysis scopes head (collection :first) '{:coll [:union :null [:list a]]} '[:union :null a] #{})
          (every? #(domain/native? analysis scopes % (collection :get)
-                                 '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
+                                  '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any #{})
                  [getter stack])
          (some (fn [[scope {:keys [base-fn-id]}]]
                  (when (and (= (collection :cons) base-fn-id) (inside? step scope))

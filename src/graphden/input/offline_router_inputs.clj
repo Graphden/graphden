@@ -26,6 +26,8 @@
 (def ^:private fixture (ids/fn-id "web.tests" :_wt-r404-router))
 (def ^:private family (into [router combined application fixture] presets))
 (def ^:private labels [:routes :not-found-response :method-not-allowed-response :error-response])
+
+
 (def ^:private fields
   (mapv ids/slot-id [(web :ring-router) (web :ring-create-default-handler)
                      (web :ring-create-default-handler) router] labels))

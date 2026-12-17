@@ -23,7 +23,7 @@
         version (fn [row] (assoc (merge stamp row) :id (random-uuid) :input-binding-id (:id row)))
         plan {:additions {:input-binding [row reader] :input-binding-version [(version row) (version reader)]}
               :mapping {:binding-origins {[[owner []] [coll]] operand
-                                         [[owner [operand]] [getter-input]] (:id reader)}}}
+                                          [[owner [operand]] [getter-input]] (:id reader)}}}
         claims [{:id operand :child child :stamp stamp}]
         after (#'effects/insert-adapters {} plan claims)
         [retained moved nested] (get-in after [:additions :input-binding])

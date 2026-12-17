@@ -224,4 +224,4 @@
     (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-policy] :rejected) :null)))
     (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-override-fn-id] (random-uuid)) :null)))
     (is (thrown? clojure.lang.ExceptionInfo
-                 ((validator/build (asserted node :null)) nil)))))
+          ((validator/build (asserted node :null)) nil)))))

@@ -36,7 +36,8 @@
         (text-fields? analysis expressions scopes source record)))))
 
 
-(defrecord TextRecord [domain fields list?])
+(defrecord TextRecord
+  [domain fields list?])
 
 
 (defn read-check

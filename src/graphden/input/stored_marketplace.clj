@@ -9,6 +9,8 @@
 
 
 (def ^:private market (partial ids/fn-id "app.marketplace"))
+
+
 (def ^:private catalogs
   (let [signed [(market :marketplace-cards) 2]
         public [(market :storefront-cards) 1]]
@@ -18,6 +20,8 @@
      (market :marketplace-root) signed
      (market :storefront-listing) public
      (market :storefront-body) public}))
+
+
 (def ^:private sequence-id (ids/primitive-fn-id :sequence))
 
 

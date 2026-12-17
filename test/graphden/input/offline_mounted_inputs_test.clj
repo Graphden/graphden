@@ -28,9 +28,9 @@
         child (random-uuid)
         seen (atom [])
         check! (#'mounted/check-on-change
-                 (fn [id frozen]
-                   (swap! seen conj id)
-                   (when (:invalid frozen) (throw (ex-info "Rejected" {})))))
+                (fn [id frozen]
+                  (swap! seen conj id)
+                  (when (:invalid frozen) (throw (ex-info "Rejected" {})))))
         frozen {:snapshot-id (random-uuid) :bindings {child {:value [1]}}}]
     (check! owner frozen)
     (check! owner (assoc frozen :snapshot-id (random-uuid)))

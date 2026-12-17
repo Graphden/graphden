@@ -160,7 +160,7 @@
       (if (seq pending)
         (let [found (into found pending)
               local-dependencies (into #{} (comp (mapcat #(executable-dependencies (fns %) (bindings-by-owner %)))
-                                           (filter fns)) pending)]
+                                                 (filter fns)) pending)]
           (when (> (count found) max-functions) (context/reject! :stored-input-function-limit {}))
           (recur (set/difference local-dependencies found) found))
         found))))

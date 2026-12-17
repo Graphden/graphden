@@ -92,8 +92,8 @@
                       [:external index])))
         entries (sort-by (comp local-address key) (mapcat by-scope local))
         method-entries (into {} (map (fn [at]
-                                [(relative at) (select-keys (scopes at) [:base-fn-id :target-id :argument-paths :root-entry
-                                                                         :record-constructor? :delayed-list?])])) local)]
+                                       [(relative at) (select-keys (scopes at) [:base-fn-id :target-id :argument-paths :root-entry
+                                                                                :record-constructor? :delayed-list?])])) local)]
     (when (and (every? (fn [at]
                          (let [native (scopes at)
                                effects (get-in native [:root-entry :effects])]

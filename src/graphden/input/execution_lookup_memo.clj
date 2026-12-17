@@ -12,10 +12,16 @@
 (def ^:private get-id (ids/fn-id "core.collections" :get))
 (def ^:private zipmap-id (ids/fn-id "core.collections" :zipmap))
 (def ^:private selector-id (ids/fn-id "core.collections" :_callback-envelope-value))
-(def ^:private parsed-ids #{(ids/fn-id "app.execution" :_execute-parsed)
-                           (ids/fn-id "app.mcp" :_mcp-exec-parsed)})
-(def ^:private owners #{(ids/fn-id "app.routes" :api-execute)
-                        (ids/fn-id "app.mcp" :_mcp-exec-validation)})
+
+
+(def ^:private parsed-ids
+  #{(ids/fn-id "app.execution" :_execute-parsed)
+    (ids/fn-id "app.mcp" :_mcp-exec-parsed)})
+
+
+(def ^:private owners
+  #{(ids/fn-id "app.routes" :api-execute)
+    (ids/fn-id "app.mcp" :_mcp-exec-validation)})
 
 
 (defn- native?
@@ -99,7 +105,7 @@
   (let [owner (:fn-id analysis)]
     (if (and (owners owner) (package/known? owner))
       (let [ctx (assoc plan :analysis analysis :selections (or dictionary-selections #{})
-                            :inputs (into #{} (map (juxt :from :source :role :via)) (:input-routes analysis)))
+                       :inputs (into #{} (map (juxt :from :source :role :via)) (:input-routes analysis)))
             resolves (into {} (keep (fn [scope]
                                       (when (native? ctx scope resolve-fn-id #{:parsed} #{:db})
                                         (when-let [receipt (parsed-receipt ctx (argument ctx scope :parsed))]

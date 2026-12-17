@@ -61,8 +61,9 @@
         analysis {:substitution {(variables/type-in-scope root 'a) :text}
                   :scopes {[] {:signature-source (scopes root)
                                :declared-contract {:fields [{:id (first (second address)) :type 'a}]}
-                               :configured-contract {:fields (mapv (fn [arg] {:id (first (second (operand scopes root arg)))
-                                                                              :type :text}) [:a :b])}}}}
+                               :configured-contract {:fields (mapv (fn [arg]
+                                                                     {:id (first (second (operand scopes root arg)))
+                                                                      :type :text}) [:a :b])}}}}
         calls [[root :a first-choice :text :any]
                [first-choice :value by-path :any :any] [first-choice :default second-choice :any :any]
                [second-choice :value by-key :any :any] [second-choice :default fallback optional optional]]

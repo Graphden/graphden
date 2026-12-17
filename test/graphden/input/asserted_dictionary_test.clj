@@ -85,8 +85,8 @@
         narrow [:list :int]
         wide [:list :numeric]
         graph (-> {:root-scope root :scopes {[] {:signature-source assertion
-                                                :configured-contract {:type {:actual variable :expected variable}}
-                                                :signature {:return wide}}}}
+                                                 :configured-contract {:type {:actual variable :expected variable}}
+                                                 :signature {:return wide}}}}
                   (bind-use root actual edge owner target)
                   (assoc-in [:scopes [edge] :signature :return] wide)
                   (assoc-in [:scopes [] :bindings [root actual] :reference :actual-type] wide)

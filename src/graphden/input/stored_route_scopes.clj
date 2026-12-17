@@ -210,7 +210,8 @@
                      seen))
         budget (volatile! 512)
         found (volatile! {})]
-    (letfn [(visit [id path seen]
+    (letfn [(visit
+              [id path seen]
               (when (and (relevant id) (pos? (vswap! budget dec)))
                 (if (or (seen id) (> (count path) 64))
                   (vreset! budget 0)

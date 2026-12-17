@@ -21,4 +21,4 @@
     (is (= {:fn-slot [] :fn-slot-version []} (:additions (#'save/typed-handler plan idx))))
     (doseq [[k v] [[:fn-id (random-uuid)] [:deleted-at (java.util.Date.)] [:slot-id request] [:position 1] [:input-default {:value nil}]]]
       (is (thrown? clojure.lang.ExceptionInfo
-                   (#'save/typed-handler (assoc-in plan [:additions :fn-slot-version 0 k] v) idx))))))
+            (#'save/typed-handler (assoc-in plan [:additions :fn-slot-version 0 k] v) idx))))))

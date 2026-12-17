@@ -2,16 +2,16 @@
   "Restore the version-aware reference readers' captured owner indexes."
   (:require
     [graphden.executor.compile.lookups :as lookups]
-   [graphden.executor.compile.surface :as surface]
-   [graphden.input.compile :as compile]
-   [graphden.input.migration :as migration]
+    [graphden.executor.compile.surface :as surface]
+    [graphden.input.compile :as compile]
+    [graphden.input.migration :as migration]
     [graphden.input.offline-borrowed-types :as borrowed]
     [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-reader-paths :as paths]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.offline-scoped :as scoped]
     [graphden.input.offline-verified-aliases :as verified]
-   [graphden.input.read-view :as view]
+    [graphden.input.read-view :as view]
     [graphden.input.source-env-routes :as routes]
     [graphden.packages.records.ids :as ids]
     [graphden.types.field-receipt :as receipt]))
@@ -38,8 +38,8 @@
   [approved? graph owner writer]
   (let [{:keys [complete? readers-by-origin]} (routes/reference-reader-index graph owner writer {})
         captured (into #{} (comp (filter (fn [[origin]] (= (:id writer) (:binding-id origin))))
-                                   (mapcat val)
-                                   (map #(update % :callbacks (partial mapv (partial written-frame graph)))))
+                                 (mapcat val)
+                                 (map #(update % :callbacks (partial mapv (partial written-frame graph)))))
                        readers-by-origin)]
     (when (and complete? (seq captured) (every? #(approved? graph %) captured))
       captured)))
@@ -83,11 +83,11 @@
         claims (ordinary/inherited-capture-claims source base history (partial readers approved?) writers)]
     (or (when (and (= index-owners (set (map :owner claims))) (every? some? claims))
           (let [domains (into {} (keep (fn [{:keys [member reads]}]
-                                        (let [field (:slot-id member)
-                                              predicates (into #{} (map #(get-in base [:by-id (peek (:scope-path %)) :ref-fn-id])) reads)]
-                                          (when (= 1 (count predicates))
-                                            (when-let [domain (predicate-domain base (first predicates) field)]
-                                              [field domain])))))
+                                         (let [field (:slot-id member)
+                                               predicates (into #{} (map #(get-in base [:by-id (peek (:scope-path %)) :ref-fn-id])) reads)]
+                                           (when (= 1 (count predicates))
+                                             (when-let [domain (predicate-domain base (first predicates) field)]
+                                               [field domain])))))
                               claims)
                 known (some #(existing-owner-member source base %) (keys domains))
                 ids (into (if known #{(:id known)} #{}) (map (comp :id :member)) claims)]
@@ -164,10 +164,10 @@
                              (stable-readers history stamp #(target-readers % callee)))
                   expected (into #{} (map (partial read-address list-uses)) original)
                   existing (into #{} (keep (fn [{:keys [scope-path target-path] :as row}]
-                                            (when (and (= ["projection" [] [field] false]
-                                                          ((juxt :expression-kind :projection-scope-path :projection-path :value-present) row))
-                                                       (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal])))
-                                              [scope-path target-path])))
+                                             (when (and (= ["projection" [] [field] false]
+                                                           ((juxt :expression-kind :projection-scope-path :projection-path :value-present) row))
+                                                        (not-any? some? (map row [:type-override-fn-id :resolver-fn-id :required :terminal])))
+                                               [scope-path target-path])))
                                  (get-in index [:bindings callee]))]
               (if (and (seq original) (= (set (keys reader-rows)) expected existing))
                 (reduce (fn [out address] (update out address (fnil conj []) [prefix [field]]))
@@ -187,8 +187,8 @@
         children (get-in graph [:children-by-fn owner])
         target-field? #(= "target-fn-id" (get-in index [:fields (:slot-id %) :name]))
         [child-member & more] (into [] (comp (map #(get-in index [:fns % :input-type-fn-id]))
-                                           (mapcat #(get-in index [:members %]))
-                                           (filter target-field?)) children)
+                                             (mapcat #(get-in index [:members %]))
+                                             (filter target-field?)) children)
         field (:slot-id child-member)
         original-type (get-in index [:fields where-field :type-fn-id])
         physical (ids/primitive-fn-id :any)]
@@ -255,10 +255,10 @@
                         {:keys [complete? readers-by-origin]} (routes/reference-reader-index graph owner current {})]
                     (when (and (= (:id edge) (:id current)) complete?)
                       (into #{} (comp (filter (fn [[origin]] (= (:id edge) (:binding-id origin))))
-                                     (mapcat val)
-                                     (filter (fn [{:keys [slot-id callbacks]}]
-                                               (and (empty? callbacks) (not= field slot-id)
-                                                    (= "owner-fn-ids" (get-in index [:fields slot-id :name]))))))
+                                      (mapcat val)
+                                      (filter (fn [{:keys [slot-id callbacks]}]
+                                                (and (empty? callbacks) (not= field slot-id)
+                                                     (= "owner-fn-ids" (get-in index [:fields slot-id :name]))))))
                             readers-by-origin))))]
     (when-let [[reader & others] (seq (stable-readers history stamp observe))]
       (when (empty? others)

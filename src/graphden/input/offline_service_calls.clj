@@ -17,8 +17,11 @@
     [graphden.versioning.storage.input :as inputs]))
 
 
-(def ^:private calls {(ids/fn-id "web.service" :service-get) "get"
-                      (ids/fn-id "web.service" :service-post) "post"})
+(def ^:private calls
+  {(ids/fn-id "web.service" :service-get) "get"
+   (ids/fn-id "web.service" :service-post) "post"})
+
+
 (def ^:private listener (ids/fn-id "web.service" :_service-listener-endpoint))
 (def ^:private missing (ids/fn-id "web.service" :_service-missing-id))
 (def ^:private family (conj (set (keys calls)) missing))

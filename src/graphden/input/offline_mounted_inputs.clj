@@ -112,8 +112,8 @@
               (let [a (:analysis (compile/compile-stored frozen id (or (:trusted prepared) trusted)))]
                 (doseq [[callback-id params] callbacks]
                   (prove! (= params (one (for [[[_ via] _ :as address] (keys (:closures a))
-                                                :when (= callback-id (get-in a [:scopes via :bindings address :expression :fn-id]))]
-                                            (get-in a [:closures address :parameters]))))))
+                                               :when (= callback-id (get-in a [:scopes via :bindings address :expression :fn-id]))]
+                                           (get-in a [:closures address :parameters]))))))
                 (when verify-analysis (verify-analysis current (graph cut) uses original id a))
                 (check-labels! owners labels id a)))))))
     (update candidate :exceptions #(filterv (fn [{:keys [code id]}]

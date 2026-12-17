@@ -709,7 +709,7 @@
       (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:bindings graph))
             links (delay (input-view/reference-bindings (request/require-storage ctx) owners))]
         (assoc graph :bindings (filterv (complement ::probe) (:bindings graph))
-                     ::input-links links))
+               ::input-links links))
       graph)))
 
 

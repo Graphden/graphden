@@ -140,9 +140,9 @@
         supplied (paths/slot idx handler "pin-row")
         writer (fn [id field]
                  (dissoc (one (filter #(and (= [field] (:projection-path %))
-                                           (or (= id lookup)
-                                               (some (fn [edge] (= action (get-in idx [:by-id edge :ref-fn-id])))
-                                                     (:scope-path %)))) (get-in idx [:bindings id])))
+                                            (or (= id lookup)
+                                                (some (fn [edge] (= action (get-in idx [:by-id edge :ref-fn-id])))
+                                                      (:scope-path %)))) (get-in idx [:bindings id])))
                          :author-id :author-label))
         inner (writer lookup pin)
         outer (writer handler supplied)

@@ -80,7 +80,7 @@
                               [:value-obligations consumer]))]
     (is (= [expected dictionary] (read-checks obligation)))
     (is (thrown? clojure.lang.ExceptionInfo
-                 (read-checks (assoc obligation :additional-types [[:map :text :int]]))))))
+          (read-checks (assoc obligation :additional-types [[:map :text :int]]))))))
 
 
 (deftest projected-written-record-retains-a-checked-result-through-an-untyped-slot
@@ -118,7 +118,7 @@
         value [identity-scope value-path]
         writer-input [write-scope (second input)]
         abi {:base-fn-id constant :root-entry {:fn-id constant :namespace "core.logic" :name :const
-                                              :args '{:value a} :return 'a :effects #{}}
+                                               :args '{:value a} :return 'a :effects #{}}
              :argument-paths {:value value-path}}
         bound (get-in analysis [:scopes [] :bindings address])
         actual (get-in bound [:reference :actual-type])
@@ -137,4 +137,4 @@
     (is (recognized? projected))
     (is (not (recognized? (assoc-in projected [:scopes identity-scope :root-entry :effects] #{:network}))))
     (is (not (recognized? (assoc-in projected [:analysis :scopes [edge] :bindings value :reference :actual-type]
-                                   expected))))))
+                                    expected))))))

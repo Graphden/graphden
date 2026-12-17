@@ -19,8 +19,12 @@
 (def ^:private preview (app :preview-inheritance))
 (def ^:private keyword-map-id (ids/fn-id "core.refinements" :keyword-map))
 (def ^:private nullable-map-id (ids/fn-id "core.refinements" :nullable-keyword-map))
+
+
 (def ^:private presenters
   (mapv app [:_inheritance-present-single :_inheritance-present-result]))
+
+
 (def ^:private nullable-returns
   (into (set presenters) (map app)
         [:_inheritance-present-descriptor-projected :_inheritance-present-model-descriptor
@@ -191,8 +195,8 @@
                                 :functions (group-by :fn-id (:fn-version source))}
                        :list-writers (into #{} (keep #(when (:list-append %) (:id %))) (:binding source))}]
           (if-let [candidate (some->> (reduce (fn [out owner] (when out (presenter context out owner))) plan presenters)
-                                     (close-preview context)
-                                     (nullable-ports source))]
+                                      (close-preview context)
+                                      (nullable-ports source))]
             (let [index (ordinary/index-target source candidate)
                   expected (into {preview #{:command :request}} (map #(vector % #{:model})) presenters)]
               (if (every? (fn [[owner inputs]]

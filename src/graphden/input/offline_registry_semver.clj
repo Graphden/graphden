@@ -210,13 +210,13 @@
         states (when (and original (pos-int? (:change-revision birth)))
                  (map graph (subseq cuts >= (:change-revision birth))))]
     (when-let [rows (when (and original birth alias-birth (empty? other) (empty? alias-other)
-                             (= (:change-revision birth) (:change-revision alias-birth))
-                             (uuid? (:change-id birth)) (= (:change-id birth) (:change-id alias-birth))
-                             (= (:branch-id birth) (:branch-id alias-birth) (get-in source [:branch 0 :id]))
-                             (nil? (:deleted-at birth)) (nil? (:deleted-at alias-birth)) (nil? (:constraint owner)))
-                    (when-let [rows (selector-rows target original)]
-                      (when (and (seq states) (every? #(= rows (selector-rows target %)) states))
-                        rows)))]
+                               (= (:change-revision birth) (:change-revision alias-birth))
+                               (uuid? (:change-id birth)) (= (:change-id birth) (:change-id alias-birth))
+                               (= (:branch-id birth) (:branch-id alias-birth) (get-in source [:branch 0 :id]))
+                               (nil? (:deleted-at birth)) (nil? (:deleted-at alias-birth)) (nil? (:constraint owner)))
+                      (when-let [rows (selector-rows target original)]
+                        (when (and (seq states) (every? #(= rows (selector-rows target %)) states))
+                          rows)))]
       (when-let [base (append plan target {:input-binding rows} birth)]
         (let [indexed (ordinary/index-target source base)]
           (when-let [{:keys [rows reader-sites receipt] :as readers} (inherited-rows indexed original source)]

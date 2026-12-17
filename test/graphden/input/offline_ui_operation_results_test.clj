@@ -62,8 +62,9 @@
         stamp {:branch-id branch :change-id change :change-revision 1}
         reader {:expression-kind "projection" :scope-path [edge] :target-path [field]
                 :projection-scope-path [] :projection-path [result] :value-present false}
-        claim (fn [id] {:owner id :stamp stamp :member {:slot-id result}
-                        :reads [(assoc reader :fn-id id :id (random-uuid))]})
+        claim (fn [id]
+                {:owner id :stamp stamp :member {:slot-id result}
+                 :reads [(assoc reader :fn-id id :id (random-uuid))]})
         claims (mapv claim [left right])
         graph {:fns {parent {:input-type-fn-id input} left {:parent-ids [parent]} right {:parent-ids [parent]}}}
         shared #(#'ui-results/shared-result graph {parent [stamp]} {parent #{left right}} parent %)

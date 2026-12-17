@@ -20,10 +20,10 @@
         analysis {:fn-id handler
                   :scopes (zipmap reads (repeat {:signature-source {:base-fn-id decoder :root-entry {:fn-id decoder}}}))
                   :public-input {:routes (into {} (map-indexed (fn [i path]
-                                                               [[i :request] {:kind :input-field :whole-bindable? true
-                                                                              :origin-field-id field :address [[handler path] [field]]
-                                                                              :type (zipmap method/request-keys (repeat :any))}])
-                                                             reads))}}]
+                                                                 [[i :request] {:kind :input-field :whole-bindable? true
+                                                                                :origin-field-id field :address [[handler path] [field]]
+                                                                                :type (zipmap method/request-keys (repeat :any))}])
+                                                               reads))}}]
     (is (= (set reads) (:reads receipt)))
     (is (= #{[0 :request] [1 :request]} (set (method/request-paths analysis receipt))))
     (is (nil? (method/request-paths (update analysis :scopes dissoc (first reads)) receipt)))

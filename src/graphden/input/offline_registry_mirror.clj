@@ -12,8 +12,11 @@
 
 (def ^:private store (ids/fn-id "app.registry" :mirror-store-package-version!))
 (def ^:private remote (ids/fn-id "app.registry" :_mrp-store))
-(def ^:private labels {store [:pkg-name :version :row :origin-url :origin]
-                       remote [:pkg-name :version :origin :source]})
+
+
+(def ^:private labels
+  {store [:pkg-name :version :row :origin-url :origin]
+   remote [:pkg-name :version :origin :source]})
 
 
 (defn- sites
@@ -45,7 +48,7 @@
               target (:target-path row)
               field (if (seq suffix) (ports [suffix target]) (one target))]]
     (do (prove! (and (= remote id) (uuid? field)
-                 (= ["projection" false] (mapv row [:expression-kind :value-present]))))
+                     (= ["projection" false] (mapv row [:expression-kind :value-present]))))
         [[(:fn-id row) prefix field] (dissoc row :author-id :author-label)])))
 
 

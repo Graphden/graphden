@@ -162,8 +162,8 @@
                                     #'br/resolve-branch-id resolve-id
                                     #'br/resolve-branch-id-uncached resolve-id
                                     #'br/available-entry! (fn [_ branch]
-                                                           (when (or (= branch main) @child-ready?)
-                                                             {:handler (handlers branch)}))
+                                                            (when (or (= branch main) @child-ready?)
+                                                              {:handler (handlers branch)}))
                                     #'br/run-entry (fn [entry req] ((:handler entry) req))
                                     #'br/cached-entry (fn [_ branch]
                                                         (swap! builds conj [branch (tenancy/current-org) tenancy/*current-principal*])

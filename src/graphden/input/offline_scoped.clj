@@ -657,9 +657,9 @@
             local-query-transport (query-transport source graph emitted list-readers domains plan)
             candidates (set (map :fn-id writers))
             descendant-ids (reduce (fn [owners {:keys [id]}]
-                                  (reduce #(update %1 %2 (fnil conj []) id)
-                                          owners (filter candidates (lookups/inheritance-chain* id graph))))
-                                {} (:fn source))
+                                     (reduce #(update %1 %2 (fnil conj []) id)
+                                             owners (filter candidates (lookups/inheritance-chain* id graph))))
+                                   {} (:fn source))
             versions (group-by :binding-id (:binding-version source))
             births (memoize (fn [id] (when-let [rows (versions id)] (historical-identity (first rows) rows))))
             with-edges (fn [id index] (assoc index :callback-edges (frames/evidence graph id index history births)))
@@ -950,8 +950,9 @@
         shared-rows (apply merge-with into (map :additions generated))
         nullable (borrowed/nullable-shared-lists source plan domains bindings versions generated)
         shared-rows (cond-> shared-rows (seq nullable)
-                      (update :slot #(mapv (fn [row] (if-let [proof (nullable (:id row))]
-                                                       (assoc row :type-fn-id (:physical proof)) row)) %)))
+                            (update :slot #(mapv (fn [row]
+                                                   (if-let [proof (nullable (:id row))]
+                                                     (assoc row :type-fn-id (:physical proof)) row)) %)))
         typed-members (filterv #(contains? nullable (:slot-id %)) (:fn-slot shared-rows))
         implicit (implicit-members bindings (group-by :fn-id (:fn-version source))
                                    (merge-with into members (group-by :fn-id (:fn-slot shared-rows))) found proofs)]

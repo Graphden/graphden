@@ -29,7 +29,7 @@
                  (= [css] (:target-path row) (:projection-path row))
                  (vector? (:scope-path ref)) (seq (:scope-path ref))))
     (assoc claim :reads [(assoc row :scope-path scope
-                               :id (migration/derived-id :archived-ordinary-lexical-reader (:writer claim) scope [css]))])))
+                                :id (migration/derived-id :archived-ordinary-lexical-reader (:writer claim) scope [css]))])))
 
 
 (defn- project-body

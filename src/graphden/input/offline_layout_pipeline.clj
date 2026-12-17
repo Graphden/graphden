@@ -43,7 +43,7 @@
                                   (:projection-scope-path row) (update :projection-scope-path trim))]]))
             (for [row local]
               [(:id row) [row (cond-> (assoc row :fn-id compute)
-                                 (= [prior] (:projection-path row)) (assoc :projection-path [parsed]))]])))))
+                                (= [prior] (:projection-path row)) (assoc :projection-path [parsed]))]])))))
 
 
 (defn- relocate

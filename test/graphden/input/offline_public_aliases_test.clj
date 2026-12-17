@@ -39,9 +39,9 @@
     (is (= [(assoc row :scope-path [outer] :target-path [dst])] (get-in result [:additions :input-binding])))
     (is (= [(assoc version :scope-path [outer] :target-path [dst])] (get-in result [:additions :input-binding-version])))
     (is (thrown? clojure.lang.ExceptionInfo
-                 (#'public/relocate (assoc-in plan [:mapping :binding-origins [[owner [outer]] [dst]]] stamp) move)))
+          (#'public/relocate (assoc-in plan [:mapping :binding-origins [[owner [outer]] [dst]]] stamp) move)))
     (is (thrown? clojure.lang.ExceptionInfo
-                 (#'public/moves [[(assoc row :expression-kind "ref") 1]] [{:rows [port]}])))))
+          (#'public/moves [[(assoc row :expression-kind "ref") 1]] [{:rows [port]}])))))
 
 
 (deftest closed-page-assets-retain-their-list-builder-and-reader

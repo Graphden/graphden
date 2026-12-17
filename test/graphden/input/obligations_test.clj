@@ -153,7 +153,7 @@
                    (obligations/separate
                      {:scopes {[] {:configured-contract {:fields [{:id field :type :any}]}}}
                       :diagnostics (mapv #(hash-map :code :runtime-type-obligation
-                                                   :address address :expected-type %) checks)}))]
+                                                    :address address :expected-type %) checks)}))]
     (doseq [checks [[collection :jsonb] [:jsonb collection] [:jsonb collection :jsonb]]]
       (is (= [[collection [:jsonb]]]
              (mapv (juxt :expected-type :additional-types) (:obligations (separate checks))))))
@@ -258,7 +258,7 @@
                      (obligations/separate
                        {:scopes {[] {:configured-contract {:fields [{:id field :type record :fields []}]}}}
                         :diagnostics (mapv #(hash-map :code :container-type-obligation
-                                                     :address address :expected-type %) checks)})))]
+                                                      :address address :expected-type %) checks)})))]
     (doseq [checks [[record dictionary] [dictionary record] [dictionary record dictionary]]]
       (is (= [[record [dictionary] :container-materialization]]
              (mapv (juxt :expected-type :additional-types :trigger) (separate checks)))))

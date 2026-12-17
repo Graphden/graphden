@@ -128,7 +128,7 @@
   [context local-fragment binding items]
   (if-let [types (not-empty (immutable-reference-types context binding items))]
     (update local-fragment :items #(mapv (fn [item]
-                                     (if-let [type (types (:id item))] (assoc item :type type) item)) %))
+                                           (if-let [type (types (:id item))] (assoc item :type type) item)) %))
     local-fragment))
 
 

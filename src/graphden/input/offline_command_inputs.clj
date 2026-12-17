@@ -24,8 +24,11 @@
 (def ^:private intent (ids/fn-id "app.editor" :_inheritance-intent-command))
 (def ^:private operation (ids/fn-id "app.inheritance" :apply-inheritance))
 (def ^:private application (ids/fn-id "app.inheritance" :_inheritance-apply))
-(def ^:private surfaces {parser [:body] wire [:request] intent [:request]
-                         operation [:command :request] application [:request]})
+
+
+(def ^:private surfaces
+  {parser [:body] wire [:request] intent [:request]
+   operation [:command :request] application [:request]})
 
 
 (defn- sites

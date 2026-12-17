@@ -106,9 +106,9 @@
         fallback (runtime/thunk #(do (swap! forced inc) :fallback))
         lookup (impls/impl-of :_callback-envelope-value)
         input-read (fn [envelope]
-               (lookup (assoc (args* {:envelope envelope :preferred :name :secondary :physical})
-                              :fallback fallback)
-                       nil))]
+                     (lookup (assoc (args* {:envelope envelope :preferred :name :secondary :physical})
+                                    :fallback fallback)
+                             nil))]
     (is (nil? (input-read {:name nil :physical :second})))
     (is (false? (input-read {:name false :physical :second})))
     (is (= :second (input-read {:physical :second})))

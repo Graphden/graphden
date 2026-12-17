@@ -263,15 +263,15 @@
   (let [paths (supplied-reads history uses cache-wrap :base-handler 2)
         slot call-handler-slot
         local-destination (fn [[scope path]]
-                      (let [parent (pop scope)
-                            inlet (some #(when (and (= "projection" (:expression-kind %))
-                                                    (= [(peek scope)] (:scope-path %))
-                                                    (= [] (:projection-scope-path %))
-                                                    (= path (:target-path %) (:projection-path %))) %)
-                                        (by-owner wrapper))]
-                        (if (and inlet (= fresh (:ref-fn-id (emitted (peek parent)))))
-                          [parent path]
-                          [scope path])))
+                            (let [parent (pop scope)
+                                  inlet (some #(when (and (= "projection" (:expression-kind %))
+                                                          (= [(peek scope)] (:scope-path %))
+                                                          (= [] (:projection-scope-path %))
+                                                          (= path (:target-path %) (:projection-path %))) %)
+                                              (by-owner wrapper))]
+                              (if (and inlet (= fresh (:ref-fn-id (emitted (peek parent)))))
+                                [parent path]
+                                [scope path])))
         declared (fields handler-slot)
         issue {:code :rename-projection-required :entity :fn :id cache-wrap}]
     (when (and (= 2 (count paths)) (some #{issue} (:exceptions plan))

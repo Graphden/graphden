@@ -20,7 +20,9 @@
     [graphden.versioning.storage.input :as inputs]))
 
 
-(defn- crud [k] (ids/fn-id "web.crud" k))
+(defn- crud
+  [k]
+  (ids/fn-id "web.crud" k))
 
 
 (defn- profile

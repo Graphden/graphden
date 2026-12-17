@@ -41,4 +41,4 @@
            (get-in after [:input-binding-version 0 :type-override-fn-id])))
     (doseq [[k v] [[:type-override-fn-id (random-uuid)] [:value :other] [:value-present false] [:target-path []]]]
       (is (thrown? clojure.lang.ExceptionInfo
-                   (#'effects/pin (assoc-in plan [:additions :input-binding-version 0 k] v) row))))))
+            (#'effects/pin (assoc-in plan [:additions :input-binding-version 0 k] v) row))))))

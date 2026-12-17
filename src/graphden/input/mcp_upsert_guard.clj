@@ -12,8 +12,13 @@
 (def ^:private route (ids/fn-id "app.mcp" :mcp-route))
 (def ^:private applied (ids/fn-id "app.mcp" :_mcp-upsert-applied))
 (def ^:private branch (ids/fn-id "app.mcp" :_mcp-upsert-target-branch))
-(def ^:private then-clauses (into #{} (map (partial ids/fn-id "app.mcp"))
-                                 [:_mcp-upsert-rejected? :_mcp-err-sync-rejected :_mcp-tool-upsert-ok]))
+
+
+(def ^:private then-clauses
+  (into #{} (map (partial ids/fn-id "app.mcp"))
+        [:_mcp-upsert-rejected? :_mcp-err-sync-rejected :_mcp-tool-upsert-ok]))
+
+
 (def ^:private cond-id (ids/fn-id "core.logic" :cond))
 (def ^:private nil-id (ids/fn-id "core.logic" :nil?))
 (def ^:private not-id (ids/fn-id "core.logic" :not))
@@ -99,7 +104,7 @@
             builder (child graph root clauses)
             generated (:generated-list (implementation builder))
             {:keys [builder-id tail-id]} (when builder
-                                          (lists/origin tool (first (second (:address clauses))) (:binding-id clauses)))
+                                           (lists/origin tool (first (second (:address clauses))) (:binding-id clauses)))
             test (child graph builder (port builder :item-0))
             failure (child graph builder (port builder :item-1))
             selected (child graph builder
@@ -135,11 +140,11 @@
    The compiled invocation must also share the checked branch program."
   [{:keys [fn-id] :as graph} path implementations]
   (if-let [{:keys [address reads bundle]} (when (and (#{tool route} fn-id)
-                                                   (= applied (get-in graph [:scopes path :fn-id]))
-                                                   (every? package/known? [fn-id tool branch applied]))
+                                                     (= applied (get-in graph [:scopes path :fn-id]))
+                                                     (every? package/known? [fn-id tool branch applied]))
                                             (branch-read graph path implementations))]
     (cond-> (-> graph
-        (assoc-in [:scopes path :bindings address :guarded-read-type] :uuid)
+                (assoc-in [:scopes path :bindings address :guarded-read-type] :uuid)
                 (assoc-in [::required address] reads))
       bundle (assoc-in [::decoded-vectors (:address bundle)] (dissoc bundle :address)))
     graph))

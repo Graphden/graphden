@@ -19,7 +19,7 @@
                    (with-redefs-fn {#'maps/reader-address (constantly [[call via] [slot]])
                                     #'maps/forwarding-path (constantly trace)
                                     #'maps/read-fallback (constantly {:expression-kind "projection" :value-present false
-                                                                    :projection-scope-path [] :projection-path [field]})}
+                                                                      :projection-scope-path [] :projection-path [field]})}
                      #(#'maps/usage-selection {:rows {id link}} writer owner envelope
                                               {:reader {:slot-id slot} :keys order :fallback fallback}))))
         named (select where [:target-fn-id where] field)
@@ -39,8 +39,9 @@
         graph {:fn-map (zipmap states (repeat {:parent-ids [(ids/fn-id "core.collections" :zipmap)]}))
                :slot-map {ks {:name "keys"} vs {:name "vals"}}
                :bindings-by-fn (into {} (for [id states] [id [{:id [id ks] :slot-id ks} {:id [id vs] :slot-id vs}]]))
-               :items-by-binding (into {} (mapcat (fn [id] [[[id ks] [{:value :chain} {:value :cur}]]
-                                                            [[id vs] [{} {}]]]) states))}]
+               :items-by-binding (into {} (mapcat (fn [id]
+                                                    [[[id ks] [{:value :chain} {:value :cur}]]
+                                                     [[id vs] [{} {}]]]) states))}]
     (is (#'maps/branch-state-keys? graph))
     (doseq [id states]
       (is (not (#'maps/branch-state-keys? (assoc-in graph [:items-by-binding [id ks] 1 :value] :other))))

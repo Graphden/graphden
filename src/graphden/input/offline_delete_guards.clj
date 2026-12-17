@@ -13,6 +13,8 @@
 (def ^:private invalid-request (ids/fn-id "web.crud" :_delete-request-invalid?))
 (def ^:private invalid-response (ids/fn-id "web.crud" :_delete-err-invalid-request))
 (def ^:private text (ids/primitive-fn-id :text))
+
+
 (def ^:private consumers
   (mapv (fn [[owner parent]]
           (let [owner (ids/fn-id "web.crud" owner)
@@ -35,9 +37,9 @@
                                 (cond->> (get-in graph [:items-by-binding (:id writer)]) (nil? success) (take 2)))))]
     (and (ordinary/archived-writer-stamp stamps binding)
          (revisions/same-readers? history process binding
-                                 (cond-> [[0 invalid-request nil] [1 invalid-response nil]]
-                                   success (into [[2 nil true] [3 success nil]]))
-                                 leading-items))))
+                                  (cond-> [[0 invalid-request nil] [1 invalid-response nil]]
+                                    success (into [[2 nil true] [3 success nil]]))
+                                  leading-items))))
 
 
 (defn- checked-references

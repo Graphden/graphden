@@ -77,7 +77,7 @@
            ((juxt :scope-path :target-path :projection-path) (project index graph))))
     (is (thrown? clojure.lang.ExceptionInfo (project index {})))
     (is (thrown? clojure.lang.ExceptionInfo
-                 (project (update-in index [:members input] conj {:slot-id other}) graph)))))
+          (project (update-in index [:members input] conj {:slot-id other}) graph)))))
 
 
 (deftest keep-the-callback-item-distinct-from-the-optional-function-row

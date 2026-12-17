@@ -282,8 +282,8 @@
                           :let [field (ports (names slot-id))] :when field]
                       [owner input-read field])))
         call-sites (concat (capture shape {:item item :fn-row row-field :storage-query backend})
-                      (capture predicate {:item pred-row})
-                      (map #(vector predicate % leaf) refs))
+                           (capture predicate {:item pred-row})
+                           (map #(vector predicate % leaf) refs))
         items (filter #(= item (last %)) call-sites)]
     (prove! (and (= leaf-writer (:id source)) (:complete? trace)
                  (#{3 4} (count items))
@@ -491,7 +491,7 @@
         (let [base (ordinary/index-target source plan)
               branch (get-in source [:branch 0 :id])
               revision-stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
-                      :functions (group-by :fn-id (:fn-version source))}
+                               :functions (group-by :fn-id (:fn-version source))}
               uses (scoped/list-uses source (:by-id base) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
               declaration (paths/one (filter #(= cleanup (:fn-id %)) rows))
               writer (paths/one (filter #(= applied (:fn-id %)) rows))
@@ -545,7 +545,7 @@
                   (let [trace (routes/reference-reader-index graph usages writer args)
                         selected #(= (:id writer) (:binding-id (key %)))
                         call-sites (into #{} (comp (filter selected) (mapcat val) (filter #(targets (:fn-id %))))
-                                    (:readers-by-origin trace))]
+                                         (:readers-by-origin trace))]
                     (prove! (and (:complete? trace) (= targets (frequencies (map :fn-id call-sites)))
                                  (= #{:value} (into #{} (comp (filter selected) (mapcat val) (map :mode)) (:initializers trace)))
                                  (every? #(and (= :fn-id (:name %)) (empty? (:callbacks %)) (nil? (:item-id %))) call-sites)))
@@ -566,7 +566,7 @@
                     (frequencies (map :fn-id call-sites)))
                  (= {:as :item} (:value first-item))
                  (ordinary/exact-list-reader? idx graph (assoc local-item :item-id (:id first-item) :item-owner usage-row
-                                                              :item-position 0 :list-slot-id (:slot-id binding)))
+                                                               :item-position 0 :list-slot-id (:slot-id binding)))
                  (every? #(and (empty? (:callbacks %)) (ordinary/exact-list-reader? idx graph %)) call-sites)))
     (mapv #(paths/project usage-row (:slot-id local-item) (scoped/replay-address uses [(:uses %) [(:slot-id %)]]))
           (sort-by :uses (disj (set call-sites) local-item)))))
@@ -625,7 +625,7 @@
   [source plan {:keys [graph latest cuts births]} original trusted writer]
   (let [branch (get-in source [:branch 0 :id])
         revision-stamps {:branch branch :writers (group-by :binding-id (:binding-version source))
-                :functions (group-by :fn-id (:fn-version source))}
+                         :functions (group-by :fn-id (:fn-version source))}
         stamp (ordinary/archived-writer-stamp revision-stamps writer)
         base (ordinary/index-target source plan)
         uses (scoped/list-uses source (:by-id base) (into #{} (keep #(when (:list-append %) (:id %))) (:binding source)) branch)
@@ -652,7 +652,7 @@
             before (revisions/structured-target-at source plan)
             after (revisions/structured-target-at source result)]
         (prove! (= (count rows) (- (count (get-in result [:additions :input-binding]))
-                                    (count (get-in candidate [:additions :input-binding])))))
+                                   (count (get-in candidate [:additions :input-binding])))))
         (doseq [cut (subseq cuts >= born)]
           (when-not (= latest cut)
             (let [prior (ordinary/index-target (before cut) {})]

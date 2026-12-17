@@ -55,7 +55,7 @@
                (every? #(migration/same-edn? edges (read-at %))
                        (subseq (:cuts history) >= (get-in history [:births owner]) < (:latest history))))
       (let [child (assoc emitted :id (migration/derived-id :archived-run-effect-elements id)
-                        :scope-path [id] :target-path [value])]
+                         :scope-path [id] :target-path [value])]
         {:owner owner :id id :child child :stamp stamp}))))
 
 

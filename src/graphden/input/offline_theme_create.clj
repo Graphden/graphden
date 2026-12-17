@@ -215,9 +215,10 @@
                  (some #(and (= prefix (:scope-path %)) (= [input] (:target-path %))
                              (callback/exact-projection-fallback? [] [source] %)) (get-in idx [:bindings envelope]))))
     [{:changes (into [{:rows (conj (:input-binding rows) (paths/project presence (second selectors) input-address))}]
-                    (map (fn [m] (let [field (:slot-id m)]
-                                   {:member m :slot (cond-> (by-id field) (= input-alias field) (assoc :type-fn-id slot-type))})))
-                    members)
+                     (map (fn [m]
+                            (let [field (:slot-id m)]
+                              {:member m :slot (cond-> (by-id field) (= input-alias field) (assoc :type-fn-id slot-type))})))
+                     members)
       :moves [{:move [writer (assoc writer :scope-path prefix :target-path [input-alias])]}]
       :callers [envelope endpoint]}]))
 

@@ -57,12 +57,12 @@
                       mapped (into {} (map (fn [[r dest]] [(:id r) dest])) pairs)]]
             (do
               (prove! (and (callback/packed? declaration) (= (count pairs) (count mapped))
-                         (every? (fn [[{:keys [id ref-fn-id scope-path target-path]} dest]]
-                                   (and (locals id) (= dest (get prior id dest))
-                                        (= ref-fn-id callback/selector-id)
-                                        (= id (migration/derived-id :callback-envelope-lookup owner scope-path target-path))
-                                        (= [["keyword" "request"] ["uuid" (str (one target-path))] nil] (choices id))))
-                                 pairs)))
+                           (every? (fn [[{:keys [id ref-fn-id scope-path target-path]} dest]]
+                                     (and (locals id) (= dest (get prior id dest))
+                                          (= ref-fn-id callback/selector-id)
+                                          (= id (migration/derived-id :callback-envelope-lookup owner scope-path target-path))
+                                          (= [["keyword" "request"] ["uuid" (str (one target-path))] nil] (choices id))))
+                                   pairs)))
               [owner mapped])))))
 
 

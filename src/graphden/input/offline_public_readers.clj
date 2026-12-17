@@ -12,7 +12,7 @@
     (let [readers (into {} (map (fn [field] [field (:readers (routes/supplied-reader-ownership graph owner field))]))
                         (keys markers))
           keys-by-field (into {} (map (fn [[field marker]]
-                                       [field (set (keys (surface/translate-arguments entries {field marker})))]))
+                                        [field (set (keys (surface/translate-arguments entries {field marker})))]))
                               markers)
           checks (into {} (mapcat (fn [[field sites]] (map #(vector % field) sites))) readers)
           valid? (fn [[supplied translated]]

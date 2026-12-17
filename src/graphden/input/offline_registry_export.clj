@@ -426,8 +426,9 @@
           (doseq [[id labels] [[handler [:body :request]] [route []]]]
             (let [a (:analysis (compile/compile-stored (view/collect-frozen id current) id trusted))]
               (prove! (and (= :checked (:status a)) (= labels (mapv :name (get-in a [:public-input :root :fields]))))))))))
-    (update complete :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn panel-bundle]
-                                                          ((juxt :code :entity :id) e))) %))))
+    (update complete :exceptions #(filterv (fn [e]
+                                             (not= [:rename-projection-required :fn panel-bundle]
+                                                   ((juxt :code :entity :id) e))) %))))
 
 
 (defn replay-panel
@@ -512,8 +513,9 @@
                                     (filter-members (ordinary/index-target (target cut) {}) (graph cut) uses original trusted))))]
             (-> plan
                 (update-in [:mapping :proved-rename-memberships] into members)
-                (update :exceptions #(filterv (fn [e] (not (and (= :rename-projection-required (:code e))
-                                                                (filters (:id e))))) %)))))
+                (update :exceptions #(filterv (fn [e]
+                                                (not (and (= :rename-projection-required (:code e))
+                                                          (filters (:id e))))) %)))))
         (catch clojure.lang.ExceptionInfo error
           (if (contains? #{"graphden.input.offline-reader-paths" "graphden.input.source-env-routes"
                            "input" "types" "compile"} (some-> error ex-data :type namespace))

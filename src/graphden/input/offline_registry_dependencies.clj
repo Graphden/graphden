@@ -99,8 +99,8 @@
                                     (if (identical? current following)
                                       [current index]
                                       [following (-> index
-                                                (assoc-in [:by-id (:id row)] row)
-                                                (update-in [:bindings (:fn-id row)] conj row))])))
+                                                     (assoc-in [:by-id (:id row)] row)
+                                                     (update-in [:bindings (:fn-id row)] conj row))])))
                                 [plan target] rows)]
         (when (every? (fn [{:keys [id fn-id scope-path target-path]}]
                         (= id (get-in candidate [:mapping :binding-origins [[fn-id scope-path] target-path]])))
@@ -225,8 +225,9 @@
       (let [at (revisions/structured-target-at source plan)]
         (if (every? #(verified-input? (ordinary/index-target (at %) {}) (graph %) original trusted)
                     (subseq cuts >= local-birth))
-          (update plan :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn owner]
-                                                            ((juxt :code :entity :id) e))) %))
+          (update plan :exceptions #(filterv (fn [e]
+                                               (not= [:rename-projection-required :fn owner]
+                                                     ((juxt :code :entity :id) e))) %))
           plan))
       plan)))
 
@@ -292,8 +293,9 @@
                      (= :checked (:status a))
                      (= [:present-names :item] (mapv :name (get-in a [:public-input :root :fields])))
                      (verified-input? current (graph cut) original trusted)))))
-    (update candidate :exceptions #(filterv (fn [e] (not= [:rename-projection-required :fn lookup]
-                                                          ((juxt :code :entity :id) e))) %))))
+    (update candidate :exceptions #(filterv (fn [e]
+                                              (not= [:rename-projection-required :fn lookup]
+                                                    ((juxt :code :entity :id) e))) %))))
 
 
 (defn replay-lookup

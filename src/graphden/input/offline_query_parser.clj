@@ -105,7 +105,7 @@
         versions (group-by :fn-slot-id (get-in plan [:additions :fn-slot-version]))
         rows (filterv (comp members :id) (get-in plan [:additions :fn-slot]))
         replacement (fn [id-key rows]
-                  (mapv #(cond-> % (members (id-key %)) (assoc :input-default {:value nil})) rows))]
+                      (mapv #(cond-> % (members (id-key %)) (assoc :input-default {:value nil})) rows))]
     (when (and (= (set (vals members)) (set rows))
                (not-any? (comp members :id) (:fn-slot source))
                (every? (fn [row]
@@ -296,12 +296,12 @@
                                     (= prior (get origins (original-address row) prior)))))
                            old))
           (let [replacement (fn [id-key entries]
-                          (mapv (fn [entry]
-                                  (let [prior (id-key entry)]
-                                    (if-let [{:keys [row]} (rows prior)]
-                                      (assoc entry id-key (:id row) :scope-path (:scope-path row) :target-path (:target-path row))
-                                      entry)))
-                                entries))
+                              (mapv (fn [entry]
+                                      (let [prior (id-key entry)]
+                                        (if-let [{:keys [row]} (rows prior)]
+                                          (assoc entry id-key (:id row) :scope-path (:scope-path row) :target-path (:target-path row))
+                                          entry)))
+                                    entries))
                 constraint (fn [id-key rows]
                              (mapv #(if-let [value (declarations (id-key %))] (assoc % :constraint value) %) rows))]
             (-> plan
@@ -352,9 +352,10 @@
                               [owner (:constraint (callback-map/pack updated packed))]))))))
               (group-by :owner claims))]
     (when (= (set (map :owner claims)) (set (keys declarations)))
-      (let [revise (fn [id-key rows] (mapv #(if-let [value (declarations (id-key %))]
-                                             (assoc % :constraint value)
-                                             %) rows))]
+      (let [revise (fn [id-key rows]
+                     (mapv #(if-let [value (declarations (id-key %))]
+                              (assoc % :constraint value)
+                              %) rows))]
         (-> plan
             (update-in [:changes :fn] (partial revise :id))
             (update-in [:changes :fn-version] (partial revise :fn-id)))))))
@@ -391,7 +392,7 @@
                (nil? (get-in index [:fields field]))
                (signature? getter) (signature? constant)
                (with-original #(every? (fn [cut] (= proof (query-lookup (graph cut) reader)))
-                                        (subseq cuts >= (:change-revision stamp) < latest))))
+                                       (subseq cuts >= (:change-revision stamp) < latest))))
       (when-let [rebased (rebase-caller-selectors source plan index id (:id (:collection proof))
                                                   (first (:target-path reader)) limit-uses)]
         (let [key {:id (migration/derived-id :archived-query-parser-input query-params usage (first key-path))
@@ -400,8 +401,8 @@
               project (projection query-params field {:uses usage :slot-id (first coll-path)})
               member (:member request)
               claim (assoc request :member (assoc member :id (ids/fn-slot-id (:fn-id member) field)
-                                                :slot-id field :input-default {:value nil})
-                                   :reads [project key])
+                                                  :slot-id field :input-default {:value nil})
+                           :reads [project key])
               retarget (fn [id-key rows] (mapv #(cond-> % (= id (id-key %)) (assoc :ref-fn-id getter)) rows))
               prepared (-> rebased
                            (update-in [:additions :slot] conj {:id field :name "request" :type-fn-id nullable :required false})

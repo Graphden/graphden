@@ -11,12 +11,12 @@
     (with-redefs [owned/owned-fn-id? #{live}]
       (is (package/known? live))
       (is (thrown? clojure.lang.ExceptionInfo
-                   (package/verify-with-packages
-                     definitions
-                     (fn []
-                       (is (= [false true true false false]
-                              (mapv package/known? [live native anonymous unknown nil])))
-                       (is (not (owned/owned-fn-id? anonymous)))
-                       (throw (ex-info "Interrupted verification" {}))))))
+            (package/verify-with-packages
+              definitions
+              (fn []
+                (is (= [false true true false false]
+                       (mapv package/known? [live native anonymous unknown nil])))
+                (is (not (owned/owned-fn-id? anonymous)))
+                (throw (ex-info "Interrupted verification" {}))))))
       (is (package/known? live))
       (is (not (package/known? anonymous))))))

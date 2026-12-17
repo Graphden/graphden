@@ -124,9 +124,10 @@
                       {:name :item :type element :address address
                        :fields [{:name :name :type :text :address leaf}]})
                     addresses leaves)
-        record-cells (into {} (map (fn [address leaf] [address {:op :record :type element
-                                                               :fields [[:name leaf]] :required-fields #{leaf}}])
-                                    addresses leaves))
+        record-cells (into {} (map (fn [address leaf]
+                                     [address {:op :record :type element
+                                               :fields [[:name leaf]] :required-fields #{leaf}}])
+                                   addresses leaves))
         expressions (into (assoc record-cells callback {:op :closure :scope scope :target-id target})
                           (map #(vector % {:op :supplied :type :text})) leaves)
         closure {:parameters [:item] :scope scope :type [:fn {:item element} :bool #{} :unknown]

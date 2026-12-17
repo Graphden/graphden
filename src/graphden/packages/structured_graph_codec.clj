@@ -385,11 +385,19 @@
   (group-by :fn-id (map rows/normalize (vals (:bindings frozen)))))
 
 
+(defn checked-body-reader
+  "Index one authorized, immutable view once for a batch of independent
+   declarations. Each call still performs the full source round trip."
+  [frozen paths]
+  (let [by-owner (index-bindings frozen)]
+    (fn [owner] (:definition (recover-body frozen paths by-owner owner)))))
+
+
 (defn checked-body
   "Recover one deterministic declaration from an authorized frozen view.
    Unsupported metadata and scopes fail the whole exchange."
   [frozen paths owner]
-  (:definition (recover-body frozen paths (index-bindings frozen) owner)))
+  ((checked-body-reader frozen paths) owner))
 
 
 (defn stock-bodies

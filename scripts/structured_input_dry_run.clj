@@ -240,7 +240,7 @@
 
 
 (defn- capture-legacy
-  [{:keys [fn-defs name->id] :as prepared} exports]
+  [{:keys [fn-defs name->id] :as prepared} exports authored-ids]
   (let [parse-definition (fn [definition]
                            (try
                              ;; Include the module parser's anonymous callable rows.
@@ -254,9 +254,14 @@
                     :let [id (get name->id (parse/normalize-ref ref name->id module-ns))]
                     :when id]
                 [id fn-id])]
-    {:status :prepared :exports exports
-     :legacy-rows (into #{} (mapcat parse-definition) fn-defs)
-     :legacy-edges (vec edges)}))
+    (merge {:status :prepared :exports exports}
+           (if authored-ids
+             {:legacy-groups (mapv (fn [definition]
+                                     {:authored? (contains? authored-ids (:fn-id definition))
+                                      :source (select-keys definition [:namespace :name :source-file :parent :parents :fn-id])
+                                      :rows (vec (parse-definition definition))}) fn-defs)}
+             {:legacy-rows (into #{} (mapcat parse-definition) fn-defs)
+              :legacy-edges (vec edges)}))))
 
 
 (defn- prepared-state
@@ -309,7 +314,9 @@
           (blocked-state package [(problem package :duplicate-visible-definition)])
           (let [prepared (parse/prepare-module original names definitions)]
             (if capture-legacy?
-              (capture-legacy prepared (vec (distinct (concat dependencies (qualify-definitions prepared)))))
+              (capture-legacy prepared (vec (distinct (concat dependencies (qualify-definitions prepared))))
+                              (when (:group-by-source? options)
+                                (into #{} (map #(ids/fn-id (:namespace %) (:name %))) original)))
               (prepared-state package dependencies prepared options (visible-source-proofs package states)))))
         (catch Exception error
           (blocked-state package (preparation-errors package all-names error)))))))
@@ -394,6 +401,22 @@
                 :blockers (cond-> (into orphan-blockers (mapcat :blockers summaries))
                             (not complete?) (conj {:code :definition-coverage-mismatch}))}]
     (assoc report :report-sha256 (sha256 (String/.getBytes (inventory/report-text report) "UTF-8")))))
+
+
+(defn legacy-source-groups
+  "Capture original parser output for an exact, pinned repository inventory.
+   This is offline comparison evidence only. No package is installed."
+  [repositories pinned]
+  (let [manifest (inventory/inventory repositories)]
+    (when-not (= pinned manifest)
+      (throw (ex-info "Inventory differs from pinned manifest" {:code :manifest-mismatch})))
+    (let [packages (read-packages repositories manifest)
+          states (plan-packages packages {:capture-legacy? true :group-by-source? true})]
+      (when-not (and (seq states) (every? #(= :prepared (:status %)) (vals states)))
+        (throw (ex-info "Cannot reconstruct all package declarations" {:code :incomplete-legacy-source})))
+      (when-not (= manifest (inventory/inventory repositories))
+        (throw (ex-info "Inventory changed during capture" {:code :source-drift})))
+      (update-vals states :legacy-groups))))
 
 
 (defn- corpus-legacy-graph

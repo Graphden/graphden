@@ -478,7 +478,7 @@
     (-> dependencies
         (update :fns add (:fn groups))
         (update :fields add (:slot groups))
-        (update :members merge (group-by :fn-id (:fn-slot groups))))))
+        (update :members merge (view/input-members (:fn groups) (group-by :fn-id (:fn-slot groups)))))))
 
 
 (defn- list-ancestry
@@ -553,8 +553,9 @@
 (defn- record-graph
   [dependencies records]
   (let [groups (group-by :kind records)
-        by-owner #(group-by :fn-id (vals %))]
-    {:fns (extend-index (:fns dependencies) (:fn groups))
+        fns (extend-index (:fns dependencies) (:fn groups))
+        by-owner #(view/input-members (vals fns) (group-by :fn-id (vals %)))]
+    {:fns fns
      :fields (extend-index (:fields dependencies) (:slot groups))
      :members (by-owner (extend-index (into {} (map (juxt :id identity)) (mapcat val (:members dependencies)))
                                       (:fn-slot groups)))

@@ -98,7 +98,7 @@
 (defn- frozen-graph
   [catalog]
   (context/build-context {:fns (by-id (:fn catalog)) :fields (by-id (:slot catalog))
-                          :members (group-by :fn-id (:fn-slot catalog))
+                          :members (view/input-members (:fn catalog) (group-by :fn-id (:fn-slot catalog)))
                           :bindings (by-id (:input-binding catalog))}))
 
 

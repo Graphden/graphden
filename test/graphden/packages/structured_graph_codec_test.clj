@@ -421,6 +421,12 @@
         (is (thrown? clojure.lang.ExceptionInfo
               (codec/checked-body (assoc-in snapshot [:bindings link :type-override-fn-id]
                                             (if (= id text) record text)) paths consumer)))))
+    (testing "the target may retain its own annotation while reading a narrower field"
+      (let [data (assoc-in (projected-record text) [:input-binding 1 :type-override-fn-id] (ids/primitive-fn-id :any))
+            body (codec/checked-body (frozen data) paths consumer)]
+        (is (= :any (get-in body [:configure [:value] :type])))
+        (is (= :text (get-in body [:input :item :type])))
+        (is (= [:project [:item]] (get-in body [:bind :value])))))
     (testing "a pinned record cannot disclose a nested secret field"
       (let [hidden (random-uuid)
             data (assoc-in (projected-record record) [:slot 2 :type-fn-id] hidden)

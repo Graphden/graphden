@@ -8,7 +8,8 @@
     [graphden.input.offline-query :as query]
     [graphden.input.offline-query-key :as query-key]
     [graphden.input.source-env-routes :as routes]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.packages.structured-graph-codec :as codec]))
 
 
 (deftest identical-inherited-projections-require-the-same-address-and-history
@@ -331,13 +332,17 @@
                 (let [overlay (at (assoc redirect :scope-path suffix) [edge])
                       rows (conj (mapv #(at % path) originals) overlay)]
                   (callback-map/with-query-readers ctx [parent path] rows)))
+        single? #(#'codec/single-writer? (assoc % :owner owner :callback {:writer edge :caller parent})
+                                         via-owner prefix replacement [(assoc redirect :scope-path []) original-ref])
         read-counts #(vector (count (stage % [edge caller] [req key] [via]))
                              (count (stage % [edge caller via] [original-ref] [])))]
     (is (= [1 1] (read-counts ctx)))
+    (is (single? ctx))
     (is (callback-map/local-query-reader? ctx [parent [edge caller via]] (at (assoc redirect :scope-path []) [edge])))
     (doseq [changed [(dissoc ctx :fns) (update ctx :bindings dissoc (:id kw))
                      (assoc-in ctx [:bindings (:id coll) :required] true)
                      (assoc-in ctx [:bindings old :type-override-fn-id] (random-uuid))
                      (assoc-in ctx [:bindings replacement :scope-path] [via])]]
       (is (not (callback-map/local-query-reader? changed [parent [edge caller via]] (at (assoc redirect :scope-path []) [edge]))))
+      (is (not (single? changed)))
       (is (= [3 2] (read-counts changed))))))

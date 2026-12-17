@@ -176,13 +176,19 @@
         found))))
 
 
+(defn input-members
+  "Keep zero-field inputs in an index of complete membership rows.
+   Only a callable's declared input can establish an empty group here."
+  [functions members]
+  (merge (into {} (map #(vector % [])) (keep :input-type-fn-id functions)) members))
+
+
 (defn- freeze
   [roots {:keys [fns members bindings] :as view}]
   (let [executable (executable-owners roots fns bindings)
-        descriptors (- (count fns) (count executable))
-        empty-members (into {} (map #(vector % [])) (keep :input-type-fn-id (vals fns)))]
+        descriptors (- (count fns) (count executable))]
     (when (> descriptors max-descriptors) (context/reject! :stored-input-function-limit {}))
-    (context/build-context (callback-storage/expand (assoc view :members (merge empty-members members))))))
+    (context/build-context (callback-storage/expand (assoc view :members (input-members (vals fns) members))))))
 
 
 (defn collect-frozen

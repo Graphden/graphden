@@ -3,6 +3,7 @@
    supplies field identities. Nothing in an incoming definition can establish
    an origin, register a native function or authorize a read."
   (:require
+    [graphden.input.callback-map :as callback-map]
     [graphden.input.callback-storage :as callback-storage]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
@@ -232,6 +233,25 @@
       (:contract (inheritance/declared-view ctx child)))))
 
 
+(defn- single-writer?
+  "Apply execution's occurrence-specific query selection. A local
+   writer can hide a template reader only under its certified caller."
+  [{:keys [owner callback] :as ctx} caller prefix link writers]
+  (or (= [link] (mapv :id writers))
+      (when (and callback (= 2 (count writers)) (seq prefix))
+        (let [origin [(:writer callback)]
+              at (into origin prefix)
+              local (some #(when (= link (:id %)) %) writers)
+              template (some #(when (= caller (:fn-id %)) %) writers)]
+          (and (= owner (:fn-id local)) (= prefix (get-in ctx [:bindings link :scope-path]))
+               template (not= link (:id template))
+               (= [] (get-in ctx [:bindings (:id template) :scope-path]))
+               (= [link] (mapv :id (callback-map/with-query-readers
+                                     ctx [(:caller callback) at]
+                                     [(assoc local :origin-fn-id owner :origin-use-path origin)
+                                      (assoc template :origin-fn-id caller :origin-use-path at)]))))))))
+
+
 (defn- checked-step
   [{:keys [owner contract bindings by-owner] :as ctx} [caller edges enclosing] prefix link]
   (let [{origin :fn-id via :target-path child :ref-fn-id :as row} (some-> (bindings link) rows/normalize)
@@ -240,9 +260,9 @@
         writers (for [candidate candidates
                       :when (and (empty? (:scope-path candidate)) (= via (:target-path candidate))
                                  (:expression-kind candidate))]
-                  (:id candidate))]
+                  candidate)]
     (when-not (and (= link (:id row)) (= "ref" (:expression-kind row))
-                   (uuid? child) (= 1 (count via)) (= [link] (vec writers))
+                   (uuid? child) (= 1 (count via)) (single-writer? ctx caller prefix link writers)
                    (not (some #{link} prefix)))
       (reject! :unsupported-export-scope))
     (let [input (if (and (empty? prefix) (= owner origin)) contract (call-contract ctx caller via))
@@ -334,10 +354,21 @@
         (reject! :unsupported-export-reference))))
 
 
+(defn- projection-pin?
+  "A local projection may preserve the original target annotation while
+   exposing a more specific alias. Never infer a third type from the value."
+  [{:keys [contract fields]} source target id]
+  (and (= 1 (count source) (count target))
+       (some (fn [path]
+               (= id (:type-id (descriptor/node-at contract path))
+                  (get-in fields [(first path) :type-fn-id])))
+             [source target])))
+
+
 (defn- binding-types
-  "Resolve type assertions from the frozen declaration only. A projection
-   must additionally match the physical identity of the source field."
-  [{:keys [contract fields fns] :as ctx} local]
+  "Resolve type assertions from the frozen declaration only. Projection
+   pins must agree with the physical source or target field."
+  [{:keys [contract fns] :as ctx} local]
   (into {}
         (keep (fn [{:keys [expression-kind projection-path target-path projection-scope-path]
                     id :type-override-fn-id}]
@@ -345,9 +376,7 @@
                   (when-not (and (nil? (get-in fns [id :input-type-fn-id]))
                                  (or (nil? expression-kind) (contains? #{"ref" "value"} expression-kind)
                                      (and (= "projection" expression-kind) (= [] projection-scope-path)
-                                          (= 1 (count projection-path) (count target-path))
-                                          (= id (:type-id (descriptor/node-at contract projection-path))
-                                             (get-in fields [(first projection-path) :type-fn-id])))))
+                                          (projection-pin? ctx projection-path target-path id))))
                     (reject! :unsupported-export-binding))
                   (let [type (:type (descriptor/resolve-descriptor ctx id))]
                     (when (context/call-with-types ctx #(or (types/contains-secret? type)
@@ -533,7 +562,7 @@
   (let [owned (by-owner owner)
         callback (callback-storage/installed-source frozen owner)
         contract (authored-contract frozen owner owned)
-        ctx (assoc frozen :owner owner :contract contract :paths paths :by-owner by-owner :checked-prefixes (volatile! {}))
+        ctx (assoc frozen :owner owner :contract contract :callback callback :paths paths :by-owner by-owner :checked-prefixes (volatile! {}))
         _ (rows/state owned)
         _ (check-disclosure! frozen contract owned)
         uses (context/call-with-types frozen #(list-uses ctx owned))

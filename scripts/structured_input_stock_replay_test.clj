@@ -7,6 +7,18 @@
     [structured-input-stock-replay :as replay]))
 
 
+(deftest replay-preserves-absent-and-empty-inputs
+  (let [[owner empty-id populated-id bare] (repeatedly 4 random-uuid)
+        member {:id (random-uuid) :fn-id populated-id :slot-id (random-uuid) :position 0}
+        graph (#'replay/frozen-graph {:fn [{:id owner :input-type-fn-id empty-id}
+                                           {:id (random-uuid) :input-type-fn-id populated-id}
+                                           {:id empty-id} {:id populated-id} {:id bare}]
+                                      :fn-slot [member]})]
+    (is (= [] (get-in graph [:members empty-id])))
+    (is (= [member] (get-in graph [:members populated-id])))
+    (is (not (contains? (:members graph) bare)))))
+
+
 (deftest original-body-check-includes-lifted-list-operands
   (let [parent (random-uuid)
         root (ids/fn-id "demo" :root)

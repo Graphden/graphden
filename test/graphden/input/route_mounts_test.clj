@@ -2,7 +2,10 @@
   (:require
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.input.compile :as compiled]
+    [graphden.input.read-view :as view]
     [graphden.input.route-mounts :as mounts]
+    [graphden.input.stock-source :as stock]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]))
 
@@ -151,3 +154,41 @@
           (is (= {:request request :storage-query backend} ((get-in methods [:delete "handler"]) {}))))
         (is (thrown? clojure.lang.ExceptionInfo
               (#'mounts/attach-method-envelope owner abis backend (update-in route [1] dissoc :put))))))))
+
+
+(deftest stock-factories-share-only-authorized-code
+  (let [target (random-uuid)
+        cache (atom {})
+        base {:native identity}
+        frozen (atom {:fns {target {:id target}} :bindings {:literal {:value [1]}}})
+        collected (atom [])
+        compiled-count (atom 0)
+        policy (with-meta (fn [storage]
+                            (swap! collected conj storage)
+                            (when (= :denied storage)
+                              (throw (ex-info "Denied" {}))))
+                 {::stock/factories cache})
+        mount (fn [branch occurrence native authorize!]
+                (#'mounts/prepare-factory {:base-fns native :storage branch} branch authorize!
+                                          {:target target :number occurrence}
+                                          (fn [occ input] [(:number occ) input]) nil true))]
+    (with-redefs [view/collect (fn [storage _ authorize!]
+                                 (authorize! storage)
+                                 (assoc @frozen :snapshot-id (random-uuid)))
+                  compiled/compile-boot-stored (fn [_ _ _]
+                                                 {:analysis {:fn-id target :public-input (swap! compiled-count inc)}
+                                                  :invoke identity})
+                  runtime/defer-handler-call-cache identity
+                  runtime/execute (fn [ctx _ input] [(:storage ctx) input])]
+      (is (= [:main [1 1]] ((mount :main 1 base policy))))
+      (is (= [:child [2 1]] ((mount :child 2 base policy))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Denied" (mount :denied 3 base policy)))
+      (is (= [:main :child :denied] @collected))
+      (is (= 1 @compiled-count))
+      (swap! frozen assoc-in [:bindings :literal :value] '(1))
+      (is (= [:child [4 2]] ((mount :child 4 base policy))))
+      (swap! frozen assoc :markers {:private {}})
+      (is (= [:child [5 3]] ((mount :child 5 base policy))))
+      (is (= [:child [6 4]] ((mount :child 6 (with-meta base {:change true}) policy))))
+      (is (= [:child [7 5]] ((mount :child 7 base (with-meta policy {})))))
+      (is (= [:child [8 6]] ((mount :child 8 base (with-meta policy {}))))))))

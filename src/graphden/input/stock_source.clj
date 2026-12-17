@@ -49,11 +49,12 @@
   (when-not (and (uuid? branch) (seq (:fn catalog))
                  (every? #(catalog-rows? (get catalog %)) [:fn :slot :fn-slot :input-binding]))
     (reject!))
-  (cond-> (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
-                         (group-by :fn-id (:fn-slot catalog)) (group-by :fn-id (:input-binding catalog)))
-    (::stock-catalog/graph-fingerprint (meta catalog))
-    (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))
-           :archive (:archive catalog))))
+  (let [source (->StockSource storage branch (by-id :fn (:fn catalog)) (by-id :slot (:slot catalog))
+                              (group-by :fn-id (:fn-slot catalog)) (group-by :fn-id (:input-binding catalog)))]
+    (cond-> (with-meta source {::factories (atom {})})
+      (::stock-catalog/graph-fingerprint (meta catalog))
+      (assoc :graph-fingerprint (::stock-catalog/graph-fingerprint (meta catalog))
+             :archive (:archive catalog)))))
 
 
 (defn- public-rows?
@@ -75,13 +76,14 @@
 
 
 (defn- policy
-  [{:keys [fns slots members bindings]}]
+  [{:keys [fns slots members bindings] :as catalog}]
   (with-meta
     (fn [{:keys [id] :as row}]
       (when-not (and (stock-owner? row) (migration/same-edn? (fns id) (row-data :fn row)))
         (reject!))
       (when (contracts/bare-primitive-owner? row) :bare-type))
-    {::view/verify-rows!
+    {::factories (::factories (meta catalog))
+     ::view/verify-rows!
      (fn [entity owners actual]
        (let [expected (case entity
                         :slot (keep slots owners)

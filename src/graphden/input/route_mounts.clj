@@ -10,6 +10,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.context :as context]
     [graphden.input.list-constructor :as constructor]
+    [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.runtime :as input]
@@ -225,6 +226,25 @@
           #(runtime/execute factory-ctx owner inputs))))))
 
 
+(defn- factory-program
+  "Share code only after collecting and authorizing the full factory again.
+   A stock installation owns one entry per route target. Bind the branch,
+   backend, request cache and occurrence inputs separately on every mount."
+  [base frozen target cache application?]
+  (let [source (when cache (dissoc frozen :snapshot-id))
+        entry (when cache (get @cache target))]
+    (if (and entry (identical? base (:base entry))
+             (= source (:source entry))
+             (migration/same-edn? source (:source entry)))
+      (:program entry)
+      (let [{:keys [analysis invoke]} (compile/compile-boot-stored base frozen target)
+            program {:invoke invoke :input (:public-input analysis)
+                     :handlers (when application? (method-handler-abis analysis))}]
+        (when cache
+          (swap! cache assoc target {:base base :source source :program program}))
+        program))))
+
+
 (defn- prepare-factory
   ([ctx storage authorize! occurrence bind-inputs backend]
    (prepare-factory ctx storage authorize! occurrence bind-inputs backend (some? backend)))
@@ -234,10 +254,10 @@
                   (view/collect storage target authorize!))]
      (if-let [proof (when application? (ambient/receipt (get-in frozen [:fns target])))]
        (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof)
-       (let [{:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) frozen target)
-             inputs (bind-inputs occurrence (:public-input analysis))
+       (let [cache (when application? (::stock-source/factories (meta authorize!)))
+             {:keys [invoke input handlers]} (factory-program (:base-fns ctx) frozen target cache application?)
+             inputs (bind-inputs occurrence input)
              context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
-             handlers (when application? (method-handler-abis analysis))
              factory #(runtime/execute context target inputs)]
          (if handlers
            #(attach-method-envelope target handlers backend (factory))

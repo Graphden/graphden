@@ -51,7 +51,14 @@
       (let [other-storage (versioned/->VersionedStorage (Object.) child)]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Installed stock source is unavailable"
               (stock/with-shared-application-snapshot {:storage other-storage} catalog collect))))
-      (is (= [storage] @opened)))))
+      (is (= [storage] @opened))
+      (let [cache (fn [_ authorize!] (::stock/factories (meta authorize!)))
+            main-cache (stock/with-snapshot {:storage storage :stock-source catalog} cache)
+            fresh (stock/bind-catalog storage {:branch main :fn (vals (:fns catalog))
+                                               :slot [] :fn-slot [] :input-binding []})]
+        (is (some? main-cache))
+        (is (identical? main-cache (stock/with-shared-application-snapshot {:storage child-storage} catalog cache)))
+        (is (not (identical? main-cache (stock/with-snapshot {:storage storage :stock-source fresh} cache))))))))
 
 
 (deftest exact-public-deployment-setting-reader-remains-available-in-stock-application

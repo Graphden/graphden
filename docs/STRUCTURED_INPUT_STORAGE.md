@@ -186,13 +186,30 @@ rows, including branches or seeded primitives. Upgrade any existing database
 with the history-preserving workflow above. The release builder needs the
 original package snapshot. The new database receives only V2 bindings.
 
-Build a complete release offline from the single-branch package admission
-above. Keep the approved source backup separately. For the development
-package set run the following from the pinned checkout.
+For a new development installation, capture the complete package set in a
+disposable PostgreSQL container. Run this command from the pinned checkout
+with Docker available. The destination directory must be new.
+
+```sh
+clojure -J-Xmx6g -M:dev -m graphden.packages.structured-stock-capture \
+  /private/capture core storage web app-base app registry mcp examples mathx
+```
+
+The capture uses `:package-capture? true` so string keys in package literals
+survive the database round trip. Keep the compressed snapshot intact.
+Restoring its rows through the ordinary legacy binding codec can turn string
+keys into keywords, changing the source fingerprint. Use this capture only
+for a clean package installation. Existing databases require their own raw
+snapshots with all user history.
+
+Review `/private/capture/proposal.edn` against the approved package list,
+branch, owner IDs and independently verified source fingerprint. Only after
+approval, save the reviewed admission as `admission.edn`. Keep the approved
+source backup separately. Build the release from the same pinned checkout.
 
 ```sh
 clojure -J-Xmx6g -M:dev:input-source-migration stage-fresh \
-  snapshot.edn.gz admission.edn /private/new-release \
+  /private/capture/snapshot.edn.gz admission.edn /private/new-release \
   --repo graphden . --external-package graphden examples \
   --external-package graphden mathx
 ```

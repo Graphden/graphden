@@ -179,6 +179,42 @@ fails before loading package implementations. An extra base function override
 also fails startup. With all four settings absent,
 startup uses the ordinary package bootstrap.
 
+## Provisioning a new database directly from V2
+
+Use this path only for a new database with an initialized schema and no graph
+rows, including branches or seeded primitives. Upgrade any existing database
+with the history-preserving workflow above. The release builder needs the
+original package snapshot. The new database receives only V2 bindings.
+
+Build the image offline using the single-branch package admission above.
+Keep the source backup and pin both returned digests separately from the
+files. The image fingerprint covers the complete database seed, including
+namespace and version rows. The receipt digest authorizes the installed
+public catalog. A migrated database that retains archived rows has a
+different receipt.
+
+```clojure
+(require '[graphden.input.fresh-stock :as fresh])
+(def release (fresh/prepare source admission))
+(save-artifact! "/private/image.edn" (:snapshot release))
+(save-artifact! "/private/receipt.edn" (:receipt release))
+(select-keys release [:fingerprint :digest])
+```
+
+Stage the modules with the original package snapshot and the fresh receipt,
+using `:digest` as the approved installation digest. Provision the stopped
+database before starting the application or creating a main branch.
+
+```clojure
+(def image (artifact/read-one (io/reader "/private/image.edn" :encoding "UTF-8")))
+(fresh/install! raw-storage image approved-image-fingerprint)
+```
+
+The installer locks the graph, refuses existing data, writes the preserved
+identities and versions, and compares the stored image and resolved input
+graph before committing. A second installation attempt fails. Start the
+application with the four release settings above.
+
 ## Transferring a graph between pinned installations
 
 Whole-graph export keeps user definitions editable. It represents the installed

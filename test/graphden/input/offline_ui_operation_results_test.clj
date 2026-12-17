@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is testing]]
     [graphden.input.migration :as migration]
+    [graphden.input.offline-ordinary-captures :as ordinary]
     [graphden.input.offline-ui-operation-results :as ui-results]
     [graphden.packages.records.ids :as ids]))
 
@@ -75,3 +76,20 @@
     (is (nil? (shared (pop claims))))
     (is (nil? (shared (assoc-in claims [1 :stamp :change-revision] 2))))
     (is (nil? (shared (assoc-in claims [0 :reads 0 :target-path] [(random-uuid)]))))))
+
+
+(deftest callers-cannot-certify-a-missing-public-result
+  (let [owner (random-uuid)
+        parent (ids/fn-id "app.ui-components" :component-export-result)
+        field @#'ui-results/result-field
+        source {:binding [{:fn-id owner :slot-id field :ref-fn-id (random-uuid)}]}
+        plan {:exceptions [{:code :cross-reference-input}]}
+        target {:fns {@#'ui-results/renderer {:namespace-id "ui"}
+                      owner {:namespace-id "ui" :parent-ids [parent]}}
+                :fields {field {:name "result" :source-slot-id @#'ui-results/native-map-field
+                                :type-fn-id @#'ui-results/result-type}}
+                :bindings {} :by-id {}}]
+    (with-redefs [ordinary/index-target (constantly target)
+                  ordinary/inherited-value-claims (constantly [{:owner owner :reads []}])
+                  ordinary/install-group (fn [& _] (throw (ex-info "Unexpected caller-only installation" {})))]
+      (is (= plan (ui-results/replay source plan {} {}))))))

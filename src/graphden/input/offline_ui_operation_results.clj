@@ -181,9 +181,9 @@
       (let [forwarded (forwarded-result-reads target)
             claims (mapv #(when % (upstream-projections target forwarded %))
                          (ordinary/inherited-value-claims source target history writers))]
-        (or (install-formatters source plan target history trusted claims)
-            (ordinary/install-group source plan claims (partial ordinary/verifies-inherited-values? target claims trusted))
-            plan))
+        ;; Installing readers at each caller alone leaves the public
+        ;; formatter exposing one argument per occurrence.
+        (or (install-formatters source plan target history trusted claims) plan))
       plan)))
 
 

@@ -306,10 +306,13 @@
                cache-store (cache-value/replay source transport original trusted)
                server (server-handlers/replay source cache-store original trusted)
                ordinary (ordinary-captures/replay source server original trusted)
-               ui-results (ui-operation-results/replay source ordinary original trusted)
+               ;; Each formatter must be checked with its refusal records in
+               ;; scope. Otherwise its callers acquire separate copies of the
+               ;; same result reads and the public formatter loses its input.
+               ui-outcomes (ui-operation-results/replay-outcomes source ordinary original trusted)
+               ui-results (ui-operation-results/replay source ui-outcomes original trusted)
                ui-inputs (ui-operation-inputs/replay source ui-results original trusted)
-               ui-outcomes (ui-operation-results/replay-outcomes source ui-inputs original trusted)
-               server-request (ui-operation-inputs/replay-server-request source ui-outcomes original trusted)
+               server-request (ui-operation-inputs/replay-server-request source ui-inputs original trusted)
                sidebar (ordinary-captures/replay-sidebar-counts source server-request original trusted)
                named (ordinary-captures/replay-free-argument-names source sidebar original trusted)
                relayed (ordinary-captures/replay-argument-relays source named original trusted)

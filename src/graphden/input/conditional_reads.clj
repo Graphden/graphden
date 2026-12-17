@@ -506,6 +506,37 @@
       expected-type)))
 
 
+(defn- lookup-input
+  [graph {:keys [expression reference]}]
+  (let [[scope path :as source] (:source reference)]
+    (when (and (= :projection (:mode reference))
+               (= {:kind :projection :scope scope :path path} expression)
+               (= (:fn-id graph) (first scope))
+               (= 1 (count path)) (uuid? (first path))
+               (not (:presence-source reference)))
+      [(or (projection-origin graph source) source) (:nil-when-absent? reference)])))
+
+
+(defn- guarded-lookup-type
+  "Presence rules out the missing-key default, but a present value may
+   still be nil. Retain the scalar check at the consuming field read."
+  [graph implementations path {:keys [expected-type reference] :as binding}]
+  (when (and (#{:text :uuid :int} expected-type) (= :value (:mode reference))
+             (= #{:null expected-type} (set (types/union-members (:actual-type reference)))))
+    (let [lookup (selector-child graph path binding)]
+      (when-let [node (selector-node graph implementations lookup :get)]
+        (let [operand #(selector-binding graph node lookup :get %)
+              source (lookup-input graph (operand :coll))
+              field (get-in (operand :key) [:expression :value])]
+          (when (and source (keyword? field) (literal-equals? (operand :key) field)
+                     (literal-equals? (operand :default) nil)
+                     (find-positive-guard graph implementations path :contains?
+                                          (fn [guard predicate]
+                                            (and (literal-equals? (selector-binding graph predicate guard :contains? :key) field)
+                                                 (= source (lookup-input graph (selector-binding graph predicate guard :contains? :coll)))))))
+            expected-type))))))
+
+
 (defn- guarded-map-read-type
   [graph implementations path {:keys [expected-type reference] :as binding}]
   (let [arms (set (types/union-members (:actual-type reference)))
@@ -538,6 +569,7 @@
       (guarded-int-read-type graph implementations path binding)
       (guarded-vector-type graph implementations path binding)
       (guarded-dictionary-type graph implementations path binding)
+      (guarded-lookup-type graph implementations path binding)
       (guarded-map-read-type graph implementations path binding)
       (guarded-type-expression graph implementations path binding)))
 
@@ -562,6 +594,7 @@
                                        (guarded-int-read-type evidence implementations path binding)
                                        (guarded-vector-type evidence implementations path binding)
                                        (guarded-dictionary-type evidence implementations path binding)
+                                       (guarded-lookup-type evidence implementations path binding)
                                        (guarded-map-read-type evidence implementations path binding)
                                        (guarded-type-expression evidence implementations path binding))]
                        (let [g (assoc-in g [:scopes path :bindings address :selected-read-type] type)]

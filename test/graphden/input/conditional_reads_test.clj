@@ -185,8 +185,8 @@
     (is (nil? (proof (assoc-in graph [:scopes [] :bindings right-alias :reference :nil-when-absent?] true))))))
 
 
-(defn- refinement-graph
-  [other threshold]
+(defn- conditional-graph
+  [build]
   (let [root (random-uuid)
         source [[root []] [(random-uuid)]]
         graph (atom {:fn-id root :scopes {} :dependencies []})
@@ -227,11 +227,18 @@
                          {:base-fn-id builder-id :generated-list {:owner-id owner :operands [:item-0 :item-1]}
                           :argument-paths {:item-0 [(random-uuid)] :item-1 [(random-uuid)] :tail [tail-id]}}
                          {:item-0 a :item-1 b :tail (literal [])}))))]
+      (build root source native read-cell literal pair)
+      @graph)))
+
+
+(defn- refinement-graph
+  [other threshold]
+  (conditional-graph
+    (fn [root source native read-cell literal pair]
       ((native :if {:then (read-cell source)
                     :test (native :and {:values (pair (native :is-a? {:type (literal :int) :value (read-cell source)})
                                                       (native :gt {:nums (pair (read-cell (if other [[root []] [other]] source))
-                                                                               (literal threshold))}))})}) [])
-      @graph)))
+                                                                               (literal threshold))}))})}) []))))
 
 
 (deftest both-guards-must-test-the-returned-cell
@@ -282,3 +289,26 @@
     (is (nil? (proof (update-in graph [:scopes [] :bindings] dissoc then-port))))
     (is (nil? (proof (assoc-in graph [:dependencies 0 :mode] :identity))))
     (is (nil? (proof (assoc-in graph [:scopes path :bindings input :reference :nil-when-absent?] true))))))
+
+
+(deftest lookup-requires-the-guarded-key-and-collection
+  (let [proof (fn [key other? absent?]
+                (let [graph (conditional-graph
+                              (fn [root source native read-cell literal _]
+                                ((native :if
+                                         {:test (native :contains? {:key (literal :field) :coll (read-cell source)})
+                                          :then (native :some?
+                                                        {:value (native :get
+                                                                        {:key (literal key)
+                                                                         :default (literal nil)
+                                                                         :coll (assoc-in (read-cell (if other? [[root []] [(random-uuid)]] source))
+                                                                                         [:reference :nil-when-absent?] absent?)})})}) [])))
+                      [path node] (first (filter #(= (ids/fn-id "core.logic" :some?) (first (:declaration-order (val %)))) (:scopes graph)))
+                      selected (-> (first (vals (:bindings node)))
+                                   (assoc :expected-type :text)
+                                   (assoc-in [:reference :actual-type] [:union :null :text]))]
+                  (conditional/selected-read-type graph nil path selected)))]
+    (is (= :text (proof :field false nil)))
+    (is (nil? (proof :different false nil)))
+    (is (nil? (proof :field true nil)))
+    (is (nil? (proof :field false true)))))

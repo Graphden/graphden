@@ -7,6 +7,7 @@
     [graphden.input.migration :as migration]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-layout :as layout]
+    [structured-input-inventory :as inventory]
     [structured-input-stock-replay :as replay]))
 
 
@@ -137,4 +138,26 @@
         (spit (io/file output "extra.edn") "{}")
         (is (thrown? clojure.lang.ExceptionInfo
               (layout/load-pinned payload sha256 (:files (layout/read-directory output))))))
+      (finally (fs/delete-tree temp)))))
+
+
+(deftest staging-command-requires-independent-approval
+  (let [temp (fs/create-temp-dir)
+        path #(str (fs/path temp %))
+        args [(path "snapshot.gz") (path "receipt") (path "approval") (path "output") "--repo" "source" (str temp)]
+        approval {:source-fingerprint "original" :installation-digest "installation"
+                  :package-names ["demo"] :branch-id (random-uuid)}]
+    (try
+      (spit (path "approval") "{}")
+      (is (= :missing-stage-admission
+             (try (with-redefs [inventory/inventory (constantly {})] (replay/stage-command! args))
+                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
+      (spit (path "approval") (pr-str approval))
+      (spit (path "receipt") "{:catalog {}}")
+      (with-open [out (java.util.zip.GZIPOutputStream. (io/output-stream (path "snapshot.gz")))]
+        (spit out "{:source {:fn []}}"))
+      (is (= :source-drift
+             (try (with-redefs [inventory/inventory (constantly {})] (replay/stage-command! args))
+                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))))
+      (is (not (fs/exists? (path "output"))))
       (finally (fs/delete-tree temp)))))

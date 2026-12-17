@@ -6,6 +6,7 @@
     [babashka.fs :as fs]
     [clojure.java.io :as io]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.artifact-edn :as artifact]
     [graphden.input.context :as context]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
@@ -31,7 +32,9 @@
     (java.nio.file
       CopyOption
       Files
-      Path)))
+      Path)
+    (java.util.zip
+      GZIPInputStream)))
 
 
 (defn- reject!
@@ -414,3 +417,22 @@
   [output repositories pinned source receipt admission]
   (when (fs/exists? output) (reject! :output-exists))
   (publish! output (compile-closure repositories pinned source receipt admission)))
+
+
+(defn stage-command!
+  "stage-stock SNAPSHOT.edn.gz RECEIPT.edn ADMISSION.edn NEWDIR --repo LABEL PATH ..."
+  [[snapshot receipt-file approval output & args]]
+  (when-not (and output (seq args)) (reject! :missing-stage-arguments))
+  (when (fs/exists? output) (reject! :output-exists))
+  (let [repositories (inventory/cli-repositories args)
+        read-file #(artifact/read-one (io/reader % :encoding "UTF-8"))
+        admission (read-file approval)]
+    (when-not (and (map? admission)
+                   (every? #(some? (get admission %)) [:source-fingerprint :installation-digest :package-names :branch-id]))
+      (reject! :missing-stage-admission))
+    (let [receipt (read-file receipt-file)
+          source (with-open [stream (io/input-stream snapshot)
+                             gzip (GZIPInputStream. stream)]
+                   (:source (read-file gzip)))]
+      (assoc (stage-closure! output repositories (inventory/inventory repositories) source receipt admission)
+             :status :complete :exit-code 0))))

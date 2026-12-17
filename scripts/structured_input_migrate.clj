@@ -81,7 +81,10 @@
     (try
       (let [result (try
                      (System/setOut System/err)
-                     (binding [*out* *err*] (migrate! (cli-options args)))
+                     (binding [*out* *err*]
+                       (if (= "stage-stock" (first args))
+                         ((requiring-resolve 'structured-input-stock-replay/stage-command!) (next args))
+                         (migrate! (cli-options args))))
                      (finally (System/setOut stdout)))]
         (print (inventory/report-text result))
         (System/exit (:exit-code result)))

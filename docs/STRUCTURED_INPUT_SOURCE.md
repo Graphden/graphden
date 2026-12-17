@@ -1,9 +1,38 @@
 # Structured input source transition tools
 
-These tools prepare and inspect a migration. The production package loader
-still uses the existing format; no command below rewrites installed graphs.
-Source verification covers authored declarations and bindings in the
-supported subset.
+The source migration tools leave installed graphs untouched. The package
+loader accepts a pinned structured directory when explicitly configured.
+The default checkout still contains unconverted package sources.
+
+## Staging an installed package set
+
+Use a fresh JVM and the same trusted native implementations as the installation.
+The dev alias below supplies the in-tree examples and mathx resources. The
+installation receipt determines which packages to compile. An external
+package in the source inventory does not add it to the installation.
+
+```sh
+clojure -J-Xmx4g -M:dev:input-source-migration stage-stock \
+  snapshot.edn.gz receipt.edn approval.edn new-package-directory \
+  --repo graphden . --external-package graphden examples \
+  --external-package graphden mathx
+```
+
+The gzipped EDN snapshot wraps the pre-migration rows under `:source`.
+Supply the installer receipt as a single EDN document. The independently
+approved EDN map must specify `:source-fingerprint`, `:installation-digest`,
+`:branch-id` (UUID) and `:package-names` (ordered vector of strings).
+The command checks the original declarations and types, reloads the generated
+module bytes and compares the linked graph with the approved installation.
+It publishes only a complete set in a new directory.
+
+Keep the returned `:sha256` separately. Set `:structured-directory` and
+`:structured-sha256` on `:app/packages`, and `:stock-receipt` (path) and
+`:stock-digest` (approved installation digest) on `:exec/base-fns`. The
+resolved package list, including `executor-packages.edn`, must match the
+installation. For example, a receipt without mathx cannot authorize a boot
+with the default mathx manifest. Additional primitive modules require their
+own input admissions and a matching combined installation receipt.
 
 ## Preventing source regressions
 

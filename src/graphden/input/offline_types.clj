@@ -89,11 +89,33 @@
     @origins))
 
 
+(defn- published-callables
+  "Inline callable returns and record members also carry named type leaves.
+   Require a physical link from the published owner to the anonymous row."
+  [source fns published]
+  (let [slots (into {} (map (juxt :id identity)) (:slot source))
+        members (into {} (map (juxt :id identity)) (:fn-slot source))]
+    (for [{:keys [fn-id namespace type return-type]} published
+          [field form] (cons [nil return-type] (when (map? type) type))
+          :when (types/fn-type? form)
+          :let [slot (when field (ids/slot-id fn-id field))
+                member (when field (members (ids/fn-slot-id fn-id slot)))
+                target (if field
+                         (when (and (= [fn-id slot] ((juxt :fn-id :slot-id) member))
+                                    (= (name field) (:name (slots slot))))
+                           (:type-fn-id (slots slot)))
+                         (:return-type-fn-id (fns fn-id)))]
+          inline (record-types/inline-fn-type-rows-from-form form)
+          :when (= target (:id inline))]
+      [inline namespace])))
+
+
 (defn- published-nominal-rows
-  [{:keys [declarations fields names native-ids]} paths fns]
+  [{:keys [declarations fields names native-ids]} paths fns source]
   (let [published (into {} (map (juxt :fn-id identity))
                         (filter #(= (:namespace %) (paths (:namespace-id (fns (:fn-id %))))) declarations))]
     (concat
+      (published-callables source fns (vals published))
       (keep (fn [{:keys [namespace] :as declaration}]
               (when (some declaration [:union :map :tuple :variant :fn-type])
                 [(first (parse/parse-fn-def declaration names)) namespace]))
@@ -244,7 +266,7 @@
                         (let [results (mapv rewrite candidates)
                               result (first results)]
                           (when (and result (every? #(migration/same-edn? result %) (rest results))) result)))
-                      (group-by (comp :id first) (published-nominal-rows domains paths fns)))]
+                      (group-by (comp :id first) (published-nominal-rows domains paths fns source)))]
     {:fn (mapv first changed)
      :fn-version (into [] (mapcat second) changed)}))
 
@@ -344,7 +366,7 @@
       (let [fns (into {} (map (juxt :id identity)) (:fn source))
             paths (ns-path/path-map (:ns source))
             named (nominal-names (:fn source) paths)
-            published (into {} (map (juxt (comp :id first) first)) (published-nominal-rows domains paths fns))
+            published (into {} (map (juxt (comp :id first) first)) (published-nominal-rows domains paths fns source))
             fn-versions (group-by :fn-id (:fn-version source))
             originals (into {} (map (juxt :id identity)) (:binding source))
             versions (group-by :binding-id (:binding-version source))

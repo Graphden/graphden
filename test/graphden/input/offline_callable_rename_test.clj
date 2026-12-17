@@ -118,3 +118,23 @@
     (is (= [:fn {:input nominal} nominal :any] (:constraint current) (:constraint version)))
     (is (= ((juxt :id :change-id :change-revision) original-version)
            ((juxt :id :change-id :change-revision) version)))))
+
+
+(deftest anonymous-callable-results-and-record-members-retain-their-nominal-origins
+  (let [module "offline-callbacks"
+        declarations [{:namespace module :name :message :union [:null :text]}
+                      {:namespace module :name :service :type {:send [:fn {:body :message} :bool]}}
+                      {:namespace module :name :reader :return-type [:fn {} :message]}]
+        source (original declarations)
+        owner (ids/fn-id module :reader)
+        namespace-id (:namespace-id (some #(when (= owner (:id %)) %) (:fn source)))
+        source (assoc source :ns [{:id namespace-id :name module}])
+        domains (offline-types/package-fields {:base-fn-defs {} :fn-defs declarations} source)
+        rewrite #(offline-types/canonical-nominals domains %)
+        changes (rewrite source)
+        nominal [nominal/tag (str (ids/fn-id module :message))]
+        expected #{[:fn {:body nominal} :bool] [:fn {} nominal]}]
+    (is (= expected (set (map :constraint (:fn changes))) (set (map :constraint (:fn-version changes)))))
+    (is (= [[:fn {} nominal]] (mapv :constraint (:fn (rewrite (assoc source :fn-slot []))))))
+    (is (empty? (:fn (rewrite (update source :fn-version
+                                      (fn [versions] (mapv #(assoc % :constraint [:fn {} :int]) versions)))))))))

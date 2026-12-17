@@ -1757,7 +1757,10 @@
             [arm other] (if (matches? (first members)) members (reverse members))]
         (when (and (matches? arm) (type-any? type-var? arm)
                    (or (= :null other)
+                       ;; An opaque element supplies no evidence for a fresh
+                       ;; binder. Keep it open for downstream typed readers.
                        (and (vector? other)
+                            (not (and (= :any (second concrete)) (type-var? (second arm))))
                             (= #{:list :set} (set [(first concrete) (first other)])))))
           (unify arm concrete subst))))))
 

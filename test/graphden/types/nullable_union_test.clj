@@ -40,3 +40,12 @@
             [left right] [[choices input] [input choices]]]
       (is (= {variable :text} (types/unify left right))))
     (is (types/fail? (types/unify choices [:set :text] {'b :int})))))
+
+
+(deftest opaque-collection-elements-leave-the-result-binder-open
+  (let [choices '[:union [:list a] [:set a]]]
+    (doseq [input [[:list :any] [:set :any]]
+            [left right] [[choices input] [input choices]]]
+      (let [subst (types/unify left right)]
+        (is (= {} subst))
+        (is (= {'a :text} (types/unify '[:list a] [:list :text] subst)))))))

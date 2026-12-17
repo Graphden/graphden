@@ -7,12 +7,13 @@
 ;; `:fragment-route` siblings; the client side pairs with
 ;; `:sse-connect-attrs` (web.htmx) + `:with-htmx-sse` (app.page).
 
-{:namespace "web.sse"
+{:input-format 2
+ :namespace "web.sse"
  :description "SSE stream primitive — push a re-rendered fragment to the client whenever it changes (interval-driven, change-deduped, lifetime-bounded)."
  :fns
  [{:name :sse-stream
    :description "Open an SSE stream on `:request` and push `:render`'s HTML whenever it changes, re-executing every `:interval-ms` (clamped >= 1s) — and, with `:wake-on-writes`, immediately (debounced) after any write event on the graphden_events bus. Self-closes after `:max-lifetime-ms` (clamped <= 30 min; the browser's EventSource auto-reconnects, so pages stay live through bounded stream generations). 503 when the deployment-wide cap (GRAPHDEN_SSE_MAX_STREAMS, default 200) is reached."
-   :args {:request {:type :ring-request-shape
+   :input {:request {:type :ring-request-shape
                     :description "The incoming ring request — carries the httpkit async channel the stream opens on."}
           :render {:type [:fn {} :text]
                    :description "0-arg fragment renderer — typically an `:html-fragment-rendered`-shaped fn-def; re-executed per tick as a fresh logical execution."}

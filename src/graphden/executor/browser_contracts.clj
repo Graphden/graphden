@@ -49,13 +49,13 @@
                                                     (:fns (shipped-module "core/collections"))))
                           callback (mapcat (fn [definition]
                                              (record-types/inline-fn-type-rows-from-form
-                                               (get-in definition [:args (case (:name definition)
-                                                                           :map :func
-                                                                           :call :func
-                                                                           :server-call :func
-                                                                           :assoc-fn :value
-                                                                           :filter :pred
-                                                                           :key-fn) :type])))
+                                               (get-in (or (:input definition) (:args definition)) [(case (:name definition)
+                                                                                                      :map :func
+                                                                                                      :call :func
+                                                                                                      :server-call :func
+                                                                                                      :assoc-fn :value
+                                                                                                      :filter :pred
+                                                                                                      :key-fn) :type])))
                                            hof-definitions)
                           records (concat named callback)
                           grouped (group-by :kind records)

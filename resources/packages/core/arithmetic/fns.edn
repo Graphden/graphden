@@ -2,111 +2,111 @@
 ;; All functions require implementations in impls.clj
 
 
-{:namespace "core.arithmetic"
+{:input-format 2 :namespace "core.arithmetic"
  :description "Arithmetic and comparison primitives over numbers."
  :fns
  [;; === Arithmetic ===
   {:name :add
    :description "Sum a vector of numbers."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers to add."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers to add."}}
    :return-type :numeric}
 
   {:name :sub
    :description "Subtract — first number minus the rest. `[10 3 2]` → 5."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers; first is the minuend."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers; first is the minuend."}}
    :return-type :numeric}
 
   {:name :mul
    :description "Multiply a vector of numbers."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers to multiply."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers to multiply."}}
    :return-type :numeric}
 
   {:name :div
    :description "Divide — first number by the product of the rest. Throws on zero divisor."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers; first is the dividend."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers; first is the dividend."}}
    :return-type :numeric}
 
   {:name :min
    :description "Smallest of a vector of numbers (Clojure's `min`). Throws on an empty vector."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers; at least one."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers; at least one."}}
    :return-type :numeric}
 
   {:name :max
    :description "Largest of a vector of numbers (Clojure's `max`). Throws on an empty vector."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers; at least one."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers; at least one."}}
    :return-type :numeric}
 
   {:name :floor
    :description "Largest integer ≤ `:number` (`Math/floor`), as an int."
-   :args {:number {:type :numeric :description "Number to round down."}}
+   :input {:number {:type :numeric :description "Number to round down."}}
    :return-type :int}
 
   {:name :ceil
    :description "Smallest integer ≥ `:number` (`Math/ceil`), as an int."
-   :args {:number {:type :numeric :description "Number to round up."}}
+   :input {:number {:type :numeric :description "Number to round up."}}
    :return-type :int}
 
   {:name :sqrt
    :description "Square root (`Math/sqrt`). A negative input throws `:execution-error/numeric-overflow` (the result would be NaN) rather than returning a non-number."
-   :args {:number {:type :numeric :description "Non-negative number."}}
+   :input {:number {:type :numeric :description "Non-negative number."}}
    :return-type :numeric}
 
   {:name :pow
    :description "`:base` raised to `:exponent` (`Math/pow`), as a double. Overflow to infinity throws `:execution-error/numeric-overflow`."
-   :args {:base {:type :numeric :description "Base."}
+   :input {:base {:type :numeric :description "Base."}
           :exponent {:type :numeric :description "Exponent (may be fractional or negative)."}}
    :return-type :numeric}
 
   {:name :mod
    :description "Remainder of `dividend / divisor` (Clojure's `mod`, follows divisor sign)."
-   :args {:dividend {:type :numeric :description "Number being divided."}
+   :input {:dividend {:type :numeric :description "Number being divided."}
           :divisor {:type :numeric :description "Non-zero divisor."}}
    :return-type :numeric}
 
   {:name :quot
    :description "Integer quotient of `dividend / divisor` (Clojure's `quot` — truncates toward zero, so int inputs stay ints where `:div` would produce a ratio). Throws on a zero divisor."
-   :args {:dividend {:type :numeric :description "Number being divided."}
+   :input {:dividend {:type :numeric :description "Number being divided."}
           :divisor {:type :numeric :description "Non-zero divisor."}}
    :return-type :numeric}
 
   {:name :neg
    :description "Negate a number."
-   :args {:number {:type :numeric :description "Number to negate."}}
+   :input {:number {:type :numeric :description "Number to negate."}}
    :return-type :numeric}
 
   {:name :abs
    :description "Absolute value."
-   :args {:number {:type :numeric :description "Number whose absolute value to return."}}
+   :input {:number {:type :numeric :description "Number whose absolute value to return."}}
    :return-type :numeric}
 
   {:name :round
    :description "Round a number to `decimals` decimal places (half-up, `BigDecimal` `setScale`) — `(round 4.26 1)` → `4.3`, `(round 4.26 0)` → `4`. A rating average / a percentage for display."
-   :args {:number {:type :numeric :description "Number to round."}
+   :input {:number {:type :numeric :description "Number to round."}
           :decimals {:type :non-negative-int :description "Decimal places to keep (0 → an integer-valued number)."}}
    :return-type :numeric}
 
   ;; === Comparison ===
   {:name :neq
    :description "True iff at least one pair differs."
-   :args {:values {:type [:list :any] :description "Vector of values; comparison is pairwise."}}
+   :input {:values {:type [:list :any] :description "Vector of values; comparison is pairwise."}}
    :return-type :bool}
 
   {:name :lt
    :description "Strictly increasing — `nums[0] < nums[1] < …`."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
    :return-type :bool}
 
   {:name :lte
    :description "Non-decreasing — `nums[0] <= nums[1] <= …`."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
    :return-type :bool}
 
   {:name :gt
    :description "Strictly decreasing — `nums[0] > nums[1] > …`."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
    :return-type :bool}
 
   {:name :gte
    :description "Non-increasing — `nums[0] >= nums[1] >= …`."
-   :args {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
+   :input {:nums {:type [:list :numeric] :description "Vector of numbers in expected order."}}
    :return-type :bool}]}

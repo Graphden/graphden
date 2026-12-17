@@ -5,7 +5,8 @@
 ;; other JDBC drivers retain one-shot connections.
 
 
-{:namespace "web.sql"
+{:input-format 2
+ :namespace "web.sql"
  :description "Raw JDBC: run SQL (DDL / INSERT / UPDATE / DELETE / SELECT) against a JDBC URL with explicit credentials."
  :fns
  [;; ---------------------------------------------------------------------
@@ -18,13 +19,13 @@
   ;; ---------------------------------------------------------------------
   {:name :sql-exec
    :description "Execute a non-SELECT SQL statement (DDL / INSERT / UPDATE / DELETE) on the JDBC URL and return the affected row count (0 for DDL)."
-   :args {:url {:type :text :description "JDBC URL, e.g. `jdbc:postgresql://user-postgres:5432/userdb`."}
+   :input {:url {:type :text :description "JDBC URL, e.g. `jdbc:postgresql://user-postgres:5432/userdb`."}
           :user {:type :text :description "Database user."}
           :password {:type [:secret :text]
                      :description "Database password. Slot is `[:secret :text]` — only `[:secret :text]`-typed values flow in. Plain text auto-promotes (the slot tags it as a secret on entry); a stripped attempt downstream is rejected at type-check, and an inline `▶ Run` of any composition that touches this slot is hidden by the executor."}
           :sql {:type :text :description "A single SQL statement. Parametrise inputs with `?` and supply them via `:params` — never interpolate untrusted values into the SQL string."}
           :params {:required false :type [:list :jsonb]
-                   :value []
+                   :default []
                    :description "Positional parameters for the `?` placeholders. Each item may be any JSON-encodable value (or a fn-ref). Default empty."}}
    :return-type :int
    :effects #{:db :network}}
@@ -38,25 +39,25 @@
   ;; ---------------------------------------------------------------------
   {:name :sql-query
    :description "Execute a SELECT and return a list of rows. Each row is a `{column → value}` map. The result conservatively retains secret markers from its inputs; use sql-query-public with an explicit column allowlist for values you intend to publish."
-   :args {:url {:type :text :description "JDBC URL."}
+   :input {:url {:type :text :description "JDBC URL."}
           :user {:type :text :description "Database user."}
           :password {:type [:secret :text]
                      :description "Database password. Slot is `[:secret :text]` — only `[:secret :text]`-typed values flow in. Plain text auto-promotes (the slot tags it as a secret on entry); a stripped attempt downstream is rejected at type-check, and an inline `▶ Run` of any composition that touches this slot is hidden by the executor."}
           :sql {:type :text :description "A SELECT statement. Use `?` placeholders for inputs."}
           :params {:required false :type [:list :jsonb]
-                   :value []
+                   :default []
                    :description "Positional parameters for the `?` placeholders. Default empty."}}
    :return-type [:list :jsonb]
    :effects #{:db :network}}
 
   {:name :sql-query-public
    :description "Execute a SELECT and return only the columns explicitly listed as public. Other columns are discarded before the plain result leaves the JDBC boundary. Choose public columns only for data you intend to reveal."
-   :args {:url {:type :text :description "JDBC URL."}
+   :input {:url {:type :text :description "JDBC URL."}
           :user {:type :text :description "Database user."}
           :password {:type [:secret :text]
                      :description "Database password. Consumed by the trusted SQL call; never included in the result."}
           :sql {:type :text :description "A SELECT statement with ? placeholders. Do not interpolate input into SQL."}
-          :params {:required false :type [:list :jsonb] :value []
+          :params {:required false :type [:list :jsonb] :default []
                    :description "Positional values for placeholders."}
           :public-columns {:type [:list :text]
                            :description "Required 1–64 exact result column names to publish. Every other column is discarded."}}

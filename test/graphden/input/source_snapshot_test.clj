@@ -15,6 +15,7 @@
     [graphden.input.list-execution :as list-execution]
     [graphden.input.list-signature :as list-signature]
     [graphden.input.migration :as migration]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
     [graphden.input.source-certification :as cert]
@@ -59,7 +60,7 @@
 
 (defn- read-package-edn
   [path]
-  (edn/read-string (slurp (io/resource (str "packages/core/" path)))))
+  (migration-fixture/original-module (str "packages/core/" path)))
 
 
 (defn- sources

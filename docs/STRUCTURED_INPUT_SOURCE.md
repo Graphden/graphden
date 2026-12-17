@@ -458,6 +458,30 @@ rendering the whole syntax tree again. `plan` checks source and target
 checksums; `apply-text` returns text only. A second application to the exact
 target is a no-op, and a stale or inconsistent patch is rejected.
 
+## Native modules in the package loader
+
+A module whose functions all have implementations in its own `impls.clj`
+can declare one record of input fields per function. For example, the
+following declaration requires an implementation named `:echo`.
+
+```clojure
+{:input-format 2
+ :namespace "demo.native"
+ :fns [{:name :echo
+        :input {:text {:type :text :required true}}
+        :return-type :text}]}
+```
+
+Each field needs a type. A keyword is shorthand for a required field.
+Use `:required false` for an optional field. An explicit `:default` belongs
+only on optional fields. The loader preserves the difference between
+an absent default, `nil`, `false` and an empty collection in the implementation
+interface. It checks all module headers before evaluating implementations.
+Mixed declarations, duplicate names and parent or binding expressions
+are rejected on this path. Delegation to another implementation still
+requires a pinned module. The installed graph supplies the typed input
+identities on a pinned boot.
+
 ## Offline version 2 module reader
 
 `graphden.input.module/parse-module-v2` accepts a module map and

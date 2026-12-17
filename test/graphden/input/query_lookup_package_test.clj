@@ -7,6 +7,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.form-query :as form-query]
     [graphden.input.generated-source :as generated]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.query-lookup-package :as query]
     [graphden.input.response-signature :as response]
@@ -40,7 +41,7 @@
   ([] (source query-modules))
   ([modules]
    (vec (for [[path names] modules
-              :let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource (str "packages/" path "/fns.edn"))))]
+              :let [{module-ns :namespace :keys [fns]} (migration-fixture/original-module (str "packages/" path "/fns.edn"))]
               f fns :when (contains? names (:name f))]
           (assoc f :namespace module-ns)))))
 

@@ -6,6 +6,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.analysis :as analysis]
     [graphden.input.context :as context]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.signatures :as signatures]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.loader :as loader]
@@ -18,7 +19,7 @@
 (deftest native-case-keeps-its-exact-audited-rule-in-the-frozen-source-view
   (binding [registry/*rich-types-override* (atom {:by-id {} :by-name {}})
             types/*type-aliases-override* (atom {})]
-    (let [module (edn/read-string (slurp (io/resource "packages/core/logic/fns.edn")))
+    (let [module (migration-fixture/original-module "packages/core/logic/fns.edn")
           declaration (assoc (first (filter #(= :case (:name %)) (:fns module))) :namespace (:namespace module))
           host {:namespace "case-rule" :name :host :parent :core.logic/case
                 :args {:value {:value :hit} :clauses {:value {:hit "yes"}} :default {:value "no"}}}

@@ -21,12 +21,13 @@
 ;; never hits its base case throws `:recursion-error/max-depth-
 ;; exceeded` instead of blowing the JVM stack.
 
-{:namespace "core.recursion"
+{:input-format 2
+ :namespace "core.recursion"
  :description "Graph-level recursion via Y-combinator-style :fix primitive — step fn receives :self as a call-site arg, depth-bounded by `*max-recursion-depth*`."
  :fns
  [{:name :fix
    :description "Y-combinator-style recursion primitive. Invokes `:step` with `{:input <initial> :self <recursive-callable>}`; `:step` returns either a terminal value OR recurses by invoking `:self` with the next input (`:invoke :func :self :arg <next>`). Bounded by `*max-recursion-depth*` (default 1000)."
-   :args {:step {:type [:fn {:input :any :self [:fn {:arg :any} :any]} :any]
+   :input {:step {:type [:fn {:input :any :self [:fn {:arg :any} :any]} :any]
                  :description "Step fn. Receives `:input` (the current iteration's value) and `:self` (a 1-arg callable that re-enters the step with a new input). MUST have a base case that does NOT invoke `:self`."}
           :input {:type :any
                   :description "Initial value passed to the first invocation of `:step`."}}

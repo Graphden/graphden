@@ -1,7 +1,5 @@
 (ns ^:serial graphden.input.source-alias-shadow-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile-runtime :as exec]
@@ -11,6 +9,7 @@
     [graphden.executor.runtime :as rt]
     [graphden.input.compile :as compiled]
     [graphden.input.context :as context]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-alias-shadow :as shadow]
     [graphden.input.source-certification :as cert]
@@ -34,7 +33,7 @@
                      :values (fn [_ _] (swap! calls inc) @db)}
           fns (:base-fn-defs (loader/load-packages ["core"]))
           donors (mapcat (fn [[group names]]
-                           (let [m (edn/read-string (slurp (io/resource (str "packages/core/" group "/fns.edn"))))]
+                           (let [m (migration-fixture/original-module (str "packages/core/" group "/fns.edn"))]
                              (mapv #(assoc % :namespace (:namespace m)) (filter #(names (:name %)) (:fns m)))))
                          [["collections" #{:get :contains?}] ["logic" #{:if}] ["hof" #{:map}] ["refinements" #{:positive-int :non-negative-int}]])
           fs (into (vec donors) (map #(assoc % :namespace "shadow")

@@ -129,7 +129,7 @@
   "Syntactic dimensions; base-spec defaults are separate from composed binds."
   [definition]
   (let [kind (definition-kind definition)
-        args (:args definition)
+        args (or (:input definition) (:args definition))
         base? (= :base-declaration kind)
         arg-counts (for [value (vals args)]
                      (if base?
@@ -138,7 +138,7 @@
                                    (when (map? value)
                                      (sum-counts (present-keys value [:type :required])
                                                  (when (false? (:required value)) {:optional-specs 1})
-                                                 (when (contains? value :value) {:spec-defaults 1}))))
+                                                 (when (or (contains? value :value) (contains? value :default)) {:spec-defaults 1}))))
                        (binding-forms value)))
         lambda-kind (cond
                       (not (contains? definition :lambda-params)) :lambda-params-absent
@@ -146,7 +146,7 @@
                       :else :lambda-params-nonempty)]
     (apply sum-counts
            {lambda-kind 1}
-           (present-keys definition [:args :lazy-args :effects :expects-effects :branch-local?])
+           (present-keys definition [:args :input :bind :configure :lazy-args :effects :expects-effects :branch-local?])
            arg-counts)))
 
 

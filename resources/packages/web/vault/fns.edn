@@ -15,7 +15,8 @@
 ;; so user-facing fn-defs never see them — only the KV path.
 
 
-{:namespace "web.vault"
+{:input-format 2
+ :namespace "web.vault"
  :description "OpenBao / HashiCorp Vault KV v2 client — read / write / delete / metadata."
  :fns
  [;; ---------------------------------------------------------------------
@@ -35,7 +36,7 @@
   {:name :secret-leaf
    :description "Binding-IS-secret leaf. Pure passthrough: the executor resolves the binding through its `:vault-get` resolver (`:resolver-fn-id`), dereferencing the vault path, and feeds the value to this impl which just returns it. The slot type `[:secret :text]` carries the marker downstream. Use the Secrets sidebar panel to create one — its admin flow writes the path to OpenBao and creates this fn-def + secret-path binding atomically."
    :tags #{:admin-only-vault :secret-shape}
-   :args {:in {:type [:secret :text]
+   :input {:in {:type [:secret :text]
                :description "Auto-resolved by the executor from a `:vault-get`-resolver binding whose `:value` is the OpenBao path. `crud.validation/resolver-rej` refuses hide-result resolvers on non-secret slots."}}
    :return-type [:secret :text]
    :effects #{:network}
@@ -55,7 +56,7 @@
   {:name :vault-put
    :description "Write a KV v2 secret at `secret/data/<:path>` as `{value: <:value>}`. Creates a new version if the path already exists (KV v2 retains history). Returns the new version number (KV v2 version int). Errors via `:vault/lookup-failed` (network / auth) or `:vault/not-configured`."
    :tags #{:admin-only-vault}
-   :args {:path {:type :text
+   :input {:path {:type :text
                  :description "KV v2 path under the `secret/` mount."}
           :value {:type [:secret :text]
                   :description "Secret value to store. Slot is `[:secret :text]` — accepts a `:vault-get` ref directly (rotate one secret from another), a plain literal (auto-promoted), or any propagated text. Plain `:text` slots downstream cannot reuse this value: the secret marker enforces value-laundering through the type system. Lives only in OpenBao — never persisted to graphden's DB."}}
@@ -70,7 +71,7 @@
   {:name :vault-delete
    :description "Permanently delete a KV v2 secret at `<:path>` (every version + custom metadata). Uses the metadata endpoint — `DELETE /v1/secret/metadata/<path>` — because `DELETE /v1/secret/data/...` only soft-deletes the latest version. Returns nil."
    :tags #{:admin-only-vault}
-   :args {:path {:type :text
+   :input {:path {:type :text
                  :description "KV v2 path to remove. Idempotent — Vault returns 204 even if the path was already gone."}}
    :return-type :null
    :effects #{:network}}
@@ -82,7 +83,7 @@
   ;; ---------------------------------------------------------------------
   {:name :vault-get
    :description "Read the secret value at KV v2 `<:path>`. Returns `[:secret :text]` — the value enters the graph ALREADY marked, so it can only flow into secret-aware slots. The canonical RESOLVER for secret bindings (`{:resolver :vault-get :value \"kv/path\"}` the retired `:override-kind :secret-path` was its special case); admin-gated like every vault primitive."
-   :args {:path {:type :non-blank-text
+   :input {:path {:type :non-blank-text
                  :description "KV v2 path to read."}}
    :return-type [:secret :text]
    :effects #{:network}
@@ -90,7 +91,7 @@
 
   {:name :vault-metadata-get
    :description "Read KV v2 metadata at `<:path>` — `created_time`, `current_version`, `custom_metadata`. Returns the inner `:data` map (JSON-decoded with keyword keys, OpenBao's snake_case wire form). Throws `:vault/lookup-failed` if the path is missing."
-   :args {:path {:type :text
+   :input {:path {:type :text
                  :description "KV v2 path to introspect."}}
    :return-type :vault-metadata-shape
    :effects #{:network}}
@@ -103,7 +104,7 @@
   {:name :vault-metadata-put
    :description "Set `custom_metadata` (a map of string→string) on the KV v2 path. Replaces the entire custom_metadata map — partial updates require read-modify-write at the caller. Returns nil. Vault rejects non-string values, so stringify before calling."
    :tags #{:admin-only-vault}
-   :args {:path {:type :text
+   :input {:path {:type :text
                  :description "KV v2 path whose metadata to update."}
           :metadata {:type :text-map
                      :description "Map of string→string. Becomes `custom_metadata` on the path."}}

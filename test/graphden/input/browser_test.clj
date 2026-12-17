@@ -13,6 +13,7 @@
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.field-default :as field-default]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.module :as module]
     [graphden.input.obligations :as obligations]
     [graphden.input.source-primitive :as primitive]
@@ -449,7 +450,7 @@
 
 (defn- shipped-declaration
   [module name]
-  (let [source (edn/read-string (slurp (io/resource (str "packages/core/" module "/fns.edn"))))]
+  (let [source (migration-fixture/original-module (str "packages/core/" module "/fns.edn"))]
     (assoc (some #(when (= name (:name %)) %) (:fns source)) :namespace (:namespace source))))
 
 

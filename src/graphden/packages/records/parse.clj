@@ -928,7 +928,7 @@
              :constraint (let [canonical (types/fn-type-declaration ft)]
                            (if (= 2 (count ft)) (pop canonical) canonical))
              :description description}])
-         :else             (parse-base-fn fn-def (:args fn-def) name->id))
+         :else             (parse-base-fn fn-def (or (:input fn-def) (:args fn-def)) name->id))
        (attach-fn-meta fn-def)
        (restore-field-history fn-def name->id))))
 

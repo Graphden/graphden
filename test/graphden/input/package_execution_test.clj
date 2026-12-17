@@ -19,6 +19,7 @@
     [graphden.input.literal-lookup :as literal-lookup]
     [graphden.input.lookup-abi :as lookup-abi]
     [graphden.input.map-entry-abi :as map-entry]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
     [graphden.input.source-certification :as certification]
@@ -47,7 +48,7 @@
 
 (defn- declarations
   [resource names]
-  (let [{:keys [fns] module-ns :namespace} (edn/read-string (slurp (io/resource resource)))]
+  (let [{:keys [fns] module-ns :namespace} (migration-fixture/original-module resource)]
     (into [] (comp (filter #(contains? names (:name %)))
                    (map #(assoc % :namespace module-ns))) fns)))
 

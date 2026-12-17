@@ -302,7 +302,8 @@
    Result is deduplicated by id so the same shape mentioned in two
    places produces one row."
   [fn-def]
-  (let [args-vals (when (map? (:args fn-def)) (vals (:args fn-def)))
+  (let [fields (or (:input fn-def) (:args fn-def))
+        args-vals (when (map? fields) (vals fields))
         type-form (:type fn-def)
         type-vals (cond
                     (map? type-form) (vals type-form)

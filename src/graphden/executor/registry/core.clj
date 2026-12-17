@@ -477,7 +477,7 @@
   ([fn-name fn-def]
    (record-rich-types! (fn-def-registry-id fn-name fn-def) fn-name fn-def))
   ([fn-id fn-name fn-def]
-   (let [args (:args fn-def)
+   (let [args (or (:input fn-def) (:args fn-def))
          ret  (or (some-> (:return-type fn-def) types/resolve-alias)
                   (inherited-return fn-def))
          per-arg (into {}
@@ -1088,7 +1088,7 @@
                          :fn-name fn-name
                          :base base
                          :constraint constraint})))))
-  (doseq [[arg-name arg-spec] (:args fn-def)]
+  (doseq [[arg-name arg-spec] (or (:input fn-def) (:args fn-def))]
     (arg-spec->rich-type arg-name arg-spec)))
 
 

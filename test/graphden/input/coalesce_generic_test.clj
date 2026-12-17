@@ -1,13 +1,12 @@
 (ns ^:serial graphden.input.coalesce-generic-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.runtime :as runtime]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input-runtime]
     [graphden.input.source-snapshot :as snapshot]
@@ -29,8 +28,8 @@
   (let [record {:id :uuid :title :text :payload :int}
         _ (types/register-type-alias! :record-shape record)
         functions (:base-fn-defs (loader/load-packages ["core"]))
-        hof (edn/read-string (slurp (io/resource "packages/core/hof/fns.edn")))
-        logic (edn/read-string (slurp (io/resource "packages/core/logic/fns.edn")))
+        hof (migration-fixture/original-module "packages/core/hof/fns.edn")
+        logic (migration-fixture/original-module "packages/core/logic/fns.edn")
         natives [(assoc (some #(when (= :map (:name %)) %) (:fns hof)) :namespace (:namespace hof))
                  (assoc (some #(when (= :coalesce (:name %)) %) (:fns logic)) :namespace (:namespace logic))]
         source (into natives
@@ -97,7 +96,7 @@
         old {:namespace "core.logic" :name :coalesce
              :args {:value {:type '[:union :null a]} :default {:type '[:union :null a]}}
              :return-type 'a}
-        module (edn/read-string (slurp (io/resource "packages/core/logic/fns.edn")))
+        module (migration-fixture/original-module "packages/core/logic/fns.edn")
         corrected (assoc (some #(when (= :coalesce (:name %)) %) (:fns module)) :namespace (:namespace module))
         physical (fn [declaration]
                    (let [rows (parse/parse-module [declaration])
@@ -117,7 +116,7 @@
   (let [functions (:base-fn-defs (loader/load-packages ["core"]))
         fd (:coalesce functions)
         id (ids/fn-id "core.logic" :coalesce)
-        module (edn/read-string (slurp (io/resource "packages/core/logic/fns.edn")))
+        module (migration-fixture/original-module "packages/core/logic/fns.edn")
         source [(assoc (some #(when (= :coalesce (:name %)) %) (:fns module)) :namespace (:namespace module))
                 {:name :literal :namespace "coalesce-literal-fixture" :parent :coalesce
                  :args {:value {:value value} :default {:value fallback}}}]
@@ -145,7 +144,7 @@
         native (ids/fn-id "core.logic" :coalesce)
         producer (ids/fn-id "coalesce-default-fixture" :producer)
         root (ids/fn-id "coalesce-default-fixture" :example)
-        module (edn/read-string (slurp (io/resource "packages/core/logic/fns.edn")))
+        module (migration-fixture/original-module "packages/core/logic/fns.edn")
         calls (atom 0)
         producer-definition {:name :producer :namespace "coalesce-default-fixture"
                              :args {:message {:type :text}} :return-type :text}

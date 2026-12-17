@@ -1,10 +1,9 @@
 (ns ^:serial graphden.input.source-owner-proof-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.registry.core :as registry]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
     [graphden.input.source-certification :as certification]
@@ -24,7 +23,7 @@
 
 (defn- declarations
   [module names]
-  (let [{ns-id :namespace :keys [fns]} (edn/read-string (slurp (io/resource (str "packages/core/" module "/fns.edn"))))]
+  (let [{ns-id :namespace :keys [fns]} (migration-fixture/original-module (str "packages/core/" module "/fns.edn"))]
     (mapv #(assoc % :namespace ns-id) (filter #(contains? names (:name %)) fns))))
 
 

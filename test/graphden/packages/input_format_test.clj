@@ -238,3 +238,30 @@
                        [{:primitive-inputs [left (assoc right :sha256 "wrong")]} :input/staged-module]]]
                 (is (= expected (:type (input-format-error #(load! options)))))
                 (is (zero? @effects))))))))))
+
+
+(deftest native-input-fields-preserve-absence-and-explicit-defaults
+  (let [effects (atom 0)
+        definition {:name :echo :return-type :int :input {:x :int}}
+        load! (fn [fields]
+                (with-sources {"packages/format-fixture-main/package.edn" (package-source ["early"] [])
+                               "packages/format-fixture-main/early/impls.clj" impl-source
+                               "packages/format-fixture-main/early/fns.edn"
+                               (pr-str {:input-format 2 :namespace "format.fixture" :fns fields})}
+                  (fn [_] (get-in (loader/load-packages ["format-fixture-main"]) [:base-fn-defs :echo]))))]
+    (binding [*on-effect* #(swap! effects inc)]
+      (doseq [invalid [[(assoc definition :args {})]
+                       [(assoc definition :parent :other)]
+                       [(assoc definition :bind {})]
+                       [(assoc-in definition [:input :x] {:type :int :default 1})]
+                       [(assoc-in definition [:input :x] {:type :int :value 1})]
+                       [definition definition]]]
+        (is (= :unsupported-input-format (:code (input-format-error #(load! invalid))))))
+      (is (zero? @effects))
+      (let [echo (load! [definition])]
+        (is (= {:x {:type :int :required true}} (:args echo)))
+        (is (= 7 ((:impl echo) {:x 7} nil))))
+      (doseq [default [nil false []]]
+        (let [field {:type :any :required false :default default}
+              echo (load! [(assoc-in definition [:input :x] field)])]
+          (is (= {:type :any :required false :value default} (get-in echo [:args :x]))))))))

@@ -1,7 +1,5 @@
 (ns ^:serial graphden.input.callback-input-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.registry.core :as registry]
@@ -9,6 +7,7 @@
     [graphden.input.callback-input :as callbacks]
     [graphden.input.compile :as input]
     [graphden.input.context :as context]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.runtime :as input-runtime]
     [graphden.input.source-snapshot :as snapshot]
@@ -30,7 +29,7 @@
   (let [record {:id :uuid :title :text :flag :bool :payload :int}
         _ (types/register-type-alias! :record-shape record)
         functions (:base-fn-defs (loader/load-packages ["core"]))
-        module (edn/read-string (slurp (io/resource "packages/core/hof/fns.edn")))
+        module (migration-fixture/original-module "packages/core/hof/fns.edn")
         natives (mapv #(assoc % :namespace (:namespace module)) (filter #(#{:map :filter} (:name %)) (:fns module)))
         collection (if filtered? {:parent :filter :args {:pred :predicate :coll :producer}} :producer)
         source (into natives

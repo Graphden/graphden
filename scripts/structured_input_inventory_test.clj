@@ -9,6 +9,14 @@
     [structured-input-inventory :as inventory]))
 
 
+(deftest structured-native-fields-keep-their-default-counts
+  (let [forms (inventory/definition-forms
+                {:name :optional :input {:opt {:type :any :required false :default nil}
+                                         :flag {:type :bool :required false :default false}}})]
+    (is (= {:input 1 :spec-defaults 2 :base-arg-declarations 2 :optional-specs 2}
+           (select-keys forms [:input :args :spec-defaults :base-arg-declarations :optional-specs])))))
+
+
 (defn- git!
   [root & args]
   (process/check @(process/process (into ["git"] args) {:dir (str root) :out :string :err :string})))

@@ -6,6 +6,7 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.input.format :as format]
     [graphden.input.migration :as migration]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.source :as source]
     [graphden.input.syntax :as syntax]
     [graphden.packages.records.ids :as ids]
@@ -865,7 +866,7 @@
 
 (deftest shipped-nullable-renames-instantiate-only-the-parent-nullable-variable
   (let [declarations (fn [module names]
-                       (let [{module-ns :namespace :keys [fns]} (edn/read-string (slurp (io/resource (str "packages/" module "/fns.edn"))))]
+                       (let [{module-ns :namespace :keys [fns]} (migration-fixture/original-module (str "packages/" module "/fns.edn"))]
                          (mapv #(assoc % :namespace module-ns) (filter #(contains? names (:name %)) fns))))
         base-declarations (declarations "core/logic" #{:assert-some})
         aliases (declarations "core/refinements" #{:nullable-text :nullable-uuid})

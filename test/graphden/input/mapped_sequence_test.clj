@@ -1,7 +1,5 @@
 (ns ^:serial graphden.input.mapped-sequence-test
   (:require
-    [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.registry.core :as registry]
@@ -10,6 +8,7 @@
     [graphden.input.context :as context]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.mapped-sequence :as mapped]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.source-snapshot :as snapshot]
     [graphden.packages.loader :as loader]
@@ -30,7 +29,7 @@
   (let [record {:id :uuid :payload :jsonb :title :text}
         _ (types/register-type-alias! :record-shape record)
         functions (:base-fn-defs (loader/load-packages ["core"]))
-        module (edn/read-string (slurp (io/resource "packages/core/hof/fns.edn")))
+        module (migration-fixture/original-module "packages/core/hof/fns.edn")
         map-source (assoc (some #(when (= :map (:name %)) %) (:fns module)) :namespace (:namespace module))
         source (into [map-source]
                      (map #(assoc % :namespace "mapped-record-fixture")

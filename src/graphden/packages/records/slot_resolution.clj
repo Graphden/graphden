@@ -63,6 +63,8 @@
     (:type fn-def)   (set (keys (:type fn-def)))
     (:refine fn-def) #{:value}
     (:list fn-def)   #{:items}
+    (and (:input fn-def) (not (:parent fn-def)) (not (:parents fn-def)))
+    (set (keys (:input fn-def)))
     (and (:args fn-def) (not (:parent fn-def)) (not (:parents fn-def)))
     (set (keys (:args fn-def)))
     (:args fn-def)   (own-slot-arg-names fn-def)
@@ -165,6 +167,7 @@
     (:type fd) (arg-spec-type (get (:type fd) owner-arg))
     (:list fd) :sequence
     (:refine fd) (:base (:refine fd))
+    (contains? (:input fd) owner-arg) (arg-spec-type (get (:input fd) owner-arg))
     ;; Base-fn or composed with own :args declarations.
     (and (:args fd) (contains? (:args fd) owner-arg))
     (arg-spec-type (get (:args fd) owner-arg))
@@ -648,7 +651,7 @@
                        :fn-name composed-fn-name
                        :arg-name arg-name
                        :primary-parent primary-parent
-                       :parent-args (some-> parent-def :args keys vec)})))
+                       :parent-args (some-> (or (:input parent-def) (:args parent-def)) keys vec)})))
            [primary-parent arg-name])))))
 
 

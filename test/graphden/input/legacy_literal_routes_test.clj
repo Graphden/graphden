@@ -1,7 +1,6 @@
 (ns graphden.input.legacy-literal-routes-test
   (:require
     [clojure.edn :as edn]
-    [clojure.java.io :as io]
     [clojure.test :refer [deftest is]]
     [graphden.executor.compile-eager :as eager]
     [graphden.executor.compile.lookups :as lookups]
@@ -10,6 +9,7 @@
     [graphden.executor.registry.core :as registry]
     [graphden.input.generated-source :as generated]
     [graphden.input.legacy-literal-routes :as literal]
+    [graphden.input.migration-fixture :as migration-fixture]
     [graphden.input.package-execution :as execution]
     [graphden.input.query-lookup-inline :as inline]
     [graphden.input.query-lookup-package :as normalized]
@@ -27,7 +27,7 @@
 
 (defn- definitions
   [path names]
-  (let [{:keys [fns] module-ns :namespace} (edn/read-string (slurp (io/resource (str "packages/" path "/fns.edn"))))]
+  (let [{:keys [fns] module-ns :namespace} (migration-fixture/original-module (str "packages/" path "/fns.edn"))]
     (into [] (comp (filter #(contains? names (:name %))) (map #(assoc % :namespace module-ns))) fns)))
 
 

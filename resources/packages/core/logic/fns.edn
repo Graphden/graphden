@@ -2,38 +2,39 @@
 ;; All functions require implementations in impls.clj
 
 
-{:namespace "core.logic"
+{:input-format 2
+ :namespace "core.logic"
  :description "Boolean logic, branching, defaults, and constant primitives."
  :fns
  [;; === Logic ===
   {:name :and
    :description "Logical AND over a vector — true iff every value is truthy."
-   :args {:values {:type [:list :any] :description "Vector of values to AND."}}
+   :input {:values {:type [:list :any] :description "Vector of values to AND."}}
    :return-type :bool}
 
   {:name :or
    :description "Logical OR over a vector — true iff at least one value is truthy."
-   :args {:values {:type [:list :any] :description "Vector of values to OR."}}
+   :input {:values {:type [:list :any] :description "Vector of values to OR."}}
    :return-type :bool}
 
   {:name :not
    :description "Boolean negation."
-   :args {:value {:type a :description "Any value; truthy → false, falsy → true."}}
+   :input {:value {:type a :description "Any value; truthy → false, falsy → true."}}
    :return-type :bool}
 
   {:name :some?
    :description "True iff value is non-nil."
-   :args {:value {:type a :description "Value to test for nilness."}}
+   :input {:value {:type a :description "Value to test for nilness."}}
    :return-type :bool}
 
   {:name :nil?
    :description "True iff value is nil."
-   :args {:value {:type a :description "Value to test for nilness."}}
+   :input {:value {:type a :description "Value to test for nilness."}}
    :return-type :bool}
 
   {:name :zero?
    :description "True iff number is zero. Pure library wrap of Clojure's `zero?` — added for the readable-in-graph case (`:if :test :_count-zero?` over `:zero? :number :my-count`) instead of routing every numeric-empty check through `:empty?` on the underlying collection."
-   :args {:number {:type :numeric :description "Number to test."}}
+   :input {:number {:type :numeric :description "Number to test."}}
    :return-type :bool}
 
   ;; === Type predicate ===
@@ -47,7 +48,7 @@
 
   {:name :is-a?
    :description "True iff `value` is an instance of the primitive type tagged by `type` (`:keyword` / `:int` / `:numeric` / `:text` / `:map` / `:vector` / `:sequence` / `:bool` / `:null` / `:any` / …). See `runtime-predicates` in `graphden.types.core` for the full list. Throws on unknown tags."
-   :args {:value {:type :any
+   :input {:value {:type :any
                   :description "Value to test."}
           :type {:type :keyword
                  :description "Canonical type-tag — a keyword like `:int` / `:keyword` / `:map`. Wrap with `{:value :foo}` in fn-def args to bypass fn-ref resolution if the tag happens to name a known fn-def."}}
@@ -55,7 +56,7 @@
 
   {:name :ensure-type
    :description "Validate an external value using the same primitive, record, list, map, union/variant or safe declarative refinement definition used by checking. Returns the original value or throws path-only errors. Unsupported declarations refuse validator construction. A literal supported type determines the checked result; validation grants no authority and preserves secrecy."
-   :args {:value {:type :any
+   :input {:value {:type :any
                   :description "Value to validate; never included in error data."}
           :type {:type :any
                  :description "Type tag/alias or structural type definition. Dynamic declarations do not narrow the static return."}}
@@ -73,7 +74,7 @@
    ;; `[:union T T]` back to `T` when they do agree), matching the
    ;; runtime "whichever branch ran" semantics. A shared `a` here would
    ;; force the branches to unify and reject every heterogeneous `:if`.
-   :args {:test {:type :any :description "Truthy/falsy expression."}
+   :input {:test {:type :any :description "Truthy/falsy expression."}
           :then {:type a :description "Returned when test is truthy."}
           :else {:type b :required false
                  :description "Returned when test is falsy. Defaults to nil."}}
@@ -86,7 +87,7 @@
   ;; result-position branches, generalising `:if`'s `[:union then else]`.
   {:name :cond
    :description "Multi-branch conditional. `:clauses` is a flat sequence `[test1 result1 test2 result2 …]` — returns the first result whose test is truthy, nil if none match. Use a literal `true` as the final else-branch test. Each item may be a literal or a fn-ref."
-   :args {:clauses {:type [:list :any] :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref."}}
+   :input {:clauses {:type [:list :any] :description "Flat sequence of alternating test / result items; each may be a literal or a fn-ref."}}
    :return-type :any}
 
   ;; When `:clauses` is a literal map (or a homogeneous `[:map K V]`)
@@ -96,7 +97,7 @@
   ;; is an opaque ref the return falls back to the declared `'a`.
   {:name :case
    :description "Constant-time dispatch on `value` via a `{match-value result}` map (Clojure's `(get clauses value default)`). Falls back to `:default` when the value isn't a key. Note: keys in a literal `:clauses` map come back keywordized after JSONB roundtrip — use string keys when matching against caller-supplied strings."
-   :args {:value {:type :any :description "Value to look up in the clauses map."}
+   :input {:value {:type :any :description "Value to look up in the clauses map."}
           ;; `:clauses` is `[:map a b]` — `a` is the key (dispatch) type,
           ;; `b` is the result type. `case-return-rule` unions concrete
           ;; clause-value types from a literal map with `:default`'s
@@ -121,7 +122,7 @@
    ;; not inherit the fallback's type (in particular `[]`'s `[:list :never]`).
    ;; The default may itself be nil; `b` retains that nullability. The
    ;; return rule removes the primary's nil arm and unions both results.
-   :args {:value {:type [:union :null a] :description "Primary value, used when truthy; independent of the fallback's type."}
+   :input {:value {:type [:union :null a] :description "Primary value, used when truthy; independent of the fallback's type."}
           :default {:type b :description "Fallback used when value is nil or false, returned as is including nil."}}
    :return-type [:union a b]}
 
@@ -143,7 +144,7 @@
   ;; unreachable.
   {:name :assert-some
    :description "Throws `:execution-error/nil-assertion` if `value` is nil; returns it unchanged otherwise. The type-system bridge for control-flow invariants — strips `:null` from the input's type without polluting it with a fallback's type the way `:coalesce` does."
-   :args {:value {:type [:union :null a]
+   :input {:value {:type [:union :null a]
                   :description "Maybe-nil value the caller has audited as unreachable-nil."}}
    :return-type a}
 
@@ -168,30 +169,30 @@
   ;; on every assert-composed test, blocking zero-arg runnability.
   {:name :assert
    :description "Throws `:execution-error/assertion-failed` when `value` is falsy (nil or false); returns it unchanged otherwise. The test primitive — a fn in a `tests` namespace passes when it runs without a throw; the test's name labels the invariant."
-   :args {:value {:type [:union :null a]
+   :input {:value {:type [:union :null a]
                   :description "Value asserted truthy — typically a `:equal?` / `:lt` / `:some?` result."}}
    :return-type a}
 
   {:name :assert-eq
    :description "Throws `:execution-error/assertion-failed` — with `:actual` / `:expected` in the error data — unless `actual` equals `expected` (Clojure `=`); returns `actual` otherwise. The shared typevar requires both operands to unify, the same sync-time cross-type-compare guard `:equal?` carries."
-   :args {:actual {:type a :description "Computed value under test."}
+   :input {:actual {:type a :description "Computed value under test."}
           :expected {:type a :description "Expected value (same type as `actual`)."}}
    :return-type a}
 
   ;; === Constants ===
   {:name :const
    :description "Identity-style passthrough — returns `:value` unchanged. Building block for capture renames `{:as :name}`."
-   :args {:value {:type a :description "Value to return as-is."}}
+   :input {:value {:type a :description "Value to return as-is."}}
    :return-type a}
 
   {:name :equal?
    :description "Two-arg equality (Clojure's `=`); for n values fold with `:every?`, for `any pair differs` take `:neq`. The typevar `a` requires both operands to unify to a compatible type — sync-time guard against `:keyword` vs `:text` and similar cross-type compare typos (the dominant gotcha when comparing a server-derived kw field to a string-literal `{:value \"foo\"}`)."
-   :args {:a {:type a :description "Left operand."}
+   :input {:a {:type a :description "Left operand."}
           :b {:type a :description "Right operand."}}
    :return-type :bool}
 
   {:name :constant-time-equal?
    :description "Two-string equality in constant time relative to the longer input — comparison never short-circuits on the first differing byte. Use for any equality check on secret material (bearer tokens, HMAC tags, …); a regular `:equal?` leaks a per-byte timing channel that lets an attacker probe one prefix at a time. Behavioural semantics match `:equal?` for strings; nil/non-string inputs short-circuit to false at the boundary."
-   :args {:a {:type :nullable-text :description "First string (nil-safe — nil ↔ non-nil compares false)."}
+   :input {:a {:type :nullable-text :description "First string (nil-safe — nil ↔ non-nil compares false)."}
           :b {:type :nullable-text :description "Second string."}}
    :return-type :bool}]}

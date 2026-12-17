@@ -198,12 +198,11 @@
 
 
 (defn- fresh-check
-  [dependency-for names ns-ids expected {:keys [patch admission generated]}]
+  [dependency-for names ns-ids expected {:keys [patch admission]}]
   (try
-    (when (seq generated) (reject! :private-declarations-required))
     (let [text (:target-text patch)
-          {ns-name :namespace defs :fns} (inventory/read-edn "<derived target>" text)
-          [dependencies refs] (fresh-environment dependency-for names ns-name defs)
+          {ns-name :namespace defs :fns private-fns :private-fns} (inventory/read-edn "<derived target>" text)
+          [dependencies refs] (fresh-environment dependency-for names ns-name (into defs private-fns))
           pin (assoc admission :namespace ns-name :namespace-id (ns-ids ns-name))
           parsed (structured-module/parse-derived dependencies refs (String/.getBytes text StandardCharsets/UTF_8) pin)]
       {:status :matched :counts (compare-derived! expected (:records parsed))})

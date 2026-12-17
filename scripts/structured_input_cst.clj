@@ -1510,6 +1510,36 @@
         {:target original :edits []}))))
 
 
+(defn- private-declarations
+  [module declarations]
+  (let [generated (distinct (mapcat :generated declarations))
+        labels (set (map :name (:fns module)))
+        ns-name (:namespace module)]
+    (when (or (contains? module :private-fns)
+              (not= (count generated) (count (set (map :id generated))))
+              (some (fn [{:keys [id body]}]
+                      (or (not (simple-keyword? (:name body)))
+                          (not= ns-name (:namespace body))
+                          (not= id (ids/fn-id ns-name (:name body)))
+                          (contains? labels (:name body)))) generated))
+      (refuse :invalid-generated-declaration {}))
+    (mapv #(dissoc (:body %) :namespace) (sort-by :id generated))))
+
+
+(defn- installed-header
+  [source starts module private-fns]
+  (let [edit (module-header-edit source starts module)
+        line-break (if (str/includes? source "\r\n") "\r\n" "\n")]
+    (if (empty? private-fns)
+      edit
+      (let [definitions (str/join (str line-break "   ") (map migration/stable-edn private-fns))
+            addition (str ":private-fns [" definitions "]")]
+        (update edit :after (fn [text]
+                              (if (contains? module :input-format)
+                                (str text line-break " " addition)
+                                (str addition line-break " " text))))))))
+
+
 (defn- preview-legacy-module
   "Splice only the input surface of a complete set of recovered compositions.
    Keep the original declarations and parent spelling. This preview carries
@@ -1525,11 +1555,13 @@
                    (not-any? :code declarations))
       (refuse :whole-module-proof-required {}))
     (let [entries (mapv (partial installed-preview source starts definitions module-ns proposals) fns)
-          edits (into [(module-header-edit source starts module)] (mapcat :edits) entries)
+          hidden (private-declarations module declarations)
+          edits (into [(installed-header source starts module hidden)] (mapcat :edits) entries)
           result (patch source module-ns edits)
           emitted (inventory/read-edn "<stock target>" (:target-text result))]
       (format/require-v2! emitted)
-      (when-not (migration/same-edn? (assoc module :input-format 2 :fns (mapv :target entries)) emitted)
+      (when-not (migration/same-edn? (cond-> (assoc module :input-format 2 :fns (mapv :target entries))
+                                       (seq hidden) (assoc :private-fns hidden)) emitted)
         (refuse :planner-ledger-mismatch {}))
       result)))
 

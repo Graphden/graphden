@@ -53,6 +53,17 @@
     :else (reject! :invalid-installed-declaration)))
 
 
+(defn- private-owners
+  [{module-ns :namespace :keys [private-fns fns] :as module}]
+  (when (contains? module :private-fns)
+    (when-not (and (vector? private-fns) (seq private-fns)
+                   (every? #(and (simple-keyword? (:name %)) (not (contains? % :namespace))
+                                 (or (:parent %) (:parents %))) private-fns)
+                   (= (+ (count fns) (count private-fns)) (count (set (map :name (concat fns private-fns))))))
+      (reject! :invalid-generated-declaration)))
+  (mapv #(ids/fn-id module-ns (:name %)) private-fns))
+
+
 (defn reader
   "Build a reader local to an authorized frozen snapshot. Both the byte
    checksum and generated owner IDs come from the trusted installation.
@@ -69,12 +80,15 @@
                        (= (count generated-ids) (count (set generated-ids))))
           (reject! :invalid-installed-module))
         (let [declarations (into {} (map (partial load-declaration read-body module-ns)) fns)
-              private-bodies (into {} (map (fn [id] [id (read-body id nil)])) generated-ids)
+              private-ids (private-owners module)
+              private-bodies (into {} (map (fn [id form]
+                                             (let [[_ body] (checked-composition read-body module-ns form)]
+                                               (when-not (migration/same-edn? (assoc form :namespace module-ns) (:definition body))
+                                                 (reject! :invalid-generated-declaration))
+                                               [id body])) private-ids (:private-fns module)))
               generated (update-vals private-bodies :definition)
               records (mapcat :records (concat (vals declarations) (vals private-bodies)))]
-          (when-not (every? (fn [{:keys [name] ns-label :namespace}]
-                              (and (= ns-label module-ns) (not (contains? declarations name))))
-                            (vals generated))
+          (when-not (= (set private-ids) (set generated-ids))
             (reject! :invalid-generated-declaration))
           {:namespace module-ns :declarations (update-vals declarations #(dissoc % :records)) :generated generated
            :bindings (into {} (map (fn [{:keys [id] :as record}]
@@ -241,15 +255,20 @@
   "Read fresh single-parent compositions against authorized dependencies.
    The caller provides resolved parent and reference names. All local names
    are derived from the module, including forward references. No prior rows
-   of this module are required. Type checking is a separate compile step."
+   of this module are required. Only :definitions are public. Private
+   declarations share the same record set but have a separate lookup.
+   Type checking is a separate compile step."
   [dependencies names payload {:keys [sha256 namespace-id] expected-ns :namespace}]
   (let [{module-ns :namespace :keys [fns] :as source} (staged/read-pinned-package payload sha256)]
     (format/require-v2! source)
     (when-not (and (string? module-ns) (seq module-ns) (= expected-ns module-ns) (uuid? namespace-id)
-                   (every? #{:namespace :input-format :description :fns} (keys source))
+                   (every? #{:namespace :input-format :description :fns :private-fns} (keys source))
                    (vector? fns) (seq fns) (every? (comp simple-keyword? :name) fns))
       (reject! :invalid-derived-module))
-    (let [resolved (reduce (fn [result {:keys [name]}]
+    (let [private-ids (private-owners source)
+          fns (into fns (:private-fns source))
+          source (assoc (dissoc source :private-fns) :fns fns)
+          resolved (reduce (fn [result {:keys [name]}]
                              (let [ref (keyword module-ns (clojure.core/name name))]
                                (when (contains? result ref) (reject! :duplicate-derived-name))
                                (assoc result ref (ids/fn-id module-ns name)))) names fns)
@@ -261,4 +280,6 @@
       (check-occupancy! graph parsed)
       (when-not (migration/same-edn? source (module/emit-module-v2 parsed options))
         (reject! :derived-source-drift))
-      parsed)))
+      (let [[public private] (split-at (- (count fns) (count private-ids)) (:definitions parsed))]
+        (assoc parsed :definitions (vec public)
+               :private-definitions (into {} (map (juxt :fn-id identity)) private))))))

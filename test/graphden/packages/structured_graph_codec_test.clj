@@ -561,6 +561,7 @@
         load-module (installed-module/reader snapshot paths)
         body (codec/checked-body snapshot paths consumer)
         module {:namespace module-path :input-format 2
+                :private-fns [(dissoc (codec/checked-body snapshot paths source) :namespace)]
                 :fns [(assoc (dissoc body :namespace) :parent :root)]}
         encode #(pr-str (wire/encode-unreadable-kws %))
         payload #(String/.getBytes (encode %) java.nio.charset.StandardCharsets/UTF_8)
@@ -573,7 +574,9 @@
     (is (= source (get-in loaded [:bindings link :ref-fn-id])))
     (is (= "Ada" (get-in loaded [:bindings source-binding :value])))
     (is (thrown? clojure.lang.ExceptionInfo (load-module (payload (assoc module :description "changed")) pin)))
-    (doseq [changed [(assoc-in module [:fns 0 :parent] :other)
+    (doseq [changed [(dissoc module :private-fns)
+                     (assoc-in module [:private-fns 0 :bind :value] [:value "changed"])
+                     (assoc-in module [:fns 0 :parent] :other)
                      (assoc-in module [:fns 0 :bind :value] [:value nil])
                      (assoc-in module [:fns 0 :input] {})
                      (assoc-in module [:fns 0 :args] {})
@@ -668,6 +671,10 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (let [private (parse (assoc module :fns [(first (:fns module))] :private-fns [(second (:fns module))]))]
+      (is (= [consumer] (mapv :fn-id (:definitions private))))
+      (is (= #{source} (set (keys (:private-definitions private)))))
+      (is (= records (:records private))))
     (is (= [root] (get-in rows [source :parent-ids])))
     (is (= 2 (count (filter #(= :fn-slot (:kind %)) records))))
     (doseq [changed [(assoc-in module [:fns 0 :input :value :type] :int)

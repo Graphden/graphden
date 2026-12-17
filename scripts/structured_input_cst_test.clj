@@ -1335,5 +1335,19 @@
     (is (= :whole-module-proof-required (reason #(cst/preview-installed-module source [{:code :missing}]))))))
 
 
+(deftest installed-preview-writes-private-calls-once-and-pins-their-identities
+  (let [source (pr-str {:namespace "demo" :fns [{:name :a :parent :root}]})
+        body {:namespace "demo" :name :_private :parent :demo/root :input {} :bind {}}
+        generated {:id (ids/fn-id "demo" :_private) :body body}
+        entry {:definition ["demo" :a] :proposed {:namespace "demo" :name :a :input {} :bind {}}
+               :generated [generated generated]}
+        patch (cst/preview-installed-module source [entry])
+        target (:target-text patch)]
+    (is (= [(dissoc body :namespace)] (:private-fns (edn/read-string target))))
+    (is (= :already-applied (:status (cst/apply-text patch target))))
+    (is (= :invalid-generated-declaration
+           (reason #(cst/preview-installed-module source [(assoc-in entry [:generated 0 :id] (random-uuid))]))))))
+
+
 (let [{:keys [fail error]} (run-tests 'structured-input-cst-test)]
   (when (pos? (+ fail error)) (System/exit 1)))

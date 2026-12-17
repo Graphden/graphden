@@ -538,6 +538,33 @@ function racingRoutes(ctxRef, typesBody) {
     assert(b.calls.href?.startsWith('/login?next='), 'clearing our rejected credential still opens the auth wall');
   }
 
+  console.log(' qualified lookups share namespace work and reject stale responses');
+  {
+    const urls = [];
+    const {ctx} = boot({routes: url => {
+      urls.push(url);
+      return json({fns: [{id: 'leaf', name: 'secret-leaf', 'namespace-id': 'vault'}]});
+    }});
+    ctx.lookups = {nsPathMap: new Map([['vault', 'web.vault']])};
+    const [leaf, missing] = await Promise.all([
+      ctx.resolveFnByName('web.vault/secret-leaf'),
+      ctx.resolveFnByName('web.vault/missing'),
+    ]);
+    assert(leaf?.id === 'leaf' && missing === null, 'qualified names resolve within the requested namespace');
+    assert(urls.length === 1 && urls[0].endsWith('?scope=namespace&namespace-id=vault'), 'one namespace request without a global search');
+    await ctx.resolveFnByName('missing');
+    assert(urls[1].endsWith('?scope=search&q=missing'), 'unqualified names still use global search');
+  }
+  {
+    let finish;
+    const {ctx} = boot({routes: () => new Promise(resolve => { finish = resolve; })});
+    ctx.lookups = {nsPathMap: new Map([['vault', 'web.vault']])};
+    const pending = ctx.resolveFnByName('web.vault/secret-leaf');
+    vm.runInContext('_subtreeResetEpoch++', ctx);
+    finish(json({fns: [{id: 'old', name: 'secret-leaf', 'namespace-id': 'vault'}]}));
+    assert(await pending === null, 'a stale namespace cannot supply a qualified name');
+  }
+
   console.log(' a description save drops the row-actions HTML it was baked into');
   {
     const tctx = vm.createContext({

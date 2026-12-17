@@ -16,7 +16,7 @@
 //   filter box      -> searchFns(q) -> ?scope=search — capped name matches.
 //   select a fn     -> ensureSubtreeFor(fnId) -> ?scope=subtree — the fn's
 //                      slots/bindings/items + its transitive fn closure.
-//   resolve a name  -> resolveFnByName(name) -> cache, else ?scope=search.
+//   resolve a name  -> resolveFnByName(name) -> cache, namespace or name search.
 //
 // `graphData.fns` is an ACCUMULATING cache (`_knownFns`), seeded lazily by
 // all of the above — never the whole graph at once. BY-ID lookups
@@ -154,8 +154,8 @@ window.searchFns = searchFns;
 // Resolve a fn by name to its row. Names are unique PER NAMESPACE
 // (ADR-identity-model stage 5), so the input may be qualified —
 // `ns.path/name` pins the namespace; a bare name resolves when it is
-// unique. Fast path: the accumulating cache; slow path: an
-// exact-match server search. A bare name matching fns in SEVERAL
+// unique. Check the accumulating cache, then the named namespace
+// or a server search for an unqualified name. A bare name matching fns in SEVERAL
 // namespaces warns with the qualified candidates and returns the
 // first match (deep-links predating duplication keep working; new
 // links should qualify). Used by deep-link nav, type-override
@@ -200,6 +200,20 @@ async function resolveFnByName(name) {
   };
   const cached = pick(matches(_knownFns.values()));
   if (cached) return cached;
+  // A qualified lookup (including the secret-leaf badge at boot) can
+  // share the sidebar's namespace request. A global search scans every
+  // visible name and can truncate before reaching this namespace.
+  if (wantNs !== null && lookups?.nsPathMap) {
+    const ids = wantNs === '' ? [null] : Array.from(lookups.nsPathMap)
+      .filter(([, path]) => path === wantNs).map(([id]) => id);
+    if (ids.length === 1) {
+      const authEpoch = _graphAuthEpoch;
+      const graphEpoch = _subtreeResetEpoch;
+      await loadNamespaceFns(ids[0]);
+      if (authEpoch !== _graphAuthEpoch || graphEpoch !== _subtreeResetEpoch) return null;
+      return pick(matches(_knownFns.values()));
+    }
+  }
   const { fns } = await searchFns(bare);
   const found = pick(matches(fns));
   if (found) return found;

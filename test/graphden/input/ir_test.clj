@@ -2755,3 +2755,24 @@
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! check (assoc value :count -1))))
     (is (nil? (proof {:nested [:list :int]})))
     (is (nil? (proof {:rows {:value :text}})))))
+
+
+(deftest only-pure-dictionary-projections-can-use-update-vals-local-cells
+  (let [id (ids/fn-id "core.collections" :update-vals)
+        scope [(random-uuid) []]
+        dictionary [:map :keyword :any]
+        pure [:fn {:entry dictionary} dictionary #{} :unknown]
+        args '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}
+        abi {:base-fn-id id
+             :root-entry {:fn-id id :namespace "core.collections" :name :update-vals
+                          :args args :return :any :effects #{}}
+             :argument-paths (into {} (map #(vector % [(ids/slot-id id %)])) (keys args))}
+        analysis {:scopes {[] {:signature-source abi}}}
+        check (fn [model argument callable]
+                (#'ir/local-map-projection? model {scope abi} [scope [(ids/slot-id id argument)]] callable))]
+    (is (check analysis :f pure))
+    (is (not (check analysis :m pure)))
+    (is (not (check analysis :f (assoc pure 3 #{:db}))))
+    (is (not (check analysis :f (assoc pure 2 :any))))
+    (is (not (check analysis :f (assoc pure 1 {:item dictionary :other :int}))))
+    (is (not (check (assoc-in analysis [:scopes [] :signature-source :root-entry :effects] #{:io}) :f pure)))))

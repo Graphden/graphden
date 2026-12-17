@@ -3341,6 +3341,22 @@
                               {:fns [:list [:map :keyword :any]] :truncated? :bool} #{:db}))))
 
 
+(defn- local-map-projection?
+  "update-vals consumes each entry synchronously. An isolated pure field
+   projection can use its own frame cells without building shared memo keys
+   for every intermediate map."
+  [analysis scopes [scope path] callable-type]
+  (let [id (ids/fn-id "core.collections" :update-vals)
+        dictionary [:map :keyword :any]]
+    (and (= [(ids/slot-id id :f)] path)
+         (= #{} (types/fn-effects callable-type))
+         (= [dictionary] (vals (types/fn-args callable-type)))
+         (= dictionary (types/fn-ret callable-type))
+         (list-domain/native? analysis scopes scope id
+                              '{:m [:union :null [:map a :any]] :f [:fn {:value v} w :any :unknown]}
+                              :any #{}))))
+
+
 (defn- worker-inputs
   "Only the native worker entrypoints create independent invocations.
    Permit supplied cells, literal values and root closures. Never retain a
@@ -3493,7 +3509,9 @@
                                 worker (assoc :worker-inputs worker)
                                 (seq literals) (assoc :literal-addresses literals)
                                 opaque-arguments (assoc :opaque-arguments opaque-arguments)
-                                (local-cohort-selector? analysis scopes address callable-type)
+                                (or (local-cohort-selector? analysis scopes address callable-type)
+                                    (and (empty? external) (empty? captures)
+                                         (local-map-projection? analysis scopes address callable-type)))
                                 (assoc :invocation-local-memo? true)
                                 raw-method? (assoc :raw-ring-method? true)
                                 returned-method? (assoc :returned-route-method? true)

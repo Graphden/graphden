@@ -18,6 +18,7 @@
     [graphden.input.source-context :as source-context]
     [graphden.input.source-rich-types :as rich]
     [graphden.input.staged-module :as staged]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as records]
     [graphden.packages.records.types :as types]
@@ -410,6 +411,24 @@
               :declaration-records (into [callable (assoc record :kind :fn)] (concat members fields return-rows (:rows assertions)))}))))
 
 
+(defn- native-context
+  "Apply only a registered ABI revision matching this exact declared type.
+   The declaration reader verifies field and membership IDs before issuing
+   a revision receipt on the input record."
+  [source names]
+  (let [fields (native/abi-fields source)
+        resolve-type #(types/resolve-type-ref % names)
+        rows (into (records/base-declaration-records source fields names)
+                   (types/inline-fn-type-rows-from-fn-def source))
+        rows (mapv (fn [row]
+                     (if-let [spec (and (= :slot (:kind row)) (get fields (keyword (:name row))))]
+                       (history/immutable-slot row resolve-type (if (map? spec) (:type spec) spec))
+                       row)) rows)
+        environment (assoc (source-context/environment {:name->id names :fn-defs [source]})
+                           :records-of (constantly rows))]
+    (source-context/declaration-context environment source rows [])))
+
+
 (defn- declaration-context
   "Build type and native rows without evaluating implementations. Only
    type declarations can enter the general record parser."
@@ -430,10 +449,7 @@
         {:fn-id id :origin-ledger {} :name->id names :declaration-records (resolve-owner typed)})
 
       (native/module? {:namespace module-ns :input-format 2 :fns [definition]})
-      (let [rows (into (records/base-declaration-records source (native/abi-fields source) names)
-                       (types/inline-fn-type-rows-from-fn-def source))]
-        (update (source-context/declaration-context (source-context/environment {:name->id names}) source rows [])
-                :declaration-records resolve-owner))
+      (update (native-context source names) :declaration-records resolve-owner)
 
       :else (reject! :unsupported-derived-declaration))))
 

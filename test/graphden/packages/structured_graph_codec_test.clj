@@ -742,6 +742,21 @@
           (codec/checked-body (assoc-in snapshot [:fns record :name] "other") paths consumer)))))
 
 
+(deftest native-declarations-restore-only-matching-field-revisions
+  (let [path "core.collections"
+        slot (ids/slot-id (ids/fn-id path :sort) :coll)
+        read-field (fn [t]
+                     (let [text (pr-str {:namespace path :input-format 2
+                                         :fns [{:name :sort :return-type :any
+                                                :input {:coll {:type t :description "List or set to sort."}}}]})
+                           parsed (installed-module/parse-derived (frozen (graph)) {}
+                                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                                  {:namespace-id module-id :namespace path :sha256 (ids/digest-hex "SHA-256" text)})]
+                       (some #(when (= slot (:id %)) %) (:records parsed))))]
+    (is (= "List to sort." (:description (read-field '[:union [:list a] [:set a]]))))
+    (is (= "List or set to sort." (:description (read-field :text))))))
+
+
 (deftest derived-module-rebuilds-owners-and-forward-references-from-parents-alone
   (let [dependencies (frozen (-> (graph)
                                  (update :fn #(vector (first %) (last %)))

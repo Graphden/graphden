@@ -671,6 +671,14 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (let [configured (-> module
+                         (assoc-in [:fns 1 :configure] {[:value] {:type :text}})
+                         (assoc-in [:fns 1 :return-type] {:answer :text}))
+          rows (into {} (map (juxt :id identity)) (:records (parse configured)))
+          answer (get-in rows [source :return-type-fn-id])]
+      (is (= (ids/primitive-fn-id :text) (get-in rows [source-binding :type-override-fn-id])))
+      (is (= :fn (get-in rows [answer :kind])))
+      (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in configured [:fns 1 :configure] {[:bad] {:type :text}})))))
     (let [private (parse (assoc module :fns [(first (:fns module))] :private-fns [(second (:fns module))]))]
       (is (= [consumer] (mapv :fn-id (:definitions private))))
       (is (= #{source} (set (keys (:private-definitions private)))))
@@ -743,6 +751,11 @@
         rows (into {} (map (juxt :id identity)) (:records parsed))
         alias-id (ids/slot-id source :arg)]
     (is (= [] (get-in rows [source :expects-effects])))
+    (let [[origin] (get-in parsed [:definitions 0 :origin-ledger :alias-memberships])
+          copied (migration/input-membership-record {:id source} origin)]
+      (is (= (ids/fn-slot-id source alias-id) (:id origin)))
+      (is (not (contains? rows (:id origin))))
+      (is (= copied (rows (:id copied)))))
     (is (= field (get-in rows [alias-id :source-slot-id])))
     (is (= [alias-id] (get-in rows [source-binding :projection-path])))))
 

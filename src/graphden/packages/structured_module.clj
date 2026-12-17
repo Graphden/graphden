@@ -186,9 +186,10 @@
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :input :bind :expects-effects :lambda-params :branch-local?} (keys source))
+    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :expects-effects :lambda-params :branch-local?} (keys source))
                    (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
-                   (or (not (contains? source :return-type)) (keyword? return-type))
+                   (or (not (contains? source :return-type)) (keyword? return-type)
+                       (map? return-type) (vector? return-type))
                    (map? input) (every? simple-keyword? (keys input))
                    (or (not (contains? source :expects-effects)) (and (set? expects-effects) (every? simple-keyword? expects-effects)))
                    (or (not (contains? source :lambda-params)) (and (vector? lambda-params) (every? simple-keyword? lambda-params)))
@@ -198,6 +199,7 @@
       (reject! :unsupported-derived-declaration))
     (let [inherited (descriptor/resolve-contract dependencies base)
           aliases (alias-fields dependencies id source inherited)
+          return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
           members (derived-members dependencies owner base (get-in dependencies [:members base-input]) aliases)
           record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
@@ -230,12 +232,22 @@
                                             (= :list-builder (get-in source [:bind (:name field) 0])))
                                      (assoc field :type [:list :any])
                                      field)) fields)))
-       :name->id names :origin-ledger {} :explicit-list-binding? true
+       :name->id names :explicit-list-binding? true
+       ;; Historical direct memberships prove the origin of the copied
+       ;; input memberships. They do not enter the executable input graph.
+       :origin-ledger {:alias-memberships
+                       (mapv (fn [position field]
+                               {:kind :fn-slot :id (ids/fn-slot-id id (:id field))
+                                :slot-id (:id field) :fn-id id :position position})
+                             (range) aliases)}
+       :resolve-config-type (fn [t]
+                              (when-not (keyword? t) (reject! :unsupported-derived-configuration))
+                              {:type t :type-override-fn-id (types/resolve-type-ref t names)})
        :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
        :binding-id (fn [scope path]
                      (when-not (= scope [id []]) (reject! :unsupported-derived-scope))
                      (reduce ids/binding-id id path))
-       :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases))})))
+       :declaration-records (into [callable (assoc record :kind :fn)] (concat members aliases return-rows))})))
 
 
 (defn- declaration-context
@@ -287,7 +299,7 @@
         (let [source (by-id id)
               labels (parent-labels source)
               ctx (if (seq labels)
-                    (derived-context graph namespace-id (merge names (select-keys targets labels)) source)
+                    (derived-context graph namespace-id targets source)
                     (declaration-context graph namespace-id targets source))
               ready (assoc contexts id ctx)
               unlocked (filter #(every? ready (parents %)) (children id))]

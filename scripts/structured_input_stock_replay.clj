@@ -204,8 +204,10 @@
           {ns-name :namespace defs :fns private-fns :private-fns} (inventory/read-edn "<derived target>" text)
           [dependencies refs] (fresh-environment dependency-for names ns-name (into defs private-fns))
           pin (assoc admission :namespace ns-name :namespace-id (ns-ids ns-name))
-          parsed (structured-module/parse-derived dependencies refs (String/.getBytes text StandardCharsets/UTF_8) pin)]
-      {:status :matched :counts (compare-derived! expected (:records parsed))})
+          parsed (structured-module/parse-derived dependencies refs (String/.getBytes text StandardCharsets/UTF_8) pin)
+          definitions (concat (:definitions parsed) (vals (:private-definitions parsed)))
+          provenance (mapcat #(get-in % [:origin-ledger :alias-memberships]) definitions)]
+      {:status :matched :counts (compare-derived! expected (into (:records parsed) provenance))})
     (catch clojure.lang.ExceptionInfo error
       {:status :blocked :reason (or (:code (ex-data error)) :unsupported-derived-declaration)})))
 

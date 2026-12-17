@@ -65,10 +65,14 @@
 
 
 (defn- root-link?
-  [{:keys [contract scope inherited-scoped-refs verified-initializer] binding-origin :binding-id installed-edge? ::installed-edge?} state
+  [{:keys [contract scope inherited-scoped-refs verified-initializer] binding-origin :binding-id installed-edge? ::installed-edge?
+    installed-contract ::installed-contract :as ctx} state
    {:keys [from name binding-id target-fn-id origin-fn-id source-legacy-slot] :as edge}]
   (let [[owner] scope
-        slot (:path (input/resolve-address contract scope [name]))
+        input (if (and installed-contract (not= owner origin-fn-id))
+                (installed-contract (::snapshot-id ctx) owner (second from))
+                contract)
+        slot (:path (input/resolve-address input scope [name]))
         local (get state from)
         inherited (get inherited-scoped-refs binding-id)]
     (and (= from [scope slot]) (if source-legacy-slot
@@ -121,7 +125,7 @@
           ;; callers. Only the trusted snapshot can resolve such a member.
           field-id (if-let [resolve-installed (::installed-contract ctx)]
                      (let [child (:target-fn-id (peek edges))
-                           contract (resolve-installed snapshot-id child)]
+                           contract (resolve-installed snapshot-id child (second address))]
                        (when-not (= field-owner child) (reject! :scoped-origin-mismatch public-path))
                        (first (:path (input/resolve-address contract [owner use-path] [(peek public-path)]))))
                      (ids/slot-id field-owner (peek public-path)))]

@@ -190,12 +190,22 @@
                                    :binding-id (:binding-id parent)}))))
 
 
+(defn- call-contract
+  "A reference exposes inherited fields in addition to the child declaration.
+   Resolve them through the same parent order and visibility rules as execution."
+  [ctx child path]
+  (let [own (descriptor/resolve-contract ctx child)]
+    (if (descriptor/find-node own path)
+      own
+      (:contract (inheritance/declared-view ctx child)))))
+
+
 (defn- reference-chain
   "An enclosing declaration can supply the next call. Carry its remaining
    scope only along the exact stored links. Both inherited and enclosing
    writers participate in the uniqueness check at each occurrence."
   [{:keys [owner contract bindings by-owner] :as ctx} scope-path]
-  (loop [caller owner input contract edges [] prefix [] enclosing []]
+  (loop [caller owner edges [] prefix [] enclosing []]
     (if (= prefix scope-path)
       edges
       (let [link (nth scope-path (count prefix))
@@ -210,12 +220,13 @@
                        (uuid? child) (= 1 (count via)) (= [link] (vec writers))
                        (not (some #{link} prefix)))
           (reject! :unsupported-export-scope))
-        (let [[through] (field-path input via)
+        (let [input (if (and (empty? prefix) (= owner origin)) contract (call-contract ctx caller via))
+              [through] (field-path input via)
               edge {:name through :from [[owner prefix] via] :origin-fn-id origin :binding-id link :target-fn-id child}
               nested (into [] (keep (fn [{:keys [scope-path] :as candidate}]
                                       (when (= link (first scope-path))
                                         (assoc candidate :scope-path (subvec scope-path 1))))) candidates)]
-          (recur child (descriptor/resolve-contract ctx child) (conj edges (reference-edge ctx (peek edges) edge))
+          (recur child (conj edges (reference-edge ctx (peek edges) edge))
                  (conj prefix link) nested))))))
 
 
@@ -263,7 +274,7 @@
     (reject! :unsupported-export-scope))
   (let [edges (reference-chain ctx scope-path)
         child (:target-fn-id (peek edges))
-        input (descriptor/resolve-contract ctx child)
+        input (call-contract ctx child target-path)
         [leaf] (field-path input target-path)]
     (check-disclosure! ctx (descriptor/node-at input target-path) [])
     {:public-path (conj (mapv :name edges) leaf) :edges edges
@@ -285,7 +296,7 @@
                      nil)
         projection? (= :projection (:kind expression))
         pin (when (and type-override-fn-id (= "ref" expression-kind))
-              (let [input (descriptor/resolve-contract ctx field-owner)]
+              (let [input (call-contract ctx field-owner target-path)]
                 (get (binding-types (assoc ctx :contract input) [row]) [(peek path)])))]
     (when-not (and expression (not= (:address donor) (:address target))) (reject! :unsupported-export-scope))
     [path (cond-> (assoc target :expression expression :nested-reader? nested? :row (binding-record row))
@@ -319,9 +330,10 @@
      ::scoped/installed-edge? (fn [{:keys [from binding-id origin-fn-id] :as edge}]
                                 (qualified-name ctx origin-fn-id)
                                 (= edge (peek (reference-chain ctx (conj (second (first from)) binding-id)))))
-     ::scoped/installed-contract (fn [snapshot child]
+     ::scoped/snapshot-id snapshot-id
+     ::scoped/installed-contract (fn [snapshot child path]
                                    (when-not (= snapshot snapshot-id) (reject! :export-binding-drift))
-                                   (descriptor/resolve-contract ctx child))
+                                   (call-contract ctx child path))
      :inherited-scoped-refs (into {}
                                   (keep (fn [{:keys [edges]}]
                                           (let [{:keys [origin-fn-id binding-id target-fn-id from]} (first edges)]
@@ -414,7 +426,8 @@
   "Parse the supplied V2 input surface with identities from a frozen view.
    Return only records re-created by the reader and matched to that view."
   [frozen paths]
-  (let [by-owner (index-bindings frozen)]
+  (let [frozen (inheritance/with-binding-index frozen)
+        by-owner (index-bindings frozen)]
     (fn [owner source]
       (select-keys (replay-body frozen paths by-owner owner source) [:definition :records]))))
 
@@ -423,7 +436,8 @@
   "Index one authorized, immutable view once for a batch of independent
    declarations. Each call still performs the full source round trip."
   [frozen paths]
-  (let [by-owner (index-bindings frozen)]
+  (let [frozen (inheritance/with-binding-index frozen)
+        by-owner (index-bindings frozen)]
     (fn [owner] (:definition (recover-body frozen paths by-owner owner)))))
 
 
@@ -442,7 +456,8 @@
   (let [owners (filterv #(seq (:parent-ids %)) (vals (:fns frozen)))]
     (when-not (and (seq owners) (every? #(and (:name %) (:input-type-fn-id %)) owners))
       (reject! :unsupported-export-owner))
-    (let [bodies (mapv (comp (partial recover-body frozen paths (index-bindings frozen)) :id) owners)]
+    (let [frozen (inheritance/with-binding-index frozen)
+          bodies (mapv (comp (partial recover-body frozen paths (index-bindings frozen)) :id) owners)]
       (when-not (= (set (keys (:bindings frozen))) (into #{} (mapcat :covered) bodies))
         (reject! :unrepresented-stock-binding))
       (mapv :definition bodies))))

@@ -600,3 +600,38 @@
     (is (thrown? clojure.lang.ExceptionInfo (check (update body :parents (comp vec reverse)))))
     (is (thrown? clojure.lang.ExceptionInfo
           (codec/checked-body (assoc-in snapshot [:fns consumer :parent-ids] [other other]) paths consumer)))))
+
+
+(deftest nested-field-can-belong-to-the-referenced-functions-parent
+  (let [input (migration/input-type-record {:id source})
+        nested {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [field]
+                :expression-kind "value" :value-present true :value "inherited"}
+        data (-> (graph)
+                 (assoc-in [:fn 1 :input-type-fn-id] (:id input))
+                 (update :fn conj (assoc input :constraint {}))
+                 (assoc-in [:input-binding 0] nested))
+        read-body #(codec/checked-body (frozen %) paths consumer)]
+    (is (= [:value "inherited"] (get-in (read-body data) [:bind [:value :value]])))
+    (is (thrown? clojure.lang.ExceptionInfo (read-body (assoc-in data [:fn 1 :parent-ids] []))))
+    (let [own-id (random-uuid)
+          own (-> data
+                  (update-in [:fn 4] dissoc :constraint)
+                  (update :slot conj (assoc (first (:slot data)) :id own-id))
+                  (update :fn-slot conj (member (:id input) own-id 0)))]
+      (is (thrown? clojure.lang.ExceptionInfo (read-body own)))
+      (is (= [:value "inherited"]
+             (get-in (read-body (assoc-in own [:input-binding 0 :target-path] [own-id])) [:bind [:value :value]]))))))
+
+
+(deftest nested-field-can-be-reached-through-an-inherited-call
+  (let [id (ids/fn-id module-path :derived)
+        input (assoc (migration/input-type-record {:id id}) :constraint {})
+        derived {:id id :namespace-id module-id :name "derived" :input-type-fn-id (:id input) :parent-ids [consumer]}
+        nested {:id (random-uuid) :fn-id id :scope-path [link] :target-path [field]
+                :expression-kind "value" :value-present true :value "nested"}
+        data (-> (graph)
+                 (update :fn conj derived input)
+                 (assoc-in [:input-binding 0] nested))
+        read-body #(codec/checked-body (frozen %) paths id)]
+    (is (= [:value "nested"] (get-in (read-body data) [:bind [:value :value]])))
+    (is (thrown? clojure.lang.ExceptionInfo (read-body (assoc-in data [:fn 4 :parent-ids] [root]))))))

@@ -331,8 +331,9 @@
                            field (second source-path)]
                        (when (and (= :declaration kind) (simple-keyword? field) (= [:args field] source-path)
                                   (uuid? source-slot-id) (rows row) (= "projection" (:expression-kind row))
-                                  (= owner (:fn-id row)) (= [source-slot-id] (:target-path row))
-                                  (= [(ids/slot-id owner field)] (:projection-path row)))
+                                  (= owner (:fn-id row)) (= [(ids/slot-id owner field)] (:projection-path row)))
+                         (when-not (= [source-slot-id] (:target-path row))
+                           (reject! :unproved-optional-native-reader owner))
                          [(first (:projection-path row)) source-slot-id])))) (:arguments legacy))))
 
 

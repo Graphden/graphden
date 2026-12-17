@@ -756,11 +756,15 @@
            (canonical {:source-branch-id #uuid "00112233-4455-6677-8899-aabbccddeeff"})))))
 
 
-(deftest described-rename-requires-a-typed-list-read-validator
+(deftest described-rename-checks-each-id-at-the-typed-list-read
   (let [source (into (declarations "packages/core/collections/fns.edn" #{:empty?})
-                     (declarations "packages/web/crud-delete/fns.edn" #{:_owner-fn-ids-empty?}))]
-    (is (= :runtime-obligations-required
-           (rejection-code #(runtimes source (ids/fn-id "web.crud" :_owner-fn-ids-empty?)))))))
+                     (declarations "packages/web/crud-delete/fns.edn" #{:_owner-fn-ids-empty?}))
+        {:keys [canonical legacy]} (runtimes source (ids/fn-id "web.crud" :_owner-fn-ids-empty?))]
+    (doseq [xs [[] [(random-uuid)]]]
+      (is (= (empty? xs) (legacy {:owner-fn-ids xs}) (canonical {:owner-fn-ids xs}))))
+    (doseq [invalid [nil "text" [1]]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match"
+            (canonical {:owner-fn-ids invalid}))))))
 
 
 (deftest shipped-documenting-value-does-not-install-a-default-binding
@@ -854,13 +858,15 @@
       (is (= :field-read (:trigger (first obligations))))
       (is (= (:expected-type (first obligations))
              (:type (some #(when (= field (:id %)) %) (get-in checked [:scopes [] :configured-contract :fields])))))
-      ;; Binder equality removes a duplicate check, not its runtime boundary.
-      (is (= :runtime-obligations-required
-             (rejection-code #(execution/compile-package
-                                package owner roots
-                                (into {} (for [name [:get-in :parse-json]
-                                               :let [native (get @loaded name)]]
-                                           [(ids/fn-id (:namespace native) name) (:impl native)])))))))))
+      (let [implementations (into {} (for [name [:get-in :parse-json]
+                                           :let [native (get @loaded name)]]
+                                       [(ids/fn-id (:namespace native) name) (:impl native)]))
+            {:keys [invoke]} (execution/compile-package package owner roots implementations)
+            lookup #(invoke {:map {:string % :keywordize true}} {})]
+        (is (= 32 (lookup "{\"leaf\":32}")))
+        (is (false? (lookup "null")))
+        (doseq [invalid ["[]" "1"]]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match" (lookup invalid))))))))
 
 
 (deftest generated-list-projection-reads-the-authored-outer-field
@@ -1067,9 +1073,9 @@
         {:keys [canonical legacy analysis]} (runtimes (map-source) root)]
     (is (= :checked (:status analysis)))
     (is (= [:list :text] (get-in analysis [:scopes [] :signature :return])))
-    (is (= [:list :text] (get-in analysis [:public-input :routes [:coll] :type])))
+    (is (= [:union :null [:list :text]] (get-in analysis [:public-input :routes [:coll] :type])))
     (is (= [[:string]] (mapv :parameters (vals (:closures analysis)))))
-    (doseq [[input expected] [[[] []] [["a" "" "a" "graph"] ["A" "" "A" "GRAPH"]]]]
+    (doseq [[input expected] [[nil []] [[] []] [["a" "" "a" "graph"] ["A" "" "A" "GRAPH"]]]]
       (is (= expected (legacy {:coll input}) (canonical {:coll input}))))
     (is (= :execution-error/type-mismatch
            (try (canonical {:coll [1]})
@@ -1194,8 +1200,8 @@
             source (into dependencies [directory wrapper child])
             {:keys [canonical legacy analysis]} (runtimes source owner compile-certified)]
         (is (= :checked (:status analysis)))
-        (is (= 2 (count (:obligations analysis))))
-        (is (= #{[:value-type :field-read [:list :any]] [:value-type :field-read :any]}
+        (is (= 1 (count (:obligations analysis))))
+        (is (= #{[:value-type :field-read [:list :any]]}
                (into #{} (map (juxt :kind :trigger :expected-type)) (:obligations analysis))))
         (is (= (set @retained-checks) (set (:obligations analysis))))
         (is (= (str false value) (legacy {}) (canonical {})))))))
@@ -2278,8 +2284,9 @@
         (is (= (legacy args) (canonical args)))))
     (is (= {:id (str (:id row)) :name "topic" :require-merge? false :required-approvals 0}
            (select-keys (canonical {:branch-row row}) [:id :name :require-merge? :required-approvals])))
-    (is (= 7 (get (canonical {:branch-row row :keys {:tail ["extra"]} :vals {:tail [7]}}) "extra")))
-    (is (thrown? clojure.lang.ExceptionInfo (canonical {:branch-row row :keys {:tail 7}})))))
+    ;; The fixed zipmap owns both lists. A caller cannot extend the branch schema.
+    (doseq [patch [{:keys {:tail ["extra"]} :vals {:tail [7]}} {:keys {:tail 7}}]]
+      (is (= :unknown-input-field (rejection-code #(canonical (assoc patch :branch-row row))))))))
 
 
 (deftest form-parser-preserves-lookup-and-containment-of-typed-keys
@@ -2457,7 +2464,7 @@
         (is (= :scope-replay-mismatch (rejection-code #(runtimes source id compile-source natives))))))))
 
 
-(deftest staged-query-filters-check-the-zipped-map-after-truncation
+(deftest staged-query-filters-keep-the-original-fixed-key-set
   (binding [types/*type-aliases-override* (atom {})]
     (let [query (declarations "packages/web/crud/fns.edn" #{:_storage-where-map :query-entities})
           source (into (vec (concat query
@@ -2477,12 +2484,12 @@
           _ (sync/register-type-aliases! source)
           {:keys [legacy canonical]} (runtimes source root (partial compile-certified-staged source) natives)]
       (is (= [{:path "a"}] (legacy {:asset-path "a"}) (canonical {:where {:asset-path "a"}})))
-      (is (= [{:path "a"}] (canonical {:where {:asset-path "a" :keys {:tail ["unpaired"]}}})))
-      (is (= [{:path "a" :extra false}]
-             (canonical {:where {:asset-path "a" :keys {:tail [:extra]} :vals {:tail [false]}}})))
       (reset! calls [])
-      (is (thrown? clojure.lang.ExceptionInfo
-            (canonical {:where {:asset-path "a" :keys {:tail ["invalid"]} :vals {:tail ["paired"]}}})))
+      (doseq [extra [{:keys {:tail ["unpaired"]}}
+                     {:keys {:tail [:extra]} :vals {:tail [false]}}
+                     {:keys {:tail ["invalid"]} :vals {:tail ["paired"]}}]]
+        (is (= :unknown-input-field
+               (rejection-code #(canonical {:where (assoc extra :asset-path "a")})))))
       (is (empty? @calls)))))
 
 
@@ -2564,11 +2571,16 @@
           (is (= expected (call legacy value) (call canonical value)))))
       ;; An independently truthy alternative or a predicate for another tag
       ;; cannot justify a text lookup at the selected use.
-      (doseq [change [#(assoc-in % [:args :else] true)
-                      #(assoc-in % [:args :test :args :type :value] :keyword)]]
-        (let [source (mapv #(if (= :_branch-ref-named? (:name %)) (change %) %) originals)]
-          (is (= :types/check-failed
-                 (rejection-code #(runtimes source owner (partial compile-certified-staged source) native)))))))))
+      (doseq [[change selected?] [[#(assoc-in % [:args :else] true) true]
+                                  [#(assoc-in % [:args :test :args :type :value] :keyword) false]]]
+        (let [source (mapv #(if (= :_branch-ref-named? (:name %)) (change %) %) originals)
+              {:keys [analysis canonical]} (runtimes source owner (partial compile-certified-staged source) native)]
+          (is (not-any? #(= :text (:guarded-read-type %)) (mapcat (comp vals :bindings) (vals (:scopes analysis)))))
+          (reset! calls [])
+          (if selected?
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match" (canonical {:ref nil})))
+            (is (nil? (canonical {:ref "main"}))))
+          (is (empty? @calls)))))))
 
 
 (deftest independent-scopes-can-supply-different-values-for-one-declared-field
@@ -2602,8 +2614,10 @@
         (is (not= guard consumer))
         (doseq [value ["independent input" nil]]
           (is (= value (canonical {:test {:value {:token "guard input"}} :then {:data {:token value}}})))))
-      (let [failure (try (build :text) nil (catch clojure.lang.ExceptionInfo e (ex-data e)))]
-        (is (= [:types/check-failed :type-mismatch] ((juxt :type :reason) failure)))))))
+      (let [{:keys [canonical]} (build :text)
+            invoke #(canonical {:test {:value {:token "guard input"}} :then {:data {:token %}}})]
+        (is (= "selected" (invoke "selected")))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match" (invoke nil)))))))
 
 
 (deftest staged-addition-checks-a-nullable-index-at-its-authored-item

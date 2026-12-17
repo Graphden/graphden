@@ -51,17 +51,18 @@
 (defn install!
   "Run once with the application stopped. Return a new receipt and digest for
    the combined package set. The stock routing catalog stays unchanged."
-  [storage {:keys [package-names] :as receipt} digest]
-  (stock/installed-catalog receipt digest package-names (vs/current-branch-id storage))
-  (let [{:keys [extra-package-names primitive-inputs]}
+  [storage {:keys [package-names] :as receipt} digest release]
+  (let [catalog (stock/installed-catalog receipt digest package-names (vs/current-branch-id storage))
+        {:keys [extra-package-names primitive-inputs]}
         (:app/packages (edn/read-string (slurp (io/resource "system-structured-lessons.edn"))))
         roots (set extra-package-names)
         names (into package-names extra-package-names)]
     (when (or (:module-digest receipt) (some roots package-names) (not-any? #{"core"} package-names))
       (reject! :unexpected-lesson-packages))
-    (let [packages (loader/load-packages names {:primitive-inputs primitive-inputs})
+    (let [packages (loader/load-structured-directory names release {:primitive-inputs primitive-inputs})
           _ (when-not (= names (mapv :name (:packages packages)))
               (reject! :unexpected-lesson-packages))
+          _ (stock/verify-linked! catalog (:structured-graph packages))
           lessons (addition packages roots primitive-inputs)
           ids (vec (distinct (vals (sync/compute-all-fn-name-ids lessons))))
           extended (assoc receipt :package-names names :module-digest (module-digest lessons))

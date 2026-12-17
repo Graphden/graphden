@@ -800,6 +800,18 @@
    (load-packages* package-names (primitive-admissions opts) (layout/load-sources payload expected-sha256 files))))
 
 
+(defn load-structured-directory
+  "Read and link only the independently pinned package layout."
+  [names {:keys [structured-directory structured-sha256]} opts]
+  (when-not (and (string? structured-directory) (seq structured-directory)
+                 (string? structured-sha256) (re-matches #"[0-9a-f]{64}" structured-sha256)
+                 (or (empty? opts) (seq (:primitive-inputs opts)) (:primitive-input opts)))
+    (throw (ex-info "Structured packages require a directory and an independent layout pin"
+                    {:type :package-error/structured-modules})))
+  (let [{:keys [payload files]} (layout/read-directory structured-directory)]
+    (load-structured-packages names payload structured-sha256 files opts)))
+
+
 (defn load-packages
   "Loads multiple packages in dependency order.
 

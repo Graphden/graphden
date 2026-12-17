@@ -407,7 +407,10 @@ configuration independently of the receipt file.
 ```clojure
 (require '[graphden.packages.structured-lessons :as lessons])
 (def original (artifact/read-one (io/reader "/private/graphden-stock.edn" :encoding "UTF-8")))
-(def extended (lessons/install! main-storage original approved-digest))
+(def extended
+  (lessons/install! main-storage original approved-digest
+                    {:structured-directory (System/getenv "GRAPHDEN_STRUCTURED_DIRECTORY")
+                     :structured-sha256 (System/getenv "GRAPHDEN_STRUCTURED_SHA256")}))
 (save-artifact! "/private/graphden-lessons.edn" (:receipt extended))
 (:digest extended)
 ```

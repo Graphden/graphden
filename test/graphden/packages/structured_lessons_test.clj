@@ -29,15 +29,29 @@
         core-ids (mapv :id (sp/query-entities storage :fn {}))
         core-history #(set (map :id (sp/query-entities (vs/unwrap storage) :fn-version {:fn-id core-ids})))
         initial (versions)
-        catalog {:branch (vs/current-branch-id storage) :fn [] :slot [] :fn-slot [] :input-binding []}
+        root {:id (first core-ids)}
+        catalog {:branch (vs/current-branch-id storage) :fn [root] :slot [] :fn-slot [] :input-binding []}
         receipt {:format :graphden/stock-installation-v1 :catalog catalog :package-names ["core"]}
         original (stock/installation-digest receipt)
-        install #(lessons/install! storage receipt %)
         {:keys [primitive-inputs extra-package-names]} (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
+        packages (loader/load-packages (into ["core"] extra-package-names) {:primitive-inputs primitive-inputs})
+        linked (assoc packages :structured-graph {:fns {(:id root) root} :members {} :fields {} :bindings {}})
+        release {:structured-directory "release" :structured-sha256 (apply str (repeat 64 "a"))}
+        install (fn [digest]
+                  (with-redefs [loader/load-structured-directory
+                                (fn [names pins opts]
+                                  (is (= release pins))
+                                  (is (= (into ["core"] extra-package-names) names))
+                                  (is (= {:primitive-inputs primitive-inputs} opts))
+                                  linked)]
+                    (lessons/install! storage receipt digest release)))
         roots (set (map :fn-id primitive-inputs))
         file (File/createTempFile "graphden-lessons" ".edn")]
     (try
       (is (thrown? clojure.lang.ExceptionInfo (install "invalid")))
+      (is (thrown? clojure.lang.ExceptionInfo (lessons/install! storage receipt original {})))
+      (with-redefs [loader/load-structured-directory (constantly (assoc-in linked [:structured-graph :fns] {}))]
+        (is (thrown? clojure.lang.ExceptionInfo (lessons/install! storage receipt original release))))
       (let [publish sync/publish-addition!]
         (with-redefs [sync/publish-addition! (fn [target addition]
                                                (publish target addition)
@@ -47,7 +61,6 @@
       (is (= initial (versions)))
       (let [{extended :receipt digest :digest} (install original)
             installed (versions)
-            packages (loader/load-packages (into ["core"] extra-package-names) {:primitive-inputs primitive-inputs})
             boot #(ig/init-key :exec/base-fns {:storage storage :packages packages
                                                :stock-receipt (File/.getPath file) :stock-digest %})]
         (is (= initial (core-history)))
@@ -64,7 +77,7 @@
           (with-redefs [parse/prepare-module (fn [& args]
                                                (swap! calls inc)
                                                (apply prepare args))]
-            (is (= [] (ig/init-key :exec/fn-entities {:storage storage :packages packages :base-fns registered})))
+            (is (= [root] (ig/init-key :exec/fn-entities {:storage storage :packages packages :base-fns registered})))
             (is (= 1 @calls))))
         (let [altered (assoc extended :module-digest "wrong")]
           (spit file (pr-str altered))

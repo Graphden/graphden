@@ -16,7 +16,6 @@
     [graphden.packages.loader :as pkg]
     [graphden.packages.manifest :as manifest]
     [graphden.packages.owned :as owned]
-    [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-lessons :as lessons]
     [graphden.packages.sync :as sync]
     [graphden.versioning.storage.core :as vs]
@@ -24,17 +23,10 @@
 
 
 (defn- load-package-set
-  [names {:keys [structured-directory structured-sha256]} opts]
+  [names {:keys [structured-directory structured-sha256] :as config} opts]
   (cond
     (or (some? structured-directory) (some? structured-sha256))
-    (do
-      (when-not (and (string? structured-directory) (seq structured-directory)
-                     (string? structured-sha256) (re-matches #"[0-9a-f]{64}" structured-sha256)
-                     (or (empty? opts) (seq (:primitive-inputs opts)) (:primitive-input opts)))
-        (throw (ex-info "Structured packages require a directory and an independent layout pin"
-                        {:type :package-error/structured-modules})))
-      (let [{:keys [payload files]} (layout/read-directory structured-directory)]
-        (pkg/load-structured-packages names payload structured-sha256 files opts)))
+    (pkg/load-structured-directory names config opts)
     (seq opts) (pkg/load-packages names opts)
     :else (pkg/load-packages names)))
 

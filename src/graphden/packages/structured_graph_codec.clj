@@ -413,11 +413,25 @@
         local))
 
 
+(defn- authored-contract
+  "Local targets and projection sources can live in an ancestor. Resolve
+   them in the effective declaration only when a local address needs it.
+   A scoped target belongs to its own call and cannot add fields here."
+  [frozen owner owned]
+  (let [own (descriptor/resolve-contract frozen owner)
+        missing? (fn [path] (and (seq path) (not (descriptor/find-node own path))))]
+    (if (some (fn [{:keys [scope-path target-path projection-scope-path projection-path]}]
+                (or (and (empty? scope-path) (missing? target-path))
+                    (and (= [] projection-scope-path) (missing? projection-path)))) owned)
+      (:contract (inheritance/declared-view frozen owner))
+      own)))
+
+
 (defn- replay-body
   [frozen paths by-owner owner source]
-  (let [contract (descriptor/resolve-contract frozen owner)
+  (let [owned (by-owner owner)
+        contract (authored-contract frozen owner owned)
         ctx (assoc frozen :owner owner :contract contract :paths paths :by-owner by-owner)
-        owned (by-owner owner)
         _ (rows/state owned)
         _ (check-disclosure! frozen contract owned)
         uses (context/call-with-types frozen #(list-uses ctx owned))

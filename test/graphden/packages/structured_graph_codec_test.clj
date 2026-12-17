@@ -628,6 +628,20 @@
           (codec/checked-body (assoc-in snapshot [:fns consumer :parent-ids] [other other]) paths consumer)))))
 
 
+(deftest local-input-can-address-an-ancestor-without-copying-the-slot
+  (let [input (migration/input-type-record {:id source})
+        data (-> (graph)
+                 (assoc-in [:fn 1 :input-type-fn-id] (:id input))
+                 (update :fn conj (assoc input :constraint {})))
+        read-body #(codec/checked-body (frozen %) paths source)
+        body (read-body data)]
+    (is (= {:value {:type :text :required true}} (:input body)))
+    (is (= [:value "Ada"] (get-in body [:bind :value])))
+    (is (= [source-binding] (mapv :id (:records ((codec/installed-body-reader (frozen data) paths) source body)))))
+    (is (thrown? clojure.lang.ExceptionInfo (read-body (assoc-in data [:fn 1 :parent-ids] []))))
+    (is (thrown? clojure.lang.ExceptionInfo (read-body (assoc-in data [:input-binding 0 :target-path] [(random-uuid)]))))))
+
+
 (deftest nested-field-can-belong-to-the-referenced-functions-parent
   (let [input (migration/input-type-record {:id source})
         nested {:id (random-uuid) :fn-id consumer :scope-path [link] :target-path [field]

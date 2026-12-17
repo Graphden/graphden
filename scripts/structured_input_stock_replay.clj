@@ -10,6 +10,7 @@
     [graphden.packages.rebase :as rebase]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-layout :as layout]
     [graphden.packages.structured-module :as structured-module]
     [graphden.packages.structured-shared :as shared]
     [graphden.util.ns-path :as ns-path]
@@ -309,3 +310,29 @@
        :installation-digest (stock/installation-digest receipt)
        :declarations declarations
        :previews (check-derived frozen paths (previews repositories pinned names declarations (structured-module/reader frozen paths)))})))
+
+
+(defn compile-closure
+  "Compile the complete authorized package set for a cold V2 load. A separate
+   installation digest admits the receipt. Original input is used only here,
+   for identity recovery and the before/after comparison. Resolve every source
+   against the pinned checkout and verify the resulting closure before publishing."
+  [repositories pinned source receipt {:keys [source-fingerprint package-names branch-id installation-digest]}]
+  (when-not (= source-fingerprint (migration/fingerprint source)) (reject! :source-drift))
+  (let [catalog (stock/installed-catalog receipt installation-digest package-names branch-id)
+        packages (dry/legacy-source-groups repositories pinned)
+        names (set package-names)
+        paths (ns-path/path-map (:ns source) "?")
+        frozen (codec/with-generated-owners (frozen-graph catalog) paths (set (map :id (:fn source))))]
+    (when-not (and (seq names) (= (count names) (count package-names)) (every? packages names))
+      (reject! :source-package-mismatch))
+    (let [results (candidates source frozen paths (mapcat packages package-names))
+          modules (previews repositories pinned names results (structured-module/reader frozen paths))]
+      (when-not (and (not-any? :code results)
+                     (every? (comp #{:preview :unchanged} :status) modules))
+        (reject! :incomplete-closure))
+      (let [{:keys [payload sha256]} (layout/pack frozen paths modules)
+            files (into (sorted-map) (for [{:keys [path patch]} modules]
+                                       [path (String/.getBytes (:target-text patch) StandardCharsets/UTF_8)]))]
+        (layout/load-pinned payload sha256 files)
+        {:files files :payload payload :sha256 sha256 :installation-digest installation-digest}))))

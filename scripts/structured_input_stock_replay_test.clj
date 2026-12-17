@@ -97,3 +97,16 @@
     (is (= owners (:private-origins (last result))))
     (is (= :invalid-body (:private-error (last failed))))
     (is (not-any? :code failed))))
+
+
+(deftest cold-compiler-checks-independent-source-and-installation-pins
+  (let [source {:fn [{:id (random-uuid)}]}
+        branch (random-uuid)
+        receipt {:format :graphden/stock-installation-v1 :catalog {:branch branch} :package-names ["test"]}
+        admission {:source-fingerprint (migration/fingerprint source) :installation-digest "wrong"
+                   :package-names ["test"] :branch-id branch}
+        failure (fn [original]
+                  (try (replay/compile-closure [] {} original receipt admission) nil
+                       (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))]
+    (is (= :source-drift (failure {:fn []})))
+    (is (= :stock-installation-mismatch (failure source)))))

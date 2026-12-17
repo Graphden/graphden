@@ -7,7 +7,7 @@ Request validation, stored edits, execution results, and views.
 
 after: storage, types
 
-[[file:index.org][index]] · ~70 min
+[[file:index.org][index]] · ~75 min
 
 * 1. extract-entity-params
 :PROPERTIES:
@@ -100,7 +100,7 @@ Opens the semantic graph writer transaction before acquiring the structured bind
 
 - source :: [[file:../../../src/graphden/input/storage.clj::(defn with-current-binding!][src/graphden/input/storage.clj:89]]
 - see also :: [[file:crud.org::#crud/with-plan][with-plan]]
-- referenced from :: [[file:crud.org::#crud/dispatch][dispatch]]
+- referenced from :: [[file:crud.org::#crud/dispatch][dispatch]], [[file:crud.org::#crud/operations-for-request][operations-for-request]]
 
 * 8. dispatch
 :PROPERTIES:
@@ -114,8 +114,35 @@ The graph route fixes the phase and supplies the authenticated request context. 
 
 - source :: [[file:../../../src/graphden/crud/structured_input_http.clj::(defn dispatch][src/graphden/crud/structured_input_http.clj:35]]
 - see also :: [[file:crud.org::#crud/with-current-binding!][with-current-binding!]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:crud.org::#crud/proposal][proposal]]
+- referenced from :: [[file:crud.org::#crud/operations-for-request][operations-for-request]]
 
-* 9. create-entity
+* 9. operations-for-request
+:PROPERTIES:
+:CUSTOM_ID: crud/operations-for-request
+:FILE: src/graphden/input/mcp_request_memo.clj
+:LINE: 239
+:MINS: 2.8
+:END:
+
+The MCP handler tests a command result and then reports success or failure. These reads share one invocation when their checked programs and request source agree. A new request gets a fresh cache, so replaying a stale edit still runs the version check.
+
+- source :: [[file:../../../src/graphden/input/mcp_request_memo.clj::(defn operations-for-request][src/graphden/input/mcp_request_memo.clj:239]]
+- see also :: [[file:crud.org::#crud/dispatch][dispatch]], [[file:crud.org::#crud/with-current-binding!][with-current-binding!]]
+- referenced from :: [[file:packages.org::#packages/prepare-stock-application][prepare-stock-application]]
+
+* 10. execute-presentation
+:PROPERTIES:
+:CUSTOM_ID: crud/execute-presentation
+:FILE: src/graphden/crud/structured_run.clj
+:LINE: 105
+:MINS: 1.9
+:END:
+
+Runs an installed renderer or editor registry in the caller's authorized graph. Keep this context when testing a presentation. Running the graph function alone omits the installed dependencies and the branch access checks.
+
+- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:105]]
+
+* 11. create-entity
 :PROPERTIES:
 :CUSTOM_ID: crud/create-entity
 :FILE: src/graphden/crud/entities.clj
@@ -129,7 +156,7 @@ Creates one row through the generic write API. It checks the caller's [[file:glo
 - same file :: [[file:crud.org::#crud/apply-create-core][apply-create-core]]
 - referenced from :: [[file:constellation.org::#constellation/every-addon-facing-var-still-resolves-test][every-addon-facing-var-still-resolves-test]]
 
-* 10. write-rej
+* 12. write-rej
 :PROPERTIES:
 :CUSTOM_ID: crud/write-rej
 :FILE: src/graphden/crud/validation.clj
@@ -142,7 +169,7 @@ Checks whether a proposed mutation must be rejected before storage is changed. C
 - source :: [[file:../../../src/graphden/crud/validation.clj::(defn write-rej][src/graphden/crud/validation.clj:878]]
 - referenced from :: [[file:web.org::#web/write-rej][write-rej]]
 
-* 11. apply-create-record-type-body
+* 13. apply-create-record-type-body
 :PROPERTIES:
 :CUSTOM_ID: crud/apply-create-record-type-body
 :FILE: src/graphden/crud/entities/record_type.clj
@@ -155,7 +182,7 @@ Creates the function row, [[file:glossary.org::#term/slot][slot]] rows, and func
 - source :: [[file:../../../src/graphden/crud/entities/record_type.clj::(defn apply-create-record-type-body][src/graphden/crud/entities/record_type.clj:439]]
 - same file :: [[file:crud.org::#crud/apply-create-rollback][apply-create-rollback]]
 
-* 12. apply-create-rollback
+* 14. apply-create-rollback
 :PROPERTIES:
 :CUSTOM_ID: crud/apply-create-rollback
 :FILE: src/graphden/crud/entities/record_type.clj
@@ -168,7 +195,7 @@ On failure, traverses the creation journal backward and attempts to delete each 
 - source :: [[file:../../../src/graphden/crud/entities/record_type.clj::(defn apply-create-rollback][src/graphden/crud/entities/record_type.clj:118]]
 - same file :: [[file:crud.org::#crud/apply-create-record-type-body][apply-create-record-type-body]]
 
-* 13. apply-create-core
+* 15. apply-create-core
 :PROPERTIES:
 :CUSTOM_ID: crud/apply-create-core
 :FILE: src/graphden/crud/entities.clj
@@ -182,7 +209,7 @@ Repeats structural validation under the semantic writer guard, then creates the 
 - same file :: [[file:crud.org::#crud/create-entity][create-entity]]
 - referenced from :: [[file:web.org::#web/write-rej][write-rej]]
 
-* 14. type-check-fn-after-mutation!
+* 16. type-check-fn-after-mutation!
 :PROPERTIES:
 :CUSTOM_ID: crud/type-check-fn-after-mutation!
 :FILE: src/graphden/crud/type_check.clj
@@ -196,7 +223,7 @@ Reconstructs and checks the changed function, updating branch-specific diagnosti
 - see also :: [[file:types.org::#types/check-fn-def!][check-fn-def!]]
 - referenced from :: [[file:editor.org::#editor/writeBindingFields][writeBindingFields]]
 
-* 15. notify-after-write!
+* 17. notify-after-write!
 :PROPERTIES:
 :CUSTOM_ID: crud/notify-after-write!
 :FILE: src/graphden/crud/entities/invalidation.clj
@@ -209,7 +236,7 @@ Invalidates affected caches after a stored change and emits a PostgreSQL notific
 - source :: [[file:../../../src/graphden/crud/entities/invalidation.clj::(defn notify-after-write!][src/graphden/crud/entities/invalidation.clj:226]]
 - referenced from :: [[file:storage.org::#storage/make-emitter][make-emitter]], [[file:editor.org::#editor/writeBindingFields][writeBindingFields]]
 
-* 16. resolve-fn
+* 18. resolve-fn
 :PROPERTIES:
 :CUSTOM_ID: crud/resolve-fn
 :FILE: src/graphden/crud/fn_execution/lookup.clj
@@ -221,7 +248,7 @@ Resolves the function ID or name from an execution request into the stored funct
 
 - source :: [[file:../../../src/graphden/crud/fn_execution/lookup.clj::(defn resolve-fn][src/graphden/crud/fn_execution/lookup.clj:111]]
 
-* 17. public-free-entries
+* 19. public-free-entries
 :PROPERTIES:
 :CUSTOM_ID: crud/public-free-entries
 :FILE: src/graphden/executor/compile/surface.clj
@@ -234,7 +261,7 @@ Computes public [[file:glossary.org::#term/free-argument][free arguments]] for e
 - source :: [[file:../../../src/graphden/executor/compile/surface.clj::(defn public-free-entries][src/graphden/executor/compile/surface.clj:114]]
 - referenced from :: [[file:executor.org::#executor/build-ref-renames][build-ref-renames]]
 
-* 18. apply-execute
+* 20. apply-execute
 :PROPERTIES:
 :CUSTOM_ID: crud/apply-execute
 :FILE: src/graphden/crud/fn_execution.clj
@@ -247,7 +274,7 @@ Coordinates ~/api/execute~: resolves the function, version, and [[file:glossary.
 - source :: [[file:../../../src/graphden/crud/fn_execution.clj::(defn apply-execute][src/graphden/crud/fn_execution.clj:180]]
 - referenced from :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:editor.org::#editor/evaluate][evaluate]]
 
-* 19. create-pending-with-args!
+* 21. create-pending-with-args!
 :PROPERTIES:
 :CUSTOM_ID: crud/create-pending-with-args!
 :FILE: src/graphden/crud/fn_execution/persist.clj
@@ -260,7 +287,7 @@ Writes a pending execution row together with its argument and argument-item rows
 - source :: [[file:../../../src/graphden/crud/fn_execution/persist.clj::(defn create-pending-with-args!][src/graphden/crud/fn_execution/persist.clj:340]]
 - same file :: [[file:crud.org::#crud/write-finished!][write-finished!]]
 
-* 20. write-finished!
+* 22. write-finished!
 :PROPERTIES:
 :CUSTOM_ID: crud/write-finished!
 :FILE: src/graphden/crud/fn_execution/persist.clj
@@ -273,7 +300,7 @@ Stores a completed future's result, error, or cancellation on the execution row.
 - source :: [[file:../../../src/graphden/crud/fn_execution/persist.clj::(defn write-finished!][src/graphden/crud/fn_execution/persist.clj:590]]
 - same file :: [[file:crud.org::#crud/create-pending-with-args!][create-pending-with-args!]]
 
-* 21. render-value-repr
+* 23. render-value-repr
 :PROPERTIES:
 :CUSTOM_ID: crud/render-value-repr
 :FILE: resources/packages/app/reprs/fns.edn
@@ -286,7 +313,7 @@ Chooses a [[file:glossary.org::#term/graph-function][graph function]] that rende
 - source :: [[file:../../../resources/packages/app/reprs/fns.edn::{:name :render-value-repr][resources/packages/app/reprs/fns.edn:80]]
 - referenced from :: [[file:platform.org::#platform/sanitize-hiccup][sanitize-hiccup]]
 
-* 22. resolve-form
+* 24. resolve-form
 :PROPERTIES:
 :CUSTOM_ID: crud/resolve-form
 :FILE: resources/packages/app/forms/fns.edn
@@ -300,7 +327,7 @@ Converts an effective [[file:glossary.org::#term/slot][slot]] type into a pure f
 - same file :: [[file:crud.org::#crud/build-form][build-form]]
 - referenced from :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 
-* 23. build-form
+* 25. build-form
 :PROPERTIES:
 :CUSTOM_ID: crud/build-form
 :FILE: resources/packages/app/forms/fns.edn
@@ -313,7 +340,7 @@ Renders a form descriptor as [[file:glossary.org::#term/hiccup][Hiccup]]: record
 - source :: [[file:../../../resources/packages/app/forms/fns.edn::{:name :build-form,][resources/packages/app/forms/fns.edn:1742]]
 - same file :: [[file:crud.org::#crud/resolve-form][resolve-form]]
 
-* 24. run-captured!
+* 26. run-captured!
 :PROPERTIES:
 :CUSTOM_ID: crud/run-captured!
 :FILE: src/graphden/crud/debug_capture.clj
@@ -325,7 +352,7 @@ Runs the next matching HTTP request with tracing when a one-shot debugger interc
 
 - source :: [[file:../../../src/graphden/crud/debug_capture.clj::(defn run-captured!][src/graphden/crud/debug_capture.clj:299]]
 
-* 25. create-secret-facts!
+* 27. create-secret-facts!
 :PROPERTIES:
 :CUSTOM_ID: crud/create-secret-facts!
 :FILE: src/graphden/crud/secrets.clj
@@ -338,7 +365,7 @@ Claims the secret path and creates its graph rows in one guarded SQL transaction
 - source :: [[file:../../../src/graphden/crud/secrets.clj::(defn create-secret-facts!][src/graphden/crud/secrets.clj:247]]
 - see also :: [[file:types.org::#types/taint-with-secret-if-tainted][taint-with-secret-if-tainted]]
 
-* 26. run-selected-tests!
+* 28. run-selected-tests!
 :PROPERTIES:
 :CUSTOM_ID: crud/run-selected-tests!
 :FILE: src/graphden/crud/test_runs.clj
@@ -350,7 +377,7 @@ Runs functions from ~tests~ namespaces through the ordinary execution API with e
 
 - source :: [[file:../../../src/graphden/crud/test_runs.clj::(defn run-selected-tests!][src/graphden/crud/test_runs.clj:197]]
 
-* 27. schedule-affected!
+* 29. schedule-affected!
 :PROPERTIES:
 :CUSTOM_ID: crud/schedule-affected!
 :FILE: src/graphden/crud/test_autorun.clj
@@ -362,7 +389,7 @@ Finds tests affected by a write through reverse dependencies. It selects tests w
 
 - source :: [[file:../../../src/graphden/crud/test_autorun.clj::(defn schedule-affected!][src/graphden/crud/test_autorun.clj:181]]
 
-* 28. graph-list-env
+* 30. graph-list-env
 :PROPERTIES:
 :CUSTOM_ID: crud/graph-list-env
 :FILE: src/graphden/crud/entities/list.clj
@@ -374,7 +401,7 @@ Builds a shared lazy read environment over the graph cache. Separate projections
 
 - source :: [[file:../../../src/graphden/crud/entities/list.clj::(defn- graph-list-env][src/graphden/crud/entities/list.clj:492]]
 
-* 29. view-members
+* 31. view-members
 :PROPERTIES:
 :CUSTOM_ID: crud/view-members
 :FILE: src/graphden/crud/entities/views.clj
@@ -386,7 +413,7 @@ Evaluates graph filters for the Explorer and saved graph views. Filter dimension
 
 - source :: [[file:../../../src/graphden/crud/entities/views.clj::(defn view-members][src/graphden/crud/entities/views.clj:495]]
 
-* 30. save!
+* 32. save!
 :PROPERTIES:
 :CUSTOM_ID: crud/save!
 :FILE: src/graphden/crud/views.clj

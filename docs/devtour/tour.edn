@@ -809,6 +809,12 @@
            frozen baseline. Replays the bindings together against the stock checker and verifies
            that the other occupied fields and all original binding identities survive."
      :see [[:types "analyze-effective-input"]]}
+    {:ns graphden.input.source-scope :defn joint-owner-value-input
+     :say "Traces every read back to the original writer, including reads through aliases.
+           A local literal can supply two fields while only one accepts an override. The
+           caller's explicit nil or false must reach that field. Omitting it uses the literal.
+           The migration checks the original public route before emitting a projected default."
+     :see [[:types "with-certified-owner"]]}
     {:ns graphden.input.source-joint :defn scope-view
      :say "Checks the exact boundary between one owner's two proof groups. The projected baseline
            must preserve all original rows except the scoped bindings and certified field links.
@@ -1064,6 +1070,16 @@
            Each named write requires fresh source and branch authorization. Each action has its
            own preview basis. Stale or unavailable commands receive value-free errors."
      :see [[:crud "with-current-binding!"] [:crud "with-plan"] [:crud "proposal"]]}
+    {:ns graphden.input.mcp-request-memo :defn operations-for-request
+     :say "The MCP handler tests a command result and then reports success or failure.
+           These reads share one invocation when their checked programs and request source
+           agree. A new request gets a fresh cache, so replaying a stale edit still runs
+           the version check."
+     :see [[:crud "dispatch"] [:crud "with-current-binding!"]]}
+    {:ns graphden.crud.structured-run :defn execute-presentation
+     :say "Runs an installed renderer or editor registry in the caller's authorized graph.
+           Keep this context when testing a presentation. Running the graph function
+           alone omits the installed dependencies and the branch access checks."}
     {:ns graphden.crud.entities :defn create-entity
      :say "Creates one row through the generic write API. It checks the caller's
            [capability](#term/auth), validates the proposed change with `write-rej`, writes through
@@ -1271,6 +1287,12 @@
            resolves package declarations, generated input IDs and recovered list elements. The
            editor compares structural fingerprints before exporting a browser component."
      :see [[:storage "install-stock!"]]}
+    {:ns graphden.input.route-mounts :defn prepare-stock-application
+     :say "Selects the installed application's router and its mount binding. The prepared
+           route factories can be reused across branches that share the same verified
+           installation. Each mounted handler keeps its own branch storage and each
+           request gets its own invocation cache."
+     :see [[:packages "check-installed-compositions!"] [:crud "operations-for-request"]]}
     {:ns graphden.packages.sync :defn sync-fn-entities-from-packages!
      :say "Synchronizes packaged definitions into storage, repairs moved identities, removes unused
            retired definitions, and checks types in [dependency order](#term/topological-order).

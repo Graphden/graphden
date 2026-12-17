@@ -7,7 +7,7 @@ Declarations, implementations, synchronization, import, and lint.
 
 after: executor
 
-[[file:index.org][index]] · ~82 min
+[[file:index.org][index]] · ~83 min
 
 * 1. load-packages
 :PROPERTIES:
@@ -224,9 +224,22 @@ Restores the type registry without writing graph rows on a pinned restart. The c
 - source :: [[file:../../../src/graphden/packages/sync.clj::(defn check-installed-compositions!][src/graphden/packages/sync.clj:1367]]
 - see also :: [[file:storage.org::#storage/install-stock!][install-stock!]]
 - same file :: [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
-- referenced from :: [[file:storage.org::#storage/install-stock!][install-stock!]]
+- referenced from :: [[file:storage.org::#storage/install-stock!][install-stock!]], [[file:packages.org::#packages/prepare-stock-application][prepare-stock-application]]
 
-* 17. sync-fn-entities-from-packages!
+* 17. prepare-stock-application
+:PROPERTIES:
+:CUSTOM_ID: packages/prepare-stock-application
+:FILE: src/graphden/input/route_mounts.clj
+:LINE: 423
+:MINS: 1.0
+:END:
+
+Selects the installed application's router and its mount binding. The prepared route factories can be reused across branches that share the same verified installation. Each mounted handler keeps its own branch storage and each request gets its own invocation cache.
+
+- source :: [[file:../../../src/graphden/input/route_mounts.clj::(defn prepare-stock-application][src/graphden/input/route_mounts.clj:423]]
+- see also :: [[file:packages.org::#packages/check-installed-compositions!][check-installed-compositions!]], [[file:crud.org::#crud/operations-for-request][operations-for-request]]
+
+* 18. sync-fn-entities-from-packages!
 :PROPERTIES:
 :CUSTOM_ID: packages/sync-fn-entities-from-packages!
 :FILE: src/graphden/packages/sync.clj
@@ -241,7 +254,7 @@ Synchronizes packaged definitions into storage, repairs moved identities, remove
 - same file :: [[file:packages.org::#packages/check-installed-compositions!][check-installed-compositions!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 - referenced from :: [[file:boot.org::#boot/packages][packages]]
 
-* 18. records->fn-defs
+* 19. records->fn-defs
 :PROPERTIES:
 :CUSTOM_ID: packages/records->fn-defs
 :FILE: src/graphden/packages/export.clj
@@ -254,7 +267,7 @@ Converts stored graph records back into function definitions for export and dist
 - source :: [[file:../../../src/graphden/packages/export.clj::(defn records->fn-defs][src/graphden/packages/export.clj:569]]
 - same file :: [[file:packages.org::#packages/ref-kw][ref-kw]]
 
-* 19. ref-kw
+* 20. ref-kw
 :PROPERTIES:
 :CUSTOM_ID: packages/ref-kw
 :FILE: src/graphden/packages/export.clj
@@ -267,7 +280,7 @@ Chooses an unqualified [[file:glossary.org::#term/edn][keyword]] for a unique re
 - source :: [[file:../../../src/graphden/packages/export.clj::(defn- ref-kw][src/graphden/packages/export.clj:107]]
 - same file :: [[file:packages.org::#packages/records->fn-defs][records->fn-defs]]
 
-* 20. encode-unreadable-kws
+* 21. encode-unreadable-kws
 :PROPERTIES:
 :CUSTOM_ID: packages/encode-unreadable-kws
 :FILE: src/graphden/packages/records/wire.clj
@@ -279,7 +292,7 @@ Before writing [[file:glossary.org::#term/edn][EDN]] text, replaces otherwise un
 
 - source :: [[file:../../../src/graphden/packages/records/wire.clj::(defn encode-unreadable-kws][src/graphden/packages/records/wire.clj:70]]
 
-* 21. namespace-external-deps
+* 22. namespace-external-deps
 :PROPERTIES:
 :CUSTOM_ID: packages/namespace-external-deps
 :FILE: resources/packages/registry/registry/fns.edn
@@ -291,7 +304,7 @@ Composes the dependency list for an exported namespace from one scoped native fa
 
 - source :: [[file:../../../resources/packages/registry/registry/fns.edn::{:name :namespace-external-deps][resources/packages/registry/registry/fns.edn:152]]
 
-* 22. graph-fn-defs
+* 23. graph-fn-defs
 :PROPERTIES:
 :CUSTOM_ID: packages/graph-fn-defs
 :FILE: resources/packages/registry/registry/impls.clj
@@ -304,7 +317,7 @@ Acquires viewer-concealed function definitions through the safe export codec. Th
 - source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defbase graph-fn-defs][resources/packages/registry/registry/impls.clj:43]]
 - same file :: [[file:packages.org::#packages/publish-package-apply][publish-package-apply]], [[file:packages.org::#packages/upsert-pin!][upsert-pin!]]
 
-* 23. publish-package-apply
+* 24. publish-package-apply
 :PROPERTIES:
 :CUSTOM_ID: packages/publish-package-apply
 :FILE: resources/packages/registry/registry/impls.clj
@@ -317,7 +330,7 @@ Stores a published bundle as an immutable ~:package-version~ row identified by v
 - source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defbase publish-package-apply][resources/packages/registry/registry/impls.clj:146]]
 - same file :: [[file:packages.org::#packages/graph-fn-defs][graph-fn-defs]], [[file:packages.org::#packages/upsert-pin!][upsert-pin!]]
 
-* 24. upsert-pin!
+* 25. upsert-pin!
 :PROPERTIES:
 :CUSTOM_ID: packages/upsert-pin!
 :FILE: resources/packages/registry/registry/impls.clj
@@ -330,7 +343,7 @@ Creates or updates an [[file:glossary.org::#term/semver][installation pin]]. Onl
 - source :: [[file:../../../resources/packages/registry/registry/impls.clj::(defn- upsert-pin!][resources/packages/registry/registry/impls.clj:319]]
 - same file :: [[file:packages.org::#packages/graph-fn-defs][graph-fn-defs]], [[file:packages.org::#packages/publish-package-apply][publish-package-apply]]
 
-* 25. moderate-package-version!
+* 26. moderate-package-version!
 :PROPERTIES:
 :CUSTOM_ID: packages/moderate-package-version!
 :FILE: resources/packages/registry/marketplace/fns.edn
@@ -342,7 +355,7 @@ The graph validates and composes a platform administrator's moderation decision.
 
 - source :: [[file:../../../resources/packages/registry/marketplace/fns.edn::{:name :moderate-package-version!][resources/packages/registry/marketplace/fns.edn:237]]
 
-* 26. install!
+* 27. install!
 :PROPERTIES:
 :CUSTOM_ID: packages/install!
 :FILE: src/graphden/packages/loaded.clj
@@ -355,7 +368,7 @@ Records the packages actually loaded by this executor, including version, origin
 - source :: [[file:../../../src/graphden/packages/loaded.clj::(defn install!][src/graphden/packages/loaded.clj:63]]
 - referenced from :: [[file:constellation.org::#constellation/extra-deps][extra-deps]]
 
-* 27. seed!
+* 28. seed!
 :PROPERTIES:
 :CUSTOM_ID: packages/seed!
 :FILE: src/graphden/packages/starter_catalogue.clj
@@ -367,7 +380,7 @@ Seeds starter themes, keymaps, and examples from ~starter-catalogue.edn~ at boot
 
 - source :: [[file:../../../src/graphden/packages/starter_catalogue.clj::(defn seed!][src/graphden/packages/starter_catalogue.clj:84]]
 
-* 28. adopt-bundle-identities!
+* 29. adopt-bundle-identities!
 :PROPERTIES:
 :CUSTOM_ID: packages/adopt-bundle-identities!
 :FILE: src/graphden/packages/sync.clj
@@ -380,7 +393,7 @@ During bundle import, aligns editor-created same-name identities with determinis
 - source :: [[file:../../../src/graphden/packages/sync.clj::(defn adopt-bundle-identities!][src/graphden/packages/sync.clj:725]]
 - same file :: [[file:packages.org::#packages/check-installed-compositions!][check-installed-compositions!]], [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 
-* 29. reconcile-bundle-scope!
+* 30. reconcile-bundle-scope!
 :PROPERTIES:
 :CUSTOM_ID: packages/reconcile-bundle-scope!
 :FILE: src/graphden/packages/sync.clj
@@ -393,7 +406,7 @@ Implements ~?prune=true~ within the bundle's namespaces. Definitions absent from
 - source :: [[file:../../../src/graphden/packages/sync.clj::(defn reconcile-bundle-scope!][src/graphden/packages/sync.clj:768]]
 - same file :: [[file:packages.org::#packages/check-installed-compositions!][check-installed-compositions!]], [[file:packages.org::#packages/sync-fn-entities-from-packages!][sync-fn-entities-from-packages!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]]
 
-* 30. bundle->files
+* 31. bundle->files
 :PROPERTIES:
 :CUSTOM_ID: packages/bundle->files
 :FILE: src/graphden/packages/git_format.clj
@@ -405,26 +418,26 @@ Writes a bundle as namespace module files plus a manifest with deterministic out
 
 - source :: [[file:../../../src/graphden/packages/git_format.clj::(defn bundle->files][src/graphden/packages/git_format.clj:163]]
 
-* 31. lint
+* 32. lint
 :PROPERTIES:
 :CUSTOM_ID: packages/lint
 :FILE: src/graphden/lint/core.clj
-:LINE: 832
+:LINE: 833
 :MINS: 1.8
 :END:
 
 Checks function definitions for duplicate implementations, unused private definitions, redundant inherited [[file:glossary.org::#term/binding][bindings]], siblings that could share a parent, and excessively deep [[file:glossary.org::#term/inheritance][inheritance]]. Both CI and the editor use this same linter over function-definition data. See [[file:../../../docs/GRAPH_LINT.md][graph lint]].
 
-- source :: [[file:../../../src/graphden/lint/core.clj::(defn lint][src/graphden/lint/core.clj:832]]
+- source :: [[file:../../../src/graphden/lint/core.clj::(defn lint][src/graphden/lint/core.clj:833]]
 
-* 32. lint-branch
+* 33. lint-branch
 :PROPERTIES:
 :CUSTOM_ID: packages/lint-branch
 :FILE: src/graphden/lint/graph.clj
-:LINE: 363
-:MINS: 3.3
+:LINE: 387
+:MINS: 3.5
 :END:
 
 Converts the current organisation and branch's graph snapshot into function definitions and runs the graph linter. Results are cached while the snapshot object is unchanged. The lint filter and inspector section share this result; graph-stored suppressions remove acknowledged findings.
 
-- source :: [[file:../../../src/graphden/lint/graph.clj::(defn lint-branch][src/graphden/lint/graph.clj:363]]
+- source :: [[file:../../../src/graphden/lint/graph.clj::(defn lint-branch][src/graphden/lint/graph.clj:387]]

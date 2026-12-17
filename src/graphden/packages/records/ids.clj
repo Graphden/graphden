@@ -62,9 +62,8 @@
    two orgs must be two rows: with one shape-keyed id, org B's create
    collided with org A's invisible row (the `:ns` class of cross-org
    oracle)."
-  []
-  (let [org (tc/current-org)]
-    (if (tc/platform-tier? org) "" (str org "/"))))
+  [org]
+  (if (tc/platform-tier? org) "" (str org "/")))
 
 
 (defn anonymous-fn-id
@@ -72,8 +71,9 @@
    shape-hash — per org on a tenant path (`anon-org-scope`). Anonymous
    types with the same shape collapse to one row per org via
    `fn (org_id, anonymous_hash)` UNIQUE."
-  ^UUID [shape-hash]
-  (uuid-v5 records-namespace-uuid (str "anon-fn:" (anon-org-scope) shape-hash)))
+  (^UUID [shape-hash] (anonymous-fn-id shape-hash (tc/current-org)))
+  (^UUID [shape-hash org]
+   (uuid-v5 records-namespace-uuid (str "anon-fn:" (anon-org-scope org) shape-hash))))
 
 
 (defn seeded-service-id

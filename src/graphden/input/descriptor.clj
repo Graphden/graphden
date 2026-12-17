@@ -52,7 +52,10 @@
 
 (defn- field-contracts
   [{:keys [fns members fields] :as ctx} owner seen]
-  (update-vals (receipt/checked (get fns owner) (get members owner) fields #(records/resolve-type-ref % {}))
+  ;; Reconstruct anonymous type identities in the persisted descriptor's org.
+  ;; The reader's authorization and current tenant stay unchanged.
+  (update-vals (receipt/checked (get fns owner) (get members owner) fields
+                                #(records/resolve-type-ref % {} (get-in fns [owner :org-id])))
                (fn [token]
                  (merge {:type (receipt/decode token (fn [id] (type-body ctx id seen)) consume-node!)}
                         (when-some [required (:after-required (history/resolve-token token))]

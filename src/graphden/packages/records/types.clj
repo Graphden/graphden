@@ -4,6 +4,7 @@
    nested structural `[:fn args ret]` shapes."
   (:require
     [graphden.packages.records.ids :as ids]
+    [graphden.tenancy.context :as tc]
     [graphden.types.core.shapes :as shapes]
     [graphden.types.field-receipt :as field-receipt]
     [graphden.types.nominal :as nominal]))
@@ -118,8 +119,8 @@
 
 
 (defn- inline-type-id
-  [shape]
-  (ids/anonymous-fn-id (inline-type-hash shape)))
+  [shape org]
+  (ids/anonymous-fn-id (inline-type-hash shape) org))
 
 
 (defn- inline-type-row
@@ -160,75 +161,76 @@
 
    `name->id` map: known fn-name keywords already-assigned (to fn-id).
    Returns the fn-id (UUID) if resolvable, or throws on unknown."
-  [t name->id]
-  (cond
-    (and (keyword? t) (some #{t} ids/primitive-names))
-    (ids/primitive-fn-id t)
+  ([t name->id] (resolve-type-ref t name->id (tc/current-org)))
+  ([t name->id org]
+   (cond
+     (and (keyword? t) (some #{t} ids/primitive-names))
+     (ids/primitive-fn-id t)
 
-    ;; `:never` (bottom type) has no storage value-kind — degrade to
-    ;; `:any`, the same way a type-var does. The rich `:never` lives
-    ;; only in the in-memory rich-types registry.
-    (= t :never)
-    (ids/primitive-fn-id :any)
+     ;; `:never` (bottom type) has no storage value-kind — degrade to
+     ;; `:any`, the same way a type-var does. The rich `:never` lives
+     ;; only in the in-memory rich-types registry.
+     (= t :never)
+     (ids/primitive-fn-id :any)
 
-    (keyword? t)
-    (or (resolve-name-or-throw name->id t)
-        (throw (ex-info (str "Unknown type reference: " (pr-str t))
-                        {:type :records/unknown-type-ref
-                         :ref t})))
+     (keyword? t)
+     (or (resolve-name-or-throw name->id t)
+         (throw (ex-info (str "Unknown type reference: " (pr-str t))
+                         {:type :records/unknown-type-ref
+                          :ref t})))
 
-    ;; Type-var symbol → :any (storage degradation).
-    (symbol? t)
-    (ids/primitive-fn-id :any)
+     ;; Type-var symbol → :any (storage degradation).
+     (symbol? t)
+     (ids/primitive-fn-id :any)
 
-    (type-spec-map? t)
-    (recur (:type t) name->id)
+     (type-spec-map? t)
+     (recur (:type t) name->id org)
 
-    ;; Inline composite — id by shape-hash; caller is responsible for
-    ;; emitting the corresponding fn / slot / fn-slot records too.
-    (map? t)
-    (ids/anonymous-fn-id (ids/shape-hash t))
+     ;; Inline composite — id by shape-hash; caller is responsible for
+     ;; emitting the corresponding fn / slot / fn-slot records too.
+     (map? t)
+     (ids/anonymous-fn-id (ids/shape-hash t) org)
 
-    (inline-collection-type? t) (inline-type-id t)
+     (inline-collection-type? t) (inline-type-id t org)
 
-    (vector? t)
-    (case (first t)
-      ;; Inline `[:fn args ret]` — one anonymous fn-row per shape.
-      ;; `shape-hash` expects a map, so we hash the pr-str of the
-      ;; full vector (same digest scheme); the corresponding row is
-      ;; emitted by `inline-fn-type-rows-from-fn-def` during the
-      ;; module pass. Slot's `:type-fn-id` lands on this id instead
-      ;; of the primitive `:fn` UUID, so the editor recovers the
-      ;; structural form via the row's `:constraint`.
-      :fn     (inline-type-id (checked-fn-shape t))
-      :list   (ids/primitive-fn-id :sequence)
-      ;; A homogeneous `[:map K V]` is jsonb-shaped on the wire — same
-      ;; storage kind as a record. A `[:tuple …]` is a fixed-length
-      ;; sequence. The rich shape is kept in the rich-types registry.
-      :map    (ids/primitive-fn-id :jsonb)
-      :tuple  (ids/primitive-fn-id :sequence)
-      :refine (recur (second t) name->id)
-      ;; `[:secret <inner>]` is an information-flow marker — at storage
-      ;; layer it's structurally identical to its inner type (the wire
-      ;; format stores the path/text, not the taint flag; the marker
-      ;; lives in the rich-types registry alongside the structural form).
-      :secret (recur (second t) name->id)
-      :union  (ids/primitive-fn-id :any)
-      ;; Registry-driven marker tags (`[:pii T]` etc. — see
-      ;; types.core.shapes/register-marker!) degrade like `:secret`:
-      ;; storage keeps the INNER type, the label lives in rich-types.
-      (if (and (= 2 (count t))
-               ((requiring-resolve 'graphden.types.core.shapes/marker-flags)
-                (first t)))
-        (recur (second t) name->id)
-        (throw (ex-info (str "Unsupported structural type: " (pr-str t))
-                        {:type :records/unsupported-type-ref
-                         :ref t}))))
+     (vector? t)
+     (case (first t)
+       ;; Inline `[:fn args ret]` — one anonymous fn-row per shape.
+       ;; `shape-hash` expects a map, so we hash the pr-str of the
+       ;; full vector (same digest scheme); the corresponding row is
+       ;; emitted by `inline-fn-type-rows-from-fn-def` during the
+       ;; module pass. Slot's `:type-fn-id` lands on this id instead
+       ;; of the primitive `:fn` UUID, so the editor recovers the
+       ;; structural form via the row's `:constraint`.
+       :fn     (inline-type-id (checked-fn-shape t) org)
+       :list   (ids/primitive-fn-id :sequence)
+       ;; A homogeneous `[:map K V]` is jsonb-shaped on the wire — same
+       ;; storage kind as a record. A `[:tuple …]` is a fixed-length
+       ;; sequence. The rich shape is kept in the rich-types registry.
+       :map    (ids/primitive-fn-id :jsonb)
+       :tuple  (ids/primitive-fn-id :sequence)
+       :refine (recur (second t) name->id org)
+       ;; `[:secret <inner>]` is an information-flow marker — at storage
+       ;; layer it's structurally identical to its inner type (the wire
+       ;; format stores the path/text, not the taint flag; the marker
+       ;; lives in the rich-types registry alongside the structural form).
+       :secret (recur (second t) name->id org)
+       :union  (ids/primitive-fn-id :any)
+       ;; Registry-driven marker tags (`[:pii T]` etc. — see
+       ;; types.core.shapes/register-marker!) degrade like `:secret`:
+       ;; storage keeps the INNER type, the label lives in rich-types.
+       (if (and (= 2 (count t))
+                ((requiring-resolve 'graphden.types.core.shapes/marker-flags)
+                 (first t)))
+         (recur (second t) name->id org)
+         (throw (ex-info (str "Unsupported structural type: " (pr-str t))
+                         {:type :records/unsupported-type-ref
+                          :ref t}))))
 
-    :else
-    (throw (ex-info (str "Unsupported type reference shape: " (pr-str t))
-                    {:type :records/unsupported-type-ref
-                     :ref t}))))
+     :else
+     (throw (ex-info (str "Unsupported type reference shape: " (pr-str t))
+                     {:type :records/unsupported-type-ref
+                      :ref t})))))
 
 
 ;; =============================================================================
@@ -342,7 +344,7 @@
               (let [row (get fn-by-id id)
                     c (:constraint row)
                     own (get slots-by-fn id)
-                    precise (field-receipt/checked row own slot-by-id #(resolve-type-ref % {}))]
+                    precise (field-receipt/checked row own slot-by-id #(resolve-type-ref % {} (:org-id row)))]
                 (cond
                   (and exact? (get primitives id)) (get primitives id)
                   (nil? row) (if exact? (reject! :missing-nominal-type-reference id) :jsonb)

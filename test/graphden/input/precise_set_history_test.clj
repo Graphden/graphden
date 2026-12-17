@@ -1,6 +1,7 @@
 (ns graphden.input.precise-set-history-test
   (:require
     [clojure.test :refer [deftest is]]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.migration :as migration]
     [graphden.input.precise-storage :as precise]
     [graphden.input.source-package-fixtures :as fixtures]
@@ -8,6 +9,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]
     [graphden.packages.records.types :as records]
+    [graphden.tenancy.context :as tenancy]
     [graphden.types.field-receipt :as receipt]
     [graphden.types.nominal :as nominal]))
 
@@ -88,3 +90,25 @@
     (doseq [changed [(update copied :position inc) (assoc copied :id (random-uuid))]]
       (is (= :precise-field-membership-required
              (try (adapt changed) nil (catch clojure.lang.ExceptionInfo e (:code (ex-data e)))))))))
+
+
+(deftest historical-anonymous-type-belongs-to-the-descriptor-org
+  (let [field (ids/slot-id (ids/fn-id "core.hof" :every?) :pred)
+        input (random-uuid)
+        member (ids/fn-slot-id input field)
+        token [history/tag (str field)]
+        before (:before (history/resolve-token token))
+        type-id #(records/resolve-type-ref before {} %)
+        graph (fn [org fk]
+                {:fns {input {:id input :org-id org
+                              :constraint [receipt/tag [[(str field) (str fk) (str member) 0 token]]]}}
+                 :members {input [{:id member :fn-id input :slot-id field :position 0}]}
+                 :fields {field {:id field :name "pred" :required true :type-fn-id fk}}})]
+    (tenancy/with-org "acme"
+                      (is (= (type-id "acme") (records/resolve-type-ref before {})))
+                      (is (not= (type-id nil) (type-id "acme")))
+                      (doseq [owner [nil "acme"]]
+                        (is (= input (:type-id (descriptor/resolve-descriptor (graph owner (type-id owner)) input))))
+                        (is (thrown? clojure.lang.ExceptionInfo
+                              (descriptor/resolve-descriptor (graph owner (type-id "other")) input))))
+                      (is (= "acme" (tenancy/current-org))))))

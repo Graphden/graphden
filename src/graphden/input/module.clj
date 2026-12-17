@@ -411,15 +411,29 @@
           {} (sort-by (fn [[ref _]] [(if (qualified-keyword? ref) 0 1) (str ref)]) names)))
 
 
+(defn- reference-index
+  "Definitions in one module usually share a resolved name table.
+   Reuse only the last identical immutable table within this emission."
+  []
+  (let [previous (volatile! nil)]
+    (fn [names]
+      (let [[prior index] @previous]
+        (if (identical? names prior)
+          index
+          (let [next-index (id->name names)]
+            (vreset! previous [names next-index])
+            next-index))))))
+
+
 (defn- emit-definition
-  [parsed context-for]
+  [parsed context-for index-for]
   (let [{module-namespace :namespace :keys [source]} parsed
         ctx (context (assoc source :namespace module-namespace) context-for)]
     (when-not (= (select-keys parsed [:fn-id :input-type-id :contract :declaration-records :origin-ledger])
                  (select-keys ctx [:fn-id :input-type-id :contract :declaration-records :origin-ledger]))
       (reject! :export-context-drift))
     (if (contains? source :bind)
-      (let [names (id->name (:name->id ctx))
+      (let [names (index-for (:name->id ctx))
             local (syntax/emit-expression (:contract ctx) (:expression parsed)
                                           {:scope (:scope ctx) :id->name names
                                            :list-at (:list-builders parsed) :inline-at (:inline-definitions parsed)
@@ -436,7 +450,8 @@
   (when-not (and (= 2 (:input-format parsed)) (map? (:module parsed))
                  (vector? (:definitions parsed)) (ifn? context-for))
     (reject! :invalid-export))
-  (let [module (assoc (:module parsed) :fns (mapv #(emit-definition % context-for) (:definitions parsed)))
+  (let [index-for (reference-index)
+        module (assoc (:module parsed) :fns (mapv #(emit-definition % context-for index-for) (:definitions parsed)))
         reparsed (parse-module-v2 module options)]
     (when-not (and (= (:records parsed) (:records reparsed))
                    (= (mapv #(select-keys % [:configurations :inline-definitions :list-builders :binding-domains]) (:definitions parsed))

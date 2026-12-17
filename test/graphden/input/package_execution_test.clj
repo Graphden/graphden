@@ -1633,7 +1633,7 @@
         invoke (:canonical (runtimes source root))]
     (is (= {:k 5} (invoke {:steps {:item-0 {:entries [[:k 5]]}}})))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match"
-                          (invoke {:steps {:item-0 {:entries [["k" 5]]}}})))))
+          (invoke {:steps {:item-0 {:entries [["k" 5]]}}})))))
 
 
 (deftest ordinary-numeric-list-remains-open-at-invocation
@@ -2795,3 +2795,34 @@
              (try
                (canonical {:input #uuid "10000000-0000-0000-0000-000000000001"})
                (catch clojure.lang.ExceptionInfo error (:type (ex-data error)))))))))
+
+
+(deftest renamed-steps-treat-supplied-delays-as-values
+  (let [source (conj (vec (declarations "packages/core/concurrency/fns.edn" #{:do}))
+                     {:namespace "fixture" :name :ordered :parent :do :args {:steps {:as :items}}})
+        prepare lazy-list/supplied-steps
+        prepared (atom nil)
+        invoke (with-redefs [lazy-list/supplied-steps
+                             (fn [& args] (reset! prepared (apply prepare args)))]
+                 (:canonical (runtimes source (ids/fn-id "fixture" :ordered))))
+        value (delay (throw (ex-info "Unexpected execution" {})))]
+    (is (nil? (invoke {:items []})))
+    (is (= 3 (invoke {:items [1 2 3]})))
+    (is (= :opaque-input-key-required (rejection-code #(invoke {:items [value]}))))
+    (is (identical? value (@prepared {:steps [value]} {})))
+    (is (not (realized? value)))))
+
+
+(deftest sealed-steps-validate-a-supplied-record-result
+  (let [source (conj (vec (declarations "packages/core/concurrency/fns.edn" #{:do}))
+                     {:namespace "fixture" :name :respond :parent :do
+                      :args {:steps {:append [{:as :response}] :closed true}}
+                      :return-type {:status :int :body :any}})
+        invoke (:canonical (runtimes source (ids/fn-id "fixture" :respond)))
+        payload (lazy-seq (throw (ex-info "Unexpected traversal" {})))
+        response {:status 200 :body "ok"}]
+    (is (= response (invoke {:response response})))
+    (is (= :opaque-input-key-required (rejection-code #(invoke {:response (assoc response :body payload)}))))
+    (is (not (realized? payload)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Value does not match"
+          (invoke {:response (assoc response :status "bad")})))))

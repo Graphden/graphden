@@ -2655,12 +2655,16 @@
         (reduce (fn [selected scope]
                   (let [child (lazy-list/delayed-producer analysis expressions scopes scope reads)
                         checked (when-not child (lazy-list/checked-map-steps analysis expressions scopes scope reads))
-                        selected (if checked
-                                   (let [validate (validator/build [:map :keyword :any])
+                        supplied (when-not (or child checked) (lazy-list/supplied-steps analysis expressions scopes scope))
+                        selected (cond
+                                   supplied (assoc-in selected [scope :impl] supplied)
+                                   checked
+                                   (let [validate (validator/build (get-in analysis [:scopes (second scope) :signature :return]))
                                          impl (get-in selected [scope :impl])]
                                      (assoc-in selected [scope :impl] (fn [args ctx] (validate (impl args ctx)))))
-                                   selected)
-                        chain (or (when-let [producer (or child checked)]
+                                   :else selected)
+                        chain (or (when supplied [])
+                                  (when-let [producer (or child checked)]
                                     [[producer false]])
                                   (lazy-list/delayed-cond-continuations analysis expressions scopes scope reads)
                                   (reject! :lazy-sequence-abi-required {:scope scope}))]

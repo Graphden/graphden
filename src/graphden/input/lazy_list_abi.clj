@@ -1,9 +1,11 @@
 (ns graphden.input.lazy-list-abi
   "Select native lazy element delivery for a checked generated list occurrence."
   (:require
+    [graphden.executor.runtime :as runtime]
     [graphden.input.list-builder :as builder]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.validator :as validator]))
 
 
 (def ^:private consumers
@@ -89,6 +91,32 @@
              (and closed? last-type (not= :any last-type) (types/subtype? last-type return-type))))))
 
 
+(defn- supplied-record?
+  [expressions consumer child producer result]
+  (let [last-step (peek (get-in producer [:generated-list :operands]))
+        {:keys [op source type]} (get expressions [child (get-in producer [:argument-paths last-step])])]
+    (and (= :read op) (= :any type) (= consumer (first source))
+         (= {:op :supplied :type :any} (select-keys (expressions source) [:op :type]))
+         (types/record-type? result) (seq result)
+         (every? #(or (= :any %) (validator/shallow-type? %)
+                      (and (types/refine-type? %) (= :int (types/refine-base %)))) (vals result)))))
+
+
+(defn supplied-steps
+  "A renamed, unbound list carries values like an open list tail. Wrap each
+   once so forcing the step cannot execute a delay supplied as data."
+  [analysis expressions scopes consumer]
+  (let [native (get scopes consumer)
+        {:keys [field name]} (list-consumer native)
+        {:keys [op source type]} (get expressions [consumer [field]])]
+    (when (and (= :do name) (checked-scope? analysis consumer native)
+               (= :any (get-in analysis [:scopes (second consumer) :signature :return]))
+               (= :read op) (= consumer (first source)) (= [:list :any] type)
+               (= {:op :supplied :type type} (select-keys (get expressions source) [:op :type])))
+      (fn [args ctx]
+        ((:impl native) (assoc args :steps (delay (map (fn [value] (delay value)) (runtime/resolve-arg args :steps)))) ctx)))))
+
+
 (defn- producer
   "Return the checked producer scope only if delayed elements are private
    to this native consumer. Its optional or literal tail carries ordinary values."
@@ -110,9 +138,9 @@
                  check-map?
                  (let [last-step (peek (get-in producer [:generated-list :operands]))]
                    (and (= :do name)
-                        (= [:map :keyword :any] return-type)
-                        (= [:map :any :any]
-                           (get-in analysis [:scopes (second child) :signature :resolved-bindings last-step :type]))
+                        (let [actual (get-in analysis [:scopes (second child) :signature :resolved-bindings last-step :type])]
+                          (or (and (= [:map :keyword :any] return-type) (= [:map :any :any] actual))
+                              (and (= :any actual) (supplied-record? expressions consumer child producer return-type))))
                         (= {:op :literal :value []} (select-keys tail [:op :value]))
                         (steps-covered? analysis child producer tail :any)))
                  (= :do name) (steps-covered? analysis child producer tail return-type)
@@ -127,7 +155,7 @@
 
 
 (defn checked-map-steps
-  "A sealed do whose final map still requires a keyword key check on return."
+  "A sealed do whose last value requires a map or record check on return."
   [analysis expressions scopes consumer reads]
   (producer analysis expressions scopes consumer reads true))
 

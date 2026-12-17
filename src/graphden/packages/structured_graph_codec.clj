@@ -5,6 +5,7 @@
   (:require
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.format :as format]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.list-builder :as builder]
     [graphden.input.list-constructor-receipt :as receipt]
@@ -15,7 +16,8 @@
     [graphden.input.scoped-source :as scoped]
     [graphden.input.stock-source :as stock]
     [graphden.packages.records.ids :as ids]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]))
 
 
 (defn- reject!
@@ -244,6 +246,24 @@
   (into {} (map (fn [[k id]] [id k])) (ids/primitive-fn-ids)))
 
 
+(defn- configured-type
+  "Keep nominal references inside anonymous collections. An expanded
+   descriptor would lose the distinction between two equal named records."
+  [{:keys [fns] :as ctx} id]
+  (let [{:keys [name namespace-id constraint] :as row} (fns id)]
+    (cond
+      (primitive-names id) (primitive-names id)
+      (or name namespace-id) (qualified-name ctx id)
+      (and (= id (:id row)) (nominal/structural-body? row)
+           (#{:list :map :set :tuple :union} (first constraint)))
+      (let [references (into {} (map (fn [target] [target (qualified-name ctx target)])) (nominal/references row))
+            type (nominal/decode constraint references (constantly nil))]
+        (when-not (format/collection-type? #(or (types/primitive? %) (some #{%} (vals references))) type)
+          (reject! :unsupported-export-reference))
+        type)
+      :else (reject! :unsupported-export-reference))))
+
+
 (defn- binding-types
   "Resolve type assertions from the frozen declaration only. A projection
    must additionally match the physical identity of the source field."
@@ -264,7 +284,7 @@
                                                             (types/contains-hide-result-marker? type)))
                       (reject! :concealed-export-binding)))
                   [(field-path contract target-path)
-                   {:type (or (primitive-names id) (qualified-name ctx id)) :type-override-fn-id id}])))
+                   {:type (configured-type ctx id) :type-override-fn-id id}])))
         local))
 
 

@@ -635,3 +635,17 @@
         read-body #(codec/checked-body (frozen %) paths id)]
     (is (= [:value "nested"] (get-in (read-body data) [:bind [:value :value]])))
     (is (thrown? clojure.lang.ExceptionInfo (read-body (assoc-in data [:fn 4 :parent-ids] [root]))))))
+
+
+(deftest collection-pin-retains-the-nominal-element
+  (let [record (ids/fn-id module-path :record)
+        id (random-uuid)
+        shape [:union :null [:list [:graphden.input/nominal (str record)]]]
+        data (-> (projected-record record)
+                 (update :fn conj {:id id :constraint shape :parent-ids []})
+                 (assoc-in [:input-binding 1] (assoc (second (:input-binding (graph))) :type-override-fn-id id)))
+        snapshot (frozen data)
+        body (codec/checked-body snapshot paths consumer)]
+    (is (= [:union :null [:list (keyword module-path "record")]] (get-in body [:configure [:value] :type])))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (codec/checked-body (assoc-in snapshot [:fns record :name] "other") paths consumer)))))

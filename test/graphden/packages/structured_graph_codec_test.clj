@@ -810,7 +810,7 @@
                        :person {:type {:labels [:list {:text :text}]} :required true}}
                :bind {[:value :value] [:project [:person]]}}
         parse (fn [defs]
-                (let [text (pr-str {:input-format 2 :namespace module-path :fns (into defs [labels label])})]
+                (let [text (pr-str (wire/encode-unreadable-kws {:input-format 2 :namespace module-path :fns (into defs [labels label])}))]
                   (installed-module/parse-derived dependencies {:consumer consumer}
                                                   (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
                                                   {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
@@ -821,6 +821,27 @@
     (is (= [[link] [field] [] [slot]] ((juxt :scope-path :target-path :projection-scope-path :projection-path) row)))
     (is (= (ids/fn-id module-path :profile) (get-in records [slot :type-fn-id])))
     (is (= 1 (get-in records [(ids/fn-slot-id (get-in records [child :input-type-fn-id]) slot) :position])))
+    (testing "a child can supply its parent's projected field through one verified private writer"
+      (let [owner (ids/fn-id module-path :component)
+            getter {:name :lookup :input {:arg :text} :return-type :profile}
+            argument (ids/slot-id (ids/fn-id module-path :lookup) :arg)
+            writer (ids/binding-id owner field)
+            component (fn [id]
+                        (let [private (keyword (str "$lexical-" id))]
+                          {:name :component :parent :child
+                           :input {:value {:type :any :required true}
+                                   :arg {:type :text :required true :description nil}
+                                   :person (get-in entry [:input :person])
+                                   private {:type (get-in entry [:input :person :type]) :required false}}
+                           :bind {private [:ref (keyword module-path "lookup")]
+                                  :person [:project [private]]
+                                  [private :arg] [:project [:arg]]}}))
+            load-component #(parse [(component %) entry schema getter])
+            bindings (into {} (map (juxt :id identity)) (:records (load-component writer)))]
+        (is (= [(migration/derived-id :lexical-field writer)] (get-in bindings [writer :target-path])))
+        (is (= [argument] (get-in bindings [(migration/derived-id :lexical-read writer [writer] [argument]) :projection-path])))
+        (is (= [slot] (get-in bindings [(migration/derived-id :lexical-read writer [link] [field]) :projection-path])))
+        (is (thrown? clojure.lang.ExceptionInfo (load-component (random-uuid))))))
     (is (thrown? clojure.lang.ExceptionInfo (parse [entry schema (assoc schema :name :duplicate)])))
     (is (thrown? clojure.lang.ExceptionInfo (parse [entry])))))
 

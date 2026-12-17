@@ -122,7 +122,7 @@
 (defn- list-projection?
   [projection [kind options]]
   (and (= :list-builder kind) (vector? (:items options))
-       (some #{projection} (:items options))))
+       (some #(and (vector? %) (= projection (if (= 3 (count %)) (pop %) %))) (:items options))))
 
 
 (defn- projected-records
@@ -146,6 +146,19 @@
                 (contains? (input label) :description) (assoc :description description)))))))
 
 
+(defn- alias-order
+  "The package parser numbers positional aliases by their unique
+   [label type source] triples. Item annotations belong to the occurrence."
+  [labels input bind]
+  (if (and (next labels)
+           (every? (fn [label]
+                     (some #(and (vector? %) (list-projection? [:project [label]] %)) (vals bind))) labels))
+    (map first (into #{} (map (fn [label]
+                                (let [type (get-in input [label :type])]
+                                  [label (when (not= :any type) type) nil]))) labels))
+    (sort labels)))
+
+
 (defn- alias-fields
   "Direct projections preserve their parent slot. List operands introduce
    an independent field whose type comes from the declared input."
@@ -165,7 +178,26 @@
                        :type-fn-id (if type (types/resolve-type-ref type names) (:type-id field))
                        :required false :description nil}
                 field (assoc :source-slot-id (:id field)))))
-          (sort (remove base (keys input))))))
+          (alias-order (remove base (keys input)) input bind))))
+
+
+(defn- narrowed-fields
+  "A free mandatory :any field may be redeclared under the same name.
+   Keep the inherited slot as its source and give the narrower declaration
+   its own identity. Do not reinterpret a bound field or a default."
+  [owner {:keys [input bind configure]} contract]
+  (into []
+        (keep (fn [{:keys [name id type required] :as inherited}]
+                (let [spec (input name)
+                      target (:type spec)]
+                  (when (and (= :any type) required (not (contains? inherited :default))
+                             (some #{target} ids/primitive-names) (not= :any target)
+                             (= spec {:type target :required true :description nil})
+                             (not (contains? bind name)) (not (contains? configure [name])))
+                    {:kind :slot :name (clojure.core/name name) :id (ids/slot-id owner name)
+                     :type-fn-id (ids/primitive-fn-id target) :source-slot-id id
+                     :required true :description nil}))))
+        (:fields contract)))
 
 
 (defn- inherited-origin
@@ -315,12 +347,14 @@
           implicit (when capture (into [(:private capture)] (map #(keyword (get-in dependencies [:fields % :name]))) (:arguments capture)))
           public (update source :input #(apply dissoc % implicit))
           projected (projected-records dependencies id public inherited)
-          aliases (alias-fields dependencies names id (update public :input #(apply dissoc % (map (comp keyword :name) projected))) inherited)
+          narrowed (narrowed-fields id source inherited)
+          replaced (into #{(:field capture)} (map :source-slot-id narrowed))
+          aliases (into narrowed (alias-fields dependencies names id (update public :input #(apply dissoc % (map (comp keyword :name) projected))) inherited))
           fields (cond-> (into aliases projected) capture (conj (:slot capture)))
           assertions (callable-assertions source names)
           return-rows (records/inline-record-rows-for-return-type return-type names)
           owner (assoc (records/composed-declaration-record source parent-ids (when return-type (types/resolve-type-ref return-type names))) :namespace-id namespace-id)
-          base-members (remove #(= (:slot-id %) (:field capture)) (get-in dependencies [:members base-input]))
+          base-members (remove #(contains? replaced (:slot-id %)) (get-in dependencies [:members base-input]))
           inherited-members (into (derived-members dependencies owner base base-members aliases) (:members capture))
           input-id (:id (migration/input-type-record owner))
           start (inc (reduce max -1 (map :position inherited-members)))

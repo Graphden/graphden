@@ -1022,6 +1022,45 @@
     (is (= [arg] (get-in rows [(ids/binding-list-item-id source-binding 0) :projection-path])))))
 
 
+(deftest list-alias-order-is-independent-of-item-order-and-annotations
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :sequence))
+                                 (assoc :input-binding [])))
+        spec {:type :any :required false :description nil}
+        input {:value {:type :sequence :required true} :defaults spec :existing spec}
+        items [[:project [:defaults] {:description "Fallback"}] [:project [:existing] {:description "Override"}]]
+        read-slots (fn [items]
+                     (let [text (pr-str {:input-format 2 :namespace module-path
+                                         :fns [{:name :source :parent :root :input input
+                                                :bind {:value [:list-builder {:tail :append-only :items items}]}}]})
+                           result (installed-module/parse-derived dependencies {:root root}
+                                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})]
+                       (mapv :slot-id (get-in result [:definitions 0 :origin-ledger :alias-memberships]))))]
+    (is (= [(ids/slot-id source :existing) (ids/slot-id source :defaults)]
+           (read-slots items) (read-slots (vec (reverse items)))))))
+
+
+(deftest narrowing-a-free-inherited-field-retains-the-source-slot
+  (let [dependencies (frozen (-> (graph)
+                                 (update :fn #(vector (first %) (last %)))
+                                 (assoc-in [:slot 0 :type-fn-id] (ids/primitive-fn-id :any))
+                                 (assoc :input-binding [])))
+        definition {:name :source :parent :root :input {:value {:type :keyword :description nil :required true}} :bind {}}
+        parse (fn [d]
+                (let [text (pr-str {:input-format 2 :namespace module-path :fns [d]})]
+                  (installed-module/parse-derived dependencies {:root root}
+                                                  (String/.getBytes text java.nio.charset.StandardCharsets/UTF_8)
+                                                  {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
+        rows (into {} (map (juxt :id identity)) (:records (parse definition)))
+        local (ids/slot-id source :value)]
+    (is (= field (get-in rows [local :source-slot-id])))
+    (is (= (ids/primitive-fn-id :keyword) (get-in rows [local :type-fn-id])))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in definition [:input :value :required] false))))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in definition [:bind :value] [:value :ok]))))))
+
+
 (deftest derived-alias-preserves-field-origin-and-explicit-purity
   (let [dependencies (frozen (-> (graph)
                                  (update :fn #(vector (first %) (last %)))

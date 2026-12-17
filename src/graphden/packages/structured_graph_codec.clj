@@ -552,10 +552,13 @@
         policies (merge-with merge pins annotations descriptions)
         types (into {} (map (juxt :type identity)) (vals pins))
         declaration-ctx (cond-> ctx callback (update-in [:fns owner] dissoc :constraint))
+        aliases (mapv #(keyword (get-in frozen [:fields (:slot-id %) :name]))
+                      (sort-by :position (get-in frozen [:members owner])))
         definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind routes refs))
+                     (next aliases) (assoc :alias-order aliases)
                      callback (assoc :callback-input callback)
                      (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description :default]))))
-        surface [:input :bind :configure :callback-input]
+        surface [:input :bind :configure :alias-order :callback-input]
         parsed (if source
                  (do
                    (when-not (migration/same-edn? (select-keys definition surface) (select-keys source surface))
@@ -564,7 +567,7 @@
                  definition)
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
                        :origin-ledger {:installed-defaults defaults}
-                       :binding-descriptions descriptions :callback-input callback)
+                       :binding-descriptions descriptions :callback-input callback :alias-order aliases)
         options (callable-context options ctx pins local)
         records (verify-module! parsed options uses owned)]
     {:definition parsed :records records :covered (into operands (map :id) owned)}))

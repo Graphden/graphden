@@ -24,6 +24,7 @@
     [graphden.packages.records.types :as types]
     [graphden.packages.structured-capture :as capture]
     [graphden.packages.structured-graph-codec :as codec]
+    [graphden.packages.structured-shared :as shared]
     [graphden.types.field-receipt :as receipt]))
 
 
@@ -147,7 +148,7 @@
                 (contains? (input label) :description) (assoc :description description)))))))
 
 
-(defn- alias-order
+(defn- default-alias-order
   "The package parser numbers positional aliases by their unique
    [label type source] triples. Item annotations belong to the occurrence."
   [labels input bind]
@@ -160,10 +161,23 @@
     (sort labels)))
 
 
+(defn- alias-order
+  "Preserve the order of local aliases independently of map iteration
+   and erased source types. Every introduced label must occur exactly once."
+  [labels source]
+  (if (contains? source :alias-order)
+    (let [order (:alias-order source)]
+      (when-not (and (vector? order) (next order) (= (count labels) (count order))
+                     (= (set labels) (set order)))
+        (reject! :invalid-alias-order))
+      order)
+    (default-alias-order labels (:input source) (:bind source))))
+
+
 (defn- alias-fields
   "Direct projections preserve their parent slot. List operands introduce
    an independent field whose type comes from the declared input."
-  [dependencies names id {:keys [input bind configure]} contract]
+  [dependencies names id {:keys [input bind configure] :as source} contract]
   (let [base (into {} (map (juxt :name identity)) (:fields contract))]
     (mapv (fn [label]
             (let [projection [:project [label]]
@@ -179,7 +193,7 @@
                        :type-fn-id (if type (types/resolve-type-ref type names) (:type-id field))
                        :required false :description nil}
                 field (assoc :source-slot-id (:id field)))))
-          (alias-order (remove base (keys input)) input bind))))
+          (alias-order (remove base (keys input)) source))))
 
 
 (defn- narrowed-fields
@@ -332,7 +346,7 @@
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :expects-effects :lambda-params :branch-local?} (keys source))
+    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :alias-order :expects-effects :lambda-params :branch-local?} (keys source))
                    (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
                    (or (not (contains? source :return-type)) (keyword? return-type)
                        (map? return-type) (vector? return-type))
@@ -346,10 +360,16 @@
     (let [inherited (descriptor/resolve-contract dependencies base)
           capture (capture/prepare dependencies names id base source inherited)
           implicit (when capture (into [(:private capture)] (map #(keyword (get-in dependencies [:fields % :name]))) (:arguments capture)))
-          public (update source :input #(apply dissoc % implicit))
-          projected (projected-records dependencies id public inherited)
+          carried (get-in dependencies [::shared base])
+          visible (update source :input #(apply dissoc % implicit))
+          projected (projected-records dependencies id visible inherited)
+          reserved (into (set (:alias-order source)) (map (comp keyword :name)) projected)
+          candidates (remove (comp reserved peek key) (get-in dependencies [::candidates id]))
+          borrowed (when-not capture (shared/resolve-fields dependencies inherited (into {} candidates)))
+          shared-fields (merge (select-keys carried (keys input)) borrowed)
+          public (update visible :input #(apply dissoc % (keys borrowed)))
           narrowed (narrowed-fields id source inherited)
-          replaced (into #{(:field capture)} (map :source-slot-id narrowed))
+          replaced (into (set (cons (:field capture) (vals carried))) (map :source-slot-id narrowed))
           aliases (into narrowed (alias-fields dependencies names id (update public :input #(apply dissoc % (map (comp keyword :name) projected))) inherited))
           fields (cond-> (into aliases projected) capture (conj (:slot capture)))
           assertions (callable-assertions source names)
@@ -359,10 +379,7 @@
           inherited-members (into (derived-members dependencies owner base base-members aliases) (:members capture))
           input-id (:id (migration/input-type-record owner))
           start (inc (reduce max -1 (map :position inherited-members)))
-          members (into inherited-members
-                        (map-indexed (fn [i field]
-                                       {:kind :fn-slot :id (ids/fn-slot-id input-id (:id field)) :fn-id input-id
-                                        :slot-id (:id field) :position (+ start i)})) projected)
+          members (into inherited-members (shared/members input-id start (concat (map :id projected) (sort (vals shared-fields)))))
           inherited-record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
           record (alias-domains inherited-record members aliases input names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))
@@ -390,7 +407,7 @@
                      (not (get-in dependencies [:fns (:id record)])))
         (reject! :derived-input-mismatch))
       (merge (local-policies id contract names source)
-             {::capture capture :fn-id id :scope [id []] :input-type-id (:id record)
+             {:alias-order (:alias-order source) ::capture capture ::shared shared-fields ::borrowed borrowed :fn-id id :scope [id []] :input-type-id (:id record)
               :contract (update contract :fields #(mapv (partial parsing-field source (:aliases assertions)) %))
               :named-projection-type-id names
               :name->id names :explicit-list-binding? true
@@ -493,20 +510,23 @@
   (let [local (into {} (map (fn [{:keys [name]}] [name (ids/fn-id module-ns name)])) definitions)
         by-id (into {} (map (fn [d] [(local (:name d)) (assoc d :namespace module-ns)])) definitions)
         targets (merge names local)
-        parents (update-vals by-id #(into #{} (comp (map targets) (filter by-id)) (concat (parent-labels %) (capture/references %))))
+        candidates (update-vals by-id (partial shared/candidates by-id targets))
+        parents (into {} (for [[id d] by-id]
+                           [id (into #{} (filter by-id)
+                                     (concat (vals (candidates id)) (map targets (concat (parent-labels d) (capture/references d)))))]))
         children (reduce-kv (fn [index id deps] (reduce #(update %1 %2 conj id) index deps)) {} parents)
         ;; The queue loads local type declarations before their consumers.
         local-records (group-by #(set (keys (:type (by-id %))))
                                 (keep (fn [[id d]] (when (map? (:type d)) id)) by-id))
         roots (sort-by #(boolean (seq (parent-labels (by-id %)))) (filter #(empty? (parents %)) (keys by-id)))]
-    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records) contexts {}]
+    (loop [pending (into clojure.lang.PersistentQueue/EMPTY roots) graph (assoc dependencies ::local-records local-records ::candidates candidates) contexts {}]
       (if-let [id (peek pending)]
         (let [source (by-id id)
               labels (parent-labels source)
               ctx (if (seq labels)
                     (derived-context graph namespace-id targets source)
                     (declaration-context graph namespace-id targets source))
-              graph (attach-input graph ctx)
+              graph (assoc-in (attach-input graph ctx) [::shared id] (::shared ctx))
               ctx (list-ancestry graph contexts by-id source ctx)
               ready (assoc contexts id ctx)
               unlocked (filter #(every? ready (parents %)) (children id))]
@@ -630,6 +650,9 @@
                                        [binding-id {:fn-id origin-fn-id :ref-fn-id target-fn-id :slot-id (first (second from))}]))))
                         (vals routes))
         origins (into {} (map (juxt :address #(get-in % [:row :id]))) (vals routes))]
+    (doseq [[path {:keys [source-names row]}] routes
+            :when (and (= [(peek path)] source-names) (get (::borrowed ctx) (peek path)))]
+      (when-not (= (:projection-path row) (:target-path row)) (reject! :derived-input-mismatch)))
     (assoc ctx :scoped-inputs routes :inherited-scoped-refs inherited
            ::scoped/snapshot-id (:snapshot-id graph)
            ::scoped/installed-contract (fn [snapshot caller target]

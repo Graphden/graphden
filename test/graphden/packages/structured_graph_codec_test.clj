@@ -774,6 +774,36 @@
         rows (into {} (map (juxt :id identity)) records)]
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (testing "multiple aliases follow the declared order even when labels sort differently"
+      (let [spec {:type :text :required false :description nil}
+            dual {:name :source :parent :pair
+                  :input {:x {:type :text :required true :description nil}
+                          :y {:type :text :required true :description nil}
+                          :last spec :first spec}
+                  :alias-order [:last :first]
+                  :bind {:x [:project [:last]] :y [:project [:first]]}}
+            pair {:name :pair :input {:x :text :y :text} :return-type :text}
+            body (assoc module :fns [dual pair])
+            records (:records (parse body))
+            slot (ids/slot-id source :last)]
+        (is (= 0 (some #(when (= slot (:slot-id %)) (:position %)) records)))
+        (doseq [order [[:first :first] [:first] [:last :other]]]
+          (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in body [:fns 0 :alias-order] order)))))))
+    (testing "a nested reference shares the exact public slot across declarations"
+      (let [shared (ids/slot-id source :argument)
+            port {:type :text :required false :description nil}
+            call (-> module
+                     (assoc-in [:fns 1 :bind :value] [:project [:argument]])
+                     (assoc-in [:fns 1 :input :argument] port)
+                     (assoc-in [:fns 0 :input :argument] port)
+                     (assoc-in [:fns 0 :bind [:value :argument]] [:project [:argument]]))
+            rows (:records (parse call))
+            input-id (:id (migration/input-type-record {:id consumer}))
+            reader (some #(when (= [link] (:scope-path %)) %) rows)]
+        (is (= [[shared] [shared]] ((juxt :target-path :projection-path) reader)))
+        (is (= 1 (count (filter #(= shared (:id %)) rows))))
+        (is (some #(= (ids/fn-slot-id input-id shared) (:id %)) rows))
+        (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in call [:fns 0 :input :argument :type] :int))))))
     (testing "inline callable assertions declare the same anonymous type across readers"
       (let [shape [:fn {:arg :text} :text]
             id (:id (first (records/inline-fn-type-rows-from-form shape)))

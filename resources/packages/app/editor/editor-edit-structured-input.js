@@ -11,8 +11,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const rename = action === 'rename';
   const verb = {bind: 'Bind', edit: 'Edit', remove: 'Remove', rename: 'Rename'}[action];
   const expectedType = rename ? null : dereferenceType(type);
-  const nullableText = Array.isArray(expectedType) && expectedType.length === 3 && expectedType[0] === 'union'
-    && expectedType.includes('text') && expectedType.includes('null');
+  const nullableText = isNullableText(expectedType);
   const nonNullTypes = (Array.isArray(expectedType) && expectedType[0] === 'union'
     ? expectedType.slice(1) : [expectedType]).filter(member => member !== 'null');
   const taggedOnly = nonNullTypes.length > 0 && nonNullTypes.every(member =>
@@ -90,14 +89,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         else if (Object.hasOwn(field, 'editValue')) scalar.fill(true, field.editValue)?.();
         modeButtons.push(scalar.selector);
       } else if (nullableText && !ref) {
-        const toggle = document.createElement('label');
-        toggle.className = 'execute-option-label';
-        nullOption = document.createElement('input');
-        nullOption.type = 'checkbox';
-        nullOption.checked = nullValue;
-        nullOption.addEventListener('change', () => { control.readOnly = nullOption.checked; });
-        toggle.append(nullOption, document.createTextNode('Use null'));
-        host.appendChild(toggle);
+        nullOption = structuredNullOption(host, control, nullValue);
         modeButtons.push(nullOption);
       } else if (compound && !ref) {
         formatControl = document.createElement('select');

@@ -30,13 +30,14 @@ async function bindInput(page, reach, path, title, value) {
   await page.getByRole('button', {name: 'Bind ' + path, exact: true}).press('Enter');
   if (reach) await reach(title);
   const dialog = page.getByRole('dialog', {name: 'Bind ' + path});
-  await dialog.getByRole('textbox', {name: 'Value for ' + path}).fill(value);
+  if (value === null) await dialog.getByRole('checkbox', {name: 'Use null'}).check();
+  else await dialog.getByRole('textbox', {name: 'Value for ' + path}).fill(value);
   const [response] = await Promise.all([
     page.waitForResponse(res => new URL(res.url()).pathname === '/api/structured-input/apply' && res.request().method() === 'POST'),
     dialog.getByRole('button', {name: 'Bind', exact: true}).click(),
   ]);
   assert.deepEqual(response.request().postDataJSON().path, path.split('.'));
-  if (path === 'profile' || value === 'null') assert.deepEqual(response.request().postDataJSON().value, JSON.parse(value));
+  assert.deepEqual(response.request().postDataJSON().value, path === 'profile' ? JSON.parse(value) : value);
   const result = await response.json();
   assert.equal(result.committed, true);
   assert.ok(result['binding-id']);
@@ -69,18 +70,19 @@ async function removeInput(page, path, binding) {
 async function exerciseOptional(page, reach, sampleCard, sample) {
   const trigger = sampleCard.locator('.ancestor-line[data-level="0"] .fn-run-trigger');
   const form = page.getByRole('form', {name: 'Run function'});
-  const label = form.getByRole('textbox', {name: 'label (optional)', exact: true});
+  const supply = form.getByRole('checkbox', {name: 'Supply label', exact: true});
   await trigger.click();
   await reach('Run without a label');
-  assert.equal(await label.inputValue(), '');
+  assert.equal(await supply.isChecked(), false);
   assert.equal(await runWithArgs(page, form, sample.id, {}), 'text: automatic');
   await reach('Supply nil for one run');
-  await label.fill('null');
+  await supply.check();
+  await form.getByRole('checkbox', {name: 'Use null for label'}).check();
   assert.equal(await runWithArgs(page, form, sample.id, {label: null}), 'explicit nil');
 
   await reach('Find the free label');
   await openDisclosure(sampleCard.getByRole('button', {name: 'Remaining inputs', exact: true}), 'Enter');
-  const binding = await bindInput(page, reach, 'label', 'Bind nil to label', 'null');
+  const binding = await bindInput(page, reach, 'label', 'Bind nil to label', null);
   await reach('Run with the saved nil');
   const branch = new URL(page.url()).searchParams.get('branch');
   await page.reload({waitUntil: 'domcontentloaded'});
@@ -88,7 +90,7 @@ async function exerciseOptional(page, reach, sampleCard, sample) {
   assert.equal(new URL(page.url()).searchParams.get('branch'), branch);
   await trigger.click();
   await form.getByText('No remaining inputs.', {exact: true}).waitFor();
-  assert.equal(await label.count(), 0);
+  assert.equal(await supply.count(), 0);
   assert.equal(await runWithArgs(page, form, sample.id, {}), 'explicit nil');
 
   await reach('Remove the saved nil');
@@ -96,7 +98,7 @@ async function exerciseOptional(page, reach, sampleCard, sample) {
   await removeInput(page, 'label', binding);
   await reach('Run with the default again');
   await trigger.click();
-  assert.equal(await label.inputValue(), '');
+  assert.equal(await supply.isChecked(), false);
   assert.equal(await runWithArgs(page, form, sample.id, {}), 'text: automatic');
 }
 
@@ -432,7 +434,7 @@ async function exercise() {
     };
     const diagnostic = setTimeout(() => {
       console.error('Lesson ' + id + ' browser deadline', {pageErrors, failedResponses, pathname: new URL(page.url()).pathname});
-    }, ['46', '47'].includes(id) ? 82000 : 52000).unref();
+    }, id === '47' ? 112000 : ['45', '46'].includes(id) ? 82000 : 52000).unref();
     browser.on('disconnected', () => clearTimeout(diagnostic));
     const doc = await page.goto(origin + '/?tutorial=' + id, {waitUntil: 'domcontentloaded'});
     assert.equal(doc.status(), 200, 'the fixture serves the normal editor document');

@@ -147,6 +147,32 @@ function boot({ effects = false } = {}) {
 }
 
 (async () => {
+  console.log(' nullable text keeps omission, null, empty text and literal null distinct');
+  {
+    const t = boot();
+    const host = t.doc.createElement('div');
+    const entry = t.ctx.structuredRunLeaf({name: 'label', type: ['union', 'text', 'null']}, host, ['label']);
+    const [include, input, useNull] = host.querySelectorAll('input');
+    assert(!entry.supplied(), 'starts omitted');
+    include.checked = true;
+    include.dispatch('change');
+    assert(entry.read(false).value === '', 'included blank text is empty');
+    input.value = 'null';
+    assert(entry.read(false).value === 'null', 'typing null preserves the string');
+    useNull.checked = true;
+    useNull.dispatch('change');
+    assert(input.readOnly && entry.read(false).value === null, 'explicit null preserves the draft');
+    useNull.checked = false;
+    useNull.dispatch('change');
+    assert(!input.readOnly && entry.read(false).value === 'null', 'unchecking restores the draft');
+    entry.fill(true, null)();
+    assert(input.readOnly && entry.read(false).value === null, 'refill restores null');
+    entry.fill(false)();
+    assert(!input.readOnly && !entry.supplied() && !useNull.checked, 'omission clears null');
+    entry.fill(true, 'null')();
+    assert(entry.read(false).value === 'null', 'refill restores literal text');
+  }
+
   console.log(' structured form submits only checked names and preserves false, null and empty text');
   {
     const t = boot();
@@ -155,7 +181,7 @@ function boot({ effects = false } = {}) {
       ({kind: 'input-field', name, type, required, 'required-now?': required});
     let descriptor = {kind: 'input-record', status: 'available', 'run-available': true, fields: [
       {kind: 'input-field', name: 'profile', required: true, 'required-now?': true, fields: [
-        leaf('id', 'int', true), leaf('active', 'bool'), leaf('extra', ['union', 'null', 'text']), leaf('name', 'text'),
+        leaf('id', 'int', true), leaf('active', 'bool'), leaf('extra', ['union', 'null', 'int']), leaf('name', 'text'),
       ]},
       {kind: 'input-field', name: 'config', required: true, 'required-now?': true, fields: []},
     ]};

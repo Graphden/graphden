@@ -3354,12 +3354,12 @@
                        :path ["label"] :state "remaining"
                        :selector ".execute-popover.visible .execute-run-btn"}}
               {:title "Run without a label"
-               :body "Leave label blank and click [[Run]]. The result `text: automatic` uses the declared default."
+               :body "Leave [[Supply label]] unchecked and click [[Run]]. The result `text: automatic` uses the declared default."
                :target ".execute-popover.visible .execute-run-btn"
                :check {:kind "result-value" :name "tutorial-optional-label" :owned? true :lesson-branch? true
                        :value "text: automatic"}}
               {:title "Supply nil for one run"
-               :body "Type `null` in the label box and click [[Run]] again. JSON uses `null` for nil. The result is `explicit nil`."
+               :body "Check [[Supply label]], then [[Use null]] and click [[Run]] again. The result is `explicit nil`."
                :target ".execute-popover.visible .execute-run-btn"
                :check {:kind "result-value" :name "tutorial-optional-label" :owned? true :lesson-branch? true
                        :value "explicit nil"}}
@@ -3372,7 +3372,7 @@
                        :path ["label"] :state "remaining"
                        :selector ".arg-value-edit-popover[aria-label=\"Bind label\"]"}}
               {:title "Bind nil to label"
-               :body "Enter `null` and click [[Bind]]. This time the nil value is saved as a binding."
+               :body "Check [[Use null]] and click [[Bind]]. This time the nil value is saved as a binding."
                :target ".arg-value-edit-popover[aria-label=\"Bind label\"]"
                :check {:kind "structured-input-path" :name "tutorial-optional-label" :owned? true :lesson-branch? true
                        :path ["label"] :state "occupied"}}
@@ -3392,7 +3392,7 @@
                :check {:kind "structured-input-path" :name "tutorial-optional-label" :owned? true :lesson-branch? true
                        :path ["label"] :state "remaining"}}
               {:title "Run with the default again"
-               :body "Open [[▶ Run]], leave label blank and click [[Run]]. The result returns to `text: automatic`."
+               :body "Open [[▶ Run]], leave [[Supply label]] unchecked and click [[Run]]. The result returns to `text: automatic`."
                :target ".node-overlay[data-fn-name=\"tutorial-optional-label\"] .ancestor-line[data-level=\"0\"] .fn-run-trigger"
                :targets [".node-overlay[data-fn-name=\"tutorial-optional-label\"] .ancestor-line[data-level=\"0\"] .fn-run-trigger"
                          ".execute-popover.visible .execute-run-btn"]

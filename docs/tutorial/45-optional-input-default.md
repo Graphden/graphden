@@ -13,15 +13,15 @@ optional label template on a lesson branch.
    Select `optionalinput.structured/optional-label` in the Explorer.
 2. Choose **Extend** from the template's **⋯** menu. Enter
    `tutorial-optional-label`, keep the root namespace and click **Save**.
-3. Open **Run**, leave label blank and click **Run**. The result is
+3. Open **Run**, leave **Supply label** unchecked and click **Run**. The result is
    `text: automatic`.
-4. In the same form, type `null` in **label** and run again. JSON uses
-   `null` to represent nil. The result is `explicit nil`.
+4. In the same form, check **Supply label**, then **Use null** and run again.
+   The result is `explicit nil`. Typing `null` in the text box would supply text.
 5. On the function card, open **Remaining inputs**. Choose **Bind** beside **label**,
-   enter `null` and save. Run again. With no remaining inputs, the result is
+   check **Use null** and save. Run again. With no remaining inputs, the result is
    still `explicit nil`.
 6. On the function card, open **Structured inputs**. Choose **Remove** beside label
-   under **Bound inputs** and confirm. Run with label blank again to see
+   under **Bound inputs** and confirm. Run with **Supply label** unchecked to see
    `text: automatic`.
 7. Click **Finish** and delete the lesson branch.
 

@@ -67,9 +67,32 @@ function isTaggedRunMap(value) {
   return Array.isArray(value) && (value[0] === 'map' || value[0] === 'nil');
 }
 
+function isNullableText(type) {
+  return Array.isArray(type) && type.length === 3 && type[0] === 'union'
+    && type.includes('text') && type.includes('null');
+}
+
+function structuredNullOption(host, control, checked, path) {
+  const toggle = document.createElement('label');
+  toggle.className = 'execute-option-label';
+  const option = document.createElement('input');
+  option.type = 'checkbox';
+  option.checked = checked;
+  if (path) option.setAttribute('aria-label', 'Use null for ' + path.join('.'));
+  option.addEventListener('change', () => {
+    control.readOnly = option.checked;
+    control.removeAttribute('aria-invalid');
+  });
+  toggle.appendChild(option);
+  toggle.appendChild(document.createTextNode('Use null'));
+  host.appendChild(toggle);
+  return option;
+}
+
 function structuredRunLeaf(field, host, path) {
   const modes = field['scalar-input-modes'];
-  const kind = modes?.length ? 'scalar' : structuredRunValueKind(field.type);
+  const nullableText = !modes?.length && isNullableText(dereferenceType(field.type));
+  const kind = modes?.length ? 'scalar' : nullableText ? 'text' : structuredRunValueKind(field.type);
   const control = document.createElement(kind === 'bool' ? 'select' : kind === 'json' ? 'textarea' : 'input');
   const label = document.createElement('label');
   label.className = 'value-form-field';
@@ -124,18 +147,20 @@ function structuredRunLeaf(field, host, path) {
       include.removeAttribute('aria-invalid');
     });
   }
+  const nullOption = nullableText ? structuredNullOption(optionalInput || host, control, false, path) : null;
   control.addEventListener('input', () => {
     edited = true;
     control.removeAttribute('aria-invalid');
   });
   const supplied = () => include ? include.checked
-    : control.value !== '' || control.validity?.badInput || (kind === 'text' && edited);
+    : nullOption?.checked || control.value !== '' || control.validity?.badInput || (kind === 'text' && edited);
   const fail = (message, target = control) => ({error: path.join('.') + ': ' + message, control: target});
   return {
     supplied,
     fill(present, value) {
       let raw = '';
-      if (present) {
+      const useNull = present && value === null && !!nullOption;
+      if (present && !useNull) {
         if (kind === 'json') raw = JSON.stringify(value);
         else {
           const matches = kind === 'text' ? typeof value === 'string'
@@ -147,6 +172,10 @@ function structuredRunLeaf(field, host, path) {
       }
       return () => {
         control.value = raw;
+        if (nullOption) {
+          nullOption.checked = useNull;
+          control.readOnly = useNull;
+        }
         if (format) format.value = isTaggedRunMap(value) ? 'tagged' : 'json';
         control.removeAttribute('aria-invalid');
         edited = present;
@@ -161,6 +190,7 @@ function structuredRunLeaf(field, host, path) {
       control.removeAttribute('aria-invalid');
       include?.removeAttribute('aria-invalid');
       if (!supplied()) return required ? fail('Enter a value.', include) : {};
+      if (nullOption?.checked) return {value: null};
       const {value, error} = readStructuredValue(control, kind);
       if (error) return fail(error);
       if (format?.value === 'tagged' && !isTaggedRunMap(value)) return fail('Enter a tagged map or nil.');

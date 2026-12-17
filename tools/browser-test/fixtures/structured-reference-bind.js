@@ -62,6 +62,8 @@ async function exerciseOptionalText(page) {
 
   await waitForVersion(nil.body['expected-version']);
   await edit.press('Enter');
+  assert.equal(await nullOption.isChecked(), true);
+  await nullOption.uncheck();
   await editDialog.getByRole('textbox').fill('');
   const empty = await applyChange(page, editDialog, 'Save');
   assert.equal(empty.body.value, '');

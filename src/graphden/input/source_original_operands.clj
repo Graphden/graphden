@@ -140,6 +140,7 @@
          (= (:expression old) (:expression port)) (= (:binding-id old) (:binding-id port)) (= (:origin-fn-id old) (:origin-fn-id port))
          (= from (get-in old [:reference :source]))
          (= scoped (:dispatch-type old) (:dispatch-type port))
-         (= solved (:expected-type port) (get-in port [:reference :actual-type]))
+         (= solved (:expected-type port))
+         (= result (get-in port [:reference :actual-type]))
          (= :deferred (:status evidence)) (= :runtime-type-obligation (:reason evidence))
          (= (assoc prior :expected-type solved) replacement))))

@@ -83,6 +83,8 @@
         (let [address (:address prior)
               scope-path (second (:scope prior))
               check #(prove original before % certificates prior %2)]
+          (is (false? (boolean (check (assoc-in after [:scopes scope-path :bindings address :reference :actual-type]
+                                                (:expected-type replacement)) replacement))))
           (is (false? (boolean (check after (assoc replacement :additional-types [:text])))))
           (is (false? (boolean (check after (assoc replacement :expected-type :any)))))
           (is (false? (boolean (check (assoc-in after [:scopes scope-path :signature-source :root-entry :effects] #{:io}) replacement))))

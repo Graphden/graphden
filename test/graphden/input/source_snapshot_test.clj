@@ -17,6 +17,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.package-execution :as execution]
     [graphden.input.source :as source]
+    [graphden.input.source-certification :as cert]
     [graphden.input.source-legacy-readers :as legacy-readers]
     [graphden.input.source-named-types :as named-types]
     [graphden.input.source-package-fixtures :as fixtures]
@@ -222,7 +223,14 @@
                     :when (contains? declared-ids (ids/fn-id fn-ns name))]
               (registry/record-rich-types! (ids/fn-id fn-ns name) name base))
           prepared (parse/prepare-module definitions {} {})
-          package (snapshot/package-index prepared definitions)
+          rows (group-by :kind (parse/parse-prepared-module prepared))
+          lookup (lookups/build-lookups {:fns (:fn rows) :slots (:slot rows) :fn-slots (:fn-slot rows)
+                                         :bindings (:binding rows) :list-items (:binding-list-item rows)})
+          ;; The raw child mapper has a scoped callback. Certify it before freezing the page.
+          child? #(= :_raw-tag-children (:name %))
+          {:keys [package]} (cert/verify-plan prepared (filterv child? html)
+                                              {:definitions (remove child? definitions) :legacy-graph lookup}
+                                              (:by-id @registry/*rich-types-override*))
           owner (ids/fn-id "web.html" :html-page)
           fields [:title :head :scripts]
           original (some #(when (= :html-page (:name %)) %) html)
@@ -461,7 +469,7 @@
       (is (empty? (:obligations graph)))
       (let [tampered (assoc-in context [:source-binding-types [binding (ids/primitive-fn-id :sequence)]] [:list :text])
             diagnostic (failure #(analysis/analyze-effective-input tampered owner options))]
-        (is (= [:types/check-failed :type-mismatch] ((juxt :type :reason) diagnostic)))))))
+        (is (= [:input/unresolved-contract :source-annotation-type-mismatch] ((juxt :type :code) diagnostic)))))))
 
 
 (deftest shipped-coalesce-rule-is-local-and-preserves-nil-and-false
@@ -1061,7 +1069,8 @@
     (is (= :union (first (:actual-type route))))
     (is (= :deferred (get-in route [:proof :status])))
     (is (seq (:obligations result)))
-    (is (some #{[[id []] [alias-id]]} (:required-addresses result)))))
+    (is (false? (get-in (snapshot/freeze-closure package [id] @roots) [:context :fields alias-id :required])))
+    (is (not-any? #{[[id []] [alias-id]]} (:required-addresses result)))))
 
 
 (defn- package-record-pin
@@ -1118,7 +1127,7 @@
   (doseq [[file name host alias-name default]
           [["packages/app/ui-inspector/fns.edn" :_inspector-usages-state :_usages-query :state {:value ""}]
            ["packages/app-base/prefs/fns.edn" :_ui-pref-row-shape :_ui-pref-key :row {:value nil}]
-           ["packages/app/ui-authoring/fns.edn" :_namespace-choice :_choice-key :choice {}]]]
+           ["packages/app/ui-authoring/fns.edn" :_namespace-choice :_choice-key :choice {:value nil}]]]
     (let [{:keys [prepared owner record-id record use-entry]} (package-record-pin file name host)
           report (snapshot/projection-readiness prepared owner @roots)
           [route] (:projections report)
@@ -1171,7 +1180,8 @@
         search #(named-types/lookup package (constantly %))]
     (is (= {:key :token :items items} (get-in package [:declarations id :type])))
     (is (= :authored-source-equivalent (:verification planned)))
-    (is (= (:type record) (:body ((search planned) :entry))))
+    (is (= (:type record) (get-in planned [:v2 :source :type])))
+    (is (= {:key :token :items items} (:body ((search planned) :entry))))
     (let [changed (assoc-in planned [:v2 :source :type :key] :token)]
       (is (= :named-record-evidence-required
              (:code (failure #((search changed) :entry))))))))
@@ -1368,10 +1378,17 @@
         declarations (into (filterv #(= :const (:name %)) (sources "logic"))
                            (concat (filter #(= :zipmap (:name %)) (sources "collections")) [directory wrapper child]))
         prepared (parse/prepare-module declarations {} {})
-        package (snapshot/package-index prepared declarations)]
-    (is (= :scope-replay-mismatch
-           (try (snapshot/migrate-binding package (ids/fn-id "fixture" :positional-call) @roots)
-                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))
+        package (snapshot/package-index prepared declarations)
+        migrated (snapshot/migrate-binding package (ids/fn-id "fixture" :positional-call) @roots)
+        origin [:legacy :arguments 0 :scope-certificate :target-type-origin]
+        replay #(get-in (source/verify-module {:definitions [%]} prepared) [:definitions 0 :status])]
+    (is (= :authored-source-equivalent (:verification migrated)))
+    (is (= {[:value :upper] [:value nil]} (get-in migrated [:proposed :bind])))
+    (is (= [:args :vals :append 1] (:source-path (get-in migrated origin))))
+    (is (= :supported (replay migrated)))
+    (doseq [patch [{:list-slot-id (ids/slot-id (ids/fn-id "core.collections" :zipmap) :keys)}
+                   {:binding-id (random-uuid)} {:item-position 0} {:required true}]]
+      (is (= :blocked (replay (update-in migrated origin merge patch)))))))
 
 
 (deftest lexical-initializer-keeps-a-separate-native-argument-rename

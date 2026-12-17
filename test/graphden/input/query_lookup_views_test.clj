@@ -6,7 +6,7 @@
 
 
 (deftest only-the-visible-unchanged-query-kernels-can-enter-the-expansion
-  (let [fixtures [["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any]] :key :any :default :any} :any]
+  (let [fixtures [["core.collections" :get '{:coll [:union :null [:list :any] [:map a :any] [:set :any]] :key :any :default :any} :any]
                   ["core.collections" :get-in '{:map [:union :null [:map a :any]] :path [:list [:union :int :keyword :text]] :default :any} :any]
                   ["core.strings" :str-to-keyword {:string [:union :null :text]} [:union :keyword :null]]
                   ["web.crud" :_query-param-raw {:query-string [:union :null :text] :param-name :text} [:union :null :text]]
@@ -24,6 +24,7 @@
     (is (= 6 (count result)))
     (is (= visible originals))
     (is (nil? (views/donors roots (disj visible donor))))
+    (is (nil? (views/donors (update-in roots [(ids/fn-id "core.collections" :get) :args :coll] pop) visible)))
     (doseq [[key value] [[:fn-id (random-uuid)] [:name :other] [:namespace "foreign"]
                          [:args {:param-name :any}] [:return :any] [:execution #{:browser-main}]
                          [:effects #{:network/call}] [:taint-propagate? false]

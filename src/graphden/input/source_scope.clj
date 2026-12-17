@@ -1693,23 +1693,29 @@
             row (rows/normalize {:kind :input-binding :fn-id owner :org-id (get-in snapshot [:fns owner :org-id])
                                  :id (migration/derived-id :forwarded-field owner uses (first fields))
                                  :scope-path uses :target-path fields :expression-kind "projection" :value-present false
-                                 :projection-scope-path [] :projection-path (:target-path writer)})]
-        ;; A literal for one physical field may only be the fallback
-        ;; for another optional reader with the same spelling. A direct
-        ;; projection would discard that reader's explicit caller value.
-        (when-not (or (and (empty? uses) (some? (:org-id row)))
-                      (and (true? (get-in original [:binding :value-present]))
+                                 :projection-scope-path [] :projection-path (:target-path writer)})
+            ;; A same-name caller value may reach this reader independently.
+            ;; Keep the initializer as a default only on its proven public route.
+            fallback? (and (true? (get-in original [:binding :value-present]))
                            (false? (:required route)) (empty? (:callbacks reader))
                            (= (:name reader) (peek (:source-path original)))
-                           (not= (:slot-id reader) (get-in original [:binding :slot-id]))))
-          (merge certificate
-                 {:snapshot-id (:snapshot-id snapshot) :source-path (:source-path original)
-                  :owner-parents (get-in snapshot [:fns owner :parent-ids])
-                  :public-path path :address address :source-names [(:field anchor)]
-                  :nested-reader? true :original-reader reader :retained-projection-chain chain
-                  ::reads/owner-writer writer :row (if (empty? uses) (dissoc row :org-id) row)}
-                 (when callable
-                   {::allocated/native-slots (:native-slots ((:source-allocation-read snapshot) (:row callable) reader))})))))))
+                           (not= (:slot-id reader) (get-in original [:binding :slot-id])))
+            proof (:source-literal-override? snapshot)]
+        (when-not (and (empty? uses) (some? (:org-id row)))
+          (let [result (merge certificate
+                              {:snapshot-id (:snapshot-id snapshot) :source-path (:source-path original)
+                               :owner-parents (get-in snapshot [:fns owner :parent-ids])
+                               :public-path path :address address :source-names [(:field anchor)]
+                               :nested-reader? true :original-reader reader :retained-projection-chain chain
+                               ::reads/owner-writer writer :row (if (empty? uses) (dissoc row :org-id) row)}
+                              (when callable
+                                {::allocated/native-slots (:native-slots ((:source-allocation-read snapshot) (:row callable) reader))}))]
+            (cond
+              (not fallback?) result
+              (and proof (empty? chain) (= :any (:type route)) (:whole-bindable? route)
+                   (= [(:slot-id reader)] fields)
+                   (proof (:name reader) (:slot-id reader) (:binding original)))
+              (owner-reader owner (:field anchor) writer (set fields) result))))))))
 
 
 (defn- owner-structure

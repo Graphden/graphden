@@ -30,8 +30,9 @@
           prepared (parse/prepare-module declarations {} {})
           rows (parse/parse-prepared-module prepared)
           grouped (group-by :kind rows)
-          graph (lookups/build-lookups {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
-                                        :bindings (:binding grouped) :list-items (:binding-list-item grouped)})
+          raw {:fns (:fn grouped) :slots (:slot grouped) :fn-slots (:fn-slot grouped)
+               :bindings (:binding grouped) :list-items (:binding-list-item grouped)}
+          graph (lookups/build-lookups raw)
           native-defs (into {} (map #(vector (:name %) (assoc % :impl (functions (:name %))))) natives)
           old (eager/compile-all (assoc graph :base-fns (registry/compute-base-fns-map native-defs)))
           signatures (native/with-physical-abis (:by-id @registry/*rich-types-override*) rows)
@@ -57,7 +58,7 @@
           complete (:context (snapshot/freeze-source-analysis package (mapv :fn-id (:fn-defs prepared)) signatures))]
       (doseq [[uuid row] (:slot-map graph)] (is (= row (get-in complete [:fields uuid]))))
       {:entry entry :package package :programs programs
-       :original #(executor/execute {:compiled-registry (atom old) :graph-cache (atom graph)} owner %)})))
+       :original #(executor/execute {:compiled-registry (atom old) :graph-cache (atom raw)} owner %)})))
 
 
 (deftest original-reader-cells-survive-existing-public-alias-projections
@@ -80,6 +81,17 @@
       (is (not= :authored-source-equivalent (:verification checked)))
       (is (= :captured-input-source-mismatch (get-in checked [:blockers 0 :code]))))
     (is (some (comp seq :retained-projection-chain) (get-in entry [:captured-inputs :readers])))
+    (let [path [:proposed :configure [:right :state] :default]
+          [operation [field]] (get-in entry path)]
+      (is (= :project operation))
+      (is (= [:value "local"] (get-in entry [:proposed :bind field])))
+      (doseq [altered [(assoc-in entry path [:project [:y]])
+                       (assoc-in entry [:proposed :bind field] [:value "changed"])]]
+        (is (not= :authored-source-equivalent
+                  (get-in (source/verify-module {:definitions [altered]} (:prepared package)) [:definitions 0 :verification])))))
+    (doseq [v [nil false "explicit"]
+            program programs]
+      (is (= ["local" v nil] (original {:state v}) ((:invoke program) {:right {:state v}} {}))))
     (doseq [args [{} {:x nil} {:x false} {:x "ignored"} {:y false} {:x false :y "supplied"}]
             program programs]
       (is (= (original args)

@@ -1009,6 +1009,16 @@
      :source-value-readers (value-reader-witness* bundle legacy-graph)
      :source-overridable-value-readers (value-reader-policy-witness* bundle legacy-graph false)
      :source-owner-value-readers (value-reader-policy-witness* bundle legacy-graph true)
+     :source-literal-override?
+     (fn [field slot row]
+       (when (and legacy-graph (= row (get-in legacy-graph [:binding-by-fn-slot [owner (:slot-id row)]])))
+         (binding [registry/*rich-types-override* (atom {:by-id roots :by-name {}})
+                   registry/*per-org-rich-override* (atom {})]
+           (let [graph @(:compiler bundle)
+                 entries (surface/surface-entries owner graph)]
+             (and (= row (get-in graph [:binding-by-fn-slot [owner (:slot-id row)]]))
+                  (= #{slot} (reader-ids entries field))
+                  (= {field true slot true} (surface/translate-arguments entries {field true})))))))
      :source-public-input-names (delay (public-input-names* bundle))
      :source-public-input-readers (memoize (partial public-input-receipt* bundle))
      :source-local-public-input-readers (memoize (fn [id field] (public-input-receipt* (local id) field)))

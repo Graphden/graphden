@@ -265,8 +265,9 @@
                                    (or (compatible-pin? context target-type alias-type)
                                        (and (= :jsonb alias-type) (= :coll key)
                                             (= (ids/fn-id "core.collections" :get) target-id)
-                                            (= '#{:null [:list :any] [:map a :any]}
-                                               (set (types/union-members target-type))))))
+                                            (contains? '#{#{:null [:list :any] [:map a :any]}
+                                                          #{:null [:list :any] [:map a :any] [:set :any]}}
+                                                       (set (types/union-members target-type))))))
                          (or (= (history/alias-declaration-type field-id target-type) alias-type) (= target-type alias-type) inherited?))
                      (= field-id (:source-slot-id slot))
                      (= logical-id (records/resolve-type-ref alias-type name->id))

@@ -1376,7 +1376,7 @@
   (into [] (mapcat #(forward/verify-forwarded-uses context entry %)) fields))
 
 
-(defn- verify-forwarding-candidate
+(defn verify-forwarding-candidate
   "A revised slot needs its immutable source link to validate the field
    receipt. Keep the two input addresses free until a projection is proved."
   [context {owner :identity :as original} fields prepare]
@@ -1459,12 +1459,11 @@
                                  :else argument))) arguments))))))
 
 
-(defn rewrite-forwarded-fields
+(defn verify-forwarded-projections
   "Check the projection independently, then restore the complete original
    field rows before emitting their precise input contracts."
-  [context entry fields certificates]
-  (let [proofs (forwarded-proofs context entry fields)
-        checked (verify-forwarding-candidate context entry (set (map :field-id proofs))
+  [context entry proofs certificates]
+  (let [checked (verify-forwarding-candidate context entry (set (map :field-id proofs))
                                              #(with-checked-projections % proofs certificates))]
     (if (= :authored-source-equivalent (:verification checked))
       (let [owner (:identity entry)
@@ -1476,6 +1475,12 @@
                                         {:links links :syntax (select-keys (:proposed checked) [:parent :parents :input :bind :configure])})]
         (first (:definitions (verify-module {:definitions [canonical]} canonical-context))))
       checked)))
+
+
+(defn rewrite-forwarded-fields
+  "Verify the original reference uses before replaying their projections."
+  [context entry fields certificates]
+  (verify-forwarded-projections context entry (forwarded-proofs context entry fields) certificates))
 
 
 (defn rewrite-forwarded-field

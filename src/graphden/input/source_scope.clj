@@ -40,6 +40,7 @@
     [graphden.input.source-use-paths :as use-paths]
     [graphden.input.source-writer-cells :as writer-cells]
     [graphden.input.variables :as variables]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.types.check.literals :as literals]
     [graphden.types.core :as types]
@@ -92,12 +93,18 @@
 (defn- reference-configuration
   [snapshot source {:keys [source-path policy] :as argument} binding]
   (let [{:keys [type] :as raw} (get-in source source-path)
-        id (:type-override-fn-id binding)]
+        id (:type-override-fn-id binding)
+        slot (get-in snapshot [:fields (:slot-id binding)])
+        revision (when (and id (history/token slot)) (history/revision slot))]
     (when (and (map? raw) (= #{:ref :type} (set (keys raw)))
                (uuid? (:ref-fn-id binding)) (uuid? id)
                (= {:type-override-fn-id id} policy)
-               (= id (get-in snapshot [:fields (:slot-id binding) :type-fn-id]))
-               (migration/same-edn? type (get-in argument [:target :type])))
+               (= id (:type-fn-id slot))
+               (or (migration/same-edn? type (get-in argument [:target :type]))
+                   (and revision (= (:slot-id binding) (:id slot)) (= id (:before-id revision))
+                        (= (:source-slot-id slot) (:source revision))
+                        (= type (:before revision))
+                        (= (:after revision) (::history/logical-type (meta slot)) (get-in argument [:target :type])))))
       {:type type})))
 
 
@@ -2332,14 +2339,19 @@
         installed (get-in after [:public-input :bindings address])
         from (get-in old [:reference :source])
         cert (get certificates from)
-        concrete (get-in after [:public-input :routes (:source-names cert) :completion-type])]
+        concrete (get-in after [:public-input :routes (:source-names cert) :completion-type])
+        pattern (:target-pattern cert)
+        nullable-list? (and (types/list-type? pattern) (= [:union :null pattern] expected-type))]
     (and (= [:value-type :field-read] [kind trigger]) (empty? additional-types) cert
-         (= expected-type (:target-pattern cert) (:expected-type old) (get-in old [:reference :actual-type]))
+         (= expected-type (:expected-type old))
+         (= pattern (get-in old [:reference :actual-type]))
+         (or (= expected-type pattern) (and nullable-list? (types/list-type? concrete)))
          (= :projection (get-in old [:reference :mode]) (get-in installed [:reference :mode]))
          (= from (get-in installed [:reference :source]))
          (= (select-keys old [:binding-id :origin-fn-id :expression])
             (select-keys installed [:binding-id :origin-fn-id :expression]))
-         (= concrete (:expected-type installed) (get-in installed [:reference :actual-type]))
+         (= concrete (get-in installed [:reference :actual-type]))
+         (= (if nullable-list? [:union :null concrete] concrete) (:expected-type installed))
          (= :checked (get-in after [:proofs address :status]))
          (projected-variable? before after cert))))
 
@@ -2358,6 +2370,29 @@
   (types/resolve {(variables/type-in-scope scope 'a) :keyword} domain))
 
 
+(defn- forwarded-lookup-read?
+  "The shared source can be Any while each alias keeps the exact native
+   collection check from its original public input."
+  [before after {:keys [address public-path source-names row]} expected]
+  (let [[scope] address
+        {:keys [root-entry argument-paths base-fn-id]} (get-in after [:scopes (second scope) :signature-source])
+        {:keys [argument path]} (lookup-abi/collection-argument root-entry 'a)
+        operand (reads/binding-at after [scope path])
+        alias (reads/binding-at after address)
+        input (get-in after [:public-input :routes source-names])]
+    (and argument (= base-fn-id (:fn-id root-entry)) (= #{} (:effects root-entry))
+         (= path (argument-paths argument)) (= address (get-in operand [:reference :source]))
+         (= :projection (get-in operand [:reference :mode]) (get-in alias [:reference :mode]))
+         (= (:id row) (:binding-id alias))
+         (= address (get-in before [:public-input :routes public-path :address]))
+         (= expected (:expected-type alias) (:expected-type operand)
+            (get-in before [:public-input :routes public-path :completion-type]))
+         (= :any (:completion-type input) (get-in alias [:reference :actual-type])
+            (get-in before [:public-input :routes source-names :completion-type]))
+         (= (:address input) (get-in alias [:reference :source]))
+         (= [:deferred :runtime-type-obligation] ((juxt :status :reason) (get-in after [:proofs address]))))))
+
+
 (defn- projected-field-check?
   [before after {:keys [public-path source-names] :as certificate}
    {:keys [address kind trigger expected-type additional-types] :as check}]
@@ -2368,6 +2403,7 @@
                         (get-in after [:public-input :routes source-names :completion-type]))]
       (or (and (= [:value-type :field-read] [kind trigger])
                (or (= :any expected-type) (and (types/list-type? expected-type) unchanged?)
+                   (forwarded-lookup-read? before after certificate expected-type)
                    (and unchanged? (:composed-reader? certificate)
                         (= (:inherited-reader-slot certificate) (first (second address)))
                         (= [:map [:union :keyword :text] :any] expected-type)

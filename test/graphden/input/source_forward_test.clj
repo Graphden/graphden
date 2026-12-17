@@ -10,6 +10,7 @@
     [graphden.input.source-forward :as forward]
     [graphden.input.source-legacy-readers :as readers]
     [graphden.input.source-scope :as scope]
+    [graphden.packages.records.field-history :as history]
     [graphden.packages.records.ids :as ids]
     [graphden.packages.records.parse :as parse]))
 
@@ -458,3 +459,22 @@
     (is (= (set (for [n [0 1]] [[owner [first-use list-use (ids/binding-list-item-id list-use n)]] [field]]))
            (set (map :target-address proofs))))
     (is (= 2 (count (set (map :projection-id proofs)))))))
+
+
+(deftest revised-readers-require-the-original-unambiguous-union
+  (let [name :nullable-keyword-map
+        id (ids/fn-id "core.refinements" name)
+        alias {:name name :namespace "core.refinements" :union [:null :keyword-map] :fn-id id}
+        names {name id :core.refinements/nullable-keyword-map id}
+        type [:union :null :keyword-map]
+        field (ids/slot-id (ids/fn-id "web.errors" :json-envelope-response) :envelope)
+        slot (with-meta {:kind :slot :id field :type-fn-id id :source-slot-id #uuid "5ceb6bd0-be25-5631-b4dc-20d1fa2b007a"}
+               {::history/logical-type type})
+        expand (fn [defs index row]
+                 (:field-type (#'forward/expand-revised-reader {:fn-defs defs :name->id index}
+                                                               {:slot row :type type} {:field-type name})))]
+    (is (= type (expand [alias] names slot)))
+    (is (= name (expand [alias alias] names slot)))
+    (is (= name (expand [(assoc alias :union [:null :text])] names slot)))
+    (is (= name (expand [alias] (dissoc names :core.refinements/nullable-keyword-map) slot)))
+    (is (= name (expand [alias] names (dissoc slot :source-slot-id))))))

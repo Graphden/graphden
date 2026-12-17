@@ -230,6 +230,22 @@
                                         (validates? expected-type value))))))
 
 
+(defn- installed-record-field?
+  [snapshot after prefix original actual {:keys [address row configuration]}]
+  (let [[[_ path] [slot & tail]] address
+        field (some-> (get-in snapshot [:fields slot :name]) keyword)
+        binding (binding-at after address)
+        pin (:type configuration)
+        body (get-in snapshot [:aliases pin])]
+    (and (= prefix path) field (empty? tail) body (map? original) (map? actual)
+         (= "ref" (:expression-kind row)) (= :value (get-in binding [:reference :mode]))
+         (= (:id row) (:binding-id binding)) (uuid? (:type-override-fn-id row))
+         (= (:type-override-fn-id row) (get-in snapshot [:alias-ids pin]))
+         (= body (:expected-type binding) (get-in binding [:reference :actual-type]) (get actual field))
+         (contains? original field) (= actual (assoc original field body))
+         (types/subtype? body (get original field)))))
+
+
 (defn discharged?
   "A previously deferred read may become statically checked. Keep its field,
    expression and required type, and verify the refined return of the same
@@ -249,7 +265,9 @@
                (not (types/type-any? types/type-var? actual)) (not (types/type-any? types/type-var? expected-type))
                (some (fn [{[[root path]] :address :as c}]
                        (and (= owner root) (<= (count prefix) (count path))
-                            (= prefix (subvec path 0 (count prefix))) (installed-literal? after c))) certificates)
+                            (= prefix (subvec path 0 (count prefix)))
+                            (or (installed-literal? after c)
+                                (installed-record-field? snapshot after prefix (get-in old [:reference :actual-type]) actual c)))) certificates)
                (context/call-with-types snapshot #(types/subtype? actual expected-type)))))))
 
 

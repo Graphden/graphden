@@ -887,7 +887,8 @@
 
 (defn- verified-context
   [package entries resolve-named roots]
-  (let [type-forms (concat (mapcat (comp vals :record-parents) (vals entries))
+  (let [type-forms (concat (::scoped-pin-types package)
+                           (mapcat (comp vals :record-parents) (vals entries))
                            (keep local-return-name (vals entries))
                            (keep (fn [{:keys [record-constructor? source]}]
                                    (when record-constructor?
@@ -1828,13 +1829,8 @@
                  _ (when-not (= :authored-source-equivalent (:verification entry)) (throw original))
                  baseline (assoc-in package [:closure-baselines owner] entry)
                  {:keys [proofs certificates]} (checked-public-projections baseline owner (set fields) roots)
-                 candidate (source/with-checked-projections entry proofs certificates)
-                 verified (first (:definitions (source/verify-module {:definitions [candidate]} prepared)))]
-             (if (= :authored-source-equivalent (:verification verified))
-               (let [complete (assoc-in verified [:legacy :records] (get-in (plan-entry package owner) [:legacy :records]))
-                     retained (first (:definitions (source/verify-module {:definitions [complete]} (source/with-forwarded-parent prepared complete))))]
-                 (if (= :authored-source-equivalent (:verification retained)) retained (throw original)))
-               (throw original)))
+                 verified (source/verify-forwarded-projections prepared (plan-entry package owner) proofs certificates)]
+             (if (= :authored-source-equivalent (:verification verified)) verified (throw original)))
            (catch clojure.lang.ExceptionInfo failure
              (or (composed-list-forwarding package owner fields roots)
                  (throw (if (= :unverified-source-declaration (:code (ex-data failure)))
@@ -1851,7 +1847,9 @@
 (defn- checked-joint-source
   [package original projected certificates]
   (let [candidate (joint/replay-entry original projected certificates)
-        result (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared package))))]
+        field-ids (into #{} (map #(ids/slot-id (:identity original) %)) (:fields (joint/groups original)))
+        result (source/verify-forwarding-candidate (:prepared package) original field-ids
+                                                   #(assoc-in candidate [:legacy :records] (get-in % [:legacy :records])))]
     (when-not (= :authored-source-equivalent (:verification result))
       (reject! :unverified-joint-declaration (:identity original)))
     result))
@@ -1888,9 +1886,13 @@
         proofs (source/forwarded-proofs prepared field-view fields)
         baseline (if (= :authored-source-equivalent (:verification reduced-entry))
                    reduced-entry
-                   (let [candidate (source/omit-forwarded-links reduced-entry (set (map :field-id proofs)))]
-                     (first (:definitions (source/verify-module {:definitions [candidate]} (:prepared omitted-package))))))
-        package-view (assoc-in omitted-package [:closure-baselines owner] baseline)
+                   (source/verify-forwarding-candidate (:prepared omitted-package) reduced-entry
+                                                       (set (map :field-id proofs)) identity))
+        ;; Omitted references will be reinstalled with their authored pins.
+        ;; Freeze their names from the original module before replay.
+        package-view (-> omitted-package
+                         (assoc-in [:closure-baselines owner] baseline)
+                         (assoc ::scoped-pin-types (keep #(get-in (:source original) (conj % :type)) paths)))
         targets (keep :ref-fn-id (filter #(= :binding (:kind %)) (get-in original [:legacy :records])))
         {:keys [context options]} (freeze-source-analysis package-view (into [owner] targets) roots)
         context (with-callback-readers context package owner roots)

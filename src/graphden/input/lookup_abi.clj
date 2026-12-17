@@ -12,12 +12,15 @@
     [graphden.types.core :as types]))
 
 
+(def ^:private get-arms [#{:null [:list :any]} #{:null [:list :any] [:set :any]}])
+
+
 (def ^:private lookups
   (let [signature (fn [name argument other-args collection-arms]
                     (let [id (ids/fn-id "core.collections" name)]
                       [id {:name name :argument argument :path [(ids/slot-id id argument)]
                            :other-args other-args :collection-arms collection-arms}]))]
-    (into {} [(signature :get :coll {:key :any :default :any} [#{:null [:list :any]} #{:null [:list :any] [:set :any]}])
+    (into {} [(signature :get :coll {:key :any :default :any} get-arms)
               (signature :get-in :map {:path [:list [:union :int :keyword :text]] :default :any} [#{:null}])])))
 
 
@@ -634,7 +637,7 @@
   [type]
   (let [arms (set (types/union-members type))
         [dictionary :as dictionaries] (filter types/map-type? arms)]
-    (and (= #{:null [:list :any]} (disj arms dictionary))
+    (and (some #{(disj arms dictionary)} get-arms)
          (= 1 (count dictionaries)) (types/type-var? (types/map-key dictionary))
          (= :any (types/map-val dictionary)))))
 

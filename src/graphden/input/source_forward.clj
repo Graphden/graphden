@@ -320,6 +320,24 @@
       [(cond-> base (and (not direct?) (seq paths)) (assoc :authored-reader-path (:path (first paths))))])))
 
 
+(defn- expand-revised-reader
+  "Only unfold a named union backed by the same frozen declaration as
+   the revised field. Keep unrelated nominal reader types intact."
+  [{:keys [fn-defs name->id] :as prepared} {:keys [slot type]} {:keys [field-type] :as target}]
+  (if-let [id (and (vector? type) (= :union (first type)) (keyword? field-type)
+                   (history/token slot) (get name->id field-type))]
+    (let [[{:keys [namespace name union] :as alias} & more] (filter #(= id (:fn-id %)) fn-defs)
+          revision (history/revision slot)]
+      (if (and alias (empty? more) (vector? union) (string? namespace)
+               (= field-type name (:before revision)) (= type (:after revision))
+               (= id (:before-id revision) (:type-fn-id slot)
+                  (ids/fn-id namespace name) (get name->id (keyword namespace (clojure.core/name name))))
+               (= type (qualified-type prepared alias (into [:union] union))))
+        (assoc target :field-type type)
+        target))
+    target))
+
+
 (defn verify-forwarded-uses
   "Find the original slot and candidate reference uses for one declared field.
    Distinct references can reach the same declared slot. The frozen graph
@@ -337,7 +355,8 @@
                                           (named-reader-paths prepared field (:targets eligible) target-ref [] #{})))) refs)
                   refs)
         multiple? (> (count targets) 1)
-        declaration (assoc declaration :type (qualified-type prepared (:source entry) type))]
+        declaration (assoc declaration :type (qualified-type prepared (:source entry) type))
+        targets (mapv #(expand-revised-reader prepared declaration %) targets)]
     (when-not (and (seq targets)
                    (or (nil? eligible)
                        (and (= (:targets eligible) (set (map :field-id targets)))

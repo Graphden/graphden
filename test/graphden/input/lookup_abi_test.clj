@@ -459,12 +459,12 @@
                                     :reference {:mode :value :actual-type result}})
                          (assoc-in [:expressions address] {:op :invoke :type type :scope child :target-id id :binding-id edge}))))
         initial (reduce (fn [m [[scope :as address] value]]
-                        (-> m
-                            (assoc-in [:scopes (second scope) :bindings address]
-                                      {:binding-id (random-uuid) :expression {:kind :value :value value}
-                                       :reference {:mode :literal :actual-type (if (keyword? value) :keyword :jsonb)}})
-                            (assoc-in [:expressions address] {:op :literal :value value})))
-                      (reduce add-call {} calls) literals)
+                          (-> m
+                              (assoc-in [:scopes (second scope) :bindings address]
+                                        {:binding-id (random-uuid) :expression {:kind :value :value value}
+                                         :reference {:mode :literal :actual-type (if (keyword? value) :keyword :jsonb)}})
+                              (assoc-in [:expressions address] {:op :literal :value value})))
+                        (reduce add-call {} calls) literals)
         graph (-> initial
                   (assoc-in [:scopes (second outer) :configured-contract :fields] [{:id (first (ports :value)) :type limit}])
                   (assoc-in [:scopes (second outer) :obligations]
@@ -561,8 +561,9 @@
         value [[root [a b]] [(ids/slot-id (native :assoc) :value)]]
         edge (fn [id fn-id] {:binding-id id :reference {:mode :value} :expression {:kind :ref :fn-id fn-id}})
         literal (fn [x] {:value-present true :value x})
-        fresh (fn [id k] {:fn-id id :signature-source {:base-fn-id (native :assoc)}
-                          :signature {:resolved-bindings {:map (literal {}) :key (literal k) :value {:address value}}}})
+        fresh (fn [id k]
+                {:fn-id id :signature-source {:base-fn-id (native :assoc)}
+                 :signature {:resolved-bindings {:map (literal {}) :key (literal k) :value {:address value}}}})
         graph {:scopes {[] {:bindings {address (edge a get-id)}}
                         [a] {:fn-id get-id :signature-source {:base-fn-id (native :get)}
                              :signature {:resolved-bindings {:coll {:address coll} :key (literal "post")}}
@@ -577,3 +578,14 @@
     (is (not (proven? (assoc-in graph [:scopes [a b c] :signature :resolved-bindings :map] (literal {:extra 1})))))
     (is (not (proven? (assoc-in graph [:scopes [a b] :bindings value :reference :mode] :graph-callable))))
     (is (not (proven? (assoc-in graph [:scopes [a b c] :fn-id] (random-uuid)))))))
+
+
+(deftest generic-get-domains-preserve-the-set-alternative-only-for-the-native-shape
+  (doseq [expected '[[:union :null [:list :any] [:map a :any]]
+                     [:union :null [:list :any] [:map k :any] [:set :any]]]]
+    (is (lookup/jsonb-get-collection-type? expected)))
+  (doseq [unexpected '[[:union :null [:list :any] [:map a :any] [:set :text]]
+                       [:union :null [:list :any] [:map :text :any] [:set :any]]
+                       [:union :null [:map a :any] [:set :any]]
+                       [:union :null [:list :any] [:map a :any] [:set :any] :text]]]
+    (is (not (lookup/jsonb-get-collection-type? unexpected)))))

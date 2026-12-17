@@ -423,3 +423,18 @@
            (reason #(recover (map (fn [r]
                                     (cond-> r (= (:id r) (:id row))
                                             (assoc :type-override-fn-id (:id row)))) records)))))))
+
+
+(deftest positional-items-resolve-the-unique-declared-slot
+  (let [[owner target slot] (repeatedly 3 random-uuid)
+        origin (builder/origin owner target)
+        form [:list-builder {:tail :open :items [[:project [:title]]]}]
+        contract {:fields [{:name :title :id slot}]}
+        read-form #(builder/parse-fragment (:binding-id origin) form {} owner {} %)
+        fragment (merge origin (read-form contract))
+        reread #(builder/reference-expression {:fragments [fragment]} form {} {} %)]
+    (is (= slot (get-in fragment [:items 0 :source-id])))
+    (is (= (:builder-id origin) (:fn-id (reread contract))))
+    (is (= :list-fragment-mismatch (reason #(reread (assoc-in contract [:fields 0 :id] target)))))
+    (doseq [changed [{:fields []} (update contract :fields conj {:name :title :id target})]]
+      (is (= :positional-list-field-mismatch (reason #(read-form changed)))))))

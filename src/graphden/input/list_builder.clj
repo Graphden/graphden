@@ -48,8 +48,20 @@
       :builder-id builder-id :tail-id (ids/slot-id builder-id :tail)})))
 
 
+(defn- projection-slot
+  "A declared input may inherit or share its physical slot. Resolve the
+   unique public label before falling back to owner-derived authoring IDs
+   in the absence of a contract."
+  [contract owner label]
+  (if contract
+    (let [[field & more] (filter #(= label (:name %)) (:fields contract))]
+      (when-not (and (uuid? (:id field)) (empty? more)) (reject! :positional-list-field-mismatch))
+      (:id field))
+    (ids/slot-id owner label)))
+
+
 (defn- parse-item
-  [binding-id name->id owner inline-at position form]
+  [binding-id name->id owner inline-at contract position form]
   (when-not (and (vector? form)
                  (or (= 2 (count form)) (format/typed-list-reference? form)
                      (and (= 3 (count form)) (= :project (first form))
@@ -60,7 +72,7 @@
     (case op
       :value {:id id :position position :kind :value :value payload}
       :project (if (and (uuid? owner) (vector? payload) (= 1 (count payload)) (simple-keyword? (first payload)))
-                 (merge {:id id :position position :kind :projection :source-id (ids/slot-id owner (first payload))} (get form 2))
+                 (merge {:id id :position position :kind :projection :source-id (projection-slot contract owner (first payload))} (get form 2))
                  (reject! :positional-list-field-mismatch))
       :ref (let [child (get inline-at position)
                  ref-id (cond
@@ -77,7 +89,8 @@
    continuation belongs only to this occurrence, even for identical contents."
   ([binding-id form name->id] (parse-fragment binding-id form name->id nil))
   ([binding-id form name->id owner] (parse-fragment binding-id form name->id owner {}))
-  ([binding-id form name->id owner inline-at]
+  ([binding-id form name->id owner inline-at] (parse-fragment binding-id form name->id owner inline-at nil))
+  ([binding-id form name->id owner inline-at contract]
    (when-not (and (uuid? binding-id) (vector? form) (= 2 (count form)) (= :list-builder (first form)))
      (reject! :invalid-list-builder))
    (let [{:keys [items tail] :as spec} (second form)
@@ -87,21 +100,22 @@
        (reject! :invalid-list-builder))
      {:binding-id binding-id :builder-id builder-id :tail tail
       :tail-id (ids/slot-id builder-id :tail)
-      :items (into [] (map-indexed (partial parse-item binding-id name->id owner inline-at)) items)})))
+      :items (into [] (map-indexed (partial parse-item binding-id name->id owner inline-at contract)) items)})))
 
 
 (defn reference-expression
   "Verify a previously lowered occurrence before using its callable as the
    field expression. The caller may have supplied a different expression."
   ([trace form name->id] (reference-expression trace form name->id {}))
-  ([trace form name->id inline-at]
+  ([trace form name->id inline-at] (reference-expression trace form name->id inline-at nil))
+  ([trace form name->id inline-at contract]
    (let [fragment (peek (:fragments trace))]
      (when-not (and fragment
                     (or (not (contains? fragment :explicit-binding?))
                         (and (true? (:explicit-binding? fragment))
                              (= (:binding-id fragment) (ids/binding-id (:owner-id fragment) (:target-id fragment)))))
                     (migration/same-edn? (dissoc fragment :owner-id :target-id :explicit-binding?)
-                                         (parse-fragment (:binding-id fragment) form name->id (:owner-id fragment) inline-at)))
+                                         (parse-fragment (:binding-id fragment) form name->id (:owner-id fragment) inline-at contract)))
        (reject! :list-fragment-mismatch))
      {:kind :ref :fn-id (:builder-id fragment)})))
 

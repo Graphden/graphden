@@ -304,7 +304,7 @@
     (when (and archive (seq prior)) (reject! :list-binding-origin-mismatch))
     (when-not (vector? prior) (reject! :list-history-required))
     (when-not (= (:binding-id origin) (binding-id scope path)) (reject! :list-binding-origin-mismatch))
-    (let [fragment (cond-> (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path)))
+    (let [fragment (cond-> (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path) contract))
                      explicit-list-binding? (assoc :explicit-binding? true))
           names (or list-type-names name->id)
           original (get-in origin-ledger [:precise-fields target :original-row])

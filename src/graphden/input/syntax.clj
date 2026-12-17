@@ -45,7 +45,7 @@
         expression (case operator
                      :value {:kind :value :value payload}
                      :list-builder (if-let [trace (get list-at path)]
-                                     (builder/reference-expression trace form name->id (get list-inline-at path))
+                                     (builder/reference-expression trace form name->id (get list-inline-at path) root-contract)
                                      (reject! :missing-list-construction path))
                      :project (do
                                 (when-not (and (seq path) (format/local-projection? form))

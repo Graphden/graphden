@@ -5,7 +5,9 @@
 Save one field on a function and supply the rest of its record when you run it.
 
 The interactive exercise requires a deployment that supports structured-input-run
-and offers lesson 43 in its editor catalogue. For ordinary Run with slots, see
+and offers lesson 43 in its editor catalogue. On a local server you can
+[enable the structured lessons](../STRUCTURED_INPUT_STORAGE.md#enabling-interactive-lessons-43-to-47).
+For ordinary Run with slots, see
 [lesson 15](15-executing-a-fn.md).
 
 ## Concepts

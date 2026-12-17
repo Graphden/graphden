@@ -338,6 +338,27 @@ stale snapshot rejection. Pure tests cover schema mirrors, offline admission,
 origin stability, safe EDN, unsupported reports and fingerprint fidelity. The
 developer tour links directly to these implementation boundaries.
 
+### Enabling interactive lessons 43 to 47
+
+For a local server that loads packages at startup, set the following
+environment variable before starting Graphden.
+
+```sh
+export GRAPHDEN_ADDON_CONFIGS=system-structured-lessons.edn
+```
+
+This optional configuration adds four packages. It pins the six structured
+modules to their source digests and native implementation IDs. Sign in,
+open the editor tour and select an available lesson. The catalogue checks
+branch creation, template access and Run permissions for the current user.
+Lesson 47 also checks access to its builder and callback.
+
+The fragment sets both `:extra-package-names` and `:primitive-inputs`.
+If another fragment sets these vectors, combine the entries in one config
+because the last vector replaces earlier values. On a pinned installation
+the receipt must cover the exact package list. Adding this fragment to
+an existing eight-package receipt will fail startup.
+
 ### Checking the installed editor in Chromium
 
 Use a disposable local installation with the lessons package and an empty

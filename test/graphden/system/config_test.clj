@@ -4,6 +4,7 @@
    without a core edit."
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.packages.primitive-input :as primitive]
     [graphden.system.config :as config]
     [graphden.system.core]
     [integrant.core :as ig]))
@@ -66,3 +67,18 @@
     (is (thrown-with-msg?
           clojure.lang.ExceptionInfo #"Addon config not found"
           (config/read-config :test ["graphden/system/does-not-exist.edn"])))))
+
+
+(deftest structured-lesson-config-loads-the-pinned-modules
+  (let [base (:app/packages (config/read-config :dev []))
+        configured (:app/packages (config/read-config :dev ["system-structured-lessons.edn"]))
+        minimal (assoc configured :package-names ["core"])
+        packages (ig/init-key :app/packages minimal)
+        admitted (primitive/declarations (:base-fn-defs packages))]
+    (is (= (:package-names base) (:package-names configured)))
+    (is (nil? (:primitive-inputs base)))
+    (is (= #{:lesson-profile :lesson-contact-route :optional-label
+             :lesson-computed-greeting :build-greeting-profile :decorate-greeting-input}
+           (set (keys admitted))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (ig/init-key :app/packages (assoc-in minimal [:primitive-inputs 0 :sha256] "changed"))))))

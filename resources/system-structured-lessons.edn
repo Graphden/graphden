@@ -1,0 +1,34 @@
+;; Optional editor lessons 43–47. The loader independently checks each module and native implementation.
+{:app/packages
+ {:extra-package-names ["lessons" "lesson-contact" "optionalinput" "lesson-compute"],
+  :primitive-inputs
+  [{:module ["lessons" "structured-input"],
+    :fn-id #uuid "abd1ff8f-3ae3-57c4-ad64-412ef0689f78",
+    :abi-fn-id #uuid "21dc822e-ad86-5834-9018-c22aefafb6b3",
+    :sha256 "245dcb532fe0d45601cf3d9afa01b330697fe0a461a6c3a346c7bb5f8ef9fcc3",
+    :record-contract {:profile {:id :text, :name :text, :email :text}}}
+   {:module ["lesson-contact" "structured-input"],
+    :fn-id #uuid "b67af3a3-67c3-5237-89cf-62a815d5dfa1",
+    :abi-fn-id #uuid "7aef2b9c-ebc8-5085-a306-c7a5b76dcdad",
+    :record-contract
+    {:sender {:name :text, :address {:city :text}}, :recipient {:name :text, :address {:city :text}}},
+    :sha256 "3ac94222a4c8baf5f54e3b9a362859de99211e45172f2e2ca1fd151cf6110c5e"}
+   {:module ["optionalinput" "structured"],
+    :fn-id #uuid "439a518d-2a0e-50ef-8abf-d8c5e96c9f7e",
+    :abi-fn-id #uuid "9bcfc9a4-230b-5b22-ad80-ad9638d25bb8",
+    :sha256 "12b784c5cbec2c467ebcebfe18eb22babaf5fe7d6eb210689e0557ebcf4d8319"}
+   {:module ["lesson-compute" "structured"],
+    :fn-id #uuid "5d81665d-2de6-54e5-af98-95cece5cd938",
+    :abi-fn-id #uuid "c5925dfd-e897-5fe7-9e54-f2d5cf60d8d7",
+    :record-contract
+    {:profile {:name :text}, :style {:suffix :text, :callback [:fn {:string :text} :text #{}]}},
+    :sha256 "cda5c20ff1d13433b5b3555c0146e6d5748e4a6d90bd1713593bec84e9b95bde"}
+   {:module ["lesson-compute" "builder"],
+    :fn-id #uuid "8b2e6593-3394-5c54-b282-94b9940cd9e0",
+    :abi-fn-id #uuid "9b2f186d-eb6f-561a-b6f4-fd92a6f07e43",
+    :record-contract {:profile {:name :text}},
+    :sha256 "8562f35d1c08f3f56aaa143d6eea08f22976ee420922e4c7b37fe4a526b42e52"}
+   {:module ["lesson-compute" "callback"],
+    :fn-id #uuid "1c2fe67f-24c9-5ad5-b4b5-62b27c666d58",
+    :abi-fn-id #uuid "f685843c-b053-5b68-b804-113e9b4be700",
+    :sha256 "43a299cd036335f4985e01db9f21264d04bc8f76ca80176223ff6956484cb410"}]}}

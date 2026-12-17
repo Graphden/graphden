@@ -9,6 +9,7 @@
     [graphden.executor.test-setup :as setup]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
+    [graphden.system.config :as config]
     [graphden.system.init.exec]
     [graphden.system.init.packages]
     [graphden.test-infra.browser-loopback :as browser]
@@ -131,8 +132,8 @@
 
 (deftest anonymous-catalogue-and-owned-structured-lesson-lifecycle-test
   (let [storage (:storage golden/*bootstrap*)
-        packages (ig/init-key :app/packages {:package-names ["core" "web" "app" "lessons" "lesson-contact" "optionalinput" "lesson-compute"]
-                                             :primitive-inputs (into [lesson/admission contact/admission optional/admission] compute/admissions)})
+        fragment (:app/packages (config/read-config :test ["system-structured-lessons.edn"]))
+        packages (ig/init-key :app/packages (assoc fragment :package-names ["core" "web" "app"]))
         {:keys [base-fns]} (ig/init-key :exec/base-fns {:storage storage :packages packages})
         token (str (random-uuid))
         denied (atom nil)

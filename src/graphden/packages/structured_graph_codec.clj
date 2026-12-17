@@ -130,7 +130,7 @@
         input (into {} (map (fn [{:keys [name] :as field}]
                               (let [usage (uses [(:id field)])]
                                 [name (cond-> (select-keys field [:type :description :required :default])
-                                        (or (seq (:type-names usage))
+                                        (or (and (not (:archive usage)) (seq (:type-names usage)))
                                             (and usage (= :sequence (:type field)) (not= [:list :any] (get-in usage [:field :type]))))
                                         (assoc :type (get-in usage [:field :type])))]))) (:fields contract))]
     (when-not (and (vector? parent-ids) (seq parent-ids) (= (count parent-ids) (count (set parent-ids)))
@@ -193,29 +193,48 @@
       (assoc chain :records records))))
 
 
+(defn- migrated-target?
+  [fields {:keys [target-id return-id list-type nominal-element? element-id]} {:keys [id name type required]}]
+  (let [old (fields target-id)]
+    (and (= return-id (ids/primitive-fn-id :sequence) (:type-fn-id old))
+         (true? (:required old)) (false? required) (= name (keyword (:name old)))
+         (or (and (= id (migration/derived-id :paired-list-port target-id))
+                  (= type [:union :null list-type]))
+             (and (= id (migration/derived-id :public-html-field target-id))
+                  (= type :any)
+                  nominal-element? (= element-id (ids/fn-id "web.html" :hiccup-node)))))))
+
+
 (defn- list-use
   [{:keys [owner contract fields] :as ctx} {:keys [id ref-fn-id] :as edge} origin]
   (let [{:keys [owner-id builder-id binding-id target-id return-id list-type nominal-element? element-id]} origin
-        local-declaration (descriptor/node-at contract [target-id])]
+        active (if (empty? (:scope-path edge)) (first (:target-path edge)) target-id)
+        migrated? (not= active target-id)
+        local-declaration (descriptor/node-at contract [active])]
     (when-not (and (not (types/contains-secret? list-type))
                    (not (types/contains-hide-result-marker? list-type)) (= owner owner-id) (= ref-fn-id builder-id)
                    (= id binding-id (ids/binding-id owner target-id))
-                   (= return-id (:type-id local-declaration)))
+                   (if migrated?
+                     (and (= [active] (:target-path edge)) (migrated-target? fields origin local-declaration))
+                     (= return-id (:type-id local-declaration))))
       (reject! :unsupported-export-list))
     ;; Evaluate disclosure on the resolved type. Materialization needs
     ;; the named element to preserve the installed operand type ID.
     (let [nominal (when nominal-element?
                     (when-not (and (nil? (get-in ctx [:fns element-id :input-type-fn-id]))
-                                   (or (= :sequence (:type local-declaration)) (= list-type (:type local-declaration))))
+                                   (or migrated? (= :sequence (:type local-declaration)) (= list-type (:type local-declaration))))
                       (reject! :unsupported-export-list))
                     (qualified-name ctx element-id))
           type-names (if nominal {nominal element-id} {})
           field {:type (if nominal [:list nominal] list-type) :type-id return-id}
-          chain (list-chain ctx edge target-id field type-names)
+          original (cond-> edge migrated? (assoc :target-path [target-id]))
+          chain (list-chain ctx original target-id field type-names)
           fragment (peek (:fragments chain))
           refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :fn-id (:items fragment)))
           labels (into {} (map (fn [id] [id (keyword (:name (fields id)))])) (keep :source-id (:items fragment)))]
-      {:records (:records chain) :history (pop (:fragments chain)) :field field :type-names type-names
+      {:archive (when migrated? {:slot target-id :field field})
+       :records (cond-> (:records chain) migrated? (lists/retarget-edge owner id target-id active))
+       :history (pop (:fragments chain)) :field field :type-names type-names
        :form (builder/emit-fragment fragment refs labels) :refs refs})))
 
 
@@ -224,7 +243,7 @@
   (reduce
     (fn [uses {:keys [ref-fn-id scope-path target-path] :as row}]
       (if-let [origin (and ref-fn-id (receipt/parsed-origin ctx (get-in fns [ref-fn-id :constraint])))]
-        (let [path [(:target-id origin)]]
+        (let [path (if (empty? scope-path) target-path [(:target-id origin)])]
           (if (or (empty? scope-path) (not= path target-path))
             (do
               (when (contains? uses path) (reject! :unsupported-export-list))
@@ -240,9 +259,11 @@
   [uses parsed]
   (when-not (= (set (keys uses)) (set (keys (:list-builders parsed))))
     (reject! :export-list-drift))
-  (doseq [[path {:keys [records field type-names]}] uses]
+  (doseq [[path {:keys [records field type-names archive]}] uses]
     (let [fragments (get-in parsed [:list-builders path :fragments])
-          regenerated (lists/materialize-chain fragments field type-names)
+          {:keys [binding-id owner-id]} (peek fragments)
+          regenerated (cond-> (lists/materialize-chain fragments field type-names)
+                        archive (lists/retarget-edge owner-id binding-id (:slot archive) (first path)))
           ordered #(sort-by (juxt :kind :id) %)]
       (when-not (migration/same-edn? (ordered records) (ordered regenerated))
         (reject! :export-list-drift)))))
@@ -868,7 +889,8 @@
                  definition)
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
                        :type-name->id (into {} (mapcat ::domain-names) (vals pins))
-                       :origin-ledger {:installed-defaults defaults}
+                       :origin-ledger {:installed-defaults defaults
+                                       :list-target-origins (into {} (keep (fn [[[slot] usage]] (when-let [a (:archive usage)] [slot a]))) uses)}
                        ::module/public-origins labels :shared-order shared-order :reader-policy policy
                        :binding-descriptions descriptions :callback-input callback :alias-order aliases :alias-sources sources)
         options (callable-context options ctx pins local)

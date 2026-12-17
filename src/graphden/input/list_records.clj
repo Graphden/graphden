@@ -279,6 +279,18 @@
     (assoc (builder/link-fragments fragments) :fragments fragments)))
 
 
+(defn retarget-edge
+  "Move only the outer reference of a single migrated constructor.
+   Operands and the constructor receipt retain their original identities."
+  [records owner binding from to]
+  (let [matches (filter #(and (= :input-binding (:kind %)) (= binding (:id %))) records)
+        [edge] matches]
+    (when-not (and (= 1 (count matches)) (= owner (:fn-id edge)) (= [] (:scope-path edge))
+                   (= [from] (:target-path edge)) (= "ref" (:expression-kind edge)))
+      (reject! :list-binding-origin-mismatch))
+    (mapv #(if (= edge %) (assoc % :target-path [to]) %) records)))
+
+
 (defn parse-contribution
   "Read the current fragment against frozen list ancestry. Reconstruct the
    complete chain before exporting this contribution's own declarations."
@@ -286,7 +298,10 @@
   (let [target (:id field)
         path [target]
         prior (get list-history path)
-        origin (builder/origin fn-id target)]
+        archive (get-in origin-ledger [:list-target-origins target])
+        original-target (get archive :slot target)
+        origin (builder/origin fn-id original-target)]
+    (when (and archive (seq prior)) (reject! :list-binding-origin-mismatch))
     (when-not (vector? prior) (reject! :list-history-required))
     (when-not (= (:binding-id origin) (binding-id scope path)) (reject! :list-binding-origin-mismatch))
     (let [fragment (cond-> (merge origin (builder/parse-fragment (:binding-id origin) form name->id fn-id (get list-inline-at path)))
@@ -295,12 +310,14 @@
           original (get-in origin-ledger [:precise-fields target :original-row])
           logical-id (when original
                        (precise/correction-type-id (group-by :id (conj declaration-records original)) names (:type-id contract) field))
-          descriptor {:type (:type field) :type-id (or logical-id (:type-id field))}
+          descriptor (or (:field archive) {:type (:type field) :type-id (or logical-id (:type-id field))})
           fragments (conj prior fragment)
           records (materialize-chain fragments descriptor names)]
       (when-not (every? (set (map :id (:fields contract))) (keep :source-id (:items fragment)))
         (reject! :positional-list-field-mismatch))
-      (assoc (recover-chain (mapv :owner-id fragments) target descriptor names records) :field descriptor :records records))))
+      (assoc (recover-chain (mapv :owner-id fragments) original-target descriptor names records)
+             :field descriptor
+             :records (cond-> records archive (retarget-edge fn-id (:binding-id origin) original-target target))))))
 
 
 (defn- use-records

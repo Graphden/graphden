@@ -931,6 +931,26 @@
     (is (= "List or set to sort." (:description (read-field :text))))))
 
 
+(deftest migrated-list-memberships-keep-the-original-constructor
+  (let [old (random-uuid)
+        new (migration/derived-id :paired-list-port old)
+        sequence-id (ids/primitive-fn-id :sequence)
+        fields {old {:name "columns" :type-fn-id sequence-id :required true}}
+        origin {:target-id old :return-id sequence-id :list-type [:list :keyword]}
+        active {:id new :name :columns :type [:union :null [:list :keyword]] :required false}
+        edge {:kind :input-binding :id link :fn-id consumer :expression-kind "ref" :scope-path [] :target-path [old]}
+        move #(lists/retarget-edge % consumer link old new)]
+    (is (#'codec/migrated-target? fields origin active))
+    (doseq [changed [(assoc active :id old) (assoc active :name :other) (assoc active :required true)
+                     (assoc active :type [:union :null [:list :text]])]]
+      (is (not (#'codec/migrated-target? fields origin changed))))
+    (let [item (assoc edge :id (random-uuid) :scope-path [link])]
+      (is (= [(assoc edge :target-path [new]) item] (move [edge item]))))
+    (doseq [records [[] [edge edge] [(assoc edge :scope-path [link])] [(assoc edge :fn-id root)]
+                     [(assoc edge :target-path [new])] [(assoc edge :expression-kind "value")]]]
+      (is (thrown? clojure.lang.ExceptionInfo (move records))))))
+
+
 (deftest new-memberships-keep-defaults-separate-from-shared-slots
   (let [[one two three] (repeatedly 3 random-uuid)
         inherited {:slot-id three :input-default {:value "parent"}}

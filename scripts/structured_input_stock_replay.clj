@@ -11,6 +11,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-module :as structured-module]
+    [graphden.packages.structured-shared :as shared]
     [graphden.util.ns-path :as ns-path]
     [structured-input-cst :as cst]
     [structured-input-dry-run :as dry]
@@ -211,7 +212,12 @@
         parents (into #{} (comp (mapcat #(or (:parents %) (when-let [parent (:parent %)] [parent]))) (remove local)
                                 (map #(or (refs %) (reject! :external-parent-required)))) definitions)
         types (into #{} (comp (mapcat declared-types) (remove local) (keep refs)) definitions)
-        deps (reduce (partial merge-with merge) {} (map dependency-for (into parents types)))]
+        ;; A projected argument can borrow its physical slot from an
+        ;; external callee. Do not import arbitrary body references.
+        definitions-by-id (into {} (map (fn [d] [(ids/fn-id ns-name (:name d)) d])) definitions)
+        targets (into refs (map (fn [[id d]] [(:name d) id])) definitions-by-id)
+        ports (into #{} (comp (mapcat #(vals (shared/candidates definitions-by-id targets %))) (remove owners)) definitions)
+        deps (reduce (partial merge-with merge) {} (map dependency-for (into (into parents types) ports)))]
     (when (some private-ids (keys (:fns deps))) (reject! :circular-module-dependency))
     [(context/build-context deps) refs]))
 

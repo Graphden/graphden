@@ -68,6 +68,27 @@
             [path target]))))
 
 
+(defn inherited-routes
+  "Recover a direct parent call when its source is outside the module.
+   Only unshadowed, explicitly projected ports qualify. The body reader
+   rechecks the full path and physical target after linking."
+  [graph base contract {:keys [alias-sources bind]} routes]
+  (reduce
+    (fn [found {:keys [path]}]
+      (if (and (vector? path) (= 2 (count path)) (every? simple-keyword? path)
+               (not (contains? found path)) (not (contains? bind (first path))))
+        (let [field (some #(when (= (first path) (:name %)) (:id %)) (:fields contract))
+              writer (when field (ids/binding-id base field))
+              row (get-in graph [:bindings writer])]
+          (if (and writer (= writer (:id row)) (= base (:fn-id row))
+                   (= [] (:scope-path row)) (= [field] (:target-path row))
+                   (= "ref" (:expression-kind row)) (uuid? (:ref-fn-id row)))
+            (assoc found path (:ref-fn-id row))
+            found))
+        found))
+    routes (when (map? alias-sources) (vals alias-sources))))
+
+
 (defn resolve-fields
   [graph inherited routes]
   (let [base (set (map :name (:fields inherited)))]

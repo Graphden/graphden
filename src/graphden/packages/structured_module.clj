@@ -381,16 +381,32 @@
       :else field)))
 
 
+(defn- member-defaults
+  "Defaults belong to the new membership, never to the shared slot.
+   Leave inherited envelopes intact. Contract resolution checks the value."
+  [input fields shared members]
+  (let [labels (into (into {} (map (fn [[label slot]] [slot label])) shared)
+                     (map (fn [{:keys [id name]}] [id (keyword name)])) fields)]
+    (mapv (fn [{:keys [slot-id] :as member}]
+            (let [spec (get input (labels slot-id))]
+              (if (and (map? spec) (contains? spec :default))
+                (assoc member :input-default {:value (:default spec)})
+                member)))
+          members)))
+
+
 (defn- derived-context
   [dependencies namespace-id names {module-ns :namespace :keys [name input description expects-effects lambda-params return-type] :as source}]
   (let [id (ids/fn-id module-ns name)
         parent-ids (mapv names (parent-labels source))
         base (first parent-ids)
         base-input (get-in dependencies [:fns base :input-type-fn-id])]
-    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :configure :input :bind :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
+    (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :return-type-wide? :configure :input :bind :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
                    (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
                    (or (not (contains? source :return-type)) (keyword? return-type)
                        (map? return-type) (vector? return-type))
+                   (or (not (contains? source :return-type-wide?))
+                       (and (some? return-type) (boolean? (:return-type-wide? source))))
                    (map? input) (every? simple-keyword? (keys input))
                    (or (not (contains? source :expects-effects)) (and (set? expects-effects) (every? simple-keyword? expects-effects)))
                    (or (not (contains? source :lambda-params)) (and (vector? lambda-params) (every? simple-keyword? lambda-params)))
@@ -407,7 +423,7 @@
           visible (update source :input #(apply dissoc % (concat implicit (keys private))))
           projected (projected-records dependencies id (update visible :input #(apply dissoc % (keys (:alias-sources source)))) inherited)
           reserved (into (set (concat (:alias-order source) (keys (:alias-sources source)))) (map (comp keyword :name)) projected)
-          routes (get-in dependencies [::candidates id])
+          routes (shared/inherited-routes dependencies base inherited source (get-in dependencies [::candidates id]))
           candidates (remove (comp reserved peek key) routes)
           explicit (forwarded-fields dependencies inherited source routes)
           shared-labels (keep (fn [[label spec]] (when (:shared spec) label)) (:alias-sources source))
@@ -432,6 +448,7 @@
           shared-slots (shared/ordered-slots source projected shared-fields)
           members (into inherited-members (shared/members input-id start shared-slots))
           members (into members (capture/lexical-members input-id (+ start (count shared-slots)) private))
+          members (member-defaults input (into aliases projected) shared-fields members)
           inherited-record (inherited-input owner (get-in dependencies [:fns base-input :constraint]) members)
           record (alias-domains inherited-record members aliases source names module-ns)
           callable (assoc owner :input-type-fn-id (:id record))

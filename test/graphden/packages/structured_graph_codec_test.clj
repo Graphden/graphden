@@ -931,6 +931,30 @@
     (is (= "List or set to sort." (:description (read-field :text))))))
 
 
+(deftest new-memberships-keep-defaults-separate-from-shared-slots
+  (let [[one two three] (repeatedly 3 random-uuid)
+        inherited {:slot-id three :input-default {:value "parent"}}
+        members [{:slot-id one} {:slot-id two} inherited]
+        apply-defaults #(#'installed-module/member-defaults % [{:id one :name "local"}] {:shared two} members)]
+    (is (= members (apply-defaults {:local {} :shared {}})))
+    (is (= [{:slot-id one :input-default {:value false}} {:slot-id two :input-default {:value nil}} inherited]
+           (apply-defaults {:local {:default false} :shared {:default nil}})))))
+
+
+(deftest inherited-forwarding-requires-the-actual-parent-writer
+  (let [[parent slot target] (repeatedly 3 random-uuid)
+        writer (ids/binding-id parent slot)
+        row {:id writer :fn-id parent :scope-path [] :target-path [slot] :expression-kind "ref" :ref-fn-id target}
+        path [:test :request]
+        resolve-path #(shared/inherited-routes {:bindings {writer %1}} parent {:fields [{:name :test :id slot}]}
+                                               {:alias-sources {:request {:path path :shared true}} :bind %2} {})]
+    (is (= {path target} (resolve-path row {})))
+    (is (= {} (resolve-path row {:test [:value nil]})))
+    (doseq [changed [(assoc row :fn-id target) (assoc row :id target) (assoc row :expression-kind "value")
+                     (assoc row :scope-path [writer]) (assoc row :target-path [target])]]
+      (is (= {} (resolve-path changed {}))))))
+
+
 (deftest shared-order-covers-projected-and-borrowed-fields-once
   (let [slot-a (random-uuid)
         slot-b (random-uuid)
@@ -966,6 +990,8 @@
                                                   {:namespace-id module-id :namespace module-path :sha256 (ids/digest-hex "SHA-256" text)})))
         records (:records (parse module))
         rows (into {} (map (juxt :id identity)) records)]
+    (is (thrown? clojure.lang.ExceptionInfo (parse (assoc-in module [:fns 0 :return-type-wide?] true))))
+    (is (thrown? clojure.lang.ExceptionInfo (parse (update-in module [:fns 0] assoc :return-type :text :return-type-wide? :yes))))
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
     (testing "a public alias retains a separately typed physical source on a checked path"

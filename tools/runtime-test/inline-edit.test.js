@@ -88,6 +88,27 @@ function boot(files) {
       'editing clears the previous submission error and live alert text');
   }
 
+  console.log(' choosing a boolean with Enter does not submit the edit');
+  {
+    const t = boot(EDIT);
+    const anchor = t.doc.createElement('button');
+    anchor.getBoundingClientRect = () => ({bottom: 10, left: 10});
+    let saves = 0;
+    t.ctx.openInlineEditPopover({
+      anchorEl: anchor,
+      makeControl: root => root.appendChild(t.doc.createElement('select')),
+      doSave: async () => { saves++; return true; },
+    });
+    const pop = t.doc.querySelector('.arg-value-edit-popover');
+    const enter = new t.ctx.Event('keydown', {bubbles: true, cancelable: true});
+    enter.key = 'Enter';
+    pop.querySelector('select').dispatchEvent(enter);
+    assert(!enter.defaultPrevented && saves === 0, 'Enter stays with the native selector');
+    pop.querySelectorAll('.arg-value-edit-btn')[1].click();
+    await flush();
+    assert(saves === 1, 'Save submits the selection once');
+  }
+
   console.log(' closing the popover destroys its CodeMirror views');
   {
     const t = boot(EDIT);

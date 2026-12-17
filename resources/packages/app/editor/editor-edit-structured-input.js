@@ -18,9 +18,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const taggedOnly = nonNullTypes.length > 0 && nonNullTypes.every(member =>
     member === 'uuid' || (Array.isArray(member) && member[0] === 'set'));
   const tagged = field.editValueFormat === 'tagged';
-  const valueKind = !rename && (structuredRunValueKind(type) === 'text' || nullableText) ? 'text' : 'any';
+  const kind = rename || nullableText ? 'text' : structuredRunValueKind(type);
+  const valueKind = kind === 'json' ? 'any' : kind;
   const compound = !rename && !scalarModes?.length && !nullableText
-    && (tagged || taggedOnly || expectedType === 'any' || (valueKind !== 'text' && expectedType && typeof expectedType === 'object'));
+    && valueKind === 'any' && (tagged || taggedOnly || expectedType === 'any' || (expectedType && typeof expectedType === 'object'));
   const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
   const {text = valueKind === 'text' ? field.editValue ?? '' : JSON.stringify(field.editValue, null, compound ? 2 : 0) ?? '',
     nullValue = storedNull, format = tagged || (taggedOnly && !storedNull) ? 'tagged' : ''} = draft;
@@ -58,13 +59,17 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         host.appendChild(prompt);
         return null;
       }
-      const multiline = !ref && (compound || valueKind === 'text');
-      const control = document.createElement(multiline ? 'textarea' : 'input');
+      const multiline = !rename && !ref && (compound || valueKind === 'text');
+      const typed = !ref && !scalarModes?.length && ['int', 'number', 'bool'].includes(valueKind);
+      const control = document.createElement(typed && valueKind === 'bool' ? 'select' : multiline ? 'textarea' : 'input');
       if (multiline) {
         control.rows = compound ? 6 : 2;
         control.addEventListener('keydown', event => {
           if (event.key === 'Enter' && event.shiftKey) event.stopImmediatePropagation();
         });
+      } else if (typed) {
+        configureStructuredValue(control, valueKind);
+        if (valueKind === 'bool') modeButtons.push(control);
       } else {
         control.type = 'text';
       }
@@ -174,7 +179,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
         command.value = null;
       } else if (control) {
         if (valueKind !== 'text' && !control.value.trim()) return {ok: false, error: 'Enter a value.'};
-        const {value, error} = readFieldValue(control, compound ? 'json' : valueKind);
+        const {value, error} = readStructuredValue(control, compound ? 'json' : valueKind);
         if (error) return {ok: false, error};
         command.value = value;
         if (formatControl?.value === 'tagged') command['value-format'] = 'tagged';

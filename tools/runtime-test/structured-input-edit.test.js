@@ -14,7 +14,10 @@ async function run() {
   let picker;
   let popover;
   let previewError = false;
-  const element = () => ({
+  const element = tag => ({
+    tag,
+    children: [],
+    appendChild(child) { this.children.push(child); },
     setAttribute() {},
     addEventListener(event, callback) {
       if (event === 'click') buttons.set(this.textContent, callback);
@@ -23,7 +26,6 @@ async function run() {
   const ctx = vm.createContext({
     API: {api_structured_input_preview: '/preview', api_structured_input_apply: '/apply'},
     dereferenceType: type => type,
-    structuredRunValueKind: type => type,
     document: {createElement: element},
     closeInlineEdit() {},
     openFnPicker: config => { picker = config; },
@@ -37,6 +39,9 @@ async function run() {
       return {ok: true, json: async () => ({ok: true, 'expected-state': 'preview', 'expected-version': 'version'})};
     },
   });
+  for (const asset of ['web/runtime/graphden-forms.js', 'app/editor/editor-execute-inputs.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../resources/packages', asset), 'utf8'), ctx);
+  }
   vm.runInContext(source, ctx);
   const target = {fnId: 'owner', isCurrent: () => true};
   const field = {path: ['profile', 'name'], type: 'text', bindingId: 'binding', versionId: 'version',
@@ -74,12 +79,45 @@ async function run() {
   await popover.doSave(control, {isConnected: true});
   assert.equal(ctx.gdInputWritePending(), false);
   assert.deepEqual(requests, [['/preview', bind], ['/apply', {...bind, 'expected-state': 'preview'}]]);
+  requests.length = 0;
+  const dialog = {isConnected: true};
+  const editValue = (type, editValue) => {
+    ctx.openStructuredInputPopover({}, target, 'edit', {...field, type, editValue, editRef: null});
+    return popover.makeControl(host);
+  };
+  const flag = editValue('bool', false);
+  assert.equal(flag.tag, 'select');
+  assert.equal(flag.value, 'false');
+  assert.deepEqual(flag.children.map(option => option.value), ['', 'true', 'false']);
+  flag.value = '';
+  assert.equal((await popover.doSave(flag, dialog)).ok, false);
+  assert.equal(requests.length, 0);
+  flag.value = 'false';
+  await popover.doSave(flag, dialog);
+  assert.equal(requests[0][1].value, false);
+  assert.equal(requests[1][1].value, false);
+  assert.equal(flag.disabled, false);
+  requests.length = 0;
+
+  const integer = editValue('int', 0);
+  assert.equal(integer.type, 'number');
+  assert.equal(integer.step, '1');
+  for (const raw of ['9007199254740993', '0.5', '1e500']) {
+    integer.value = raw;
+    assert.equal((await popover.doSave(integer, dialog)).ok, false);
+  }
+  assert.equal(requests.length, 0);
+  integer.value = '0';
+  await popover.doSave(integer, dialog);
+  assert.equal(requests[1][1].value, 0);
+  assert.match(ctx.readStructuredValue({value: '{"profile":[1e500]}'}, 'json').error, /finite/);
+  assert.equal(ctx.readStructuredValue({value: '1.75'}, 'number').value, 1.75);
   const send = ctx.authFetch;
   ctx.authFetch = (url, options) => {
     if (url === '/apply') throw new Error('Write interrupted');
     return send(url, options);
   };
-  await assert.rejects(() => popover.doSave(control, {isConnected: true}), /Write interrupted/);
+  await assert.rejects(() => popover.doSave(integer, dialog), /Write interrupted/);
   assert.equal(ctx.gdInputWritePending(), false);
 }
 

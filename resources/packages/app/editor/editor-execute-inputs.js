@@ -12,6 +12,47 @@ function structuredRunValueKind(type) {
   return 'json';
 }
 
+function configureStructuredValue(control, kind) {
+  if (kind === 'int' || kind === 'number') {
+    control.type = 'number';
+    control.step = kind === 'int' ? '1' : 'any';
+  } else if (kind === 'bool') {
+    for (const [value, text] of [['', 'Choose a value'], ['true', 'True'], ['false', 'False']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      control.appendChild(option);
+    }
+  }
+}
+
+// Bind, Edit and Run must agree before the value is serialized for Preview.
+// In particular JSON.stringify would silently turn an infinite number into null.
+function readStructuredValue(control, kind) {
+  if (control.validity?.badInput) return {error: 'Enter a number.'};
+  if (kind === 'bool') {
+    if (!['true', 'false'].includes(control.value)) return {error: 'Choose a value.'};
+    return {value: control.value === 'true'};
+  }
+  if (kind === 'text') return {value: control.value};
+  if (kind === 'json' && !control.value.trim()) return {error: 'Enter a JSON value.'};
+  const result = readFieldValue(control, kind === 'int' ? 'number' : kind);
+  if (result.error) return result;
+  if (kind === 'int' && !Number.isSafeInteger(result.value)) return {error: 'Enter an integer within the supported range.'};
+  if (kind === 'number' && !Number.isFinite(result.value)) return {error: 'Enter a finite number.'};
+  if (kind === 'json' || kind === 'any') {
+    const pending = [result.value];
+    while (pending.length) {
+      const current = pending.pop();
+      if (typeof current === 'number' && !Number.isFinite(current)) return {error: 'Enter a finite number.'};
+      if (current && typeof current === 'object') {
+        for (const item of Object.values(current)) pending.push(item);
+      }
+    }
+  }
+  return result;
+}
+
 function structuredRunMapFormat(host, label, path) {
   const format = document.createElement('select');
   format.className = 'arg-value-edit-input';
@@ -37,19 +78,10 @@ function structuredRunLeaf(field, host, path) {
   name.textContent = field.name + (field.required === false ? ' (optional)' : '');
   control.className = 'arg-value-edit-input';
   if (field['required-now?']) control.setAttribute('aria-required', 'true');
-  if (kind === 'int' || kind === 'number') {
-    control.type = 'number';
-    control.step = kind === 'int' ? '1' : 'any';
-  } else if (kind === 'json') {
+  configureStructuredValue(control, kind);
+  if (kind === 'json') {
     control.rows = 2;
     control.placeholder = 'JSON';
-  } else if (kind === 'bool') {
-    for (const [value, text] of [['', 'Choose a value'], ['true', 'True'], ['false', 'False']]) {
-      const option = document.createElement('option');
-      option.value = value;
-      option.textContent = text;
-      control.appendChild(option);
-    }
   }
   label.appendChild(name);
   label.appendChild(control);
@@ -129,14 +161,8 @@ function structuredRunLeaf(field, host, path) {
       control.removeAttribute('aria-invalid');
       include?.removeAttribute('aria-invalid');
       if (!supplied()) return required ? fail('Enter a value.', include) : {};
-      if (control.validity?.badInput) return fail('Enter a number.');
-      if (kind === 'bool') return {value: control.value === 'true'};
-      if (kind === 'text') return {value: control.value};
-      const {value, error} = readFieldValue(control, kind === 'int' ? 'number' : kind);
+      const {value, error} = readStructuredValue(control, kind);
       if (error) return fail(error);
-      if (kind === 'int' && !Number.isSafeInteger(value)) return fail('Enter an integer within the supported range.');
-      if (kind === 'number' && !Number.isFinite(value)) return fail('Enter a finite number.');
-      if (kind === 'json' && control.value.trim() === '') return fail('Enter a JSON value.');
       if (format?.value === 'tagged' && !isTaggedRunMap(value)) return fail('Enter a tagged map or nil.');
       if (format?.value === 'json' && value !== null && (typeof value !== 'object' || Array.isArray(value))) {
         return fail('Enter a JSON object or null.');

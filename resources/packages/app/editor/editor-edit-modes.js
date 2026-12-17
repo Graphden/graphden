@@ -219,7 +219,8 @@ function openInlineEditPopover(opts) {
     }
   }, 0);
 
-  if (control) {
+  // A native select owns Enter while opening or confirming a choice.
+  if (control && control.tagName !== 'SELECT') {
     control.addEventListener('keydown', (e) => {
       if (e.key === 'Enter')  { e.preventDefault(); doSave(); }
     });

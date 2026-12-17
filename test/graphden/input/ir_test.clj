@@ -1523,6 +1523,12 @@
       (is (nil? (materialized-record/proof {:scopes consumer}
                                            (assoc inferred (address tail) {:op :supplied :type [:list domain]})
                                            natives wider-obligation))))
+    (let [untyped (assoc-in lowered [invocation :type] :any)
+          consumer (assoc-in nodes [[] :bindings invocation :expected-type] :any)
+          verify #(#'ir/zipmap-record-read-type {:scopes %} untyped natives invocation expected)]
+      (is (= expected (verify consumer)))
+      (is (nil? (verify (assoc-in consumer [[] :bindings invocation :reference :actual-type] :any))))
+      (is (nil? (verify (assoc-in consumer [[writer] :signature :return] :any)))))
     (is (= expected (#'ir/zipmap-record-read-type {:scopes nodes} lowered natives invocation expected)))
     (is (= expected (deferred projected)))
     (is (nil? (deferred (assoc-in projected [relay :nil-when-absent?] true))))

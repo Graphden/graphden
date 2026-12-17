@@ -38,7 +38,7 @@
    validates the assembled record, including when a source slot declares Any. Avoid walking
    deferred sequences or JSON."
   [analysis expressions scopes address expected]
-  (when-not (types/type-any? #(or (types/list-type? %) (#{:sequence :jsonb} %)) expected)
+  (when-not (types/type-any? #(or (and (types/list-type? %) (not= [:list :any] %)) (#{:sequence :jsonb} %)) expected)
     (loop [address address]
       (when-let [producer (domain/value-scope analysis expressions address)]
         (let [[scope] address

@@ -138,3 +138,22 @@
     (is (not (recognized? (assoc-in projected [:scopes identity-scope :root-entry :effects] #{:network}))))
     (is (not (recognized? (assoc-in projected [:analysis :scopes [edge] :bindings value :reference :actual-type]
                                     expected))))))
+
+
+(deftest shallow-list-writes-do-not-realize-elements
+  (let [{:keys [analysis expressions scopes address producer]} (fixture :assoc)
+        contract {:body [:list :any]}
+        check (fn [t]
+                (#'ir/read-validator
+                 (-> analysis
+                     (assoc-in [:scopes [] :declared-contract] {:fields [{:id (first (second address)) :type :any}]})
+                     (assoc-in [:scopes [] :bindings address :reference :actual-type] t)
+                     (assoc-in [:scopes [] :bindings address :expected-type] :any)
+                     (assoc-in [:scopes (second producer) :signature :return] t))
+                 (assoc-in expressions [address :type] :any) scopes {}
+                 {:address address :kind :value-type :trigger :field-read :expected-type t}))
+        value {:body (lazy-seq (throw (ex-info "Unexpected traversal" {})))}]
+    (is (= contract (check contract)))
+    (is (identical? value (validator/validate! contract value)))
+    (is (thrown? clojure.lang.ExceptionInfo (validator/validate! contract {:body 0})))
+    (is (thrown? clojure.lang.ExceptionInfo (check {:body [:list :int]})))))

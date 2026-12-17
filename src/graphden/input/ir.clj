@@ -1436,12 +1436,17 @@
    projection. Unconstrained values and integer counts need no traversal."
   [analysis expressions scopes address expected]
   (when (and (validatable-record? expected)
-             (every? #(or (= :any %) (= [:refine :int [:>= 0]] %) (validator/shallow-type? %)) (vals expected)))
+             (every? #(or (#{:any :jsonb} %) (= [:refine :int [:>= 0]] %) (validator/shallow-type? %)) (vals expected)))
     (let [source (if (= :invoke (get-in expressions [address :op]))
                    address
                    (checked-projection-source analysis expressions address expected #{}))]
       (when-let [producer (and source (list-domain/value-scope analysis expressions source))]
-        (when (and (= expected (get-in expressions [source :type]))
+        (when (and (or (= expected (get-in expressions [source :type]))
+                       (and (= source address) (= :any (get-in expressions [source :type])
+                                                  (get-in analysis [:scopes (second (first source)) :bindings source :expected-type]))
+                            (= expected
+                               (get-in analysis [:scopes (second (first source)) :bindings source :reference :actual-type])
+                               (get-in analysis [:scopes (second producer) :signature :return]))))
                    (zipmap/closed-record-result? analysis expressions scopes producer expected))
           expected)))))
 
@@ -1680,7 +1685,10 @@
                       (when (empty? additional-types)
                         (lookup-abi/projected-dictionary-result analysis expressions scopes address expected-type))
                       (when (empty? additional-types)
-                        (or (invoked-materialized-record-type analysis expressions scopes address expected-type)
+                        (or (when (and (= :invoke op) (validatable-record? expected-type)
+                                       (record-write/materialized? analysis expressions scopes address expected-type))
+                              expected-type)
+                            (invoked-materialized-record-type analysis expressions scopes address expected-type)
                             (mapped-records/selected-record-check analysis expressions scopes address expected-type)
                             (sorted-distinct-input-type analysis expressions scopes address expected-type)
                             (list-domain/realized-vector-input-type analysis expressions scopes address expected-type)

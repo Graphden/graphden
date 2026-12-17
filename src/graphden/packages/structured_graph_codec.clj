@@ -346,21 +346,42 @@
   (into {} (map (fn [[k id]] [id k])) (ids/primitive-fn-ids)))
 
 
+(defn- inline-record-type
+  "The anonymous ID covers the original spelling, including short names
+   and erased list syntax. Only accept a shape that recreates that ID."
+  [{:keys [id anonymous-hash constraint]} fields leaf]
+  (let [receipts (into {} (map (juxt :field-id :type)) (field-receipt/entries constraint))
+        qualified (into {} (map (fn [{:keys [id name type-id]}] [name (or (receipts id) (leaf type-id))])) fields)
+        short-name #(if (qualified-keyword? %) (keyword (name %)) %)
+        expand #(if (= :sequence %) [:list :any] %)
+        names (filter qualified-keyword? (vals qualified))
+        local (when (= (count (set names)) (count (set (map short-name names)))) (update-vals qualified short-name))]
+    (when-not (= id (ids/anonymous-fn-id anonymous-hash)) (reject! :unsupported-export-reference))
+    (or (some (fn [shape]
+                (when (and (format/configuration-type? shape) (= id (records/resolve-type-ref shape {})))
+                  shape))
+              (mapcat #(vector % (update-vals % expand)) (remove nil? [qualified local])))
+        (reject! :unsupported-export-reference))))
+
+
 (defn- physical-type
   "Recover the shape of an anonymous stored list or record. Keep the
    nominal identity of each leaf and never erase optional field semantics."
   [{:keys [members] :as ctx} {:keys [id element-fn-id] :as row}]
   (let [leaf #(or (primitive-names %) (qualified-name ctx %))
         fields (:fields (descriptor/resolve-descriptor ctx id))]
-    (when (or (:anonymous-hash row) (:constraint row) (:base-fn-id row)
+    (when (or (and (:constraint row) (not (and (:anonymous-hash row) (field-receipt/receipt? (:constraint row)))))
+              (:base-fn-id row)
               (:return-type-fn-id row) (seq (:parent-ids row)))
       (reject! :unsupported-export-reference))
     (cond
-      (and element-fn-id (empty? (members id))) [:list (leaf element-fn-id)]
+      (and element-fn-id (nil? (:anonymous-hash row)) (empty? (members id))) [:list (leaf element-fn-id)]
       (and (nil? element-fn-id) (seq fields)
            (= (count fields) (count (members id)) (count (set (map :name fields))))
            (every? #(and (:required %) (not (contains? % :default))) fields))
-      (into {} (map (fn [{:keys [name type-id]}] [name (leaf type-id)])) fields)
+      (if (:anonymous-hash row)
+        (inline-record-type row fields leaf)
+        (into {} (map (fn [{:keys [name type-id]}] [name (leaf type-id)])) fields))
       :else (reject! :unsupported-export-reference))))
 
 
@@ -417,12 +438,12 @@
 (defn- projection-pin?
   "A local projection may preserve the original target annotation while
    exposing a more specific alias. Never infer a third type from the value."
-  [{:keys [contract fields]} source target id]
+  [{:keys [contract fields] :as ctx} source target id]
   (and (= 1 (count source) (count target))
-       (some (fn [path]
-               (= id (:type-id (descriptor/node-at contract path))
+       (some (fn [[input path]]
+               (= id (:type-id (descriptor/node-at input path))
                   (get-in fields [(first path) :type-fn-id])))
-             [source target])))
+             [[(or (::projection-root ctx) contract) source] [contract target]])))
 
 
 (defn- stored-domain
@@ -493,9 +514,10 @@
                                     {:kind :projection})
                      nil)
         projection? (= :projection (:kind expression))
-        pin (when (and type-override-fn-id (or (nil? expression-kind) (= "ref" expression-kind)))
+        pin (when (and type-override-fn-id (or (nil? expression-kind) (= "ref" expression-kind)
+                                               (and projection? (= [] projection-scope-path))))
               (let [input (call-contract ctx field-owner target-path)]
-                (cond-> (get (binding-types (assoc ctx :contract input) [row]) [(peek path)])
+                (cond-> (get (binding-types (assoc ctx :contract input ::projection-root contract) [row]) [(peek path)])
                   (and (nil? expression-kind) (string? (:description row))) (assoc :description (:description row)))))]
     (when-not (and (or expression (and pin (nil? expression-kind) (nil? projection-path)))
                    (not= (:address donor) (:address target)))
@@ -504,7 +526,31 @@
             expression (assoc :expression expression)
             projection? (assoc :source-names (or (:public-path donor) (field-path contract projection-path)))
             donor (assoc :installed-donor donor)
+            (and projection? pin) (assoc :lexical-rename true)
             pin (assoc :configuration (select-keys pin [:type :description]) :pin pin))]))
+
+
+(defn- continuation-item?
+  "A reference through an appended list crosses the previous builder's
+   tail. Recover the whole constructor chain before accepting the item."
+  [{:keys [bindings fns] :as ctx}
+   {:keys [binding-id target-fn-id origin-fn-id from] label :name}]
+  (let [[[_ prefix] slot] from
+        prior (bindings (peek prefix))
+        scope (:scope-path prior)
+        origin (receipt/parsed-origin ctx (:constraint (fns origin-fn-id)))
+        index (when (re-matches #"item-[0-9]+" (name label)) (parse-long (subs (name label) 5)))]
+    (when (and origin (seq scope) index
+               (< (count scope) (count prefix))
+               (= scope (subvec prefix (- (count prefix) (count scope) 1) (dec (count prefix))))
+               (= origin-fn-id (:builder-id origin) (:ref-fn-id prior))
+               (= slot [(ids/slot-id origin-fn-id label)])
+               (= binding-id (ids/binding-list-item-id (:id prior) index))
+               (true? (get (:required origin) index)))
+      (let [owner (:fn-id prior)
+            usage (list-use (assoc ctx :owner owner :contract (descriptor/resolve-contract ctx owner)) prior origin)]
+        (boolean (some #(and (= binding-id (:id %)) (= target-fn-id (:ref-fn-id %))
+                             (= slot (:target-path %)) (= origin-fn-id (:fn-id %))) (:records usage)))))))
 
 
 (defn- context-for
@@ -515,7 +561,7 @@
         domains? (field-receipt/binding-domains? constraint)
         ;; Reusing one field at different calls must not collapse their
         ;; identities before the module parser checks for duplicate records.
-        owned (by-owner owner)
+        owned (remove :public-name (by-owner owner))
         origins (into {} (map (fn [{:keys [id scope-path target-path] :as binding}]
                                 (when-not (= binding (some-> (bindings id) rows/normalize))
                                   (reject! :export-binding-drift))
@@ -538,8 +584,8 @@
      ;; A synthetic list owner has no named identity and always requires
      ;; its constructor receipt and positional item proof instead.
      ::scoped/installed-edge? (fn [{:keys [from binding-id origin-fn-id] :as edge}]
-                                (qualified-name ctx origin-fn-id)
-                                (= edge (peek (reference-chain ctx (conj (second (first from)) binding-id)))))
+                                (and (= edge (peek (reference-chain ctx (conj (second (first from)) binding-id))))
+                                     (or (continuation-item? ctx edge) (some? (qualified-name ctx origin-fn-id)))))
      ::scoped/snapshot-id snapshot-id
      ::scoped/installed-contract (fn [snapshot child path]
                                    (when-not (= snapshot snapshot-id) (reject! :export-binding-drift))
@@ -709,6 +755,11 @@
         uses (context/call-with-types frozen #(list-uses ctx owned))
         operands (into #{} (comp (mapcat :records) (filter #(= :input-binding (:kind %))) (map :id)) (vals uses))
         {local true scoped false} (group-by #(empty? (:scope-path %)) (remove (comp operands :id) owned))
+        labels (into {} (keep (fn [{:keys [public-name target-path] :as row}]
+                                (when public-name
+                                  (when-not (= 1 (count target-path)) (reject! :invalid-public-labels))
+                                  [(first (field-path contract target-path)) row]))) local)
+        local (remove :public-name local)
         routes (into {} (map (partial scoped-route ctx)) scoped)
         refs (into {} (map (fn [id] [id (qualified-name ctx id)])) (keep :ref-fn-id (concat local scoped)))
         refs (into refs (mapcat :refs) (vals uses))
@@ -726,11 +777,12 @@
         aliases (mapv #(keyword (get-in frozen [:fields (:slot-id %) :name]))
                       (sort-by :position (get-in frozen [:members owner])))
         definition (cond-> (assoc (declaration declaration-ctx uses) :bind (scoped/emit-bindings bind (into {} (filter (comp :expression val)) routes) refs))
+                     (seq labels) (assoc :public-names (update-vals labels (comp keyword :public-name)))
                      (seq sources) (assoc :alias-sources sources)
                      (next aliases) (assoc :alias-order aliases)
                      callback (assoc :callback-input callback)
                      (seq policies) (assoc :configure (update-vals policies #(select-keys % [:type :description :default]))))
-        surface [:input :bind :configure :alias-order :alias-sources :callback-input]
+        surface [:input :bind :configure :alias-order :alias-sources :callback-input :public-names]
         parsed (if source
                  (do
                    (when-not (migration/same-edn? (select-keys definition surface) (select-keys source surface))
@@ -740,6 +792,7 @@
         options (assoc (context-for ctx uses routes refs) :resolve-config-type types :field-annotations annotations
                        :type-name->id (into {} (mapcat ::domain-names) (vals pins))
                        :origin-ledger {:installed-defaults defaults}
+                       ::module/public-origins labels
                        :binding-descriptions descriptions :callback-input callback :alias-order aliases :alias-sources sources)
         options (callable-context options ctx pins local)
         records (verify-module! parsed options uses owned)]

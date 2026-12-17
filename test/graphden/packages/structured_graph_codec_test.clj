@@ -238,6 +238,9 @@
         installed (catalog data)
         bodies [body (codec/checked-body resolved paths source)]]
     (is (= [:project [:prefix]] (get-in body [:bind [:value :value]])))
+    (let [pinned #(codec/checked-body (assoc-in resolved [:bindings (:id route) :type-override-fn-id] (ids/primitive-fn-id %)) paths consumer)]
+      (is (= {:type :text} (get-in (pinned :text) [:configure [:value :value]])))
+      (is (thrown? clojure.lang.ExceptionInfo (pinned :bool))))
     (is (true? (codec/verify-stock! installed resolved paths bodies)))
     (testing "a stored reference edge may have a JSONB string UUID path"
       (is (true? (codec/verify-stock! installed (assoc-in resolved [:bindings link :target-path] [(str field)])
@@ -260,6 +263,33 @@
           (codec/verify-stock! (catalog data) snapshot paths (update-in bodies [0 :input :value] dissoc :default))))
     (is (thrown? clojure.lang.ExceptionInfo
           (codec/checked-body (frozen (assoc-in data [:fn-slot 0 :input-default :value] true)) paths source)))))
+
+
+(deftest appended-list-reference-requires-the-actual-tail-and-position
+  (let [child (ids/fn-id module-path :child)
+        fragment (fn [id item]
+                   (merge (builder/origin id field)
+                          (builder/parse-fragment (ids/binding-id id field)
+                                                  [:list-builder {:tail :append-only :items [item]}] {:root root})
+                          {:resolved-identity? true}))
+        fragments [(fragment source [:value "first"]) (fragment consumer [:ref :root])]
+        list-type {:type [:list :any] :type-id (ids/primitive-fn-id :sequence)}
+        records (lists/materialize-chain fragments list-type {})
+        item (ids/binding-list-item-id link 0)
+        route {:id (random-uuid) :fn-id child :scope-path [source-binding link item] :target-path [field]
+               :expression-kind "value" :value-present true :value []}
+        data (-> (graph)
+                 (assoc-in [:fn 2 :parent-ids] [source])
+                 (assoc-in [:slot 0 :type-fn-id] (:type-id list-type))
+                 (update :fn conj (assoc (get-in (graph) [:fn 2]) :id child :name "child" :parent-ids [consumer]))
+                 (assoc :input-binding [route]))
+        snapshot (frozen (reduce (fn [g row] (update g (:kind row) conj (dissoc row :kind))) data records))
+        body #(codec/checked-body % paths child)]
+    (is (= [:value []] (get-in (body snapshot) [:bind [:value :tail :item-0 :value]])))
+    (doseq [changed [(assoc-in snapshot [:bindings link :scope-path] [])
+                     (assoc-in snapshot [:bindings item :id] (random-uuid))
+                     (assoc-in snapshot [:fns (:builder-id (second fragments)) :constraint] nil)]]
+      (is (thrown? clojure.lang.ExceptionInfo (body changed))))))
 
 
 (deftest inherited-list-reference-keeps-its-physical-item-id
@@ -606,6 +636,17 @@
                        (update :fn-slot conj (member id prefix 0)))]
         (is (= [:list :text] (configured (update typed :fn conj {:id id :parent-ids [] :element-fn-id text}))))
         (is (= {:prefix :text} (configured record)))
+        (let [shape {:prefix [:list :any]}
+              digest (ids/shape-hash shape)
+              key-id (ids/anonymous-fn-id digest)
+              data (-> base
+                       (update :input-binding conj (assoc policy :type-override-fn-id key-id))
+                       (update :fn conj {:id key-id :parent-ids [] :anonymous-hash digest})
+                       (update :slot conj {:id (ids/slot-id key-id :prefix) :name "prefix"
+                                           :type-fn-id (ids/primitive-fn-id :sequence) :required true})
+                       (update :fn-slot conj (member key-id (ids/slot-id key-id :prefix) 0)))]
+          (is (= shape (configured data)))
+          (is (thrown? clojure.lang.ExceptionInfo (configured (update data :fn #(conj (pop %) (assoc (peek %) :anonymous-hash "changed")))))))
         (is (thrown? clojure.lang.ExceptionInfo (configured (update record :slot #(mapv (fn [s] (assoc s :required false)) %))))))
       (is (thrown? clojure.lang.ExceptionInfo (body (assoc policy :terminal true)))))
     (is (= [:value ""] (get-in (body literal) [:bind path])))
@@ -673,6 +714,20 @@
       (is (true? (verify (body policy))))
       (is (thrown? clojure.lang.ExceptionInfo (verify (dissoc (body policy) :configure)))))
     (is (thrown? clojure.lang.ExceptionInfo (body (assoc typed :terminal true))))))
+
+
+(deftest public-label-and-writer-share-an-address-with-distinct-identities
+  (let [label {:id (random-uuid) :fn-id consumer :scope-path [] :target-path [field]
+               :public-name "display" :value-present false}
+        snapshot (frozen (update (graph) :input-binding conj label))
+        body (codec/checked-body snapshot paths consumer)
+        read-body (codec/installed-body-reader snapshot paths)
+        records (:records (read-body consumer body))]
+    (is (= {:value :display} (:public-names body)))
+    (is (= #{link (:id label)} (set (map :id records))))
+    (doseq [changed [(dissoc body :public-names) (assoc body :public-names {:value :other})
+                     (assoc body :public-names {:other :display})]]
+      (is (thrown? clojure.lang.ExceptionInfo (read-body consumer changed))))))
 
 
 (deftest unnamed-helpers-require-one-owning-namespace

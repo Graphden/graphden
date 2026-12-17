@@ -1308,6 +1308,9 @@
     (is (str/includes? target ";; module comment\r\n"))
     (is (str/includes? target ";; inside\r\n"))
     (is (= [:input :self] (get-in (edn/read-string target) [:fns 0 :lambda-params])))
+    (let [before (str/replace source ":name :a" ":name :a :lambda-params []")
+          revised (:target-text (cst/preview-installed-module before entries))]
+      (is (str/includes? revised ":lambda-params [:input :self]")))
     (is (= :lambda-parameter-drift
            (reason #(cst/preview-installed-module (str/replace source ":name :a" ":name :a :lambda-params [:other]") entries))))
     (is (= (get-in entries [0 :proposed :callback-input]) (get-in (edn/read-string target) [:fns 0 :callback-input])))

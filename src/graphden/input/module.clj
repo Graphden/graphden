@@ -355,6 +355,26 @@
         (when (map? (:bind source)) (:bind source))))
 
 
+(defn- public-labels
+  "Renaming a port leaves occupancy unchanged. A label and its writer
+   may use the same address but must remain separate stored rows."
+  [{:keys [fn-id contract scope] :as ctx} source]
+  (let [origins (::public-origins ctx)
+        labels (:public-names source)]
+    (when (or (seq origins) (contains? source :public-names))
+      (when-not (and (map? labels) (seq labels) (= (set (keys labels)) (set (keys origins)))
+                     (= (count labels) (count (set (vals labels)))))
+        (reject! :invalid-public-labels))
+      (mapv (fn [[label public]]
+              (let [{:keys [id public-name]} (origins label)
+                    target (:path (input/resolve-address contract scope [label]))]
+                (when-not (and (simple-keyword? label) (simple-keyword? public) (= public-name (name public)))
+                  (reject! :invalid-public-labels))
+                (rows/normalize {:kind :input-binding :id id :fn-id fn-id :target-path target
+                                 :scope-path [] :public-name public-name :value-present false})))
+            (sort-by key labels)))))
+
+
 (defn- parse-definition
   [source module-namespace {:keys [context-for] :as options}]
   (let [definition (assoc source :namespace module-namespace)
@@ -390,7 +410,7 @@
                                            first :constraint))]
         (cond-> (assoc common :input-type-id (:input-type-id ctx) :contract (:contract ctx)
                        :expression expression :binding-state (scoped/binding-state state routes)
-                       :bindings bindings
+                       :bindings (into bindings (public-labels ctx source))
                        :configurations configs :scoped-inputs routes
                        :inline-definitions inlines :list-builders builders)
           (seq domains) (assoc :binding-domains domains))))))

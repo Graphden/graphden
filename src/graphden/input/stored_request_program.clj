@@ -109,7 +109,7 @@
 
 
 (defn- prepare-extractor
-  [{:keys [fns fields members bindings] :as ctx} {:keys [carrier arg profiles covered]} trusted compile-stored]
+  [{:keys [fns fields members bindings]} {:keys [carrier arg profiles covered]} trusted compile-stored]
   (let [[prefix {:keys [rows]}] (first (sort-by key profiles))
         descriptors (set (map #(get-in fns [% :input-type-fn-id]) [extractor extractor-parent]))
         request-slots (into #{} (comp (mapcat members) (map :slot-id) (filter #(= "request" (:name (fields %))))) descriptors)

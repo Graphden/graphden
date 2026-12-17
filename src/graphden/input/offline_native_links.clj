@@ -4,7 +4,6 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.executor.registry.core :as registry]
-    [graphden.input.migration :as migration]
     [graphden.input.offline-revisions :as revisions]
     [graphden.input.source-context :as source]
     [graphden.input.source-env-routes :as routes]

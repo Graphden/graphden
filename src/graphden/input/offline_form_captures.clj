@@ -779,7 +779,7 @@
 
 
 (defn- replay-encoder-aliases
-  [source plan {:keys [graph latest] :as history} trusted]
+  [source plan {:keys [graph] :as history} trusted]
   (if-not graph
     plan
     (let [target (ordinary/index-target source plan)

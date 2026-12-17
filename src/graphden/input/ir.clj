@@ -3237,7 +3237,7 @@
   [parameter-owners expressions [root _ :as scope] captures]
   (let [leaves (into {}
                      (keep (fn [{:keys [target]}]
-                             (let [[[owner path :as reader] field] target
+                             (let [[[owner _ :as reader] field] target
                                    [{outer :frame} & other] (get parameter-owners target)]
                                (when (and (= root owner) (= 2 (count field)) outer (empty? other)
                                           (ancestor-scope? outer scope) (ancestor-scope? scope reader)

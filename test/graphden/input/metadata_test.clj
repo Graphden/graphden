@@ -5,7 +5,8 @@
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
     [graphden.input.metadata :as metadata]
-    [graphden.packages.records.ids :as ids]))
+    [graphden.packages.records.ids :as ids]
+    [graphden.types.validator :as validator]))
 
 
 (defn- fixture
@@ -223,4 +224,4 @@
     (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-policy] :rejected) :null)))
     (is (nil? (asserted (assoc-in node [:metadata-proofs id :type-override-fn-id] (random-uuid)) :null)))
     (is (thrown? clojure.lang.ExceptionInfo
-                 ((graphden.types.validator/build (asserted node :null)) nil)))))
+                 ((validator/build (asserted node :null)) nil)))))

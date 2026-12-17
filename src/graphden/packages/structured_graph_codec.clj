@@ -192,7 +192,7 @@
 
 
 (defn- context-for
-  [{:keys [owner fns contract] :as ctx} uses routes references]
+  [{:keys [owner fns contract]} uses routes references]
   (let [row (fns owner)]
     {:fn-id owner :scope [owner []] :input-type-id (:input-type-fn-id row)
      :contract (update contract :fields

@@ -127,7 +127,7 @@
 
 
 (defn- transported-reader
-  [analysis root handler-path list-uses edges owner-path {:keys [origin reader] :as occurrence}]
+  [analysis root handler-path list-uses edges owner-path {:keys [reader] :as occurrence}]
   (when-let [{:keys [callbacks]} (relative-reader occurrence)]
     (let [physical (target-address root handler-path list-uses (:uses reader) [(:slot-id reader)])
           path (get-in physical [0 1])

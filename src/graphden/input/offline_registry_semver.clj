@@ -72,7 +72,7 @@
         [version-reader & extra] (marked reads version)
         spec-readers (marked reads requested)
         [use output] (site version-reader)
-        [sort-call filter-call] use
+        [sort-call] use
         sort-owner (stored-site target [sort-call])
         filter-owner (stored-site target use)
         sort-native (ids/fn-id "core.hof" :sort-by)
@@ -237,7 +237,7 @@
   [source target plan scope field]
   (let [writers (into #{} (map :id) (concat (:binding source) (:binding-list-item source)))
         versions (group-by :input-binding-id (get-in plan [:additions :input-binding-version]))
-        readers (keep (fn [{:keys [id target-path scope-path] :as row}]
+        readers (keep (fn [{:keys [target-path scope-path] :as row}]
                         (when (and (= [field] target-path) (= "projection" (:expression-kind row)))
                           (when-let [scope (receiver-path scope-path scope)]
                             (assoc row :receiver-scope scope)))) (vals (:by-id target)))

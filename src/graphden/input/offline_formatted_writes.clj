@@ -1,7 +1,6 @@
 (ns graphden.input.offline-formatted-writes
   "Recover the two original writers and their inputs in guarded CRUD results."
   (:require
-    [clojure.set :as set]
     [graphden.executor.compile.lookups :as lookups]
     [graphden.executor.compile.surface :as surface]
     [graphden.input.compile :as compile]

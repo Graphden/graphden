@@ -328,7 +328,7 @@
 
 
 (defn- finish-replay
-  [{:keys [source trusted history] :as context} cuts plan]
+  [{:keys [source trusted] :as context} cuts plan]
   (let [target-at (revisions/structured-target-at source plan)
         phased (enclosing-callback-reads context plan target-at cuts)]
     (when phased

@@ -27,7 +27,7 @@
 
 
 (defn- literal-path?
-  [analysis expressions scopes owner [scope [field] :as address] path]
+  [analysis expressions scopes owner [_ [field] :as address] path]
   (or (literal? (expressions address) path)
       (when-let [builder (domain/value-scope analysis expressions address)]
         (let [{:keys [builder-id binding-id tail-id]} (lists/origin owner field)

@@ -6,7 +6,7 @@
     [graphden.input.migration :as migration]
     [graphden.input.offline-mounted-inputs :as mounted]
     [graphden.input.offline-public-aliases :as public]
-    [graphden.input.offline-reader-paths :as paths :refer [one prove!]]
+    [graphden.input.offline-reader-paths :as paths :refer [prove!]]
     [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]))
 

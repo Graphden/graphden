@@ -194,7 +194,7 @@
 
 (defn- decoder-consumer?
   [analysis scopes [scope path]]
-  (let [{:keys [name namespace fn-id args return effects]} (get-in scopes [scope :root-entry])]
+  (let [{:keys [name namespace args return effects]} (get-in scopes [scope :root-entry])]
     (and (or (and (= namespace "core.logic") (#{:nil? :some? :equal? :coalesce} name))
              (and (= namespace "core.strings") (= :pr-str name))
              (and (= namespace "web.crud") (#{:subtype? :fn-type? :fn-type-args :_type-refined? :_type-primitive?
